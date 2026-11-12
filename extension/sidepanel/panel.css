@@ -4369,3 +4369,8 @@ html[data-web] body.panel {
 .key-stage[data-stage='legacy'],
 .key-stage[data-stage='retired'],
 .key-stage[data-stage='unavailable'] { color: var(--bad); }
+/* A model's price from its vendor's page (D384): its own line under the id, so a
+   narrow panel squeezes neither; the whole of it is on hover. */
+.key-model-rows .sub-model { flex-wrap: wrap; }
+.key-price { flex-basis: 100%; padding-left: 19px; white-space: normal; overflow-wrap: anywhere; opacity: 0.85; cursor: help; }
+.key-prices a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

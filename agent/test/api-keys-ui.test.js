@@ -93,8 +93,8 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
     'const keyFolds = new Map();',
     'const keySearches = new Map();',
     constLine('KEY_VENDORS'),
-    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'renderKeys', 'keyCard'].map(source),
-    'return { keyCard, renderKeys, keyModelMatches, keyTickHead, sinceText, keyFolds };',
+    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'renderKeys', 'keyCard'].map(source),
+    'return { keyCard, renderKeys, keyModelMatches, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
   // The cards, without the vendor headings between them (D380).
@@ -385,4 +385,71 @@ test('a reply\'s end is said in the provider\'s words where it gave them', () =>
   assert.match(panelJs, /const why = event\.stopDetail \?\? STOP_REASONS\[event\.stopReason\];/);
   const parameterLines = new Function(`${source('parameterLines')}\nreturn parameterLines;`)();
   assert.match(parameterLines({ model: 'm', logs: 'store: false (kept out of AI Studio logs)' }), /^logs: store: false \(kept out of AI Studio logs\)$/m);
+});
+
+test('a priced model says what it costs under its id, the Fast price while Fast is on, and the whole of it on hover', async () => {
+  const { modelPrice, priceSource } = await import('../src/providers/key-prices.js');
+  const now = { now: Date.parse('2026-11-12T12:00:00Z') };
+  const priced = {
+    ...KEY,
+    models: KEY.models.map((m) => ({ ...m, ...((p) => (p ? { price: p } : {}))(modelPrice('openai', m.id, now)) })),
+    prices: priceSource('openai'),
+  };
+  const h = lift();
+  h.renderKeys([priced]);
+  const card = h.cards()[0];
+  const cost = (c, id) => rowsOf(c).find((r) => r.textContent.startsWith(id)).find((n) => n.className.includes('key-price'));
+  assert.equal(cost(card, 'gpt-5.5').textContent, '$5.00 in · $0.50 cached · $30.00 out');
+  assert.equal(cost(card, 'gpt-5.4-mini').textContent, '$0.75 in · $0.075 cached · $4.50 out');
+  assert.equal(cost(card, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out');
+  assert.equal(cost(card, 'text-embedding-3-small'), null, 'a model the page does not list shows no price');
+  const title = cost(card, 'gpt-5.5').title;
+  assert.match(title, /^Standard: input \$5\.00, cached \$0\.50, output \$30\.00 per 1M tokens$/m);
+  assert.match(title, /^Above 272K input tokens: input \$10\.00, cached \$1\.00, output \$45\.00/m);
+  assert.match(title, /^Fast: input \$12\.50, cached \$1\.25, output \$75\.00/m);
+  assert.match(title, /From https:\/\/developers\.openai\.com\/api\/docs\/pricing, read 12 Nov 2026\.$/);
+  const source = card.find((n) => n.className === 'key-checked key-prices');
+  assert.equal(source.textContent, 'Prices from OpenAI’s pricing page, read 12 Nov 2026 · 3 of 4 models priced');
+  assert.equal(source.find((n) => n.tag === 'a').href, 'https://developers.openai.com/api/docs/pricing');
+  assert.equal(source.dataset.tone, undefined, 'fresh prices are not flagged');
+
+  h.renderKeys([{ ...priced, fast: true }]);
+  const fast = h.cards()[0];
+  assert.equal(cost(fast, 'gpt-5.5').textContent, 'Fast $12.50 in · $1.25 cached · $75.00 out');
+  assert.equal(cost(fast, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out (no Fast price listed)');
+
+  // Read long ago, the card says the prices may be out of date.
+  h.renderKeys([{ ...priced, prices: { ...priced.prices, read: '2025-01-01' } }]);
+  const old = h.cards()[0].find((n) => n.className === 'key-checked key-prices');
+  assert.match(old.textContent, / · may be out of date$/);
+  assert.equal(old.dataset.tone, 'bad');
+});
+
+test('a Google row says a picture\'s price, a price change ahead, and a reroute; a key with no source line has none', async () => {
+  const { modelPrice, priceSource } = await import('../src/providers/key-prices.js');
+  const day = (d) => ({ now: Date.parse(`${d}T12:00:00Z`) });
+  const h = lift();
+  assert.equal(h.keyPriceText(modelPrice('google', 'gemini-3.1-flash-image', day('2026-11-12'))), '$0.067 a 1K picture');
+  assert.equal(h.keyPriceText(modelPrice('google', 'gemini-2.5-flash-image', day('2026-11-12')), true), 'Fast $0.0702 a 1K picture');
+  const argon = modelPrice('google', 'gemini-4-argon', day('2026-11-12'));
+  assert.equal(h.keyPriceText(argon), '$2.00 in · $0.10 cached · $10.00 out · changes 1 Dec 2026');
+  const title = h.keyPriceTitle(argon, priceSource('google'));
+  assert.match(title, /^From 1 Dec 2026: input \$4\.00, cached \$0\.20, output \$20\.00; Fast \$7\.20 in \/ \$36\.00 out$/m);
+  assert.match(title, /^Not on the free tier\.$/m);
+  assert.match(title, /^Implicit caching only\.$/m);
+  const flash = modelPrice('google', 'gemini-3.8-flash', day('2026-11-12'));
+  assert.match(h.keyPriceTitle(flash), /^Cache storage \$0\.50 per 1M tokens an hour$/m);
+  assert.match(h.keyPriceTitle(flash), /^On the free tier too/m);
+  const pro = modelPrice('google', 'gemini-2.5-pro', day('2026-11-12'));
+  assert.match(h.keyPriceTitle(pro), /^From 1 Dec 2026 it runs on gemini-3\.8-flash, billed at its rates\.$/m);
+  const moved = modelPrice('google', 'gemini-2.5-pro', day('2026-12-02'));
+  assert.equal(h.keyPriceText(moved), '$0.75 in · $0.075 cached · $3.75 out · billed as gemini-3.8-flash · changes 1 Jan 2027');
+  assert.match(h.keyPriceTitle(moved), /^Now runs on gemini-3\.8-flash/);
+  const snap = modelPrice('openai', 'gpt-5.4-2026-03-05', day('2026-11-12'));
+  assert.match(h.keyPriceTitle(snap), /^A dated snapshot of gpt-5\.4, priced as it\.$/m);
+  assert.match(h.keyPriceTitle(modelPrice('openai', 'gpt-5.5-pro', day('2026-11-12'))), /^No Fast price listed\.$/m);
+
+  h.renderKeys([STUDIO]);
+  assert.equal(h.cards()[0].find((n) => n.className === 'key-checked key-prices'), null);
+  assert.deepEqual([h.usd(2), h.usd(0.1), h.usd(0.075), h.usd(0.0336)], ['$2.00', '$0.10', '$0.075', '$0.0336']);
 });

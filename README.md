@@ -1352,8 +1352,8 @@ Antigravity adapter at the public Gemini API
 (`generativelanguage.googleapis.com`, the key in `x-goog-api-key`), billed to
 the Cloud billing account linked to the key's project — where a Google AI plan's
 monthly credits go first — not to an Antigravity sign-in. The card lists every
-model Google gives the key, with Google's own name on hover. It has no Fast
-switch, and it notes that a project with no billing runs on the free tier,
+model Google gives the key, with Google's own name on hover. It notes that a
+project with no billing runs on the free tier,
 where Google may use prompts to improve its products. An API key can't read the
 credit balance or which billing account it lands on.
 
@@ -1393,6 +1393,19 @@ subscription, and it doesn't use up Codex limits.
   `:generateContent` on an image model), billed to the key. Each card's
   **Pictures** picker chooses which of the key's image models it uses
   (`gpt-image-2` and `gemini-3.1-flash-image` until you choose).
+- **Prices** ([D384](SUMMARIZE.md#d384)): a model row shows what it costs per
+  1M tokens, `$2.00 in · $0.10 cached · $10.00 out`, or a picture's price by
+  size, and the Fast price while Fast is on. Hover for the rest: prompts above
+  272K (OpenAI) or 200K (Google), cache writes or cache storage, the free tier,
+  and a price change or reroute the page has announced (Gemini 4 doubles on
+  1 Dec 2026; 2.5 Pro runs on 3.8 Flash from that day). The prices are copied
+  by hand from [OpenAI's](https://developers.openai.com/api/docs/pricing) and
+  [Google's](https://aistudio.google.com/docs/pricing) pricing pages
+  (`agent/src/providers/key-prices.js`), because neither API states a price.
+  The card says the date they were read, and after 90 days says they may be
+  out of date. A model the page doesn't list by that id (audio, realtime,
+  speech, music, `-latest` and `-preview` twins) shows no price rather than a
+  guess; a dated OpenAI snapshot takes the price of the model it pins.
 - **When it stops:** a refused key, or an organization with no credit left
   (`insufficient_quota`), ends the turn at once and says where to look
   (Model → Keys, or Billing → Credit grants on platform.openai.com). The

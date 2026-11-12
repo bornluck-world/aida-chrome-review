@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { modelPrice, priceSource } from './key-prices.js';
+
 /**
  * API keys, added on Model → Keys: OpenAI Platform keys (D379) and Google AI
  * Studio keys (D380).
@@ -209,11 +211,12 @@ function stageOf(status) {
 }
 
 /** A key as the panel may see it. Never the key. */
-export function publicKey(record, { selected = [] } = {}) {
+export function publicKey(record, { selected = [], now = Date.now() } = {}) {
+  const vendor = vendorOfKey(record);
   return {
     id: record.id,
     label: record.label ?? record.id,
-    vendor: vendorOfKey(record),
+    vendor,
     hint: maskKey(record.key),
     addedAt: record.addedAt ?? null,
     checkedAt: record.checkedAt ?? null,
@@ -233,7 +236,10 @@ export function publicKey(record, { selected = [] } = {}) {
       ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
       // Google's word on its stage, from the last reply that carried one (D382).
       ...stageOf(record.modelStatus?.[m.id]),
+      // Its vendor's published price, where the page lists it (D384).
+      ...((price) => (price ? { price } : {}))(modelPrice(vendor, m.id, { now })),
     })),
+    prices: priceSource(vendor),
     imageModels: imageModelsOf(record),
     imageModel: imageModelOf(record),
     selected,

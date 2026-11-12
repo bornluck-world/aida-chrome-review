@@ -380,6 +380,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D381](#d381) | Keys from Model → Keys live in `.aida/keys` as `<vendor>-<name>.json`, and their id is `<vendor>-<name>` | 2026-11-12 |
 | [D382](#d382) | A Google key thinks by `thinkingLevel` on Gemini 3+, from the Chat effort control; Google's word on a model's stage shows on its card; a request names `baseModelId` where given | 2026-11-12 |
 | [D383](#d383) | A Google key has Fast (priority, and says when Google ran standard), keeps its requests out of AI Studio's logs, and a Gemini reply says why it ended | 2026-11-12 |
+| [D384](#d384) | A key's models show their price, cache price and Fast price, copied from OpenAI's and Google's pricing pages with the day they were read, and a price change or reroute takes over on its date | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21106,3 +21107,68 @@ Checked:
   standard each time; a turn through the provider with Fast on recorded
   `lastServiceTier: standard`.
 
+## D384
+
+**A key's models show their price, cache price and Fast price, copied from OpenAI's and Google's pricing pages with the day they were read, and a price change or reroute takes over on its date.** 2026-11-12.
+
+Asked: "possible the model come with price?", then "use websearch and list
+the model price with cache price", then, of the two sources offered
+(OpenRouter's public model list, or a table from the vendors' own pages),
+"build it from official page".
+
+**Why a table and not an API:** neither `GET /v1/models` (OpenAI) nor
+`models.list` (Gemini) carries a price. OpenRouter's list does, but checked
+against the pages it was not the vendor's price: it had Gemini 3.8 Flash 10%
+above Google's ($0.825 / $4.125 against $0.75 / $3.75) and none of Google's
+announced rises. So the prices are a transcription, and say so.
+
+**The table** (`agent/src/providers/key-prices.js`):
+- Both pages read in full on 2026-11-12, verbatim (OpenAI's as markdown;
+  Google's in three passes), into one row per model id the page prints:
+  input, cached input, output; OpenAI's 30-minute and 12-hour cache writes;
+  Gemini's cache storage per hour, audio input where it differs, and the free
+  tier; prompts above 272K (OpenAI) or 200K (Google, 3.1 Pro and 2.5 Pro
+  only); the Fast tier (OpenAI's Fast, renamed from Priority on 2026-07-30;
+  Google's Priority), which is what Fast on a key asks for; a picture model's
+  image output, text output and price per picture by size; notes (GPT-5.6
+  Sol's price is promotional until 2026-11-30, the page not saying what
+  follows; Gemini 4 caches implicitly only; GPT Image 2's cached input applies
+  only through the Responses API, which AIDA's picture path does not use).
+- **Announced changes take over on their day:** Gemini 4 Argon and Carbon
+  double on 2026-12-01; 3.8 and 3.6 Flash, and Robotics-ER 2, double on
+  2027-01-01. Until then the row's price is today's and `next` is the change.
+- **Reroutes:** from 2026-12-01 `gemini-2.5-pro` runs on `gemini-3.8-flash`
+  and `gemini-2.5-flash` on `gemini-3.5-flash-lite`, billed at their rates, so
+  from that day they are priced as the target, with `billedAs`.
+- **Matched only by the id printed:** an OpenAI dated snapshot
+  (`gpt-5.4-2026-03-05`) takes the price of the id it pins; nothing else is
+  matched by a name that looks close. `gemini-3.1-flash-image-preview`,
+  `gemini-flash-latest`, `gemini-3.7-flash` and `gemini-3.5-flash` (both in a
+  key's list, neither on the page) show no price. On the given keys: 60 of 96
+  OpenAI models priced, 22 of 63 Google; the rest are audio, realtime,
+  speech, Live, music and video models, priced per minute or per song
+  (CHECKLIST).
+
+**Shown:** `publicKey` gives each model its `price` for the day it is shown,
+and the key `prices: { page, read }`. A card's row has its price on its own
+line under the id: `$2.00 in · $0.10 cached · $10.00 out`, or `$0.067 a 1K
+picture`, then `· billed as …` and `· changes 1 Dec 2026` where they apply.
+With Fast on, the row shows the Fast price, or says none is listed. Hover
+gives the whole row. Under "Checked …" the card says "Prices from OpenAI's
+pricing page (linked), read 12 Nov 2026 · 60 of 96 models priced", red with
+"may be out of date" once the read is 90 days old.
+
+Checked:
+- **Tests:** `key-prices.test.js`, 7 new: prices and cache prices by id; a
+  snapshot priced as its model, and no price for a close name, a Google
+  `-preview` twin, a dated Google id or `constructor`; a change taking over on
+  its day without changing the table; a reroute priced as its target from its
+  day; picture prices; every row sane (cache below input, Fast and long
+  prompts dearer, changes after the read, reroutes to a priced id);
+  `publicKey`'s prices and source. `api-keys-ui.test.js`, 2 new: the row's
+  text, Fast's, the hover lines, the source line and its 90-day flag; a
+  Google picture, change, reroute and snapshot, and dollar formatting.
+- **Mutation-checked:** 18, each caught.
+- **Full suite:** 2,261 total, 2,247 passing, 0 failing, 14 skipped.
+- **Live:** the given keys' records through `publicKey` (ids and prices only
+  printed): 60 of 96 and 22 of 63 priced, as above.

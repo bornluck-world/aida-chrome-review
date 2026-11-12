@@ -1,0 +1,123 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  modelPrice, priceSource, PRICE_TABLES, PRICE_PAGES, PRICES_READ, LONG_ABOVE,
+} from '../src/providers/key-prices.js';
+import { publicKey } from '../src/providers/api-keys.js';
+
+/**
+ * What a key's models cost (D384): the vendors' pricing pages, transcribed,
+ * looked up by the id a key lists, on a day.
+ */
+
+const at = (day) => ({ now: Date.parse(`${day}T12:00:00Z`) });
+const ids = (s) => s.split(' ');
+
+test('a model is priced by the id its page prints, with its cache prices', () => {
+  assert.deepEqual(modelPrice('openai', 'gpt-5.5', at('2026-11-12')), {
+    in: 5, cached: 0.5, out: 30,
+    long: { above: 272_000, in: 10, cached: 1, out: 45 },
+    fast: { in: 12.5, cached: 1.25, out: 75 },
+  });
+  const sol = modelPrice('openai', 'gpt-6.1-sol', at('2026-11-12'));
+  assert.deepEqual([sol.in, sol.cached, sol.out, sol.write30, sol.write12h], [2, 0.1, 10, 2.5, 5]);
+  assert.deepEqual(sol.fast.long, { above: 272_000, in: 8, cached: 0.4, out: 30, write30: 10, write12h: 20 });
+  const flash = modelPrice('google', 'gemini-3.8-flash', at('2026-11-12'));
+  assert.deepEqual([flash.in, flash.cached, flash.out, flash.storage, flash.free], [0.75, 0.075, 3.75, 0.5, true]);
+  const pro = modelPrice('google', 'gemini-3.1-pro-preview', at('2026-11-12'));
+  assert.deepEqual(pro.long, { above: 200_000, in: 4, cached: 0.4, out: 18 });
+  assert.equal(pro.free, false);
+});
+
+test('a dated OpenAI snapshot is priced as the model it pins, and nothing is priced by a name that only looks close', () => {
+  const snap = modelPrice('openai', 'gpt-5.4-mini-2026-03-17', at('2026-11-12'));
+  assert.equal(snap.snapshotOf, 'gpt-5.4-mini');
+  assert.equal(snap.in, 0.75);
+  assert.equal(modelPrice('openai', 'gpt-5.4-2026-03-05', at('2026-11-12')).in, 2.5, 'not gpt-5.4-mini');
+  for (const id of ids('gpt-5.4-minix gpt-5.4-mini-preview gpt-realtime-2 text-embedding-3-small gpt-5.4-mini-2026-03')) {
+    assert.equal(modelPrice('openai', id, at('2026-11-12')), null, id);
+  }
+  // Google ids are taken only as printed: a -preview twin of a priced id is not it.
+  for (const id of ids('gemini-3.7-flash gemini-3.5-flash gemini-3.1-flash-image-preview gemini-3.1-flash-lite-preview gemini-flash-latest gemma-4-31b-it')) {
+    assert.equal(modelPrice('google', id, at('2026-11-12')), null, id);
+  }
+  // A snapshot is an OpenAI habit; a dated Google id is not stripped.
+  assert.equal(modelPrice('google', 'gemini-3.8-flash-2026-01-01', at('2026-11-12')), null);
+  assert.equal(modelPrice('anthropic', 'gpt-5.5'), null);
+  assert.equal(modelPrice('openai', undefined), null);
+  assert.equal(modelPrice('openai', 'constructor'), null, 'a table key is never an inherited one');
+});
+
+test('an announced price takes over on its day, and the next one ahead is said', () => {
+  const before = modelPrice('google', 'gemini-4-argon', at('2026-11-30'));
+  assert.deepEqual([before.in, before.cached, before.out, before.fast.in], [2, 0.1, 10, 3.6]);
+  assert.equal(before.next.from, '2026-12-01');
+  assert.deepEqual([before.next.in, before.next.cached, before.next.out], [4, 0.2, 20]);
+  const after = modelPrice('google', 'gemini-4-argon', at('2026-12-01'));
+  assert.deepEqual([after.in, after.cached, after.out, after.fast.in], [4, 0.2, 20, 7.2]);
+  assert.equal(after.next, undefined);
+  const flash = modelPrice('google', 'gemini-3.6-flash', at('2027-01-01'));
+  assert.deepEqual([flash.in, flash.storage, flash.fast.out], [1.5, 1, 13.5]);
+  // The table itself is never changed by a lookup.
+  assert.equal(PRICE_TABLES.google['gemini-4-argon'].in, 2);
+  assert.equal(modelPrice('google', 'gemini-4-carbon', at('2026-11-12')).in, 2);
+});
+
+test('a rerouted id is priced as the model it runs on from that day, and says so', () => {
+  const before = modelPrice('google', 'gemini-2.5-pro', at('2026-11-30'));
+  assert.equal(before.in, 1.25);
+  assert.deepEqual(before.reroute, { from: '2026-12-01', to: 'gemini-3.8-flash' });
+  assert.equal(before.billedAs, undefined);
+  const after = modelPrice('google', 'gemini-2.5-pro', at('2026-12-01'));
+  assert.equal(after.billedAs, 'gemini-3.8-flash');
+  assert.deepEqual([after.in, after.out], [0.75, 3.75]);
+  assert.equal(after.next.from, '2027-01-01', 'and the price rise of the model it runs on');
+  assert.equal(modelPrice('google', 'gemini-2.5-flash', at('2026-12-02')).billedAs, 'gemini-3.5-flash-lite');
+});
+
+test('pictures carry a price per picture, or an image-output rate', () => {
+  const banana = modelPrice('google', 'gemini-3.1-flash-image', at('2026-11-12'));
+  assert.deepEqual(banana.perImage, { '0.5K': 0.045, '1K': 0.067, '2K': 0.101, '4K': 0.151 });
+  assert.equal(banana.picture, true);
+  const image = modelPrice('openai', 'gpt-image-2', at('2026-11-12'));
+  assert.deepEqual([image.in, image.cached, image.imageIn, image.imageCached, image.out], [5, 1.25, 8, 2, 30]);
+  assert.match(image.note, /Responses API/);
+});
+
+test('every row is a sane rate: cache cheaper than input, Fast and long prompts dearer, change dates in the future of the read', () => {
+  for (const [vendor, table] of Object.entries(PRICE_TABLES)) {
+    for (const [id, row] of Object.entries(table)) {
+      const where = `${vendor} ${id}`;
+      assert.ok(Number.isFinite(row.in) && row.in > 0, `${where} has an input price`);
+      if (row.cached != null) assert.ok(row.cached < row.in, `${where} cache below input`);
+      if (row.out != null) assert.ok(row.out >= row.in, `${where} output at least input`);
+      if (row.write30 != null) assert.ok(row.write12h > row.write30 && row.write30 > row.in, `${where} cache writes`);
+      for (const tier of [row.fast, row.long].filter(Boolean)) {
+        assert.ok(tier.in > row.in, `${where} Fast or long input above standard`);
+        if (tier.out != null) assert.ok(tier.out > row.out, `${where} Fast or long output above standard`);
+      }
+      for (const change of row.changes ?? []) {
+        assert.match(change.from, /^\d{4}-\d{2}-\d{2}$/);
+        assert.ok(change.from > PRICES_READ, `${where} change still ahead when read`);
+      }
+      if (row.reroute) assert.ok(table[row.reroute.to], `${where} reroutes to a priced model`);
+    }
+  }
+  assert.deepEqual(Object.keys(LONG_ABOVE).sort(), Object.keys(PRICE_PAGES).sort());
+  assert.deepEqual(priceSource('google'), { page: PRICE_PAGES.google, read: PRICES_READ });
+  assert.equal(priceSource('nobody'), null);
+});
+
+test('a key\'s models carry their price, and the key says where prices came from', () => {
+  const shown = publicKey({
+    id: 'openai-x', label: 'X', vendor: 'openai', key: ['sk', 'proj', 'abcdefghijklmnop'].join('-'),
+    models: [{ id: 'gpt-5.5' }, { id: 'gpt-realtime-2' }],
+  }, at('2026-11-12'));
+  assert.equal(shown.models[0].price.cached, 0.5);
+  assert.equal('price' in shown.models[1], false, 'a model its page does not list has no price');
+  assert.deepEqual(shown.prices, { page: PRICE_PAGES.openai, read: PRICES_READ });
+  const google = publicKey({ id: 'google-x', label: 'G', vendor: 'google', key: 'k', models: [{ id: 'gemini-4-argon' }] }, at('2026-12-01'));
+  assert.equal(google.models[0].price.in, 4, 'priced on the day it is shown');
+  assert.equal(google.prices.page, PRICE_PAGES.google);
+});

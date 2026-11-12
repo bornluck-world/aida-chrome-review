@@ -70,6 +70,9 @@ Difficulty, on each point:
 - **medium** · Google's Interactions API (`POST /v1beta/interactions`): the AI Studio reference now calls `generateContent`/`streamGenerateContent` "Legacy" ("existing integrations remain supported") and points new projects there (`/docs/migrate-to-interactions`). Read it and decide whether a Google key moves — D382
 - **easy** · `v1` against `v1beta` for a Google key: Google's SDKs default to `v1` from November 2026; the generateContent pages still use `v1beta`, and Live, speech output and explicit caching are `v1beta` only. Check which features a key turn uses that `v1` lacks before switching `GEMINI_API` — D382
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
+- **easy** · Re-read the two pricing pages and update `key-prices.js` (`PRICES_READ`, the rows, the announced changes). Due before 2026-11-30, when GPT-5.6 Sol's promotional price ends and the page does not say what follows; a card says "may be out of date" after 90 days — D384
+- **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
+- **medium** · What a turn cost: tokens from a reply's usage (input, cached, output) times the key's price at the tier that ran, shown on the reply and summed per conversation — D384
 - **easy** · Per-key reasoning effort and a remembered model per key (today the turn's effort applies, and the first ticked model is the default) — D379
 
 ## feat(subs)

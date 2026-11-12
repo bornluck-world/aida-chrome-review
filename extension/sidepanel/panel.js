@@ -16961,6 +16961,80 @@ function keyTickHead(chosen, total, shown) {
   return shown < total ? `${base} · ${shown} match` : base;
 }
 
+/** Dollars as a price page prints them: $2.00, $0.075, never $0.1. */
+function usd(n) {
+  const decimals = (String(n).split('.')[1] ?? '').length;
+  return `$${Number(n).toFixed(Math.max(2, decimals))}`;
+}
+
+/** "1 Dec 2026", from a page's 2026-12-01. */
+function priceDay(iso) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return `${d} ${months[m - 1]} ${y}`;
+}
+
+/**
+ * A model row's price, short (D384): what a turn through this key pays per 1M
+ * tokens — the Fast price while Fast is on — or a picture's price by size.
+ */
+function keyPriceText(price, fast = false) {
+  const rate = fast && price.fast ? { ...price, ...price.fast } : price;
+  const parts = [];
+  if (rate.perImage) {
+    const [size, each] = Object.entries(rate.perImage).find(([s]) => s === '1K') ?? Object.entries(rate.perImage)[0];
+    parts.push(`${usd(each)} a ${size} picture`);
+  } else {
+    parts.push(`${usd(rate.in)} in`);
+    if (rate.cached != null) parts.push(`${usd(rate.cached)} cached`);
+    if (rate.out != null) parts.push(`${usd(rate.out)} ${rate.picture ? 'picture out' : 'out'}`);
+  }
+  let text = parts.join(' · ');
+  if (fast) text = price.fast ? `Fast ${text}` : `${text} (no Fast price listed)`;
+  if (price.billedAs) text += ` · billed as ${price.billedAs}`;
+  if (price.next) text += ` · changes ${priceDay(price.next.from)}`;
+  return text;
+}
+
+/** Everything the page says about a model's price, for its row's hover (D384). */
+function keyPriceTitle(price, source = null) {
+  const lines = [];
+  const rateLine = (label, rate) => {
+    const bits = [`input ${usd(rate.in)}`];
+    if (rate.cached != null) bits.push(`cached ${usd(rate.cached)}`);
+    if (rate.out != null) bits.push(`${price.picture ? 'picture output' : 'output'} ${usd(rate.out)}`);
+    if (rate.write30 != null) bits.push(`cache write ${usd(rate.write30)} (30 min) / ${usd(rate.write12h)} (12 h)`);
+    lines.push(`${label}: ${bits.join(', ')} per 1M tokens`);
+  };
+  const sizes = (perImage) => Object.entries(perImage).map(([size, each]) => `${size} ${usd(each)}`).join(', ');
+  if (price.billedAs) lines.push(`Now runs on ${price.billedAs}, and is billed at its rates.`);
+  if (price.snapshotOf) lines.push(`A dated snapshot of ${price.snapshotOf}, priced as it.`);
+  rateLine('Standard', price);
+  if (price.long) rateLine(`Above ${Math.round(price.long.above / 1000)}K input tokens`, price.long);
+  if (price.audioIn != null) lines.push(`Audio input ${usd(price.audioIn)}${price.audioCached != null ? `, cached ${usd(price.audioCached)}` : ''} per 1M tokens`);
+  if (price.imageIn != null) lines.push(`Image input ${usd(price.imageIn)}, cached ${usd(price.imageCached)} per 1M tokens`);
+  if (price.textOut != null) lines.push(`Text output ${usd(price.textOut)} per 1M tokens`);
+  if (price.perImage) lines.push(`A picture: ${sizes(price.perImage)}`);
+  if (price.storage != null) lines.push(`Cache storage ${usd(price.storage)} per 1M tokens an hour`);
+  if (price.fast) {
+    if (price.fast.perImage) lines.push(`Fast: input ${usd(price.fast.in)}, a picture ${sizes(price.fast.perImage)}`);
+    else rateLine('Fast', price.fast);
+    if (price.fast.long) rateLine(`Fast above ${Math.round(price.fast.long.above / 1000)}K`, price.fast.long);
+  } else {
+    lines.push('No Fast price listed.');
+  }
+  if (price.next) {
+    const n = price.next;
+    lines.push(`From ${priceDay(n.from)}: input ${usd(n.in)}${n.cached != null ? `, cached ${usd(n.cached)}` : ''}${n.out != null ? `, output ${usd(n.out)}` : ''}${n.fast ? `; Fast ${usd(n.fast.in)} in / ${usd(n.fast.out)} out` : ''}`);
+  }
+  if (price.reroute && !price.billedAs) lines.push(`From ${priceDay(price.reroute.from)} it runs on ${price.reroute.to}, billed at its rates.`);
+  if (price.free === true) lines.push('On the free tier too, for a project with no billing.');
+  if (price.free === false) lines.push('Not on the free tier.');
+  if (price.note) lines.push(price.note);
+  if (source) lines.push(`From ${source.page}, read ${priceDay(source.read)}.`);
+  return lines.join('\n');
+}
+
 /** One key's card: its name, its state, its switches, and every model it lists with a tick. */
 function keyCard(key) {
   const card = document.createElement('details');
@@ -16991,6 +17065,7 @@ function keyCard(key) {
   const body = document.createElement('div');
   body.className = 'sub-body key-body';
 
+  const google = key.vendor === 'google';
   const checked = document.createElement('div');
   checked.className = 'key-checked';
   checked.textContent = refused
@@ -16998,6 +17073,27 @@ function keyCard(key) {
     : `Checked ${sinceText(key.checkedAt)} · ${key.models.length} models listed`;
   if (refused) checked.dataset.tone = 'bad';
   body.append(checked);
+
+  // Where the prices on the rows come from, and how old they are (D384).
+  if (key.prices) {
+    const priced = key.models.filter((m) => m.price).length;
+    const line = document.createElement('div');
+    line.className = 'key-checked key-prices';
+    const link = document.createElement('a');
+    link.href = key.prices.page;
+    link.target = '_blank';
+    link.rel = 'noreferrer';
+    link.textContent = `${google ? 'Google' : 'OpenAI'}’s pricing page`;
+    // A price goes stale in a way a model list does not: past 90 days, say so.
+    const stale = Date.now() - Date.parse(key.prices.read) > 90 * 86_400_000;
+    line.append(
+      document.createTextNode('Prices from '),
+      link,
+      document.createTextNode(`, read ${priceDay(key.prices.read)} · ${priced} of ${key.models.length} models priced${stale ? ' · may be out of date' : ''}`),
+    );
+    if (stale) line.dataset.tone = 'bad';
+    body.append(line);
+  }
 
   const msg = document.createElement('div');
   msg.className = 'key-form-msg';
@@ -17020,7 +17116,6 @@ function keyCard(key) {
     return res;
   };
 
-  const google = key.vendor === 'google';
   if (google) {
     // Who pays, and the free tier an API key cannot see from here (D380).
     const note = document.createElement('div');
@@ -17202,6 +17297,14 @@ function keyCard(key) {
         stage.textContent = [m.stage, m.retires ? `retires ${String(m.retires).slice(0, 10)}` : null].filter(Boolean).join(' · ');
         if (m.stageNote) stage.title = m.stageNote;
         label.append(stage);
+      }
+      // What it costs, from the vendor's page; the whole of it on hover (D384).
+      if (m.price) {
+        const cost = document.createElement('span');
+        cost.className = 'sub-model-ctx key-price';
+        cost.textContent = keyPriceText(m.price, key.fast === true);
+        cost.title = keyPriceTitle(m.price, key.prices);
+        label.append(cost);
       }
       rows.append(label);
     }
