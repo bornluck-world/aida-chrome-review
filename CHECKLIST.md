@@ -115,4 +115,5 @@ Difficulty, on each point:
 
 ## watch
 
+- Intermittent: "a dialog nobody answers closes the app, which no tree kill reaches" (`agent/test/file-pick.test.js`) timed out at 45 s in the full suite on 2026-11-13 and passed alone. If it recurs, find what under load keeps the macOS dialog app from closing in time — D398
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write

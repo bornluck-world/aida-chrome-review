@@ -21991,4 +21991,8 @@ about 380 px.
 Checked:
 - **Tests:** `shown-files-ui.test.js` checks the label exactly, and
   `made-image-ui.test.js` checks the caption holds it.
-- **Full suite:** 2,377 total, 2,363 passing, 0 failing, 14 skipped.
+- **Full suite:** 2,377 total, 2,362 passing, 1 failing, 14 skipped. The one
+  was "a dialog nobody answers closes the app, which no tree kill reaches"
+  (`file-pick.test.js`), timing out at 45 s under the full suite's load; it
+  passed alone, and it touches nothing changed here. Put on the CHECKLIST's
+  `watch` list.
