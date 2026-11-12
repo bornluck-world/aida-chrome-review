@@ -1371,17 +1371,25 @@
       </section>
 
       <!--
-        What is in .aida/uploads: files sent from the web panel and pictures
-        pasted into a chat, to look through. Delete hides one, as a
-        conversation's does: the file stays, so a chat naming it still works.
+        Uploads: what is in .aida/uploads, files sent from the web panel and
+        pictures pasted into a chat. Delete hides one, as a conversation's
+        does: the file stays, so a chat naming it still works.
+        Downloads (D390): what pack_files made in .aida/downloads. Delete
+        removes the file: a pack is a copy, made again by asking again.
       -->
       <section class="chat-section" id="manageFilesPanel" hidden>
         <div class="models-head">
-          <strong>Uploads <span class="section-count" id="manageFileCount"></span></strong>
-          <button type="button" class="icon-button manage-refresh" id="manageFileRefresh" title="Read the uploads again">Refresh</button>
+          <strong><span id="manageFileTitle">Uploads</span> <span class="section-count" id="manageFileCount"></span></strong>
+          <button type="button" class="icon-button manage-refresh" id="manageFileRefresh" title="Read the list again">Refresh</button>
         </div>
-        <span class="models-caption">Files in .aida/uploads, newest first, with the conversations each is attached in. Delete takes one off this list; the file stays on the disk.</span>
-        <input type="search" class="manage-search" id="manageFileSearch" placeholder="Search name or conversation" aria-label="Search uploads" spellcheck="false" autocomplete="off" />
+        <div class="manage-caption-row">
+          <span class="models-caption" id="manageFileCaption">Files in .aida/uploads, newest first, with the conversations each is attached in. Delete takes one off this list; the file stays on the disk.</span>
+          <nav class="manage-views" aria-label="Which files are listed">
+            <button class="models-tab active" id="manageFilesUploads" type="button" aria-selected="true">Uploads</button>
+            <button class="models-tab" id="manageFilesDownloads" type="button" aria-selected="false">Downloads</button>
+          </nav>
+        </div>
+        <input type="search" class="manage-search" id="manageFileSearch" placeholder="Search name or conversation" aria-label="Search files" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageFileNote" hidden></p>
         <div class="section-list" id="manageFileList"></div>
       </section>

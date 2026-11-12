@@ -1843,6 +1843,16 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   was for. The picture is a button that opens it whole.
 */
 .made-images { display: flex; flex-direction: column; gap: 8px; margin: 6px 0; }
+/* A download pack_files made (D390): what it is, and what can be done with it. */
+.made-packs { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+.made-pack {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--field);
+}
+.made-pack-name { font-size: 12px; overflow-wrap: anywhere; }
+.made-pack-facts { font-size: 10.5px; color: var(--muted); }
+.made-pack-acts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; }
+.made-pack-act { font-size: 11px; }
 .made-image {
   margin: 0;
   border: 1px solid var(--line);

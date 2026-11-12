@@ -405,6 +405,11 @@ test('a caller cannot make a session file that is slow to open', async (t) => {
   assert.equal(await patch({ tools: [{ command: 'x', log: { parts: 1 } }] }), 400);
   assert.equal(await patch({ tools: [{ command: 'x', log: { path: '/p', parts: 0 } }] }), 400);
   assert.equal(await patch({ tools: [{ command: 'x', log: { path: '/p', bytes: -1 } }] }), 400);
+  // A download `pack_files` made (D390), checked the same way.
+  assert.equal(await patch({ tools: [{ command: 'x', pack: { stored: 's.zip', path: '/h/downloads/s.zip', name: 'n.zip', kind: 'zip', files: 2, bytes: 10, skipped: 0 } }] }), 200);
+  assert.equal(await patch({ tools: [{ command: 'x', pack: { name: 'n.zip' } }] }), 400);
+  assert.equal(await patch({ tools: [{ command: 'x', pack: { stored: 's.zip', files: -1 } }] }), 400);
+  assert.equal(await patch({ tools: [{ command: 'x', pack: { stored: 's.zip', name: 7 } }] }), 400);
 
   // And the shapes are checked, not merely the sizes.
   assert.equal(await patch({ thinking: 12 }), 400);

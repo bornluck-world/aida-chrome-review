@@ -44,6 +44,7 @@ class Node {
   is(sel) {
     const classes = this.className.split(/\s+/);
     if (sel === ':scope > .made-images') return classes.includes('made-images');
+    if (sel === ':scope > .made-packs') return classes.includes('made-packs');
     if (sel === ':scope > .bubble') return classes.includes('bubble');
     if (sel === '.made-image') return classes.includes('made-image');
     if (sel === '.made-image-tick input') return this.tag === 'input' && this.parent?.className === 'made-image-tick';
@@ -176,4 +177,34 @@ test('a picture is kept with its run, and drawn live, on a reread, and on joinin
   assert.match(panelJs, /const madeImage = run\.image \?\? kept\?\.image;\s+if \(madeImage\?\.stored\) \{\s+runFor\(run\.jobId\)\.image = madeImage;\s+addMadeImage\(first\.wrap, madeImage\);/);
   assert.match(source('updateAttachmentUI'), /^function updateAttachmentUI\(\) \{\n  syncMadeImageTicks\(\);/);
   assert.match(panelCss, /\.made-image-frame img \{[^}]*max-height: 360px/);
+});
+
+/* ---------- a download pack_files made (D390) ---------- */
+
+test('a pack sits before the reply, beside the pictures, once however often it is drawn; kept with its run everywhere', () => {
+  const body = new Node('body');
+  const document = { createElement: (tag) => new Node(tag) };
+  const packCard = (pack) => Object.assign(new Node('div'), { className: 'made-pack', dataset: { stored: pack.stored } });
+  const addPackCard = new Function('document', 'packCard', `${source('addPackCard')}\nreturn addPackCard;`)(document, packCard);
+  const wrap = new Node('div');
+  const group = Object.assign(new Node('details'), { className: 'tool-group' });
+  const bubble = Object.assign(new Node('div'), { className: 'bubble' });
+  wrap.append(group, bubble);
+  body.append(wrap);
+  const PACK = { stored: '20261112-a.zip', name: 'project.zip', kind: 'zip', files: 3, bytes: 10 };
+  addPackCard(wrap, PACK);
+  addPackCard(wrap, PACK);
+  addPackCard(wrap, { name: 'no stored name' });
+  assert.deepEqual(wrap.children.map((c) => c.className), ['tool-group', 'made-packs', 'bubble']);
+  assert.equal(wrap.children[1].children.length, 1);
+
+  const condenseRun = new Function('condense', `${source('condenseRun')}\nreturn condenseRun;`)((t) => ({ text: t }));
+  assert.deepEqual(condenseRun({ jobId: 'h-1', command: 'pack_files {}', pack: PACK }).pack, PACK);
+  assert.equal(condenseRun({ jobId: 'h-1', command: 'x', pack: { name: 'n' } }).pack, undefined, 'not without a stored name');
+  const live = panelJs.slice(panelJs.indexOf("      case 'tool_finished': {"), panelJs.indexOf("      case 'tool_finished': {") + 5000);
+  assert.match(live, /if \(event\.pack\?\.stored\) \{\s+run\.pack = event\.pack;\s+addPackCard\(first\.wrap, event\.pack\);/);
+  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.pack\?\.stored\) addPackCard\(t\.wrap, run\.pack\);/);
+  assert.match(panelJs, /const madePack = run\.pack \?\? kept\?\.pack;\s+if \(madePack\?\.stored\) \{\s+runFor\(run\.jobId\)\.pack = madePack;\s+addPackCard\(first\.wrap, madePack\);/);
+  assert.match(panelJs, /case 'pack_progress': \{\s+const card = cards\.get\(event\.jobId\);\s+if \(card\) setToolStatus\(card, packProgressLine\(event\), 'running'\);/);
+  assert.match(panelCss, /\.made-pack \{[^}]*border: 1px solid var\(--line\)/);
 });

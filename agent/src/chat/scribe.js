@@ -87,6 +87,12 @@ function imageRecord(image) {
   return Object.fromEntries(keep.filter((k) => image[k] !== undefined && image[k] !== null).map((k) => [k, image[k]]));
 }
 
+/** A pack as the transcript keeps it (D390): where it is and what is in it. */
+function packRecord(pack) {
+  const keep = ['stored', 'path', 'name', 'kind', 'files', 'bytes', 'skipped'];
+  return Object.fromEntries(keep.filter((k) => pack[k] !== undefined && pack[k] !== null).map((k) => [k, pack[k]]));
+}
+
 export function runRecord(run, output) {
   const denied = run.state === 'denied';
   // `failed`: it never got as far as an exit code — a window that would not
@@ -113,6 +119,8 @@ export function runRecord(run, output) {
     // A picture it made (D378): where it is kept, so a reopened transcript
     // draws it again.
     ...(run.image ? { image: imageRecord(run.image) } : {}),
+    // Files it made into a download (D390), so a reopened transcript offers it again.
+    ...(run.pack ? { pack: packRecord(run.pack) } : {}),
     // Where the whole of its output is, past the 256 KB kept here (D389).
     ...(run.log?.path ? { log: { path: run.log.path, parts: run.log.parts ?? 1, bytes: run.log.bytes ?? null } } : {}),
     ...(run.agent && run.state === 'finished'

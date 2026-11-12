@@ -98,6 +98,10 @@ export const MSG = {
   UPLOAD_PREVIEW: 'aida/uploadPreview',
   UPLOAD_LINK: 'aida/uploadLink',
   UPLOAD_DELETE: 'aida/uploadDelete',
+  // What `pack_files` made (D390): Manage → Files → Downloads.
+  DOWNLOADS: 'aida/downloads',
+  DOWNLOAD_LINK: 'aida/downloadLink',
+  DOWNLOAD_DELETE: 'aida/downloadDelete',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_SYNC: 'aida/sessionSync',

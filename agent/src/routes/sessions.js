@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef } from '../sessions/store.js';
 import { pictureRoute, pictureStatus } from '../chat/images.js';
+import { packOffered } from '../chat/pack.js';
 import { isStamp } from '../sessions/stamp.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
@@ -281,6 +282,16 @@ function invalidPatch(body) {
             if (run.log.parts !== undefined && (!Number.isInteger(run.log.parts) || run.log.parts < 1)) return 'tool run log parts must be a count';
             if (run.log.bytes !== undefined && run.log.bytes !== null && (!Number.isFinite(run.log.bytes) || run.log.bytes < 0)) return 'tool run log bytes must be a size';
           }
+          // Files `pack_files` made into a download (D390).
+          if (run.pack !== undefined) {
+            if (!run.pack || typeof run.pack !== 'object' || typeof run.pack.stored !== 'string' || !run.pack.stored) return 'tool run pack needs its stored name';
+            for (const field of ['path', 'name', 'kind']) {
+              if (run.pack[field] !== undefined && typeof run.pack[field] !== 'string') return `tool run pack ${field} must be a string`;
+            }
+            for (const field of ['bytes', 'files', 'skipped']) {
+              if (run.pack[field] !== undefined && (!Number.isFinite(run.pack[field]) || run.pack[field] < 0)) return `tool run pack ${field} must be a count`;
+            }
+          }
         }
       }
     }
@@ -534,7 +545,8 @@ export function sessionRoutes(ctx) {
   /**
    * A chat's Settings (D385): whether it is offered `generate_image` and who
    * draws, its speech model, and what each can be set to — the picture and
-   * speech models ticked on Model → Keys.
+   * speech models ticked on Model → Keys. And whether it is offered
+   * `pack_files` (D390): wherever its model could run commands.
    */
   router.get('/sessions/:id/media', (req, res) => {
     if (!isSessionId(req.params.id)) {
@@ -552,6 +564,7 @@ export function sessionRoutes(ctx) {
       image: { ...pictureStatus(pictureRoute(ctx, session, chatting)), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
       tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
       choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
+      pack: packOffered(ctx, chatting),
     });
   });
 

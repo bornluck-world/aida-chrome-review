@@ -435,13 +435,15 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
   agent.ctx.sessions.update(s.id, { skills: ['alpha', 'flowonly'] });
   const narrowed = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(narrowed.body.skills, ['alpha'], 'beta is dropped; flowonly never had this surface');
-  assert.deepEqual(narrowed.body.tools, ['run_shell']);
+  // `pack_files` is a house tool, as `generate_image` is: not a tick, so a
+  // session's tools never narrow it (D390).
+  assert.deepEqual(narrowed.body.tools, ['run_shell', 'pack_files']);
 
   // The empty array is a real answer — "none" — and must not read as unset.
   agent.ctx.sessions.update(s.id, { skills: [], tools: [] });
   const none = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(none.body.skills, []);
-  assert.deepEqual(none.body.tools, []);
+  assert.deepEqual(none.body.tools, ['pack_files']);
   assert.deepEqual(none.body.availableTools, ['run_shell'],
     'the panel still needs the full list to draw boxes for what was unticked');
 });

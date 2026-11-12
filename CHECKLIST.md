@@ -67,6 +67,9 @@ Difficulty, on each point:
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · Run logs (`.aida/run-logs/`) are never removed: a conversation deleted is only hidden, and so are its logs; a command run outside a conversation (Exec, a Flow) leaves one too. A clean-up, by age or with a conversation removed for good — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
+- **easy** · Try `pack_files` live: a large folder (several GB, past 4 GB for ZIP64) opened in Finder/Archive Utility and Windows Explorer, a Download from the web panel on another computer, and Stop mid-pack. Tested with Python's `zipfile` and `unzip`, and ZIP64 forced on small files only — D390
+- **easy** · Downloads are kept until deleted by hand in Manage → Files → Downloads, with no limit on their total size; a clean-up by age, or a total shown on the Files tab, if they pile up — D390
+- **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
 
 ## feat(keys)
 

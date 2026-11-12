@@ -286,6 +286,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
             ...(typeof event.status === 'string' ? { status: event.status } : {}),
             // A picture `generate_image` made (D378), for the card to draw.
             ...(event.image && typeof event.image === 'object' ? { image: event.image } : {}),
+            // Files `pack_files` made into a download (D390), for its card.
+            ...(event.pack && typeof event.pack === 'object' ? { pack: event.pack } : {}),
             // Where all of a command's output is, past 256 KB (D389).
             ...(event.log && typeof event.log === 'object' ? { log: event.log } : {}),
             state: event.type === 'tool_denied' ? 'denied' : 'finished',

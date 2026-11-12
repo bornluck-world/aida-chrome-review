@@ -386,6 +386,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D387](#d387) | A key's model rows say their context window and output ceiling: Google's from its list, OpenAI's copied from its model pages; shown, not yet used for an OpenAI key's turns | 2026-11-12 |
 | [D388](#d388) | A key card's model list has a type filter beside its search | 2026-11-12 |
 | [D389](#d389) | No caps on a conversation's messages, compactions, runs, rounds or reasoning; a command's output past 256 KB goes whole to `.aida/run-logs`, and the model reads the rest itself in 256 KB parts | 2026-11-12 |
+| [D390](#d390) | `pack_files`: a chat makes files into one download — a single file as it is, anything more as one zip — kept in `.aida/downloads` and listed in Manage → Files → Downloads | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21472,3 +21473,101 @@ Checked:
 - **Mutation-checked:** 27, each caught (one, the scribe's whole reasoning,
   only after the test above was added).
 - **Full suite:** 2,297 total, 2,283 passing, 0 failing, 14 skipped.
+
+## D390
+
+**`pack_files`: a chat makes files into one download — a single file as it is, anything more as one zip — kept in `.aida/downloads` and listed in Manage → Files → Downloads.** 2026-11-12.
+
+Asked: "a new tools like generate_image; but is under Manage → Files →
+[Uploads, Downloads]; chat will pack and put into download either zip or single
+file". From the plan, agreed: our own zip writer on Node's zlib (no new
+package), no size limit, the agent's own folder never packed except uploads,
+downloads and run logs, Delete removes a pack, the name `pack_files`, and "if
+single file, no need zip".
+
+**The tool** (`chat/pack.js`, a house tool beside `generate_image`):
+- `paths` (absolute files or folders) and an optional `name`. One file is
+  copied as it is, under its own name or the one asked for (keeping the file's
+  extension when the name has none). Several paths, or any folder, become one
+  zip: named as asked (`.zip` added), after the one folder, or `files.zip`.
+  Folders keep their structure, empty ones included; two top-level paths with
+  one name become `notes.txt` and `notes (2).txt`.
+- **Links inside a folder are not followed**; each is listed as left out. A
+  path the model names is followed, since it asked for that file.
+- **Never the agent's own folder**: keys, sign-ins, the token, endpoints and
+  sessions. `uploads`, `downloads` and `run-logs` are the person's files and
+  can be packed. Naming a path inside is refused; a folder that holds it (a
+  project with `.aida` inside) is packed without it, said as left out.
+  Compared by real path, case-folded where the disk folds case.
+- **Offered only where the chat could run commands** (`packOffered`): its model
+  calls tools, and the shell mode for it — local, or hosted clamped to local —
+  isn't `off`. It reads any file the model names, so with execution off (the
+  default) it isn't there either; asked again at the call. Not a tick:
+  a session's tool ticks don't narrow it, as with `generate_image`.
+- No limit on size or count. Streamed; `pack_progress` once a second (bytes,
+  and files of the total) for the card. Stop, or a failure, removes the
+  partial file and writes no index line.
+- The model gets the saved path, name, kind, file count, size and seconds, and
+  the first 50 paths left out with why (and a count past that). Never the
+  contents.
+
+**The zip** (`chat/zip.js`): written as it is read, so memory stays flat. Each
+entry's header goes first with blank sizes, its bytes are read, CRC'd, deflated
+and written, and the header is filled in after — the output is a file, so no
+data descriptor. Already-compressed types (zip, gz, jpg, png, mp4, docx, …) are
+stored, the rest deflated. UTF-8 names (flag bit 11), Unix modes, DOS times
+(before 1980 is 1980). **ZIP64** where needed: an entry from 3.75 GB reserves it
+in its local header, and the central directory and its end use the ZIP64
+records past 4 GB or 65,535 entries; a file that grows past 4 GB while read
+after its header said it would not fails the pack rather than writing a zip
+that lies. A file gone or unreadable when its turn comes is left out and said.
+
+**The store** (`downloads.js`): `.aida/downloads/`, laid out as uploads are —
+`yyyyMMdd-HHmmss-<random>.<ext>` (random, since hashing a zip would take a
+second pass), with `index.json` holding `{ name, at, sessionId, kind, files,
+bytes, skipped, sources }`. Written to `.part-…` and renamed on one chain;
+looked up by stored name only, never joined.
+
+**Routes** (`routes/uploads.js`): `GET /downloads` (each pack with its
+conversation, or none when that is gone), `POST /downloads/:stored/link`,
+`DELETE /downloads/:stored` (removes the file and its line). The one-use,
+one-minute link is shared with uploads; a ticket now names its folder, so a
+link fetches from the folder it was made for. `GET /sessions/:id/media` says
+`pack: { offered, reason }`.
+
+**The panel:**
+- Manage → Files has **Uploads | Downloads** at the right of the line under
+  its heading, as Queue | By chat is. Downloads: name (hover: what went in),
+  Delete (twice; "removes the file"), size · time · "zip · 12 files · 2 left
+  out", the conversation as a chip ("Its conversation is gone" without),
+  Download and Copy path; searched by name, conversation and sources.
+- In the chat, a pack is a card beside the turn's pictures, before the reply:
+  name, "zip · 3 files · 2.0 KB", **Download**, **Show in Files** (opens
+  Downloads searched for it) and **Copy path**. While it packs, the tool card
+  says "Packing · 1.2 GB of 3.4 GB · 120 of 3,410 files". Kept on the run
+  (`pack`, checked on save), so a reopened conversation shows it again.
+- Tools tab: `pack_files` under `generate_image`, a tick that cannot be
+  clicked, saying whether it is offered and why not.
+
+The launchers' `npm install` check is unchanged: nothing was added to
+`agent/package.json`, and `launcher-dependencies.test.js` already holds every
+dependency to both lists.
+
+Checked:
+- **Tests:** `pack-files.test.js`, 17 new: a zip Python's `zipfile` reads
+  (folders, UTF-8 names, modes, stored and deflated entries, every CRC), and
+  `unzip -t`; every ZIP64 record, forced; times, methods; a file gone at its
+  turn; one file copied as it is, its name; a folder zipped with links left
+  out; several paths and a name clash; the agent's folder refused, and packed
+  around; refusals; Stop leaving nothing; progress; the store; offered by
+  shell mode, local and hosted; a call end to end with its record, and refused
+  once execution is off; the routes and links; Settings' `pack`. Panel:
+  `manage-ui.test.js` 7 new (the switch, a row, Download, Delete, search, the
+  chat card, the progress line), `made-image-ui.test.js` 1 (the card's place
+  and its wiring), `chat-settings-ui.test.js` 1 (the Tools row) and the
+  handlers. `sessions.test.js`: a run's `pack` checked. `chat.test.js`: the
+  preview's tools now list `pack_files` (not narrowed by ticks).
+- **Mutation-checked:** 46, each caught (two only after tests were added: the
+  central directory's ZIP64 fields, and a link reaching the wrong folder when
+  an upload and a pack share a stored name).
+- **Full suite:** 2,323 total, 2,309 passing, 0 failing, 14 skipped.

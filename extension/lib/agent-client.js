@@ -843,6 +843,24 @@ export async function deleteUpload(stored) {
   return request(`/uploads/${encodeURIComponent(stored)}`, { method: 'DELETE' });
 }
 
+/** What `pack_files` made, in `.aida/downloads/` (D390): Manage → Files → Downloads. */
+export async function listDownloads() {
+  return request('/downloads');
+}
+
+/** A link for one pack, good for one use within a minute; made absolute as `uploadLink` does. */
+export async function downloadLink(stored) {
+  const data = await request(`/downloads/${encodeURIComponent(stored)}/link`, { method: 'POST' });
+  const settings = await getSettings();
+  const base = webPanel() ? '' : agentBase({ port: settings.port });
+  return { ...data, url: `${base}${data.path}` };
+}
+
+/** Delete a pack: the file goes, since it is a copy. */
+export async function deleteDownload(stored) {
+  return request(`/downloads/${encodeURIComponent(stored)}`, { method: 'DELETE' });
+}
+
 export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }

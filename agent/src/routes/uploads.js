@@ -5,6 +5,7 @@ import { open, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 import { readIndex, readHidden, uploadPath, hideUpload } from '../uploads.js';
+import { readDownloads, downloadPath, removeDownload } from '../downloads.js';
 import { PREVIEW_MAX_BYTES, previewType } from './files.js';
 import { log } from '../logger.js';
 
@@ -27,6 +28,10 @@ import { log } from '../logger.js';
  * within a minute — and the browser fetches that as a plain download. The
  * extension cannot put its bearer token on a navigation, and a token in a URL
  * would end up in history; a ticket that is spent on first use is neither.
+ *
+ * **Downloads** (D390) sit beside: what `pack_files` made, in
+ * `.aida/downloads/`, listed with the conversation that asked, downloaded by
+ * the same kind of ticket, and deleted for real — a pack is a copy.
  */
 
 /** How long a download link is good for: long enough to be clicked, no longer. */
@@ -61,8 +66,15 @@ function transcriptsOf(ctx) {
 export function uploadRoutes(ctx) {
   const router = Router();
   const home = () => ctx.config.home;
-  /** ticket → { stored, expires }. Spent on first use. */
+  /** ticket → { kind: 'upload'|'download', stored, expires }. Spent on first use. */
   const links = new Map();
+  const ticket = (kind, stored) => {
+    sweep();
+    const id = randomBytes(24).toString('hex');
+    const expires = Date.now() + LINK_TTL_MS;
+    links.set(id, { kind, stored, expires });
+    return { path: `/uploads/download/${id}`, expires };
+  };
 
   const sweep = (now = Date.now()) => {
     for (const [ticket, link] of links) if (link.expires <= now) links.delete(ticket);
@@ -139,11 +151,53 @@ export function uploadRoutes(ctx) {
 
   router.post('/uploads/:stored/link', (req, res) => {
     if (!named(req, res)) return undefined;
-    sweep();
-    const ticket = randomBytes(24).toString('hex');
-    const expires = Date.now() + LINK_TTL_MS;
-    links.set(ticket, { stored: req.params.stored, expires });
-    return res.json({ path: `/uploads/download/${ticket}`, expires });
+    return res.json(ticket('upload', req.params.stored));
+  });
+
+  /** Manage → Files → Downloads (D390): every pack, newest first, with the conversation that asked. */
+  router.get('/downloads', async (_req, res) => {
+    const index = readDownloads(home());
+    const files = (await Promise.all(Object.entries(index).map(async ([stored, line]) => {
+      const path = downloadPath(stored, home());
+      if (!path) return null;
+      let info = null;
+      try {
+        info = await stat(path);
+      } catch { /* gone from the disk: listed as missing, so it can be cleared */ }
+      const session = typeof line.sessionId === 'string' ? ctx.sessions.get(line.sessionId) : null;
+      return {
+        stored,
+        name: typeof line.name === 'string' && line.name ? line.name : stored,
+        path,
+        ext: extname(stored).replace(/^\./, '').toLowerCase() || null,
+        kind: line.kind === 'zip' ? 'zip' : 'file',
+        files: Number.isFinite(line.files) ? line.files : null,
+        skipped: Number.isFinite(line.skipped) ? line.skipped : 0,
+        sources: Array.isArray(line.sources) ? line.sources.filter((s) => typeof s === 'string') : [],
+        bytes: info?.size ?? null,
+        at: Number.isFinite(line.at) ? line.at : (info ? Math.round(info.mtimeMs) : null),
+        missing: !info,
+        conversation: session ? { id: session.id, title: session.title } : null,
+      };
+    }))).filter(Boolean);
+    files.sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || a.stored.localeCompare(b.stored));
+    res.json({ files, totalBytes: files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) });
+  });
+
+  router.post('/downloads/:stored/link', (req, res) => {
+    if (!downloadPath(req.params.stored, home())) return res.status(404).json({ error: 'not_found', detail: 'No download by that name.' });
+    return res.json(ticket('download', req.params.stored));
+  });
+
+  router.delete('/downloads/:stored', async (req, res) => {
+    try {
+      const held = await removeDownload(req.params.stored, home());
+      if (!held) return res.status(404).json({ error: 'not_found', detail: 'No download by that name.' });
+      log.info('download_removed', { stored: req.params.stored });
+      return res.json({ removed: req.params.stored });
+    } catch (err) {
+      return res.status(502).json({ error: 'delete_failed', detail: `Could not delete it: ${err?.message ?? 'unknown error'}` });
+    }
   });
 
   router.delete('/uploads/:stored', async (req, res) => {
@@ -170,21 +224,22 @@ export function uploadRoutes(ctx) {
     if (!link || link.expires <= Date.now()) {
       return res.status(404).json({ error: 'link_expired', detail: 'This download link has been used or has expired. Press Download again.' });
     }
-    const path = uploadPath(link.stored, home());
+    const pack = link.kind === 'download';
+    const path = pack ? downloadPath(link.stored, home()) : uploadPath(link.stored, home());
     let info;
     try {
       if (!path) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
       info = await stat(path);
     } catch {
-      return res.status(404).json({ error: 'missing', detail: 'That upload is no longer on the disk.' });
+      return res.status(404).json({ error: 'missing', detail: `That ${pack ? 'download' : 'upload'} is no longer on the disk.` });
     }
-    const name = readIndex(home())[link.stored] || link.stored;
+    const name = (pack ? readDownloads(home())[link.stored]?.name : readIndex(home())[link.stored]) || link.stored;
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', String(info.size));
     res.setHeader('Content-Disposition', disposition(name));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    log.info('upload_download', { bytes: info.size });
+    log.info(pack ? 'download_download' : 'upload_download', { bytes: info.size });
     const stream = createReadStream(path);
     stream.once('error', () => res.destroy());
     return stream.pipe(res);

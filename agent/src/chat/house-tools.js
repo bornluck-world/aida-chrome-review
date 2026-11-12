@@ -5,6 +5,7 @@ import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
 import { IMAGE_TOOL, imageTool, makeImage, pictureRoute } from './images.js';
+import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -40,7 +41,7 @@ export const UPDATE_TOOL = 'update_task';
 export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
-  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL,
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -427,6 +428,9 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // for this, and the Tools tab only says whether it is offered.
   const pictures = pictureRoute(ctx, session, provider);
   if (pictures.offered) out.push(imageTool(pictures.imageProvider));
+  // Files made into one download (D390): offered wherever this chat could run
+  // commands, shown in the Tools tab without a tick.
+  if (packOffered(ctx, provider).offered) out.push(packTool());
   return out;
 }
 
@@ -477,7 +481,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       log.info('house_tool', { tool: name, sessionId, status: payload.status });
       return { content: output, isError: !ok };
     };
-    return fn(done);
+    return fn(done, jobId);
   };
 
   async function addAgent(input) {
@@ -854,10 +858,31 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
+  /** Files made into one download, in `.aida/downloads/` (D390). */
+  async function pack(input) {
+    return call(PACK_TOOL, input, async (done, jobId) => {
+      // Asked again at the call: execution switched off since the turn began.
+      if (!packOffered(ctx, provider).offered) {
+        return done({ status: 'refused', detail: 'Running commands is switched off in the Tools tab, so files are not read or packed.' }, 'Nothing packed');
+      }
+      const { payload, pack: made, note } = await packFiles({
+        input,
+        home: ctx.config.home,
+        sessionId,
+        signal: turn.signal,
+        // How far it has got, for the card while it runs.
+        onProgress: (p) => turn.emit({ type: 'pack_progress', jobId, ...p }),
+      });
+      if (made) log.info('pack_made', { sessionId, bytes: made.bytes, files: made.files, kind: made.kind, skipped: made.skipped });
+      return done(payload, note, made ? { pack: made } : {});
+    });
+  }
+
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
       if (name === IMAGE_TOOL) return generateImage(input);
+      if (name === PACK_TOOL) return pack(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === UPDATE_AGENT_TOOL) return updateAgent(input);
       if (name === REMOVE_AGENT_TOOL) return removeAgent(input);

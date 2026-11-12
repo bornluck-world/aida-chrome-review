@@ -1116,6 +1116,28 @@ whether it's offered and who draws, or why not.
   on a click. They are saved in `.aida/uploads/`, listed in Manage → Files,
   and kept on the reply, so a reopened conversation shows them again.
 
+### Downloads from a chat
+
+Ask a chat for files — "zip up the report folder", "give me that log" — and it
+calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
+
+- **One file** comes as it is. **Several, or a folder**, come as one `.zip`
+  that keeps the folders. The zip is named as you asked, after the folder, or
+  `files.zip`.
+- A card appears before the reply: **Download**, **Show in Files** and **Copy
+  path**. While it packs, the command's card shows how far it has got. Stop
+  ends it and keeps nothing.
+- Kept in `.aida/downloads/` and listed in **Manage → Files → Downloads**,
+  with the conversation that asked. Delete there removes the file.
+- **No size limit.** Links inside folders are not followed and are listed as
+  left out.
+- **Never the agent's own folder** (keys, sign-ins, the token, settings): a
+  path inside it is refused, and a folder holding it is packed without it.
+  Uploads, downloads and run logs can be packed.
+- **Offered only where the chat can run commands**: its model calls tools and
+  running commands isn't off for it. The Tools tab shows it, under
+  `generate_image`, with a tick that can't be clicked.
+
 ### Chat Settings
 
 The last of a conversation's tabs, **Settings**, holds the models that serve it
@@ -1311,8 +1333,9 @@ to plan something and remind you, or to move a reminder to Friday.
 ### Manage
 
 **Manage**, beside Chat, lists everything at once in three tabs: **Chat List**
-(every conversation), **Scheduler List** (every task) and **Files** (what is in
-`.aida/uploads`). Each list redraws when something changes on any device, and
+(every conversation), **Scheduler List** (every task) and **Files**, with
+**Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed,
+in `.aida/downloads`, [D390](SUMMARIZE.md#d390)). Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right

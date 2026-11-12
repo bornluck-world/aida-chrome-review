@@ -1363,6 +1363,8 @@ function condenseRun(run) {
     ...(run.background ? { background: true } : {}),
     // A picture it made (D378): where it is kept, so a reread draws it again.
     ...(run.image ? { image: run.image } : {}),
+    // Files it made into a download (D390): the card's Download, again on reopen.
+    ...(run.pack?.stored ? { pack: run.pack } : {}),
   };
 }
 
@@ -3384,6 +3386,12 @@ function runTurn({ followId = null } = {}) {
             runFor(run.jobId).image = madeImage;
             addMadeImage(first.wrap, madeImage);
           }
+          // A download it already packed (D390).
+          const madePack = run.pack ?? kept?.pack;
+          if (madePack?.stored) {
+            runFor(run.jobId).pack = madePack;
+            addPackCard(first.wrap, madePack);
+          }
           const thought = run.thought ?? kept?.thought;
           if (thought) runFor(run.jobId).thought = thought;
           if (cards.has(run.jobId)) continue;
@@ -3788,6 +3796,13 @@ function runTurn({ followId = null } = {}) {
 
       // Past 256 KB (D389): the card says how much more it has printed, and
       // that all of it is going to its log.
+      // How far a pack has got (D390), on its card while it runs.
+      case 'pack_progress': {
+        const card = cards.get(event.jobId);
+        if (card) setToolStatus(card, packProgressLine(event), 'running');
+        break;
+      }
+
       case 'tool_output_logged':
       case 'tool_output_size': {
         const card = cards.get(event.jobId);
@@ -3844,6 +3859,12 @@ function runTurn({ followId = null } = {}) {
         if (event.image?.stored) {
           run.image = event.image;
           addMadeImage(first.wrap, event.image);
+        }
+        // Files `pack_files` made into a download (D390): offered at once,
+        // beside the box as a picture is.
+        if (event.pack?.stored) {
+          run.pack = event.pack;
+          addPackCard(first.wrap, event.pack);
         }
         working.set('Waiting for the model');
         /*
@@ -5699,6 +5720,65 @@ function madeImageStrip(wrap) {
     wrap.querySelector(':scope > .bubble').before(strip);
   }
   return strip;
+}
+
+/**
+ * A turn's downloads (D390): one strip beside its pictures, before the reply.
+ * Each says what it is and offers Download, Show in Files and Copy path.
+ */
+function addPackCard(wrap, pack) {
+  if (!wrap || !pack?.stored) return;
+  let strip = wrap.querySelector(':scope > .made-packs');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'made-packs';
+    wrap.querySelector(':scope > .bubble').before(strip);
+  }
+  if ([...strip.children].some((card) => card.dataset.stored === pack.stored)) return;
+  strip.append(packCard(pack));
+}
+
+/** "Packing · 1.2 GB of 3.4 GB · 120 of 3,410 files" (D390). */
+function packProgressLine(p) {
+  const done = byteWords(p.bytes) ?? '0 bytes';
+  const of = Number.isFinite(p.totalBytes) ? ` of ${byteWords(p.totalBytes) ?? '0 bytes'}` : '';
+  const files = Number.isFinite(p.totalFiles) && p.totalFiles > 1
+    ? ` · ${(p.files ?? 0).toLocaleString('en-US')} of ${p.totalFiles.toLocaleString('en-US')} files`
+    : '';
+  return `Packing · ${done}${of}${files}`;
+}
+
+function packCard(pack) {
+  const card = document.createElement('div');
+  card.className = 'made-pack';
+  card.dataset.stored = pack.stored;
+  const name = document.createElement('strong');
+  name.className = 'made-pack-name';
+  name.textContent = pack.name ?? pack.stored;
+  name.title = pack.path ?? '';
+  const facts = document.createElement('span');
+  facts.className = 'made-pack-facts';
+  facts.textContent = [packWords(pack), formatBytes(pack.bytes)].filter(Boolean).join(' · ');
+  const act = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky made-pack-act';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  };
+  const acts = document.createElement('span');
+  acts.className = 'made-pack-acts';
+  acts.append(
+    act('Download', `Save ${pack.name ?? 'it'}`, () => downloadPack(pack)),
+    act('Show in Files', 'Find it in Manage → Files → Downloads', () => showPackInFiles(pack)),
+    ...(pack.path ? [act('Copy path', 'Copy its full path on this machine', async (b) => {
+      flash(b, (await copyText(pack.path)) ? 'Copied' : 'Copy blocked');
+    })] : []),
+  );
+  card.append(name, facts, acts);
+  return card;
 }
 
 function addMadeImage(wrap, image) {
@@ -8630,6 +8710,8 @@ function drawRuns(t, runs) {
   // Pictures the turn made (D378), every one, beside the box rather than in
   // it: the box folds, and a picture is what the turn was for.
   for (const run of runs) if (run.image?.stored) addMadeImage(t.wrap, run.image);
+  // And its downloads (D390).
+  for (const run of runs) if (run.pack?.stored) addPackCard(t.wrap, run.pack);
 
   const shown = blocks.slice(-RUNS_DRAWN);
   const hidden = blocks.length - shown.length;
@@ -13369,6 +13451,37 @@ function renderTools() {
   }
   // Not a choice: offered whenever something can draw for this chat (D385).
   host.append(pictureToolRow());
+  host.append(packToolRow());
+}
+
+/**
+ * `pack_files` in the Tools tab (D390): not a choice. Offered wherever this
+ * chat could run commands; a download is only made when asked for.
+ */
+function packToolRow() {
+  const media = chatMedia?.id && chatMedia.id === session?.id ? chatMedia : null;
+  const row = document.createElement('div');
+  row.className = 'section-item tool-info';
+  row.dataset.info = 'pack_files';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.disabled = true;
+  box.checked = media?.pack?.offered === true;
+  box.setAttribute('aria-label', 'pack_files: offered wherever this chat can run commands');
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const label = document.createElement('strong');
+  label.textContent = 'pack_files';
+  const note = document.createElement('span');
+  note.className = 'section-item-note';
+  note.textContent = media && media.pack?.offered !== true
+    ? (media.pack?.reason === 'off'
+      ? 'Not offered: running commands is off, and this reads files from the disk.'
+      : 'Not offered: this chat’s model cannot call tools.')
+    : 'Makes files into one download: a single file as it is, anything more as a .zip. Offered wherever this chat can run commands; found later in Manage → Files → Downloads.';
+  text.append(label, note);
+  row.append(box, text);
+  return row;
 }
 
 /**
@@ -15433,6 +15546,10 @@ let manageSearch = { chats: '', tasks: '', files: '' };
 let manageSection = 'chats';
 /** `.aida/uploads/`, as `/uploads` last said. */
 let manageFiles = { files: [], totalBytes: 0 };
+/** Which files Manage → Files lists: `uploads`, or `downloads` (D390). */
+let manageFileView = 'uploads';
+/** `.aida/downloads/`, as `/downloads` last said (D390). */
+let manageDownloads = { files: [], totalBytes: 0 };
 
 /** Every word typed is somewhere in the row's text, in any case and any order. */
 function manageMatches(query, fields) {
@@ -15935,7 +16052,7 @@ async function loadManage() {
       manageData = { sessions: res.data?.sessions ?? [], tasks: res.data?.tasks ?? [] };
       // Which conversations a file is in changes as they are written, so the
       // Files list is read on the same occasions — but only while it shows.
-      if (manageSection === 'files') await loadManageFiles();
+      if (manageSection === 'files') await loadManageFileView();
       renderManage();
     } while (manageAgain);
   })();
@@ -15965,7 +16082,7 @@ function setManageSection(name) {
     el(tab).classList.toggle('active', selected);
     el(tab).setAttribute('aria-selected', String(selected));
   }
-  if (name === 'files') loadManageFiles();
+  if (name === 'files') loadManageFileView();
 }
 
 function setManageTaskView(view) {
@@ -16134,7 +16251,155 @@ function manageFileRow(file) {
   return row;
 }
 
+/** The Files list showing: uploads or downloads, read again. */
+function loadManageFileView() {
+  return manageFileView === 'downloads' ? loadManageDownloads() : loadManageFiles();
+}
+
+const FILE_VIEW_WORDS = {
+  uploads: {
+    title: 'Uploads',
+    caption: 'Files in .aida/uploads, newest first, with the conversations each is attached in. Delete takes one off this list; the file stays on the disk.',
+  },
+  downloads: {
+    title: 'Downloads',
+    caption: 'What chats packed for you with pack_files, in .aida/downloads, newest first. Delete removes the file.',
+  },
+};
+
+/** Uploads or Downloads (D390): the switch, the words over the list, and the list. */
+function setManageFileView(view) {
+  manageFileView = view === 'downloads' ? 'downloads' : 'uploads';
+  for (const [id, btn] of [['uploads', 'manageFilesUploads'], ['downloads', 'manageFilesDownloads']]) {
+    el(btn)?.classList.toggle('active', id === manageFileView);
+    el(btn)?.setAttribute('aria-selected', String(id === manageFileView));
+  }
+  const words = FILE_VIEW_WORDS[manageFileView];
+  if (el('manageFileTitle')) el('manageFileTitle').textContent = words.title;
+  if (el('manageFileCaption')) el('manageFileCaption').textContent = words.caption;
+  renderManageFiles();
+  return loadManageFileView();
+}
+
+async function loadManageDownloads() {
+  const res = await send(MSG.DOWNLOADS);
+  if (!res.ok) {
+    showError(el('manageFileList'), `Could not load the downloads: ${explainReply(res)}`);
+    return;
+  }
+  manageDownloads = { files: res.data?.files ?? [], totalBytes: res.data?.totalBytes ?? 0 };
+  renderManageFiles();
+}
+
+/** What a pack is found by: its name, stored name, type, conversation and what went into it. */
+function manageDownloadFields(file) {
+  return [file.name, file.stored, file.ext, file.conversation?.title || (file.conversation ? 'Untitled conversation' : ''), ...(file.sources ?? [])];
+}
+
+/** A pack, saved by a link the agent makes for this one use (D390). */
+async function downloadPack(file) {
+  const res = await send(MSG.DOWNLOAD_LINK, { stored: file.stored });
+  if (!res.ok) return notice(`Could not download ${file.name}: ${explainReply(res)}`);
+  const a = document.createElement('a');
+  a.href = res.data.url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.download = file.name;
+  a.click();
+  return undefined;
+}
+
+/** "zip · 12 files · 3 left out", or "file". */
+function packWords(pack) {
+  if (pack.kind !== 'zip') return 'file';
+  const files = Number.isFinite(pack.files) ? manageCount(pack.files, 'file') : null;
+  return ['zip', files, pack.skipped ? `${pack.skipped} left out` : null].filter(Boolean).join(' · ');
+}
+
+/** One pack: its name and Delete, its size, time and contents, the conversation that asked, Download and Copy path. */
+function manageDownloadRow(file) {
+  const row = document.createElement('div');
+  row.className = 'manage-file is-download';
+  row.dataset.stored = file.stored;
+  row.classList.toggle('is-missing', file.missing === true);
+
+  const name = document.createElement('span');
+  name.className = 'manage-file-name';
+  name.textContent = file.name;
+  name.title = file.sources?.length ? `Made from:\n${file.sources.join('\n')}` : file.stored;
+
+  // Twice, as an upload's: the first press says the file goes.
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'linky manage-delete';
+  del.textContent = 'Delete';
+  del.title = 'Remove the file from .aida/downloads';
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    del.textContent = 'Delete';
+    del.classList.remove('is-armed');
+  };
+  del.addEventListener('blur', disarm);
+  del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = 'Confirm delete — removes the file';
+      del.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    del.disabled = true;
+    const res = await send(MSG.DOWNLOAD_DELETE, { stored: file.stored });
+    showError(el('manageFileNote'), res.ok ? '' : `Could not delete ${file.name}: ${explainReply(res)}`, { toggleHidden: true });
+    await loadManageDownloads();
+  });
+
+  const head = document.createElement('div');
+  head.className = 'manage-file-head';
+  head.append(name, del);
+
+  const meta = document.createElement('div');
+  meta.className = 'manage-file-meta';
+  meta.textContent = file.missing
+    ? 'No longer on the disk — Delete takes it off the list'
+    : [formatBytes(file.bytes), firedLabel(file.at), packWords(file)].filter(Boolean).join(' · ');
+
+  const chips = document.createElement('div');
+  chips.className = 'manage-chips';
+  if (file.conversation) {
+    chips.append(manageChip(file.conversation.title || 'Untitled conversation', 'Open this conversation', () => openFromManage(file.conversation.id, 'conversation')));
+  } else {
+    const none = document.createElement('span');
+    none.className = 'manage-file-unused';
+    none.textContent = 'Its conversation is gone';
+    chips.append(none);
+  }
+
+  const act = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky manage-file-act';
+    b.textContent = label;
+    b.title = title;
+    b.disabled = file.missing === true;
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  };
+  const foot = document.createElement('div');
+  foot.className = 'manage-file-foot';
+  foot.append(
+    act('Download', 'Save it under its name', () => downloadPack(file)),
+    act('Copy path', 'Copy its full path on this machine', async (b) => {
+      flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');
+    }),
+  );
+  row.append(head, meta, chips, foot);
+  return row;
+}
+
 function renderManageFiles() {
+  if (manageFileView === 'downloads') return renderManageDownloads();
   const files = manageFiles.files ?? [];
   const found = files.filter((f) => manageMatches(manageSearch.files, manageFileFields(f)));
   const list = el('manageFileList');
@@ -16147,11 +16412,40 @@ function renderManageFiles() {
   if (el('manageFileCount')) {
     el('manageFileCount').textContent = `${manageShown(found.length, files.length, manageSearch.files)}${files.length ? ` · ${formatBytes(manageFiles.totalBytes ?? 0)}` : ''}`;
   }
+  return undefined;
+}
+
+function renderManageDownloads() {
+  const files = manageDownloads.files ?? [];
+  const found = files.filter((f) => manageMatches(manageSearch.files, manageDownloadFields(f)));
+  const list = el('manageFileList');
+  if (list) {
+    if (list.classList.contains('has-error')) showError(list, '');
+    list.replaceChildren(...found.map(manageDownloadRow));
+    if (!files.length) list.textContent = 'No downloads yet: ask a chat to pack files for you.';
+    else if (!found.length) list.textContent = `No download matches “${manageSearch.files.trim()}”.`;
+  }
+  if (el('manageFileCount')) {
+    el('manageFileCount').textContent = `${manageShown(found.length, files.length, manageSearch.files)}${files.length ? ` · ${formatBytes(manageDownloads.totalBytes ?? 0)}` : ''}`;
+  }
+  return undefined;
+}
+
+/** From a chat's card to its pack in Manage → Files → Downloads, found by name (D390). */
+async function showPackInFiles(pack) {
+  await setView('manage');
+  setManageSection('files');
+  const box = el('manageFileSearch');
+  if (box) box.value = pack.name ?? '';
+  manageSearch = { ...manageSearch, files: pack.name ?? '' };
+  await setManageFileView('downloads');
 }
 
 el('manageTabChats')?.addEventListener('click', () => setManageSection('chats'));
 el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'));
 el('manageTabFiles')?.addEventListener('click', () => setManageSection('files'));
+el('manageFilesUploads')?.addEventListener('click', () => setManageFileView('uploads'));
+el('manageFilesDownloads')?.addEventListener('click', () => setManageFileView('downloads'));
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
 
@@ -16173,7 +16467,7 @@ async function refreshManageList(button, load) {
   }
 }
 
-for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFiles()]]) {
+for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()]]) {
   el(id)?.addEventListener('click', (e) => refreshManageList(e.currentTarget, load));
 }
 for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files']]) {

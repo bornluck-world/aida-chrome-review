@@ -46,6 +46,7 @@ const MEDIA = {
     image: [{ ...STUDIO, model: 'gemini-3.1-flash-image' }, { provider: 'openai-o', label: 'O', type: 'codex-key', model: 'gpt-image-2' }],
     speech: [{ ...STUDIO, model: 'gemini-3.8-flash-tts' }],
   },
+  pack: { offered: true },
 };
 
 const PICKER = [
@@ -85,8 +86,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     'let chatMedia = null;',
     constLine('mediaKey'),
     constLine('choiceKey'),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
-    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
   return { ...api, nodes, sent };
@@ -180,12 +181,36 @@ test('generate_image in Tools is a tick that cannot be clicked, saying whether i
   assert.match(source('chooseTools'), /#toolList \.section-item\[data-tool\]/);
 });
 
+test('pack_files in Tools is a tick that cannot be clicked: on wherever the chat can run commands, and says where downloads go (D390)', async () => {
+  const h = lift();
+  const before = h.packToolRow();
+  const box = before.find((n) => n.tag === 'input');
+  assert.equal(box.disabled, true);
+  assert.equal(box.checked, false, 'nothing read yet');
+  assert.equal(before.dataset.tool, undefined, 'never read as a ticked tool');
+  assert.equal(before.dataset.info, 'pack_files');
+  await h.loadChatMedia();
+  const row = h.packToolRow();
+  assert.equal(row.find((n) => n.tag === 'input').checked, true);
+  assert.match(row.find((n) => n.className === 'section-item-note').textContent, /a single file as it is, anything more as a \.zip.*Manage → Files → Downloads/);
+
+  const noTools = lift({ media: { ...MEDIA, pack: { offered: false, reason: 'no_tools' } } });
+  await noTools.loadChatMedia();
+  assert.equal(noTools.packToolRow().find((n) => n.tag === 'input').checked, false);
+  assert.equal(noTools.packToolRow().find((n) => n.className === 'section-item-note').textContent, 'Not offered: this chat’s model cannot call tools.');
+  const off = lift({ media: { ...MEDIA, pack: { offered: false, reason: 'off' } } });
+  await off.loadChatMedia();
+  assert.equal(off.packToolRow().find((n) => n.className === 'section-item-note').textContent, 'Not offered: running commands is off, and this reads files from the disk.');
+  assert.match(panelJs, /host\.append\(pictureToolRow\(\)\);\n  host\.append\(packToolRow\(\)\);/, 'under generate_image in the Tools tab');
+});
+
 test('Settings is the last chat tab, its message has a handler, and a tick shows only real tools', () => {
   assert.ok(panelHtml.indexOf('id="chatTabSettings"') > panelHtml.indexOf('id="chatTabOverview"'));
   for (const id of ['chatSettingsPanel', 'settingsImage', 'settingsTts', 'settingsImageNote', 'settingsTtsNote']) {
     assert.ok(panelHtml.includes(`id="${id}"`), id);
   }
   assert.equal(typeof createHandlers()[MSG.SESSION_MEDIA], 'function');
+  for (const kind of [MSG.DOWNLOADS, MSG.DOWNLOAD_LINK, MSG.DOWNLOAD_DELETE]) assert.equal(typeof createHandlers()[kind], 'function', kind);
   assert.match(source('setChatSection'), /if \(name === 'settings' \|\| name === 'tools'\) loadChatMedia\(\);/);
 });
 
