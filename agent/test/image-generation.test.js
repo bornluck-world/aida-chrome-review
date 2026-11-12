@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
+import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
 import {
   IMAGE_TOOL, ASPECT_RATIOS, MAX_REFERENCES, imageTool, imageTypeOf, imageFileName, readReferences, makeImage, canMakeImages,
@@ -18,7 +19,7 @@ import { forgetAccess as forgetAntigravity } from '../src/subs/antigravity/auth.
 
 /**
  * `generate_image` (D378): a picture made by the conversation's own Codex or
- * Antigravity subscription, saved to `.aida/uploads/`, shown in the panel, and
+ * Antigravity subscription, saved to `.aida/downloads/` (D396), shown in the panel, and
  * handed back to the model as a path. Every backend here is a fake; the
  * request shapes are the ones measured in docs/image-generation-findings.md.
  */
@@ -115,8 +116,9 @@ test('Codex sizes: square, wide and tall; anything else is the model\'s choice',
 
 /* ---------- reference pictures ---------- */
 
-test('reference pictures come only from the uploads folder, links followed, and must be pictures', async (t) => {
+test('reference pictures come only from the uploads or downloads folder, links followed, and must be pictures', async (t) => {
   const home = tempHome(t);
+  assert.match((await readReferences(['/x.png'], home)).refused, /no saved pictures to use yet/, 'neither folder made yet');
   const uploads = join(home, 'uploads');
   mkdirSync(uploads, { recursive: true });
   writeFileSync(join(uploads, 'ok.png'), PNG);
@@ -130,8 +132,8 @@ test('reference pictures come only from the uploads folder, links followed, and 
   assert.equal(ok.references[0].mediaType, 'image/png');
   assert.equal(Buffer.from(ok.references[0].data, 'base64').equals(PNG), true);
 
-  assert.match((await readReferences([outside], home)).refused, /not in the agent's uploads folder/);
-  assert.match((await readReferences([join(uploads, 'link.png')], home)).refused, /not in the agent's uploads folder/,
+  assert.match((await readReferences([outside], home)).refused, /not in the agent's uploads or downloads folder/);
+  assert.match((await readReferences([join(uploads, 'link.png')], home)).refused, /not in the agent's uploads or downloads folder/,
     'a link inside pointing out is out');
   assert.match((await readReferences([join(uploads, 'notes.txt')], home)).refused, /not a PNG, JPEG, WebP or GIF/);
   assert.match((await readReferences([join(uploads, 'gone.png')], home)).refused, /not on this machine/);
@@ -140,14 +142,37 @@ test('reference pictures come only from the uploads folder, links followed, and 
   assert.deepEqual(await readReferences(undefined, home), { references: [] });
 });
 
+test('a picture made earlier, in downloads, can be changed; one beside the folder cannot (D396)', async (t) => {
+  const home = tempHome(t);
+  const downloads = join(home, 'downloads');
+  mkdirSync(downloads, { recursive: true });
+  writeFileSync(join(downloads, 'made.png'), PNG);
+  // A name that starts as the folder's does, but is not in it.
+  mkdirSync(join(home, 'downloads-old'));
+  writeFileSync(join(home, 'downloads-old', 'x.png'), PNG);
+  const ok = await readReferences([join(downloads, 'made.png')], home);
+  assert.equal(ok.references.length, 1, 'only downloads exists, and it is enough');
+  assert.match((await readReferences([join(home, 'downloads-old', 'x.png')], home)).refused, /not in the agent's uploads or downloads folder/);
+});
+
 /* ---------- making one ---------- */
 
-test('a made picture is saved to the uploads folder, and the model is told where, not shown it', async (t) => {
+test('a made picture is saved to the downloads folder with its conversation, and the model is told where, not shown it', async (t) => {
   const home = tempHome(t);
   const provider = fakeMaker();
-  const made = await makeImage({ provider, input: { prompt: 'A blue robot', aspect_ratio: '16:9' }, home });
+  const made = await makeImage({ provider, input: { prompt: 'A blue robot', aspect_ratio: '16:9' }, home, sessionId: 's-9' });
   assert.equal(made.payload.status, 'created');
-  assert.ok(made.payload.path.startsWith(join(home, 'uploads')));
+  assert.ok(made.payload.path.startsWith(join(home, 'downloads') + '/'), 'downloads, not uploads (D396)');
+  assert.equal(existsSync(join(home, 'uploads')), false);
+  assert.equal(made.image.folder, 'downloads');
+  const line = readDownloads(home)[made.image.stored];
+  assert.equal(line.name, 'a-blue-robot.png');
+  assert.equal(line.kind, 'image');
+  assert.equal(line.sessionId, 's-9');
+  assert.equal(line.mediaType, 'image/png');
+  assert.equal(line.model, 'fake-image-1');
+  assert.equal(made.image.bytes, PNG.length);
+  assert.match(made.payload.detail, /Manage → Files → Downloads/);
   assert.equal(readFileSync(made.payload.path).equals(PNG), true);
   assert.equal(made.payload.mediaType, 'image/png');
   assert.equal(made.payload.model, 'fake-image-1');
@@ -194,6 +219,7 @@ test('refusals and failures are payloads for the model, never throws', async (t)
   });
   assert.equal(stopped.payload.status, 'stopped');
   assert.equal(existsSync(join(home, 'uploads')), false, 'nothing saved for a failure');
+  assert.equal(existsSync(join(home, 'downloads')), false, 'nothing saved for a failure');
 });
 
 test('the house call says it on the card and carries the picture on its end', async (t) => {
@@ -208,6 +234,7 @@ test('the house call says it on the card and carries the picture on its end', as
   const end = events.find((e) => e.type === 'tool_finished');
   assert.equal(end.exitCode, 0);
   assert.equal(end.image.path, result.path);
+  assert.equal(readDownloads(home)[end.image.stored].sessionId, 's1', 'the house call names its conversation');
   assert.match(end.note, /Made a picture/);
   assert.match(events.find((e) => e.type === 'tool_started').command, /^generate_image /);
 });
@@ -215,9 +242,9 @@ test('the house call says it on the card and carries the picture on its end', as
 test('the transcript keeps where the picture is, never its bytes', () => {
   const record = runRecord({
     jobId: 'h-1', command: 'generate_image {}', state: 'finished', exitCode: 0, note: 'Made a picture',
-    image: { stored: 'a.png', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm', data: 'AAAA', extra: 1 },
+    image: { stored: 'a.png', folder: 'downloads', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm', data: 'AAAA', extra: 1 },
   }, '');
-  assert.deepEqual(record.image, { stored: 'a.png', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm' });
+  assert.deepEqual(record.image, { stored: 'a.png', folder: 'downloads', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm' });
 });
 
 /* ---------- Codex, as the Codex client asks ---------- */
@@ -430,4 +457,18 @@ test('a turn: the model asks, the picture is saved, drawn from the event, kept o
   const stored = agent.ctx.sessions.get(session.id);
   const reply = stored.messages.find((m) => m.role === 'assistant');
   assert.equal(reply.tools?.[0]?.image?.path, end.image.path, 'a reopened conversation draws it again');
+  assert.equal(reply.tools?.[0]?.image?.folder, 'downloads', 'and knows which folder to draw it from');
+
+  // Drawn by the card from Downloads, and listed there with its conversation (D396).
+  const auth = { authorization: `Bearer ${agent.token}` };
+  const preview = await agent.fetch(`/downloads/${end.image.stored}/preview`, { method: 'POST', headers: auth });
+  assert.equal(preview.status, 200);
+  const shown = await preview.json();
+  assert.deepEqual([shown.name, shown.mediaType, Buffer.from(shown.data, 'base64').equals(PNG)], ['a-blue-robot.png', 'image/png', true]);
+  assert.equal((await agent.fetch(`/uploads/${end.image.stored}/preview`, { method: 'POST', headers: auth })).status, 404, 'not an upload');
+  assert.equal((await agent.fetch('/downloads/nope.png/preview', { method: 'POST', headers: auth })).status, 404);
+  assert.equal((await agent.fetch(`/downloads/${end.image.stored}/preview`, { method: 'POST' })).status, 401, 'it needs the token');
+  const listed = (await (await agent.fetch('/downloads', { headers: auth })).json()).files.find((f) => f.stored === end.image.stored);
+  assert.equal(listed.kind, 'image');
+  assert.deepEqual(listed.conversation, { id: session.id, title: 'Pictures' });
 });

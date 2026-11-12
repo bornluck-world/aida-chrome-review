@@ -848,6 +848,11 @@ export async function listDownloads() {
   return request('/downloads');
 }
 
+/** A download's bytes for a preview, as an upload's (D396): a made picture is drawn from here. */
+export async function previewDownload(stored) {
+  return request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });
+}
+
 /** A link for one pack, good for one use within a minute; made absolute as `uploadLink` does. */
 export async function downloadLink(stored) {
   const data = await request(`/downloads/${encodeURIComponent(stored)}/link`, { method: 'POST' });

@@ -31,9 +31,10 @@ import { log } from '../logger.js';
  * extension cannot put its bearer token on a navigation, and a token in a URL
  * would end up in history; a ticket that is spent on first use is neither.
  *
- * **Downloads** (D390) sit beside: what `pack_files` made, in
- * `.aida/downloads/`, listed with the conversation that asked, downloaded by
- * the same kind of ticket, and deleted for real — a pack is a copy.
+ * **Downloads** (D390) sit beside: what `pack_files` and `generate_image`
+ * (D396) made, in `.aida/downloads/`, listed with the conversation that asked,
+ * previewed and downloaded as uploads are, and deleted for real — it is a copy
+ * the agent made, not something the person brought.
  *
  * **Shown files** (D392): what `show_files` put in a chat, read from where
  * they are. Only a path a conversation recorded as shown, and only while it
@@ -121,10 +122,12 @@ export function uploadRoutes(ctx) {
     res.json({ files, totalBytes: files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) });
   });
 
-  router.post('/uploads/:stored/preview', async (req, res) => {
-    const path = named(req, res);
-    if (!path) return undefined;
-    const name = readIndex(home())[req.params.stored] || req.params.stored;
+  /**
+   * A file's bytes for a preview, as `/files/preview` sends them (D328): a
+   * picture, text or a PDF, at most 10 MB, base64. An upload's, and a
+   * download's since a made picture is one (D396).
+   */
+  const sendPreview = async (res, path, name, event) => {
     let bytes;
     try {
       const info = await stat(path);
@@ -152,8 +155,14 @@ export function uploadRoutes(ctx) {
     if (!mediaType) {
       return res.status(415).json({ error: 'not_previewable', detail: `${name} is not a picture, text or a PDF; download it instead.` });
     }
-    log.info('upload_preview', { bytes: bytes.length, kind: mediaType.split('/')[0] });
+    log.info(event, { bytes: bytes.length, kind: mediaType.split('/')[0] });
     return res.json({ name, mediaType, bytes: bytes.length, data: bytes.toString('base64') });
+  };
+
+  router.post('/uploads/:stored/preview', async (req, res) => {
+    const path = named(req, res);
+    if (!path) return undefined;
+    return sendPreview(res, path, readIndex(home())[req.params.stored] || req.params.stored, 'upload_preview');
   });
 
   router.post('/uploads/:stored/link', (req, res) => {
@@ -177,7 +186,7 @@ export function uploadRoutes(ctx) {
         name: typeof line.name === 'string' && line.name ? line.name : stored,
         path,
         ext: extname(stored).replace(/^\./, '').toLowerCase() || null,
-        kind: line.kind === 'zip' ? 'zip' : 'file',
+        kind: line.kind === 'zip' || line.kind === 'image' ? line.kind : 'file',
         files: Number.isFinite(line.files) ? line.files : null,
         skipped: Number.isFinite(line.skipped) ? line.skipped : 0,
         sources: Array.isArray(line.sources) ? line.sources.filter((s) => typeof s === 'string') : [],
@@ -189,6 +198,13 @@ export function uploadRoutes(ctx) {
     }))).filter(Boolean);
     files.sort((a, b) => (b.at ?? -1) - (a.at ?? -1) || a.stored.localeCompare(b.stored));
     res.json({ files, totalBytes: files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) });
+  });
+
+  /** A download's preview (D396): a picture `generate_image` made is drawn from here. */
+  router.post('/downloads/:stored/preview', async (req, res) => {
+    const path = downloadPath(req.params.stored, home());
+    if (!path) return res.status(404).json({ error: 'not_found', detail: 'No download by that name.' });
+    return sendPreview(res, path, readDownloads(home())[req.params.stored]?.name || req.params.stored, 'download_preview');
   });
 
   router.post('/downloads/:stored/link', (req, res) => {

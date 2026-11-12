@@ -1,8 +1,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join, sep } from 'node:path';
-import { Readable } from 'node:stream';
 
-import { saveUpload, UPLOADS_DIR } from '../uploads.js';
+import { UPLOADS_DIR } from '../uploads.js';
+import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES } from '../providers/api-keys.js';
 
 /**
@@ -12,7 +12,9 @@ import { KEY_TYPES } from '../providers/api-keys.js';
  * model a tool and make the picture themselves, with a second call to an image
  * endpoint (docs/image-generation-findings.md). This is that tool for AIDA: the
  * provider's `generateImage` makes the call with its own sign-in, and this
- * saves what comes back to `.aida/uploads/`, where Manage → Files lists it.
+ * saves what comes back to `.aida/downloads/`, where Manage → Files →
+ * Downloads lists it with the conversation that made it (D396). It was
+ * `uploads/` before; a picture made then stays there and is drawn from there.
  *
  * The model gets the path back, not the picture: a picture costs input tokens
  * on every later request it stays in. Which pictures it sees is the person's
@@ -95,7 +97,7 @@ export function imageTool(provider) {
       'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
       'not the picture itself, so describe what you asked for rather than what you see.',
       'To change a picture (one the user attached, or one made earlier), pass its path in `reference_images`:',
-      'only pictures in the agent\'s uploads folder can be used, which is where both kinds are kept.',
+      'only pictures in the agent\'s uploads folder (attached ones) or downloads folder (made ones) can be used.',
       'Write the prompt in full: subject, style, composition, colours, any text to show.',
       'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same',
       'picture unless the user asks for another try.',
@@ -138,11 +140,12 @@ const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'web
 /**
  * The pictures a call names, read for the backend.
  *
- * Only from `.aida/uploads/`, after following links: the tool sends what it
- * reads to the vendor, and a path the model writes must not be a way to send
- * any file on the machine there. That folder holds both kinds a person means,
- * a picture they attached and one made here. Returns `{ refused }` with the
- * reason instead of throwing, since a refusal is the model's to read.
+ * Only from `.aida/uploads/` or `.aida/downloads/`, after following links:
+ * the tool sends what it reads to the vendor, and a path the model writes must
+ * not be a way to send any file on the machine there. Those two hold both
+ * kinds a person means: a picture they attached, and one made here (D396).
+ * Returns `{ refused }` with the reason instead of throwing, since a refusal
+ * is the model's to read.
  */
 export async function readReferences(paths, home) {
   if (paths === undefined || paths === null) return { references: [] };
@@ -150,12 +153,13 @@ export async function readReferences(paths, home) {
     return { refused: '`reference_images` is a list of paths.' };
   }
   if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
-  let root;
-  try {
-    root = await realpath(join(home, UPLOADS_DIR));
-  } catch {
-    return { refused: 'There are no saved pictures to use yet.' };
+  const roots = [];
+  for (const dir of [UPLOADS_DIR, DOWNLOADS_DIR]) {
+    try {
+      roots.push(await realpath(join(home, dir)));
+    } catch { /* not made yet */ }
   }
+  if (!roots.length) return { refused: 'There are no saved pictures to use yet.' };
   const references = [];
   for (const raw of paths) {
     const asked = raw.trim();
@@ -165,8 +169,8 @@ export async function readReferences(paths, home) {
     } catch {
       return { refused: `${asked} is not on this machine.` };
     }
-    if (!real.startsWith(`${root}${sep}`)) {
-      return { refused: `${asked} is not in the agent's uploads folder, so it cannot be used. Attach it in the chat first.` };
+    if (!roots.some((root) => real.startsWith(`${root}${sep}`))) {
+      return { refused: `${asked} is not in the agent's uploads or downloads folder, so it cannot be used. Attach it in the chat first.` };
     }
     const info = await stat(real);
     if (!info.isFile()) return { refused: `${asked} is not a file.` };
@@ -193,7 +197,7 @@ export function imageFileName(prompt, mediaType) {
  * `image` what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home, model = null }) {
+export async function makeImage({ provider, input, signal, home, model = null, sessionId = null }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -231,10 +235,19 @@ export async function makeImage({ provider, input, signal, home, model = null })
 
   // What came back is checked, not trusted: a body that says image/png must be one.
   const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
-  const saved = await saveUpload({ home, name: imageFileName(prompt, mediaType), stream: Readable.from([made.data]) });
+  // A download, not an upload (D396): the agent made it, and its line names the conversation.
+  const saved = await saveDownload({
+    home,
+    name: imageFileName(prompt, mediaType),
+    data: made.data,
+    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null },
+  });
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const image = {
     stored: saved.stored,
+    // Which folder `stored` names (D396). Absent on a picture made before,
+    // which is in `uploads/` and is read from there.
+    folder: 'downloads',
     path: saved.path,
     name: saved.name,
     mediaType,
@@ -251,7 +264,7 @@ export async function makeImage({ provider, input, signal, home, model = null })
       model: made.model ?? null,
       ...(made.size ? { size: made.size } : {}),
       seconds,
-      detail: 'The user can see the picture in the chat. To change it, call generate_image again with this path in reference_images.',
+      detail: 'The user can see the picture in the chat, and finds it later in Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
     },
     image,
     note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'} · ${seconds} s`,

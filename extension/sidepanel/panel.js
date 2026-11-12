@@ -5724,21 +5724,31 @@ function imageReference(item) {
 
 /**
  * Each made picture, read from the agent once: `{ blob }` or `{ error }`, by
- * its stored name. A failed read is forgotten, so the next draw asks again.
+ * its folder and stored name. A failed read is forgotten, so the next draw asks again.
  */
 const madeImageReads = new Map();
 
+/**
+ * Whether a made picture is in `.aida/downloads` (D396), where they are saved
+ * now, or `.aida/uploads`, where one made before then still is.
+ */
+function madeImageInDownloads(image) {
+  return image?.folder === 'downloads';
+}
+
 function madeImageBlob(image) {
-  if (!madeImageReads.has(image.stored)) {
-    madeImageReads.set(image.stored, send(MSG.UPLOAD_PREVIEW, { stored: image.stored }).then((res) => {
+  const downloads = madeImageInDownloads(image);
+  const key = `${downloads ? 'downloads' : 'uploads'}/${image.stored}`;
+  if (!madeImageReads.has(key)) {
+    madeImageReads.set(key, send(downloads ? MSG.DOWNLOAD_PREVIEW : MSG.UPLOAD_PREVIEW, { stored: image.stored }).then((res) => {
       if (!res.ok || typeof res.data?.data !== 'string') {
-        madeImageReads.delete(image.stored);
+        madeImageReads.delete(key);
         return { error: explainReply(res) };
       }
       return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
     }));
   }
-  return madeImageReads.get(image.stored);
+  return madeImageReads.get(key);
 }
 
 /** A turn's pictures: one strip between its box of commands and its reply. */
@@ -5876,7 +5886,7 @@ function madeImageFigure(image) {
     const { blob } = await madeImageBlob(image);
     if (blob) openBlob(blob);
   });
-  save.addEventListener('click', () => downloadManageFile({ stored: image.stored, name: image.name }));
+  save.addEventListener('click', () => (madeImageInDownloads(image) ? downloadPack : downloadManageFile)({ stored: image.stored, name: image.name }));
   box.addEventListener('change', async () => {
     const ok = await setImageForNext(image, box.checked);
     if (!ok) box.checked = false;
@@ -16529,8 +16539,8 @@ function uploadPreviewType(type) {
   return null;
 }
 
-async function previewManageFile(file) {
-  const res = await send(MSG.UPLOAD_PREVIEW, { stored: file.stored });
+async function previewManageFile(file, kind = MSG.UPLOAD_PREVIEW) {
+  const res = await send(kind, { stored: file.stored });
   if (!res.ok) return notice(`Could not preview ${file.name}: ${explainReply(res)}`);
   const type = uploadPreviewType(String(res.data?.mediaType ?? ''));
   if (!type) return notice(`${file.name} is not a picture, text or a PDF, so it is not previewed.`);
@@ -16662,7 +16672,7 @@ const FILE_VIEW_WORDS = {
   },
   downloads: {
     title: 'Downloads',
-    caption: 'What chats packed for you with pack_files, in .aida/downloads, newest first. Delete removes the file.',
+    caption: 'What chats made for you — packs from pack_files and pictures from generate_image — in .aida/downloads, newest first. Delete removes the file.',
   },
 };
 
@@ -16708,8 +16718,9 @@ async function downloadPack(file) {
   return undefined;
 }
 
-/** "zip · 12 files · 3 left out", or "file". */
+/** "zip · 12 files · 3 left out", "picture" (D396), or "file". */
 function packWords(pack) {
+  if (pack.kind === 'image') return 'picture';
   if (pack.kind !== 'zip') return 'file';
   const files = Number.isFinite(pack.files) ? manageCount(pack.files, 'file') : null;
   return ['zip', files, pack.skipped ? `${pack.skipped} left out` : null].filter(Boolean).join(' · ');
@@ -16788,6 +16799,8 @@ function manageDownloadRow(file) {
   const foot = document.createElement('div');
   foot.className = 'manage-file-foot';
   foot.append(
+    // A picture `generate_image` made (D396) opens as an upload's does.
+    ...(file.kind === 'image' ? [act('Preview', 'Open the picture', () => previewManageFile(file, MSG.DOWNLOAD_PREVIEW))] : []),
     act('Download', 'Save it under its name', () => downloadPack(file)),
     act('Copy path', 'Copy its full path on this machine', async (b) => {
       flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');

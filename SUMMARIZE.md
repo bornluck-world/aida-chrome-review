@@ -392,6 +392,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D393](#d393) | A shown file's preview is covered by an eye when its turn is drawn again (reload, reopened conversation, turn joined late), read only when pressed; a failed read has Refresh | 2026-11-12 |
 | [D394](#d394) | Scheduler: only a prompt is part of the chat (sent to the model, compacted, counted, and compacted by the agent past 70%); a ping's and a command's lines are written aside, with Reply into the draft; Let the model manage tasks is on in a new conversation | 2026-11-13 |
 | [D395](#d395) | A refused sign-in or refresh says why in words for every subscription (OpenAI's `error` object read as its message and code, not "[object Object]"); the intermittent "an off task does not fire" test fixed | 2026-11-13 |
+| [D396](#d396) | A picture `generate_image` makes is saved in `.aida/downloads/` with its conversation, not `uploads/`; drawn, saved and previewed from there, while an older one is still drawn from `uploads/` | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21880,3 +21881,53 @@ Checked:
   array body or `error`, which can't change the output, so they were removed.
 - **Full suite:** 2,372 total, 2,358 passing, 0 failing, 14 skipped.
 
+## D396
+
+**A picture `generate_image` makes is saved in `.aida/downloads/`, not `.aida/uploads/`.** 2026-11-13.
+
+Asked: "generate_image: suppose generated image at downloads, not in uploads".
+Uploads are what the person brought; downloads (D390) are what the agent made
+for them. A made picture was written with `saveUpload`, so it sat among the
+person's attachments in Manage → Files → Uploads, with no conversation named.
+
+**Where it goes now:**
+- **Saved.** `saveDownload` (new, in `downloads.js`) writes the bytes to a
+  `.part` and places them as a pack is placed: a stored name, and an index line
+  `{ name, at, kind: 'image', sessionId, mediaType, model }`. `makeImage` takes
+  the conversation's id from the house call.
+- **On the run.** The picture's record gains `folder: 'downloads'`, kept in the
+  transcript (`imageRecord`). A picture made before has no `folder`, is still
+  in `uploads/`, and is read from there; nothing is moved.
+- **Drawn.** `POST /downloads/:stored/preview`, the same preview an upload has
+  (both now one `sendPreview`). The panel's card asks Downloads or Uploads by
+  `folder`, caching each under its folder and stored name, and Save takes the
+  download's one-use link or the upload's.
+- **Listed.** Manage → Files → Downloads says `picture`, names its
+  conversation, and has **Preview**; a pack still has none. The caption says
+  pictures are there.
+- **Changed later.** `reference_images` takes a picture from either folder,
+  still only after following links and only inside one of the two; the tool's
+  description and refusal name both.
+
+**Delete** in Downloads removes the file, as for a pack; the chat's card then
+says the picture can't be shown.
+
+**Also fixed:** the first full run failed once on "an older conversation gets
+its key on its next turn…" with `ENOTEMPTY` when its temp folder was removed.
+Its second `ensureKeys` mends a key and schedules a save that the test never
+waited for; it now awaits `store.flush(id)`. It passed alone three times
+before the fix.
+
+Checked:
+- **Tests:** `image-generation.test.js`: saved to downloads with its line and
+  conversation, nothing in uploads; a reference from downloads, and a folder
+  beside it (`downloads-old`) refused; no folder at all said; the transcript
+  keeps `folder`; a whole turn previews it from Downloads (404 from Uploads,
+  404 for an unknown name, 401 without the token) and lists it as `image` with
+  its conversation. `made-image-ui.test.js`: a new picture reads and saves
+  from Downloads, an older one from Uploads; one stored name in both is two
+  reads. `manage-ui.test.js`: a picture row says `picture`, has Preview, and
+  previews from Downloads; a pack has no Preview. The worker has the new
+  message.
+- **Mutation-checked:** 18; 18 caught.
+- **Full suite:** 2,376 total, 2,362 passing, 0 failing, 14 skipped.

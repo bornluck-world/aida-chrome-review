@@ -71,16 +71,18 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   const input = { value: '', dispatchEvent() {} };
   const sent = [];
   const notices = [];
+  const saved = [];
   const scope = {
     document,
     input,
     send: async (kind, payload) => { sent.push([kind, payload]); return preview; },
-    MSG: { UPLOAD_PREVIEW: 'preview' },
+    MSG: { UPLOAD_PREVIEW: 'preview', DOWNLOAD_PREVIEW: 'downloadPreview' },
     explainReply: (res) => res.error ?? 'failed',
     blobFromBase64: (data, type) => ({ blob: true, data, type }),
     URL: { createObjectURL: () => 'blob:made' },
     openBlob: () => {},
-    downloadManageFile: () => {},
+    downloadManageFile: (file) => saved.push(['upload', file]),
+    downloadPack: (file) => saved.push(['download', file]),
     formatBytes: (n) => `${n} B`,
     notice: (text) => notices.push(text),
     prepareImage: async (blob, name) => ({ image: true, name, mediaType: 'image/png', data: 'AAAA', bytes: 4 }),
@@ -89,7 +91,7 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   const code = [
     'let attachedTabsContext = [];',
     'const updateAttachmentUI = () => { syncMadeImageTicks(); };',
-    ...['imageReference', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
+    ...['imageReference', 'madeImageInDownloads', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
     'const madeImageReads = new Map();',
     `return {
       addMadeImage, setImageForNext, syncMadeImageTicks,
@@ -104,7 +106,7 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   wrap.append(group, bubble);
   body.append(wrap);
   // Assigned, not spread: a spread would read the `attached` getter once.
-  return Object.assign(api, { wrap, input, sent, notices });
+  return Object.assign(api, { wrap, input, sent, notices, saved });
 }
 
 const tickOf = (fig) => fig.querySelector('.made-image-tick input');
@@ -127,6 +129,34 @@ test('a made picture sits between the turn\'s box and its reply, once however of
   assert.match(fig.children[1].textContent, /Show the model next message/);
   assert.match(fig.children[1].textContent, /gpt-image-2 · 2048 B/);
   assert.equal(tickOf(fig).checked, false, 'not shown to the model unless ticked');
+});
+
+test('a picture made since D396 is read and saved from Downloads; one made before, from Uploads', async () => {
+  const h = lift();
+  const made = { ...IMAGE, stored: '20261113-b.png', folder: 'downloads', path: '/home/.aida/downloads/20261113-b.png' };
+  h.addMadeImage(h.wrap, made);
+  h.addMadeImage(h.wrap, IMAGE);
+  await settle();
+  assert.deepEqual(h.sent, [['downloadPreview', { stored: made.stored }], ['preview', { stored: IMAGE.stored }]]);
+  const [mine, older] = h.wrap.children[1].children;
+  const save = (fig) => fig.children[1].children.find((c) => c.textContent === 'Save');
+  save(mine).handlers.click();
+  save(older).handlers.click();
+  assert.deepEqual(h.saved, [
+    ['download', { stored: made.stored, name: made.name }],
+    ['upload', { stored: IMAGE.stored, name: IMAGE.name }],
+  ]);
+});
+
+test('one stored name in both folders is two pictures, each read from its own', async () => {
+  const h = lift();
+  h.addMadeImage(h.wrap, { ...IMAGE, folder: 'downloads' });
+  await settle();
+  const strip = h.wrap.children[1];
+  strip.children = [];
+  h.addMadeImage(h.wrap, IMAGE);
+  await settle();
+  assert.deepEqual(h.sent.map(([kind]) => kind), ['downloadPreview', 'preview'], 'not answered from the other folder\'s read');
 });
 
 test('ticked, it joins the next message as a picture with its line; sending spends it and unticks', async () => {

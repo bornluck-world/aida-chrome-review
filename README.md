@@ -1104,17 +1104,21 @@ whether it's offered and who draws, or why not.
   often never answers, so each try gets a minute and there are three; about
   1–1½ minutes in all.
 - **To change a picture**, ask for the change: the model passes the earlier
-  picture's path back as a reference. Only pictures in `.aida/uploads/` can be
-  used, which is where a made picture and one you attach are both kept, so a
-  path the model writes can't send another file on the machine to the vendor.
+  picture's path back as a reference. Only pictures in `.aida/uploads/` (ones
+  you attach) or `.aida/downloads/` (ones made here) can be used, so a path the
+  model writes can't send another file on the machine to the vendor.
 - **What the model sees.** It is told where the picture was saved, not shown
   it: a picture costs input tokens on every later request it stays in. Each
   picture in the chat has a tick, **Show the model next message**: ticked, it
   goes with your next message as an attached picture, once, and the tick
   clears when you send.
 - Pictures appear between the turn's commands and its reply, and open whole
-  on a click. They are saved in `.aida/uploads/`, listed in Manage → Files,
-  and kept on the reply, so a reopened conversation shows them again.
+  on a click. They are saved in `.aida/downloads/`, as the agent's other
+  output is ([D396](SUMMARIZE.md#d396)), and listed in **Manage → Files →
+  Downloads** as a picture, with its conversation and **Preview**. They are
+  kept on the reply, so a reopened conversation shows them again. A picture
+  made before 2026-11-13 stays in `.aida/uploads/` and is still drawn from
+  there.
 
 ### Files shown in a chat
 
@@ -1365,8 +1369,8 @@ to plan something and remind you, or to move a reminder to Friday.
 
 **Manage**, beside Chat, lists everything at once in three tabs: **Chat List**
 (every conversation), **Scheduler List** (every task) and **Files**, with
-**Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed,
-in `.aida/downloads`, [D390](SUMMARIZE.md#d390)). Each list redraws when something changes on any device, and
+**Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
+or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)). Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right

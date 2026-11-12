@@ -100,7 +100,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     MSG: {
       MANAGE: 'manage', SESSION_PATCH: 'sessionPatch', SESSION_COMPACT: 'sessionCompact', CHAT_COMPACT_STOP: 'compactStop', SCHEDULER_PATCH: 'patch', SCHEDULER_SEND_NOW: 'now', SESSION_DELETE: 'delete',
       UPLOADS: 'uploads', UPLOAD_PREVIEW: 'uploadPreview', UPLOAD_LINK: 'uploadLink', UPLOAD_DELETE: 'uploadDelete',
-      DOWNLOADS: 'downloads', DOWNLOAD_LINK: 'downloadLink', DOWNLOAD_DELETE: 'downloadDelete',
+      DOWNLOADS: 'downloads', DOWNLOAD_PREVIEW: 'downloadPreview', DOWNLOAD_LINK: 'downloadLink', DOWNLOAD_DELETE: 'downloadDelete',
     },
     send: async (type, body) => {
       sent.push({ type, body });
@@ -1049,6 +1049,23 @@ test('a download row: name, size, time and what is in it, its conversation, Down
   assert.deepEqual(t.steps.slice(-2), [['open', 'c-b'], ['section', 'conversation']]);
   assert.equal(file.children[2].children[0].textContent, 'Its conversation is gone');
   assert.deepEqual(zip.children[3].children.map((b) => b.textContent), ['Download', 'Copy path']);
+});
+
+test('a picture generate_image made is a download too: said as a picture, with Preview from Downloads (D396)', async () => {
+  const picture = pack({ stored: '20261113-090000-aa.png', name: 'a-blue-robot.png', ext: 'png', kind: 'image', files: null, skipped: 0, sources: [] });
+  const t = tab({
+    downloads: { files: [picture, pack()], totalBytes: 1 },
+    replies: { downloadPreview: () => ({ ok: true, data: { mediaType: 'image/png', data: 'iVBORw0KGgo=' } }) },
+  });
+  t.api.setManageSection('files');
+  await t.api.setManageFileView('downloads');
+  const [row, zip] = fileRows(t);
+  assert.match(row.children[1].textContent, / · picture$/);
+  assert.deepEqual(row.children[3].children.map((b) => b.textContent), ['Preview', 'Download', 'Copy path']);
+  assert.deepEqual(zip.children[3].children.map((b) => b.textContent), ['Download', 'Copy path'], 'a pack still has no Preview');
+  await button(row, 'Preview').handlers.click();
+  assert.deepEqual([t.sent.at(-1).type, t.sent.at(-1).body.stored], ['downloadPreview', '20261113-090000-aa.png']);
+  assert.deepEqual(t.context.opened, [{ data: 'iVBORw0KGgo=', type: 'image/png' }]);
 });
 
 test('a download is fetched by its own one-use link, under its name', async () => {

@@ -107,6 +107,8 @@ test('an older conversation gets its key on its next turn, and its timecodes sta
   assert.equal(store.ensureKeys(id).trajectoryId, trajectoryIdFor(id), 'a v7 where a v4 belongs is mended');
   assert.equal(store.ensureKeys('c-nothere-0000'), null);
   assert.deepEqual(conversationKeys(id), { promptCacheKey: promptCacheKeyFor(id), trajectoryId: trajectoryIdFor(id) });
+  // The mend is saved too; waited for, so the folder is not removed under the write (ENOTEMPTY, D396).
+  await store.flush(id);
 });
 
 test('a turn hands the provider the key on the record, and fills it in for an older one', async (t) => {

@@ -83,7 +83,7 @@ export function logNote(log) {
 
 /** A made picture as the transcript keeps it: where it is, never its bytes. */
 function imageRecord(image) {
-  const keep = ['stored', 'path', 'name', 'mediaType', 'bytes', 'model', 'edited'];
+  const keep = ['stored', 'folder', 'path', 'name', 'mediaType', 'bytes', 'model', 'edited'];
   return Object.fromEntries(keep.filter((k) => image[k] !== undefined && image[k] !== null).map((k) => [k, image[k]]));
 }
 

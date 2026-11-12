@@ -210,7 +210,7 @@ test('Settings is the last chat tab, its message has a handler, and a tick shows
     assert.ok(panelHtml.includes(`id="${id}"`), id);
   }
   assert.equal(typeof createHandlers()[MSG.SESSION_MEDIA], 'function');
-  for (const kind of [MSG.DOWNLOADS, MSG.DOWNLOAD_LINK, MSG.DOWNLOAD_DELETE]) assert.equal(typeof createHandlers()[kind], 'function', kind);
+  for (const kind of [MSG.DOWNLOADS, MSG.DOWNLOAD_PREVIEW, MSG.DOWNLOAD_LINK, MSG.DOWNLOAD_DELETE]) assert.equal(typeof createHandlers()[kind], 'function', kind);
   assert.match(source('setChatSection'), /if \(name === 'settings' \|\| name === 'tools'\) loadChatMedia\(\);/);
 });
 

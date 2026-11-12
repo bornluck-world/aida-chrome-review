@@ -854,7 +854,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         return done({ status: 'refused', detail: pictureRefusal(route) }, 'No picture');
       }
       const { payload, image, note } = await makeImage({
-        provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home,
+        provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home, sessionId,
       });
       if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited) });
       return done(payload, note, image ? { image } : {});
