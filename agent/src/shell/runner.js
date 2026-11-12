@@ -1,17 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { StringDecoder } from 'node:string_decoder';
 import {
   existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
-  statSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SHELLS, PS_CAPTURE_PREAMBLE, PS_UTF8_PREAMBLE, psPath, visibleFor } from './shells.js';
 import { runTerminalCommand } from './terminal.js';
+import { createCapture, readNew } from './capture.js';
 
 /**
  * Shell process runner.
@@ -40,7 +39,7 @@ const PIPE_GRACE_MS = 500;
  *
  * @param {{
  *   shell?: object, bin?: string, command: string, cwd?: string,
- *   timeoutMs?: number, maxOutputBytes?: number, env?: object,
+ *   timeoutMs?: number, maxOutputBytes?: number, logPath?: string|null, env?: object,
  *   visible?: boolean, terminal?: boolean, scriptPath?: string|null,
  * }} options
  *
@@ -59,6 +58,8 @@ export function runCommand({
   cwd,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   maxOutputBytes = DEFAULT_MAX_OUTPUT,
+  // Where everything past the shown part goes (D389); null keeps only the shown part.
+  logPath = null,
   env = process.env,
   visible = false,
   terminal = false,
@@ -70,11 +71,11 @@ export function runCommand({
   // conditions — the shell has such a runner, and this is the platform it was
   // written for — and a bash job simply runs hidden, which is what it would
   // have done anyway.
-  if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env, maxOutputBytes });
+  if (terminal) return runTerminalCommand({ shell, bin, cwd, scriptPath, env, maxOutputBytes, logPath });
   // A background job runs hidden: the visible console is built to hold a
   // window open on "press Enter" after the command ends, and a server does not.
   if (!background && visibleFor(shell, visible)) {
-    return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, env, scriptPath });
+    return runVisibleCommand({ bin, command, cwd, timeoutMs, maxOutputBytes, logPath, env, scriptPath });
   }
 
   const emitter = new EventEmitter();
@@ -101,11 +102,11 @@ export function runCommand({
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 
-  let bytes = 0;
-  let truncated = false;
   let killed = false;
   let settled = false;
   let held = null;
+  // The first `maxOutputBytes` shown, the whole of it logged past that (D389).
+  const capture = createCapture({ emit: (event) => emitter.emit('event', event), shownBytes: maxOutputBytes, logPath });
 
   // No timeout at all for a background job (D312): it was started to keep
   // running, and killing a dev server five minutes in is the bug, not a guard.
@@ -116,35 +117,16 @@ export function runCommand({
   }, timeoutMs) : null;
   timer?.unref?.();
 
-  // One decoder per stream, not a per-chunk `toString`. A pipe splits wherever
-  // it likes, so a multi-byte character can straddle two chunks — decoding each
-  // in isolation turns exactly those characters into U+FFFD, at random, only on
-  // output large enough to be chunked. The decoder holds the partial sequence
-  // until the rest of it arrives.
-  const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
-
+  // Decoded per stream in the capture, not per chunk: a pipe splits wherever it
+  // likes, so a multi-byte character can straddle two chunks. Read once the
+  // job has ended and dropped, never left unread: a server still writing into
+  // a pipe nobody empties blocks once the pipe buffer is full. A command that
+  // prints a great deal is no longer stopped for it (D389): what is past the
+  // shown part goes to its log, and the timeout is what bounds a foreground
+  // command.
   const onChunk = (streamName) => (chunk) => {
-    // Read and dropped once the job has ended or filled up, never left unread:
-    // a server still writing into a pipe nobody empties blocks on its next log
-    // line once the pipe buffer is full, and then stops answering requests.
-    if (truncated || settled) return;
-    const remaining = maxOutputBytes - bytes;
-    if (remaining <= 0) {
-      truncated = true;
-      emitter.emit('event', { type: 'truncated', limit: maxOutputBytes });
-      // A background job is meant to run on, so a full buffer only stops the
-      // keeping of its output.
-      if (background) return;
-      // Stop the process rather than discarding output forever — a runaway
-      // loop should end, not silently burn CPU with nobody reading.
-      killed = true;
-      killTree(child.pid);
-      return;
-    }
-    const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-    bytes += slice.length;
-    const text = decoders[streamName].write(slice);
-    if (text) emitter.emit('event', { type: streamName, text });
+    if (settled) return;
+    capture.write(chunk, streamName);
   };
 
   child.stdout.on('data', onChunk('stdout'));
@@ -155,7 +137,8 @@ export function runCommand({
     settled = true;
     clearTimeout(timer);
     clearTimeout(held);
-    emitter.emit('event', { type: 'exit', ...payload, ms: Date.now() - started, truncated, killed });
+    capture.close();
+    emitter.emit('event', { type: 'exit', ...payload, ms: Date.now() - started, ...capture.summary(), killed });
   };
 
   child.on('error', (err) => {
@@ -214,6 +197,7 @@ function runVisibleCommand({
   cwd,
   timeoutMs,
   maxOutputBytes,
+  logPath = null,
   env,
   scriptPath,
 }) {
@@ -241,59 +225,27 @@ function runVisibleCommand({
     stdio: 'ignore',
   });
 
-  let bytes = 0;
   let offset = 0;
-  let truncated = false;
   let killed = false;
   let settled = false;
   let commandFinished = false;
   let commandExitCode = null;
 
-  // Same reason as the piped runner: the file is read at a byte offset that
-  // lands wherever the writer happened to flush, so a multi-byte character can
-  // straddle two reads.
-  const decoder = new StringDecoder('utf8');
+  // The file is read at a byte offset that lands wherever the writer happened
+  // to flush; the capture's decoder holds a character split across two reads.
+  // Nothing is stopped for its size any more (D389): the shown part is shown,
+  // the rest logged.
+  const capture = createCapture({ emit: (event) => emitter.emit('event', event), shownBytes: maxOutputBytes, logPath });
 
-  const emitChunk = (chunk, streamName = 'stdout') => {
-    if (!chunk.length || truncated) return;
-    const remaining = maxOutputBytes - bytes;
-    if (remaining <= 0) {
-      truncateAndKill();
-      return;
-    }
-    const slice = chunk.length > remaining ? chunk.subarray(0, remaining) : chunk;
-    bytes += slice.length;
-    const text = decoder.write(slice);
-    if (text) emitter.emit('event', { type: streamName, text });
-    if (slice.length < chunk.length) truncateAndKill();
-  };
-
-  const truncateAndKill = () => {
-    if (truncated) return;
-    truncated = true;
-    emitter.emit('event', { type: 'truncated', limit: maxOutputBytes });
-    killed = true;
-    killTree(child.pid);
-  };
-
+  // Only what the file gained since the last read, at its position: re-reading
+  // the whole file every 75 ms stops working once output is unbounded.
   const readNewOutput = () => {
-    if (!existsSync(outputPath)) return;
-    let size;
-    try {
-      size = statSync(outputPath).size;
-    } catch {
-      return;
+    for (;;) {
+      const chunk = readNew(outputPath, offset);
+      if (!chunk) return;
+      offset += chunk.length;
+      capture.write(chunk);
     }
-    if (size <= offset) return;
-    let content;
-    try {
-      content = readFileSync(outputPath);
-    } catch {
-      return;
-    }
-    const chunk = content.subarray(offset);
-    offset = content.length;
-    emitChunk(chunk);
   };
 
   const readResult = () => {
@@ -338,11 +290,12 @@ function runVisibleCommand({
       // The per-job directory contains only transient output. A delayed
       // antivirus handle must not prevent the job's exit event.
     }
+    capture.close();
     emitter.emit('event', {
       type: 'exit',
       ...payload,
       ms: Date.now() - started,
-      truncated,
+      ...capture.summary(),
       killed,
     });
   };

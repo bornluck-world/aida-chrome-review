@@ -1,4 +1,5 @@
 import { log } from '../logger.js';
+import { sizeWords } from '../tools/shell-tool.js';
 
 /**
  * The agent writes the turn down. Nothing waits for a panel to do it.
@@ -28,13 +29,12 @@ import { log } from '../logger.js';
  * redraw storm D216 exists to prevent. The end of the turn is the news.
  */
 
-/**
+/*
  * A run's command and output are written whole, as the panel keeps them
  * (D343): they go back out on every later turn, and a cut record left the
- * model answering from part of what it had read. Reasoning is condensed; it
- * is not on the wire.
+ * model answering from part of what it had read. Output past 256 KB is in the
+ * run's log (D389). Reasoning is kept whole too (D389); it is not on the wire.
  */
-const KEPT_THINKING_CHARS = 4_000;
 /** How often the file is rewritten while the reply is still arriving. */
 const WRITE_EVERY_MS = 1_000;
 
@@ -71,7 +71,14 @@ function runStatus(run) {
   // A house tool (D313) says what it did, having no exit code of its own.
   if (run.note) return run.note;
   if (run.background) return `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`;
-  return `Exit ${run.exitCode ?? 'none'}`;
+  return `Exit ${run.exitCode ?? 'none'}${logNote(run.log)}`;
+}
+
+/** " · 3.4 MB of output · all of it in …/run-logs/x.log" (D389), or nothing. */
+export function logNote(log) {
+  if (!log?.path) return '';
+  const size = sizeWords(log.bytes);
+  return ` · ${size ? `${size} of output` : 'over 256 KB of output'} · all of it in ${log.path}`;
 }
 
 /** A made picture as the transcript keeps it: where it is, never its bytes. */
@@ -93,7 +100,7 @@ export function runRecord(run, output) {
     ...(typeof run.shell === 'string' && run.shell ? { shell: run.shell } : {}),
     ...(run.background ? { background: true } : {}),
     // The reasoning this command came from, drawn above its card (turns.js).
-    ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
+    ...(run.thought ? { thought: run.thought } : {}),
     ...(output ? { output } : {}),
     // Only a run that has ended carries a status, which is what tells a
     // reopened transcript a finished command from one still going.
@@ -106,6 +113,8 @@ export function runRecord(run, output) {
     // A picture it made (D378): where it is kept, so a reopened transcript
     // draws it again.
     ...(run.image ? { image: imageRecord(run.image) } : {}),
+    // Where the whole of its output is, past the 256 KB kept here (D389).
+    ...(run.log?.path ? { log: { path: run.log.path, parts: run.log.parts ?? 1, bytes: run.log.bytes ?? null } } : {}),
     ...(run.agent && run.state === 'finished'
       ? { status: `Agent: ${run.status ?? (bad ? 'failed' : 'done')}`, tone: bad ? 'bad' : 'ok' }
       : {}),
@@ -149,12 +158,13 @@ export function startScribe(ctx, turn, { client = null } = {}) {
 
   function message() {
     const prose = turn.segments.join('');
-    const thinking = condense(turn.thoughts.join(''), KEPT_THINKING_CHARS).text;
+    // Whole (D389): reasoning is stored as it was thought, and never sent on.
+    const thinking = turn.thoughts.join('');
     // Once a command carries its own reasoning, the reply's is kept apart, so
     // a reread draws each where it was thought. `thinking` stays the whole
     // turn's, which is what a compaction reads.
     const claimed = [...runs.values()].some((r) => r.thought);
-    const replyThinking = claimed ? condense(turn.thoughts.slice(turn.thoughtMark ?? 0).join(''), KEPT_THINKING_CHARS).text : '';
+    const replyThinking = claimed ? turn.thoughts.slice(turn.thoughtMark ?? 0).join('') : '';
     return {
       id: messageId,
       role: 'assistant',

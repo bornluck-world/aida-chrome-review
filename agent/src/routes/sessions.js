@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
-import { isSessionId, isModelRef, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
+import { isSessionId, isModelRef } from '../sessions/store.js';
 import { pictureRoute, pictureStatus } from '../chat/images.js';
 import { isStamp } from '../sessions/stamp.js';
 import { sessionMeta } from '../sessions/meta.js';
@@ -13,15 +13,7 @@ import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/
 import { isTaskId } from '../chat/scheduler.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 
-/**
- * What a turn may carry about how it was produced.
- *
- * A bound rather than a target, so a caller that is not the panel cannot make
- * a session file that is slow to open: each file is read and rewritten whole.
- * A run's command and output have none (D343): they are kept whole, and what
- * bounds them is the shell's capture.
- */
-const THINKING_LIMIT = 100_000;
+/* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
  * A line's id, and the ceiling on one.
  *
@@ -31,22 +23,7 @@ const THINKING_LIMIT = 100_000;
  * group can say which lines it stands for, and they are never shown.
  */
 const ID_LIMIT = 64;
-/**
- * How many tool runs one turn may carry.
- *
- * Was 100, which was not a bound but a cliff: an agentic turn that ran its
- * 101st command failed `PATCH /sessions/:id` outright, so *every* save from
- * there on was rejected and the record froze at round 100 while the turn went
- * on working. Turns of several hundred rounds are the case this panel exists
- * for, and the number has to be above them rather than in the middle of them.
- *
- * The real limit is elsewhere and is the one worth having: the whole request
- * at `MAX_CHARS`. This only stops an array so long that reading the file
- * becomes the problem.
- */
-const TOOLS_PER_MESSAGE = 2_000;
-/** A tool loop has no round cap (D126). The number written to disk has one. */
-const MAX_ROUNDS = 10_000;
+/* No cap on a message's tool runs or rounds (D389); a turn is held to `MAX_CHARS`. */
 
 /**
  * A session is settings plus a transcript, so the shapes are checked here and
@@ -126,7 +103,6 @@ function invalidPatch(body) {
   }
   if (body.messages !== undefined) {
     if (!Array.isArray(body.messages)) return 'messages must be an array';
-    if (body.messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
     for (const m of body.messages) {
       if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
       // The same check the chat route runs, from the same place. A transcript
@@ -237,7 +213,6 @@ function invalidPatch(body) {
       // four minutes explicable when you read it back a week later.
       if (m.rounds !== undefined) {
         if (!Number.isInteger(m.rounds) || m.rounds < 0) return 'message rounds must be a whole number';
-        if (m.rounds > MAX_ROUNDS) return `message rounds must be at most ${MAX_ROUNDS}`;
       }
       // What the model reasoned, and what it ran, so a reopened conversation is
       // the same conversation rather than the answers with the working removed.
@@ -246,13 +221,11 @@ function invalidPatch(body) {
       // field makes a conversation slow to open for the rest of its life.
       if (m.thinking !== undefined) {
         if (typeof m.thinking !== 'string') return 'message thinking must be a string';
-        if (m.thinking.length > THINKING_LIMIT) return `message thinking must be at most ${THINKING_LIMIT} characters`;
       }
       // The reply's own reasoning, once each command carries its round's as
       // `thought`: where a reread draws each block. `thinking` stays whole.
       if (m.replyThinking !== undefined) {
         if (typeof m.replyThinking !== 'string') return 'message replyThinking must be a string';
-        if (m.replyThinking.length > THINKING_LIMIT) return `message replyThinking must be at most ${THINKING_LIMIT} characters`;
       }
       /**
        * What the turn cost, as its provider counted it.
@@ -282,7 +255,6 @@ function invalidPatch(body) {
       }
       if (m.tools !== undefined) {
         if (!Array.isArray(m.tools)) return 'message tools must be an array';
-        if (m.tools.length > TOOLS_PER_MESSAGE) return `at most ${TOOLS_PER_MESSAGE} tool calls per message`;
         for (const run of m.tools) {
           if (!run || typeof run !== 'object') return 'each tool run must be an object';
           if (typeof run.command !== 'string') return 'each tool run needs a command string';
@@ -300,10 +272,15 @@ function invalidPatch(body) {
           for (const field of ['purpose', 'output', 'status', 'tone', 'thought', 'shell']) {
             if (run[field] !== undefined && typeof run[field] !== 'string') return `tool run ${field} must be a string`;
           }
-          if ((run.thought?.length ?? 0) > THINKING_LIMIT) return `tool run thought must be at most ${THINKING_LIMIT} characters`;
           if (run.clipped !== undefined && !Number.isFinite(run.clipped)) return 'tool run clipped must be a number';
           if ((run.shell?.length ?? 0) > ID_LIMIT) return `tool run shell must be at most ${ID_LIMIT} characters`;
           if (run.background !== undefined && typeof run.background !== 'boolean') return 'tool run background must be a boolean';
+          // Where all of a command's output is, past the 256 KB kept here (D389).
+          if (run.log !== undefined) {
+            if (!run.log || typeof run.log !== 'object' || typeof run.log.path !== 'string' || !run.log.path) return 'tool run log needs a path';
+            if (run.log.parts !== undefined && (!Number.isInteger(run.log.parts) || run.log.parts < 1)) return 'tool run log parts must be a count';
+            if (run.log.bytes !== undefined && run.log.bytes !== null && (!Number.isFinite(run.log.bytes) || run.log.bytes < 0)) return 'tool run log bytes must be a size';
+          }
         }
       }
     }
@@ -319,9 +296,6 @@ function invalidPatch(body) {
    */
   if (body.compactions !== undefined) {
     if (!Array.isArray(body.compactions)) return 'compactions must be an array';
-    if (body.compactions.length > MAX_COMPACTIONS) {
-      return `compactions must be at most ${MAX_COMPACTIONS} entries`;
-    }
     for (const group of body.compactions) {
       if (!group || typeof group !== 'object') return 'each compaction must be an object';
       if (typeof group.id !== 'string' || !group.id) return 'each compaction needs an id';
@@ -345,7 +319,6 @@ function invalidPatch(body) {
        * from either end.
        */
       if (!Array.isArray(group.covers)) return 'each compaction needs covers, an array of ids';
-      if (group.covers.length > MAX_MESSAGES) return `compaction covers must be at most ${MAX_MESSAGES} ids`;
       if (group.covers.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
         return 'compaction covers must be message or tool run ids';
       }

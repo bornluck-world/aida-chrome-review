@@ -1,9 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createCapture, readNew } from './capture.js';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { StringDecoder } from 'node:string_decoder';
 import { PS_UTF8_PREAMBLE, psPath } from './shells.js';
 
 /**
@@ -178,22 +178,27 @@ export function runTerminalCommand({
   found = onPath,
   launch = spawn,
   maxOutputBytes = 1_000_000,
+  // Where everything past the shown part goes (D389).
+  logPath = null,
   pollMs = TERMINAL_POLL_MS,
   giveUpMs = TERMINAL_GIVE_UP_MS,
 }) {
   const emitter = new EventEmitter();
   const started = Date.now();
   let ended = false;
-  let truncated = false;
   let work = null;
   let poll = null;
+  // The window shows it all, and so does the copy now (D389): the shown part
+  // as before, the rest to its log.
+  const capture = createCapture({ emit: (event) => emitter.emit('event', event), shownBytes: maxOutputBytes, logPath });
   const end = (payload) => {
     if (ended) return;
     ended = true;
     clearInterval(poll);
+    capture.close();
     setImmediate(() => {
       emitter.emit('event', {
-        type: 'exit', exitCode: null, signal: null, ...payload, ms: Date.now() - started, truncated, killed: false,
+        type: 'exit', exitCode: null, signal: null, ...payload, ms: Date.now() - started, ...capture.summary(), killed: false,
       });
       if (work) rmSync(work, { recursive: true, force: true });
     });
@@ -225,35 +230,17 @@ export function runTerminalCommand({
     return handle;
   }
 
-  // Read at a byte offset, which can land inside a character.
-  const decoder = new StringDecoder('utf8');
+  // Read at a byte offset, which can land inside a character: the capture's
+  // decoder holds it. Only what the file gained, at its position, since the
+  // output can now grow without bound (D389).
   let offset = 0;
-  let bytes = 0;
   const readOutput = () => {
-    if (truncated || !existsSync(outputPath)) return;
-    let size;
-    try {
-      size = statSync(outputPath).size;
-    } catch {
-      return;
-    }
-    if (size <= offset) return;
-    let chunk;
-    try {
-      chunk = readFileSync(outputPath).subarray(offset);
-    } catch {
-      return;
-    }
-    offset += chunk.length;
-    const room = maxOutputBytes - bytes;
-    const kept = chunk.length > room ? chunk.subarray(0, room) : chunk;
-    bytes += kept.length;
-    const text = decoder.write(kept);
-    if (text) emitter.emit('event', { type: 'stdout', text });
-    // The window goes on showing it all; only the copy stops.
-    if (kept.length < chunk.length) {
-      truncated = true;
-      emitter.emit('event', { type: 'truncated', limit: maxOutputBytes });
+    if (ended) return;
+    for (;;) {
+      const chunk = readNew(outputPath, offset);
+      if (!chunk) return;
+      offset += chunk.length;
+      capture.write(chunk);
     }
   };
   const readResult = () => {

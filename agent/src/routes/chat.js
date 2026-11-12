@@ -15,7 +15,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 // is shared between these two routes precisely so they cannot disagree about
 // what a message is; the count was left duplicated, and a transcript one
 // accepts and the other rejects is a conversation you can hold and never send.
-import { isSessionId, isModelRef, MAX_MESSAGES } from '../sessions/store.js';
+import { isSessionId, isModelRef } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
@@ -29,10 +29,10 @@ import { log } from '../logger.js';
  * image *bytes*, so a screenshot spends this and not just its own space.
  *
  * Raised from 400,000, which one full-page capture could fill on its own, and
- * which then reported the whole conversation as too large. Like `MAX_MESSAGES`
- * this is a backstop rather than the working limit: compaction at 90% of the
- * model's window is what keeps a long conversation sendable, and it knows the
- * model's real capacity where a character count cannot.
+ * which then reported the whole conversation as too large. A backstop rather
+ * than the working limit, and the one cap a turn keeps (D389): compaction at
+ * 70% of the model's window is what keeps a long conversation sendable, and
+ * it knows the model's real capacity where a character count cannot.
  *
  * Not removed, because that 90% needs a provider that reports a window. One
  * that reports none gets no usage line and no auto-compaction, and this is all
@@ -127,7 +127,6 @@ export function cutAtLine(text, max) {
 function validateTranscript(body) {
   const messages = body?.messages;
   if (!Array.isArray(messages) || messages.length === 0) return 'messages must be a non-empty array';
-  if (messages.length > MAX_MESSAGES) return `messages must be at most ${MAX_MESSAGES} entries`;
 
   let chars = 0;
   let pictureBytes = 0;

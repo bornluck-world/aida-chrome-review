@@ -401,7 +401,6 @@ test('the panel keeps who answered when it writes a call down', () => {
   // Every run the panel saves goes through `condenseRun`; one that dropped
   // `agent` overwrote the agent's record and was redrawn as "Ran command".
   const condenseRun = new Function(`
-    ${line(/^const KEPT_THINKING_CHARS = .*$/m)}
     ${source('condense')}
     ${source('condenseRun')}
     return condenseRun;

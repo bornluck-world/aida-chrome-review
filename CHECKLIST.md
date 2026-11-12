@@ -62,6 +62,12 @@ Difficulty, on each point:
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
 - **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
 
+## feat(chat)
+
+- **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
+- **easy** · Run logs (`.aida/run-logs/`) are never removed: a conversation deleted is only hidden, and so are its logs; a command run outside a conversation (Exec, a Flow) leaves one too. A clean-up, by age or with a conversation removed for good — D389
+- **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
+
 ## feat(keys)
 
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380

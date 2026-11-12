@@ -541,6 +541,26 @@ the server still holds its output. Its later output is read and dropped. **Stop
 kills the command a turn is waiting on**; a background job that has already been
 handed back is left running.
 
+**Output has no limit** ([D389](SUMMARIZE.md#d389)). A command's first 256 KB
+is shown on its card and handed to the model, as before. Past that, all of its
+output — the first 256 KB too — is written to `.aida/run-logs/<run>.log`,
+continuing into `<run>.2.log`, `<run>.3.log` every 1 GB, with no ceiling, and a
+command is no longer stopped for printing a lot (a foreground one still has its
+timeout). The model is told the size and the log's path, and asked to read the
+rest itself in parts of at most 256 KB, with a read for its shell (`dd … bs=262144
+skip=1 count=1` on bash); a read that prints more is cut the same way. The card
+says how much is printed while it runs, and after: "Exit 0 · 3.4 MB of output ·
+all of it in …/run-logs/<run>.log". The conversation keeps the first 256 KB and
+the log's path, and later turns send the first 256 KB again. Logs stay as long
+as the conversation does (deleting one hides it; its files stay).
+
+**A conversation has no length cap either.** Messages, compactions, a reply's
+tool runs and rounds, and its reasoning (on the reply and on each command) are
+kept whole. What keeps a conversation workable is its model's context window:
+compaction at 70% of it, and a turn's older tool results shrunk once it passes
+half. The one cap left is 4,000,000 characters per turn, for a model that states
+no window.
+
 **Every finished command has a Rerun button**, beside Summarise. Rerun runs the
 recorded command again, unchanged, in the conversation's own folder and the same
 shell; a background command is rerun in the background. No model is asked, and

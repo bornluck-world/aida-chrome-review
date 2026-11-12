@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { join } from 'node:path';
 import { runCommand, DEFAULT_TIMEOUT_MS, DEFAULT_MAX_OUTPUT } from './runner.js';
 import { DECISION } from './policy.js';
 import { log } from '../logger.js';
 import { flowScriptPath, materializeScript } from './scripts.js';
 import { visibleFor } from './shells.js';
+import { RUN_LOGS_DIR } from './capture.js';
 
 /**
  * Job registry.
@@ -65,6 +67,7 @@ export function createJobs({ config, policy, audit, shells }) {
       exitCode: job.exitCode,
       signal: job.signal,
       truncated: job.truncated,
+      ...(job.log ? { log: job.log } : {}),
       killed: job.killed,
       timedOut: job.timedOut,
       background: job.background,
@@ -300,6 +303,8 @@ export function createJobs({ config, policy, audit, shells }) {
         cwd: job.cwd,
         timeoutMs: job.background ? null : (config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS),
         maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
+        // Everything past the shown part, whole, in `.aida/run-logs` (D389).
+        logPath: config.home ? join(config.home, RUN_LOGS_DIR, `${job.id}.log`) : null,
         background: job.background,
         visible: job.visiblePowerShell,
         terminal: job.visibleTerminal,
@@ -310,7 +315,11 @@ export function createJobs({ config, policy, audit, shells }) {
     }
 
     job.handle.emitter.on('event', (event) => {
-      if (event.type === 'truncated') job.truncated = true;
+      if (event.type === 'truncated') {
+        job.truncated = true;
+        if (event.log) job.log = { path: event.log, parts: 1, bytes: null };
+      }
+      if (event.type === 'output_size') job.outputBytes = event.bytes;
       // The runner announces the timeout and *then* kills the tree, so this is
       // set before the exit it causes. Without it the kill is indistinguishable
       // from any other non-zero exit: `killed` is also true when the user
@@ -333,6 +342,9 @@ export function createJobs({ config, policy, audit, shells }) {
         job.commandFinishedAt ??= Date.now();
         job.signal = event.signal ?? null;
         job.truncated = event.truncated;
+        job.outputBytes = event.bytes ?? job.outputBytes ?? null;
+        // Where the whole output is, once it passed the shown part (D389).
+        if (event.log) job.log = event.log;
         job.killed = event.killed;
         job.ms = event.ms;
         job.error = event.error ?? null;

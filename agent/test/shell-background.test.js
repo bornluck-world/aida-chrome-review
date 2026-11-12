@@ -108,11 +108,13 @@ test('a background runner has no timeout and is not killed by a full output buff
   assert.ok(!events.some((e) => e.type === 'timeout'));
 });
 
-test('a foreground runner over the cap is still killed', { skip: !posix }, async () => {
-  const started = Date.now();
-  const { exit } = await run('yes', { maxOutputBytes: 1_000 });
-  assert.equal(exit.killed, true);
-  assert.ok(Date.now() - started < 3_000);
+test('a foreground runner past the shown part is not killed for it: it runs to its end (D389)', { skip: !posix }, async () => {
+  const { exit, events } = await run('head -c 50000 /dev/zero | tr "\\0" x; echo end', { maxOutputBytes: 1_000 });
+  assert.equal(exit.killed, false);
+  assert.equal(exit.exitCode, 0);
+  assert.equal(exit.truncated, true);
+  assert.equal(exit.bytes, 50_004, 'every byte counted');
+  assert.equal(events.filter((e) => e.type === 'stdout').map((e) => e.text).join('').length, 1_000, 'only the shown part is shown');
 });
 
 test('run_shell with background is handed back while it runs, with its pid', { skip: !posix }, async (t) => {
@@ -291,9 +293,12 @@ test('the turn and the saved transcript say a background run is running, not "Ex
 test('the panel draws the same line from the event and from a turn snapshot', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const from = panelJs.indexOf('function runEnding(');
-  const runEnding = new Function(`${panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2)}; return runEnding;`)();
+  const fn = (name) => { const at = panelJs.indexOf(`function ${name}(`); return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2); };
+  const runEnding = new Function(`${fn('runEnding')}\n${fn('byteWords')}\n${fn('outputNote')}; return runEnding;`)();
   assert.deepEqual(runEnding({ background: true, pid: 9 }), { status: 'Running in the background · pid 9', tone: 'ok' });
-  assert.deepEqual(runEnding({ exitCode: 0, truncated: true }), { status: 'Exit 0 · output truncated', tone: 'ok' });
+  assert.deepEqual(runEnding({ exitCode: 0, truncated: true }), { status: 'Exit 0 · output truncated', tone: 'ok' }, 'a record from before D389');
+  assert.deepEqual(runEnding({ exitCode: 0, truncated: true, log: { path: '/h/run-logs/j.log', parts: 1, bytes: 3_565_158 } }),
+    { status: 'Exit 0 · 3.4 MB of output · all of it in /h/run-logs/j.log', tone: 'ok' });
   assert.deepEqual(runEnding({ exitCode: null }), { status: 'Exit none', tone: 'bad' });
   // Both places the panel ends a run go through it.
   assert.match(panelJs, /case 'tool_finished': \{[\s\S]{0,1200}?const \{ status, tone \} = runEnding\(event\);/);

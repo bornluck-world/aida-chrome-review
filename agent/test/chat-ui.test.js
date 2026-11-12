@@ -958,13 +958,16 @@ test('a chat tool card renders shell colour instead of printing the escapes', ()
   assert.match(shellTool, /stripAnsi\(ctx\.jobs\.output\(job\)\)/);
 });
 
-test('the message cap is one constant, and the route does not keep its own', () => {
-  // Two declarations of 200 with nothing holding them equal is how a transcript
-  // becomes saveable but unsendable. `contentProblem` was already shared for
-  // exactly this reason; the count was not.
+test('no message cap anywhere: the context window is the limit, and a turn keeps its character guard', () => {
+  // D389: the 2,000-message cap is gone from the store and both routes, so a
+  // transcript one accepts the other cannot refuse by count.
   const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
-  assert.match(chat, /import \{[^}]*\bMAX_MESSAGES\b[^}]*\} from '\.\.\/sessions\/store\.js';/);
-  assert.ok(!/^const MAX_MESSAGES = /m.test(chat), 'the route no longer declares its own');
+  const store = readFileSync(new URL('../src/sessions/store.js', import.meta.url), 'utf8');
+  const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
+  for (const [name, text] of [['chat.js', chat], ['store.js', store], ['sessions.js', sessions]]) {
+    assert.ok(!/\bMAX_MESSAGES\b|\bMAX_COMPACTIONS\b/.test(text.replace(/`[^`]*`/g, '')), `${name} has no message or compaction cap`);
+  }
+  assert.match(chat, /^const MAX_CHARS = 4_000_000;$/m, 'the one guard a turn keeps');
 
   // And "too large" names what filled it, because it is usually one screenshot
   // rather than the conversation the message blames.

@@ -2,6 +2,7 @@ import { STATE } from '../shell/jobs.js';
 import { stripAnsi } from '../shell/ansi.js';
 import { commandScriptName } from '../shell/scripts.js';
 import { ensureWorkdir } from '../sessions/workdir.js';
+import { SHOWN_BYTES } from '../shell/capture.js';
 
 /**
  * The `run_shell` tool, and the approval round trip that gates it.
@@ -80,7 +81,8 @@ export function buildShellTool(shells) {
       + 'Use this when the task needs local system state or local files — for example '
       + 'listing a directory, checking a version, or inspecting a config file. '
       + 'The user reviews and approves each command before it runs, so prefer one '
-      + 'clear command over several speculative ones. Output is truncated if very large. '
+      + 'clear command over several speculative ones. At most 256 KB of output comes back; when a command prints more, '
+      + 'all of it is kept in a log file and you are told where, to read the rest in parts of at most 256 KB. '
       + 'A command must finish: one that keeps running, such as a development server or a '
       + 'file watcher, holds the conversation until it times out — start those with '
       + 'background set to true.',
@@ -251,6 +253,9 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     if (event.type === 'stdout' || event.type === 'stderr') {
       emit({ type: 'tool_output', jobId: job.id, stream: event.type, text: event.text });
     }
+    // Past 256 KB the card shows how much more it has printed, and where (D389).
+    if (event.type === 'truncated' && event.log) emit({ type: 'tool_output_logged', jobId: job.id, log: event.log });
+    if (event.type === 'output_size') emit({ type: 'tool_output_size', jobId: job.id, bytes: event.bytes });
   };
   job.events.on('event', onEvent);
 
@@ -276,6 +281,8 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
     jobId: job.id,
     exitCode: result.exitCode,
     truncated: result.truncated,
+    // Where the whole output is, once it passed 256 KB (D389).
+    ...(result.log ? { log: result.log } : {}),
     // Still running, and which process, so the card can say so rather than
     // reading "Exit none" for a server that is up.
     ...(result.released ? { background: true, pid: result.pid } : {}),
@@ -285,6 +292,39 @@ export async function runShellTool({ ctx, input, emit, signal, origin = 'local',
   if (result.released) return { content: formatResult(ctx, job, result), isError: false };
 
   return { content: formatResult(ctx, job, result), isError: result.exitCode !== 0 };
+}
+
+/** "3.4 MB", "512 KB", "1.2 GB": a size as a person reads it. */
+export function sizeWords(bytes) {
+  if (!Number.isFinite(bytes)) return null;
+  const units = [['GB', 1024 ** 3], ['MB', 1024 ** 2], ['KB', 1024]];
+  for (const [unit, size] of units) {
+    if (bytes >= size) return `${Math.round((bytes / size) * 10) / 10} ${unit}`;
+  }
+  return `${bytes} bytes`;
+}
+
+/**
+ * What the model is told when a command printed more than it is handed
+ * (D389): the size, where all of it is, and to read the rest itself in parts
+ * no bigger than the shown one — with a read for the shell it used.
+ */
+export function overflowLine(ctx, job, result) {
+  const shown = ctx.config?.maxOutputBytes ?? SHOWN_BYTES;
+  const kb = `${Math.round(shown / 1024)} KB`;
+  const log = result.log;
+  if (!log?.path) return `the output passed ${kb} and only the first ${kb} is shown; it could not be kept in a log`;
+  const size = sizeWords(log.bytes);
+  const parts = log.parts > 1
+    ? ` and ${log.parts - 1} more file${log.parts > 2 ? 's' : ''} of up to 1 GB each, named like it with .2, .3 … before .log`
+    : '';
+  const powershell = /powershell|pwsh/i.test(job.shellId ?? '');
+  const example = powershell
+    ? `$f=[IO.File]::OpenRead('${log.path}'); $f.Position=${shown}; $b=New-Object byte[] ${shown}; $n=$f.Read($b,0,$b.Length); $f.Close(); [Text.Encoding]::UTF8.GetString($b,0,$n)`
+    : `dd if='${log.path}' bs=${shown} skip=1 count=1 2>/dev/null`;
+  return `the output is ${size ? `${size}` : `over ${kb} so far`}; only the first ${kb} is shown below. `
+    + `All of it is in ${log.path}${parts}. Read the rest yourself in parts of at most ${kb}, by byte offset — `
+    + `for the second part: ${example}. A read that prints more than ${kb} is cut the same way.`;
 }
 
 /**
@@ -338,7 +378,7 @@ function formatResult(ctx, job, result) {
     lines.push(`the command did not finish within ${Math.round((result.timeoutMs ?? 0) / 1000)} seconds and was stopped; `
       + 'run a command that keeps running with background set to true');
   } else if (result.killed) lines.push('the command was stopped before finishing');
-  if (result.truncated) lines.push('output exceeded the limit and was truncated');
+  if (result.truncated) lines.push(overflowLine(ctx, job, result));
   lines.push('', output || '(no output)');
   return lines.join('\n');
 }

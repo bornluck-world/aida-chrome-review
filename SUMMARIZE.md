@@ -385,6 +385,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D386](#d386) | A chat's Settings has a text fallback: at the first rate limit the rest of the turn moves to it, once, and the reply says so | 2026-11-12 |
 | [D387](#d387) | A key's model rows say their context window and output ceiling: Google's from its list, OpenAI's copied from its model pages; shown, not yet used for an OpenAI key's turns | 2026-11-12 |
 | [D388](#d388) | A key card's model list has a type filter beside its search | 2026-11-12 |
+| [D389](#d389) | No caps on a conversation's messages, compactions, runs, rounds or reasoning; a command's output past 256 KB goes whole to `.aida/run-logs`, and the model reads the rest itself in 256 KB parts | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21397,3 +21398,77 @@ Checked:
 - **Mutation-checked:** 8, each caught (one, the search ignoring the type, only
   after the test searched a word three types share).
 - **Full suite:** 2,286 total, 2,272 passing, 0 failing, 14 skipped.
+
+## D389
+
+**No caps on a conversation's messages, compactions, runs, rounds or reasoning; a command's output past 256 KB goes whole to `.aida/run-logs`, and the model reads the rest itself in 256 KB parts.** 2026-11-12.
+
+Asked, after a list of every chat limit and "suppose the limits is based on
+context": uncap messages per conversation and per turn (2,000), compactions
+(200), tool runs (2,000) and rounds (10,000) per message, reasoning stored
+(100,000) and kept on a reply (4,000), and shell output (256 KB) — "store in
+other file". Then, asked: the model is "told max 256kb, but read is
+everything"; past it, "ask model to rechunk it to 256 part"; the log is
+"uncap, chunk on 1gb"; reasoning stays in the conversation file; the file
+stays one file; the 4,000,000-character guard per turn stays.
+
+**Caps removed:** `MAX_MESSAGES` and `MAX_COMPACTIONS` (store, `PATCH
+/sessions/:id`, `/chat`, a compaction's covers), `TOOLS_PER_MESSAGE`,
+`MAX_ROUNDS` and `THINKING_LIMIT` (`routes/sessions.js`), and the 4,000-character
+cut of reasoning in the scribe and the panel (a reply's `thinking` and
+`replyThinking`, a command's `thought`). Nothing is trimmed from the front of a
+transcript any more. The context window stays the working limit — compaction
+at 70% in the panel, a turn's tool results shrunk past half — and a turn keeps
+`MAX_CHARS` (4,000,000).
+
+**Output** (`shell/capture.js`, used by all three capture paths — piped, the
+Windows visible console and the terminal window):
+- The first `maxOutputBytes` (256 KB) is decoded and emitted as before: the
+  card, the job's buffer and the model's result.
+- Past it, every byte — the first 256 KB too, held until then — goes to
+  `.aida/run-logs/<run>.log` (0600), on into `<run>.2.log`, `<run>.3.log` each
+  1 GB, no ceiling, stdout and stderr in the order they came. Output that never
+  passes 256 KB writes no file. A log that cannot be written is said once
+  (`log_failed`) and the command goes on.
+- **A command is no longer killed for printing a lot.** It was (foreground,
+  at 256 KB); now a foreground command is bounded by its timeout only, and a
+  background one logs until it ends.
+- The two file-polling paths read only what the file gained, at its position
+  (`readNew`), instead of re-reading the whole file every poll.
+- The `exit` event carries `truncated`, `bytes` and `log { path, parts, bytes }`;
+  `output_size` comes at most once a second while it prints past 256 KB.
+
+**The model** (`shell-tool.js`): the tool's description says at most 256 KB
+comes back and the rest is kept in a log. A result past it says the size and
+the path (and how many more 1 GB files), and asks the model to read the rest
+itself in parts of at most 256 KB by byte offset, with the second part's read
+for its shell (`dd if='…' bs=262144 skip=1 count=1` on bash, a seek-and-read on
+PowerShell); a read that prints more than 256 KB is cut and pointed at its own
+log the same way. No new tool.
+
+**Kept:** the run record (scribe and panel) has `log`, checked on save; later
+turns send the first 256 KB again, as before. Status lines: "Exit 0 · 3.4 MB of
+output · all of it in …/run-logs/<run>.log" (a record from before keeps
+"output truncated"); while it runs past 256 KB, the card says "Running · 3.4 MB
+printed · all of it going to …".
+
+Logs are not removed: deleting a conversation only hides it, and its logs stay
+with it (CHECKLIST, with splitting the conversation file if saves get slow).
+
+Checked:
+- **Tests:** `run-logs.test.js`, 10 new: nothing logged under the shown part;
+  past it the whole output, first byte on, in order, 0600, sizes at most once a
+  second; 1 GB parts (small parts in the test); a log that cannot be written; a
+  split character; reading a growing file at its position; the runner logging
+  300,005 bytes without killing; what the model is told, per shell and part
+  count; `run_shell` end to end (result, events, job, record, status); the
+  panel's saved run and running line. `thinking-rounds.test.js`, 1 new: long
+  reasoning kept whole by the scribe. Updated: `sessions.test.js` (no trim, no
+  caps, a run's `log` checked), `shell-background.test.js` (a foreground command
+  past the shown part runs to its end; the status line with a log),
+  `chat-ui.test.js` (no message cap anywhere, `MAX_CHARS` kept),
+  `agents-ui.test.js`, `thinking-rounds.test.js` and `terminal.test.js` (source
+  pins that named the old cut and call).
+- **Mutation-checked:** 27, each caught (one, the scribe's whole reasoning,
+  only after the test above was added).
+- **Full suite:** 2,297 total, 2,283 passing, 0 failing, 14 skipped.

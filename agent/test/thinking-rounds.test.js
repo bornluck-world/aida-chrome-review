@@ -230,5 +230,26 @@ test('the live turn moves the round\'s block into the box before its first comma
   assert.match(panelJs, /const replyThinking = claimed && think && !think\.placed \?/);
   assert.match(panelJs, /const above = \(m\.tools \?\? \[\]\)\.some\(\(r\) => r\.thought\) \? m\.replyThinking : m\.thinking;/);
   assert.match(panelJs, /\.\.\.\(m\.replyThinking \? \{ replyThinking: m\.replyThinking \} : \{\}\),/, 'kept when the transcript is read back');
-  assert.match(source('condenseRun'), /run\.thought \? \{ thought: condense\(run\.thought, KEPT_THINKING_CHARS\)\.text \}/);
+  assert.match(source('condenseRun'), /run\.thought \? \{ thought: run\.thought \}/, 'kept whole (D389)');
+});
+
+test('the scribe keeps a long reasoning whole: on the reply, the reply\'s own, and a command\'s (D389)', async () => {
+  const written = [];
+  const ctx = { sessions: { writeMessage: (_id, record) => { written.push(record); return { at: 1 }; }, flush: async () => {} } };
+  const turns = createTurns();
+  const turn = turns.create({ sessionId: 'c-a', messageId: 'm-1', provider: 'p', model: 'm' });
+  const scribe = startScribe(ctx, turn);
+  const say = (event) => { turns.emit(turn, event); scribe.note(event); };
+  const before = 'a'.repeat(30_000);
+  const after = 'b'.repeat(25_000);
+  say({ type: 'thinking', text: before });
+  say({ type: 'tool_started', jobId: 'j1', command: 'ls' });
+  say({ type: 'tool_finished', jobId: 'j1', exitCode: 0 });
+  say({ type: 'thinking', text: after });
+  say({ type: 'text', text: 'Done.' });
+  await scribe.close();
+  const record = written.at(-1);
+  assert.equal(record.thinking, before + after);
+  assert.equal(record.replyThinking, after);
+  assert.equal(record.tools[0].thought, before);
 });

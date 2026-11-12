@@ -29,32 +29,13 @@ import { conversationKeys, isUuid } from './keys.js';
 const DIR = 'sessions';
 const MEMORY_FILE = 'memory.json';
 
-/**
- * Transcript ceiling — a session cannot hold more than a turn may send, which
- * is why `/chat` imports this rather than declaring its own.
- *
- * Deliberately far above what a conversation reaches in practice. It was 200,
- * which is a length real work passes on an ordinary afternoon, and hitting it
- * dropped the oldest messages silently. The thing that is *supposed* to manage
- * a long conversation is compaction at 90% of the model's own context window
- * ([D114](../../../SUMMARIZE.md#d114)) — a measure of what the model can
- * actually hold, where a message count is a proxy for it that knows neither the
- * model nor the size of a message.
- *
- * So this is no longer the working limit; it is the guard that stops an
- * unbounded array, and it should never be the thing a user meets.
+/*
+ * No cap on a conversation's messages or compactions (D389). They were 2,000
+ * and 200, guards against an unbounded array that were never meant to be met.
+ * What keeps a conversation workable is the context window: compaction at 70%
+ * of it in the panel, and a turn's tool results shrunk past half of it. A
+ * turn is still held to `MAX_CHARS` (routes/chat.js).
  */
-export const MAX_MESSAGES = 2_000;
-
-/**
- * How many compactions one session may record.
- *
- * A compaction is a deliberate act — a button, or the 90% line crossed once per
- * crossing ([D114](../../../SUMMARIZE.md#d114)) — so a conversation reaches a
- * handful of these, not hundreds. Bounded for the same reason `MAX_MESSAGES` is:
- * this is the guard against an unbounded array, not a working limit.
- */
-export const MAX_COMPACTIONS = 200;
 
 /** Long enough to tell two conversations apart in a dropdown, short enough to read. */
 const TITLE_LIMIT = 60;
@@ -545,7 +526,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       else messages[index] = line;
       // Trimmed from the front on the same rule as a whole-list write: the
       // recent end is the part still in play.
-      session.messages = inTimeOrder(messages.slice(-MAX_MESSAGES));
+      session.messages = inTimeOrder(messages);
       // A conversation names itself from its first line, once. Same rule as
       // `update`, because the agent writing the question is now the ordinary
       // road to a conversation's first line.
@@ -624,10 +605,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // lines back in the order they were said *is* a change to the
       // transcript, and the other devices are owed the news.
       const nextMessages = Array.isArray(patch.messages)
-        ? inTimeOrder(patch.messages.slice(-MAX_MESSAGES))
+        ? inTimeOrder(patch.messages)
         : null;
       const nextCompactions = Array.isArray(patch.compactions)
-        ? patch.compactions.slice(-MAX_COMPACTIONS)
+        ? patch.compactions
         : null;
       const moved = (nextMessages !== null && !sameLines(session.messages, nextMessages))
         || (nextCompactions !== null && !sameLines(session.compactions, nextCompactions));

@@ -1282,11 +1282,10 @@ function turnActions(wrap, bubble) {
  * printed.
  */
 const DESCRIBED_OUTPUT_CHARS = 4_000;
-/**
- * Reasoning is working, and the conclusion already reached the prose — so this
- * is smaller than the 100,000 the session route will accept.
+/*
+ * Reasoning is kept whole (D389), on the reply and on each command's card. It
+ * is stored, never sent to a model again.
  */
-const KEPT_THINKING_CHARS = 4_000;
 
 /**
  * Head and tail, with the cut stated.
@@ -1346,8 +1345,10 @@ function condenseRun(run) {
     ...(run.compactId ? { compactId: run.compactId } : {}),
     command: run.command ?? '',
     // The reasoning that produced it, drawn before its card in the box.
-    ...(run.thought ? { thought: condense(run.thought, KEPT_THINKING_CHARS).text } : {}),
+    ...(run.thought ? { thought: run.thought } : {}),
     ...(run.purpose ? { purpose: run.purpose } : {}),
+    // Where all of its output is, past the 256 KB kept here (D389).
+    ...(run.log?.path ? { log: run.log } : {}),
     ...(run.output ? { output: run.output } : {}),
     ...(cut ? { clipped: cut } : {}),
     ...(run.status ? { status: run.status } : {}),
@@ -2925,7 +2926,7 @@ function runTurn({ followId = null } = {}) {
     // answer, at every tool call, and again at each save - and a pass that
     // were banked here would be banked once per call.
     const whole = [...thoughts, think?.body.textContent ?? ''].filter(Boolean).join('\n\n');
-    if (whole) thinkingKept = condense(whole, KEPT_THINKING_CHARS).text;
+    if (whole) thinkingKept = whole;
   };
   /**
    * This turn's slot in `messages`, claimed at the first boundary worth
@@ -3162,7 +3163,7 @@ function runTurn({ followId = null } = {}) {
     // Once a command carries its round's reasoning, the reply's is kept on its
     // own, so a reread draws each where it was thought (`drawTurns`).
     const claimed = [...toolRuns.values()].some((r) => r.thought);
-    const replyThinking = claimed && think && !think.placed ? condense(think.body.textContent, KEPT_THINKING_CHARS).text : '';
+    const replyThinking = claimed && think && !think.placed ? think.body.textContent : '';
     const prose = [...segments, answer].filter(Boolean).join('\n\n');
     if (!prose && toolRuns.size === 0) return null;
     const at = Date.now();
@@ -3785,6 +3786,18 @@ function runTurn({ followId = null } = {}) {
         break;
       }
 
+      // Past 256 KB (D389): the card says how much more it has printed, and
+      // that all of it is going to its log.
+      case 'tool_output_logged':
+      case 'tool_output_size': {
+        const card = cards.get(event.jobId);
+        const run = runFor(event.jobId);
+        if (event.log) run.log = { path: event.log, parts: 1, bytes: null };
+        const size = byteWords(event.bytes);
+        if (card) setToolStatus(card, `Running · ${size ? `${size} printed` : 'over 256 KB printed'} · all of it going to ${run.log?.path ?? 'its log'}`, 'running');
+        break;
+      }
+
       case 'tool_finished': {
         if (event.agent) {
           const asked = cards.get(event.jobId);
@@ -3825,7 +3838,7 @@ function runTurn({ followId = null } = {}) {
           card.open = false;
         }
         const run = runFor(event.jobId);
-        Object.assign(run, { status, tone, ...(event.background ? { background: true } : {}) });
+        Object.assign(run, { status, tone, ...(event.background ? { background: true } : {}), ...(event.log ? { log: event.log } : {}) });
         // A picture `generate_image` made (D378): shown at once, outside the
         // box, which folds when the turn ends.
         if (event.image?.stored) {
@@ -7713,14 +7726,37 @@ function runEnding(run) {
     return { status: `Running in the background${run.pid ? ` · pid ${run.pid}` : ''}`, tone: 'ok' };
   }
   return {
-    status: `Exit ${run.exitCode ?? 'none'}${run.truncated ? ' · output truncated' : ''}`,
+    status: `Exit ${run.exitCode ?? 'none'}${outputNote(run)}`,
     tone: run.exitCode === 0 ? 'ok' : 'bad',
   };
 }
 
+/** "3.4 MB", "512 KB", "1.2 GB". */
+function byteWords(bytes) {
+  if (!Number.isFinite(bytes)) return null;
+  for (const [unit, size] of [['GB', 1024 ** 3], ['MB', 1024 ** 2], ['KB', 1024]]) {
+    if (bytes >= size) return `${Math.round((bytes / size) * 10) / 10} ${unit}`;
+  }
+  return `${bytes} bytes`;
+}
+
+/**
+ * After the exit code: how much a command printed and where all of it is, once
+ * it passed the 256 KB the card holds (D389). A record from before keeps its
+ * old words.
+ */
+function outputNote(run) {
+  if (run.log?.path) {
+    const size = byteWords(run.log.bytes);
+    return ` · ${size ? `${size} of output` : 'over 256 KB of output'} · all of it in ${run.log.path}`;
+  }
+  return run.truncated ? ' · output truncated' : '';
+}
+
 /** Everything the card and the record need, once a job has an ending. */
 function finishRunFrom(run, job, { output = null } = {}) {
-  run.status = `Exit ${job.exitCode ?? 'none'}${job.truncated ? ' · output truncated' : ''}`;
+  if (job.log?.path) run.log = job.log;
+  run.status = `Exit ${job.exitCode ?? 'none'}${outputNote({ ...job, log: run.log ?? job.log })}`;
   run.tone = job.exitCode === 0 ? 'ok' : 'bad';
   if (typeof output === 'string' && output) run.output = output;
   else if (typeof job.output === 'string' && job.output) run.output = job.output;
@@ -7804,6 +7840,7 @@ function watchResumedRun(run, opened) {
         finishRunFrom(run, {
           exitCode: event.exitCode,
           truncated: event.truncated,
+          ...(event.log ? { log: event.log } : {}),
         }, { output });
         stop();
         break;

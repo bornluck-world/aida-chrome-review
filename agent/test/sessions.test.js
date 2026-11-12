@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createSessionStore, isSessionId, newSessionId, MAX_MESSAGES } from '../src/sessions/store.js';
+import { createSessionStore, isSessionId, newSessionId } from '../src/sessions/store.js';
 import { sessionWorkdir, flowWorkdir, safeSegment } from '../src/sessions/workdir.js';
 
 /**
@@ -181,20 +181,20 @@ test('update writes only the fields it knows, whatever the caller sends', async 
   });
 });
 
-test('the transcript is capped from the front', async () => {
+test('the transcript has no cap: every line and every compaction is kept (D389)', async () => {
   await withHome(async (home) => {
     const store = createSessionStore({ home });
     const s = store.create();
-    // Against the exported constant, not a copy of its value. The number was
-    // written out here and in two places in `src`, and a cap that is asserted
-    // by literal is a cap nobody can raise without a test failing for no
-    // reason — which is exactly what happened when it went from 200 to 2,000.
-    const over = MAX_MESSAGES + 60;
+    const over = 2_560;
     const many = Array.from({ length: over }, (_, i) => ({ role: 'user', content: `m${i}` }));
-    store.update(s.id, { messages: many });
-    const kept = store.get(s.id).messages;
-    assert.equal(kept.length, MAX_MESSAGES);
-    assert.equal(kept.at(-1).content, `m${over - 1}`, 'the recent end is the part still in play');
+    const groups = Array.from({ length: 260 }, (_, i) => ({ id: `k-${i}`, summary: 's', covers: [] }));
+    store.update(s.id, { messages: many, compactions: groups });
+    const kept = store.get(s.id);
+    assert.equal(kept.messages.length, over, 'nothing dropped from the front');
+    assert.equal(kept.messages[0].content, 'm0');
+    assert.equal(kept.compactions.length, 260);
+    store.writeMessage(s.id, { id: 'last', role: 'assistant', content: 'one more' });
+    assert.equal(store.get(s.id).messages.length, over + 1, 'nor when the agent writes a line');
 
     // The store writes in the background now; the temporary home is
     // removed the moment this returns.
@@ -390,15 +390,21 @@ test('a caller cannot make a session file that is slow to open', async (t) => {
     body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok', ...message }] }),
   })).status;
 
-  assert.equal(await patch({ thinking: 'x'.repeat(100_001) }), 400);
-  assert.equal(await patch({ thinking: 'x'.repeat(100_000) }), 200);
+  // Reasoning is kept whole (D389).
+  assert.equal(await patch({ thinking: 'x'.repeat(300_000), replyThinking: 'y'.repeat(150_000) }), 200);
+  assert.equal(await patch({ tools: [{ command: 'x', thought: 'z'.repeat(150_000) }] }), 200);
   // A run's output is kept whole (D343): the shell's capture bounds it, not this.
   assert.equal(await patch({ tools: [{ command: 'x'.repeat(20_000), output: 'y'.repeat(300_000) }] }), 200);
   // A turn of several hundred rounds is the case this panel exists for, so the
   // cap has to be above them rather than in the middle of them: at 100 the
   // 101st command made every later save fail and the record froze mid-turn.
   assert.equal(await patch({ tools: Array.from({ length: 800 }, () => ({ command: 'x' })) }), 200);
-  assert.equal(await patch({ tools: Array.from({ length: 2_001 }, () => ({ command: 'x' })) }), 400);
+  assert.equal(await patch({ tools: Array.from({ length: 2_600 }, () => ({ command: 'x' })) }), 200, 'no cap on runs (D389)');
+  // Where all of a command's output is, past 256 KB (D389), checked like the rest.
+  assert.equal(await patch({ tools: [{ command: 'x', log: { path: '/h/run-logs/j.log', parts: 2, bytes: 1_500_000_000 } }] }), 200);
+  assert.equal(await patch({ tools: [{ command: 'x', log: { parts: 1 } }] }), 400);
+  assert.equal(await patch({ tools: [{ command: 'x', log: { path: '/p', parts: 0 } }] }), 400);
+  assert.equal(await patch({ tools: [{ command: 'x', log: { path: '/p', bytes: -1 } }] }), 400);
 
   // And the shapes are checked, not merely the sizes.
   assert.equal(await patch({ thinking: 12 }), 400);
@@ -540,12 +546,12 @@ test('a stored turn says how many rounds it took', async (t) => {
     body: JSON.stringify({ messages: [{ role: 'assistant', content: 'ok', ...message }] }),
   })).status;
 
+  assert.equal(await patch({ rounds: 25_000 }), 200, 'no cap on rounds (D389)');
   assert.equal(await patch({ rounds: 4 }), 200);
   assert.equal(await patch({ rounds: 0 }), 200);
   assert.equal(await patch({ rounds: -1 }), 400);
   assert.equal(await patch({ rounds: 2.5 }), 400);
   assert.equal(await patch({ rounds: '4' }), 400);
-  assert.equal(await patch({ rounds: 10_001 }), 400);
 
   const back = await (await agent.fetch(`/sessions/${created.id}`, { headers: auth })).json();
   assert.equal(back.messages.at(-1).rounds, 0);
