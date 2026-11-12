@@ -33,12 +33,14 @@ class Node {
       children: [], parent: null, own: '', attrs: {}, handlers: {}, dataset: {},
     });
   }
-  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
+  // Its own text, then its children's, as the DOM has it after text is set and nodes appended.
+  get textContent() { return this.own + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this.children = []; this.own = String(v); }
   get classList() {
     return {
       add: (c) => { if (!this.className.split(' ').includes(c)) this.className = `${this.className} ${c}`.trim(); },
       contains: (c) => this.className.split(' ').includes(c),
+      remove: (c) => { this.className = this.className.split(' ').filter((x) => x && x !== c).join(' '); },
     };
   }
   append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } }
@@ -48,6 +50,7 @@ class Node {
     node.parent = this.parent;
     list.splice(list.indexOf(this), 0, node);
   }
+  remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(type, fn) { this.handlers[type] = fn; }
   *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
@@ -106,7 +109,7 @@ function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
     constLine('SHOWN_TEXT_LINES'),
     constLine('SHOWN_TEXT_CHARS'),
     'const shownReads = new Map();',
-    ...['fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard'].map(source),
+    ...['fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard', 'describeControl'].map(source),
     'return { addShownFiles, shownCard, shownFacts };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -210,13 +213,39 @@ test('too large, or no view: said, with Download; moved or deleted: an empty, un
   assert.equal(bodyOf(gone).textContent, 'Not available — It is no longer there: moved or deleted.');
   assert.equal(gone.find((n) => n.tag === 'input').disabled, true, 'nothing to send');
   assert.equal(gone.find((n) => n.tag === 'img'), null);
-  assert.deepEqual(gone.find((n) => n.className === 'shown-acts').children.map((b) => b.textContent), ['Copy path']);
+  assert.deepEqual(gone.find((n) => n.className === 'shown-acts').children.map((b) => b.textContent), ['Refresh', 'Copy path']);
   assert.equal(gone.find((n) => n.className === 'shown-name').textContent, 'gone.png', 'still named');
 
   // Asked again on the next draw: a file put back shows again.
   h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1');
   await settle();
   assert.equal(h.sent.filter(([, p]) => p.path === '/w/gone.png').length, 2);
+  // Too large or no view is not a failed read: no Refresh.
+  assert.equal(button(big, 'Refresh'), null);
+  assert.equal(button(bin, 'Refresh'), null);
+});
+
+test('a failed read offers Refresh, which reads again: put back, it shows; still gone, unloaded again', async () => {
+  const replies = {};
+  const h = lift({ replies });
+  const card = h.shownCard(file({ path: '/w/c.png', name: 'c.png', kind: 'image' }), 's1');
+  await settle();
+  assert.ok(card.classList.contains('is-unloaded'));
+  await button(card, 'Refresh').handlers.click();
+  await settle();
+  assert.equal(h.sent.length, 2, 'read again');
+  assert.ok(card.classList.contains('is-unloaded'), 'still gone');
+  assert.equal(card.find((n) => n.className === 'shown-acts').children.filter((b) => b.textContent === 'Refresh').length, 1, 'one Refresh, not two');
+
+  replies['/w/c.png'] = ok('image', 'image/png', 'PNG');
+  await button(card, 'Refresh').handlers.click();
+  await settle();
+  assert.equal(card.classList.contains('is-unloaded'), false);
+  assert.equal(card.find((n) => n.tag === 'input').disabled, false, 'can be ticked again');
+  assert.equal(card.find((n) => n.tag === 'img').src, 'blob:image/png');
+  assert.equal(bodyOf(card).textContent.includes('Not available'), false);
+  assert.equal(button(card, 'Refresh'), null);
+  assert.ok(button(card, 'Download'));
 });
 
 test('the tick: a picture goes with the next message as a picture; any other file as its path line', async () => {
@@ -269,11 +298,56 @@ test('after sending, a shown file\'s tick follows the draft and the attachments'
   assert.equal(doc.box.checked, true);
 });
 
+test('drawn again (a reload): each preview waits behind an eye, read only when pressed', async () => {
+  const h = lift({ replies: { '/w/chart.png': ok('image', 'image/png', 'PNG'), '/w/notes.md': ok('text', 'text/plain', 'hi') } });
+  const shown = { files: [file({ path: '/w/chart.png', name: 'chart.png', kind: 'image' }), file({ path: '/w/notes.md' }), file({ path: '/w/a.zip', name: 'a.zip', kind: 'file' })] };
+  h.addShownFiles(h.wrap, shown, { covered: true });
+  await settle();
+  assert.equal(h.sent.length, 0, 'nothing read on a reload');
+  const [pic, notes, zip] = h.wrap.children[1].children;
+  const eye = pic.find((n) => n.className === 'shown-cover');
+  assert.equal(eye.textContent, '👁 Show preview');
+  assert.match(eye.attrs['aria-label'], /Nothing is read until you press this/);
+  assert.equal(pic.find((n) => n.tag === 'img'), null);
+  assert.ok(notes.find((n) => n.className === 'shown-cover'));
+  assert.equal(button(pic, 'Download'), null, 'offered once it is read');
+  assert.equal(pic.classList.contains('is-unloaded'), false, 'covered, not unloaded');
+
+  // No view to cover: Download at once, still without a read.
+  assert.equal(zip.find((n) => n.className === 'shown-cover'), null);
+  assert.equal(bodyOf(zip).textContent, 'No view for this kind of file.');
+  assert.ok(button(zip, 'Download'));
+  assert.equal(h.sent.length, 0);
+
+  await eye.handlers.click();
+  await settle();
+  assert.deepEqual(h.sent.map(([kind, p]) => [kind, p.path]), [['preview', '/w/chart.png']], 'only the one pressed');
+  assert.equal(pic.find((n) => n.className === 'shown-cover'), null, 'the eye goes');
+  assert.equal(pic.find((n) => n.tag === 'img').src, 'blob:image/png');
+  assert.ok(button(pic, 'Download'));
+  assert.ok(notes.find((n) => n.className === 'shown-cover'), 'the others stay covered');
+
+  // Already read in this panel: drawn again, shown without the eye, not read twice.
+  const again = h.shownCard(shown.files[0], 's1', { covered: true });
+  await settle();
+  assert.equal(again.find((n) => n.className === 'shown-cover'), null);
+  assert.ok(again.find((n) => n.tag === 'img'));
+  assert.equal(h.sent.length, 1);
+
+  // A covered file that went away is unloaded once pressed, with Refresh.
+  const gone = h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1', { covered: true });
+  await gone.find((n) => n.className === 'shown-cover').handlers.click();
+  await settle();
+  assert.ok(gone.classList.contains('is-unloaded'));
+  assert.ok(button(gone, 'Refresh'));
+});
+
 test('with no conversation open there is nothing to read: unloaded', () => {
   const h = lift();
   const card = h.shownCard(file(), null);
   assert.ok(card.classList.contains('is-unloaded'));
   assert.equal(h.sent.length, 0);
+  assert.equal(button(card, 'Refresh'), null, 'nothing a read again could reach');
 });
 
 test('wired: drawn live, on joining a turn, on a reread; kept with its run; handlers, Tools row and styles', () => {
@@ -282,9 +356,9 @@ test('wired: drawn live, on joining a turn, on a reread; kept with its run; hand
   assert.deepEqual(condenseRun({ jobId: 'h-1', command: 'show_files {}', shown }).shown, shown);
   assert.equal(condenseRun({ jobId: 'h-1', command: 'x', shown: { files: [] } }).shown, undefined);
   const live = panelJs.slice(panelJs.indexOf("      case 'tool_finished': {"), panelJs.indexOf("      case 'tool_finished': {") + 6000);
-  assert.match(live, /if \(event\.shown\?\.files\?\.length\) \{\s+run\.shown = event\.shown;\s+addShownFiles\(first\.wrap, event\.shown\);/);
-  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.shown\?\.files\?\.length\) addShownFiles\(t\.wrap, run\.shown\);/);
-  assert.match(panelJs, /const shownFiles = run\.shown \?\? kept\?\.shown;\s+if \(shownFiles\?\.files\?\.length\) \{\s+runFor\(run\.jobId\)\.shown = shownFiles;\s+addShownFiles\(first\.wrap, shownFiles\);/);
+  assert.match(live, /if \(event\.shown\?\.files\?\.length\) \{\s+run\.shown = event\.shown;\s+addShownFiles\(first\.wrap, event\.shown\);/, 'live: loaded at once');
+  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.shown\?\.files\?\.length\) addShownFiles\(t\.wrap, run\.shown, \{ covered: true \}\);/);
+  assert.match(panelJs, /const shownFiles = run\.shown \?\? kept\?\.shown;\s+if \(shownFiles\?\.files\?\.length\) \{\s+runFor\(run\.jobId\)\.shown = shownFiles;\s+addShownFiles\(first\.wrap, shownFiles, \{ covered: true \}\);/);
   assert.match(source('syncMadeImageTicks'), /for \(const card of document\.querySelectorAll\('\.shown-file'\)\)/);
   assert.match(source('setImageForNext'), /^async function setImageForNext\(image, on, read = madeImageBlob, key = image\.stored\)/);
   for (const kind of [MSG.SHOWN_PREVIEW, MSG.SHOWN_LINK]) assert.equal(typeof createHandlers()[kind], 'function', kind);
@@ -292,4 +366,5 @@ test('wired: drawn live, on joining a turn, on a reread; kept with its run; hand
   assert.match(source('showToolRow'), /box\.disabled = true;\s+box\.checked = media\?\.show\?\.offered === true;/);
   assert.match(panelCss, /\.shown-file\.is-unloaded \{[^}]*border-style: dashed/);
   assert.match(panelCss, /\.shown-text \{[^}]*white-space: pre/);
+  assert.match(panelCss, /\.shown-cover \{[^}]*cursor: pointer/);
 });

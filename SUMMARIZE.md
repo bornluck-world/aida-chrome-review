@@ -389,6 +389,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D390](#d390) | `pack_files`: a chat makes files into one download — a single file as it is, anything more as one zip — kept in `.aida/downloads` and listed in Manage → Files → Downloads | 2026-11-12 |
 | [D391](#d391) | Model → Keys: every button and remark on a key card says what it does in a balloon on hover | 2026-11-12 |
 | [D392](#d392) | `show_files`: a chat shows files and pictures from where they are, never copied and never read by the model unless ticked; one no longer there is an unloaded card | 2026-11-12 |
+| [D393](#d393) | A shown file's preview is covered by an eye when its turn is drawn again (reload, reopened conversation, turn joined late), read only when pressed; a failed read has Refresh | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21681,3 +21682,45 @@ Checked:
   one equivalent: the size check before reading a preview, which the check
   after it answers the same.
 - **Full suite:** 2,344 total, 2,330 passing, 0 failing, 14 skipped.
+
+## D393
+
+**A shown file's preview is covered by an eye when its turn is drawn again, read only when pressed; a failed read has Refresh.** 2026-11-12.
+
+Asked: "default if reload the chat, the preview is cover by eyes first, do not
+load out", and while it was being made, "if load fail, also have refresh
+button". Asked before it, and declined: lifting the 10 MB cap by streaming the
+file to the panel ("no; stick with current") — the cap stays.
+
+**Covered** (`shownCard(file, id, { covered })`, through `addShownFiles`): a
+turn drawn again — `drawRuns` on a reload or a reopened conversation, and the
+snapshot replay when a running turn is joined late — passes `covered: true`;
+the live `tool_finished` does not, so a file shown as it happens loads at once.
+A covered card reads nothing: its body is one button, **👁 Show preview**, with
+a balloon ("Nothing is read until you press this"). Pressed, the button goes
+and the card reads as before. Not covered:
+- a file this panel has already read (`shownReads` holds it) — drawn again,
+  shown, not read twice;
+- kind `file`, which has no view: "No view for this kind of file." and
+  Download at once, still without a read.
+
+The tick still works on a covered card; a picture is read when ticked.
+
+**Refresh:** a failed read (moved, deleted, swapped, unreadable) is the
+unloaded card as before, now with **Refresh** before Copy path. Pressed, it
+goes, the card is cleared and enabled, and the file is read again — shown if
+it is back, unloaded with one Refresh again if not. Too large and no view are
+not failures and have none; nor has a card with no conversation open.
+
+Checked:
+- **Tests:** `shown-files-ui.test.js`, 2 new and 3 updated: a covered strip
+  reads nothing, shows the eye, offers a kind-`file` Download at once, reads
+  only the one pressed, leaves the others covered, skips the eye for a file
+  already read, and unloads with Refresh when gone; Refresh reads again, once
+  per press, and restores the card; none for too large, no view, or no
+  conversation; the reload and late-join call sites pass `covered: true` and
+  the live one does not. The test DOM's `textContent` now gives a node's own
+  text and its children's, as the DOM does.
+- **Mutation-checked:** 13; 13 caught (one only after that fix).
+- **Full suite:** 2,346 total, 2,332 passing, 0 failing, 14 skipped.
+

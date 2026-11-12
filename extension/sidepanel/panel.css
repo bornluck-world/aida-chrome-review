@@ -1877,6 +1877,13 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .shown-tick { display: inline-flex; align-items: center; gap: 4px; }
 .shown-acts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; }
 .shown-act { font-size: 11px; }
+/* A turn drawn again (D393): the preview waits behind an eye until pressed. */
+.shown-cover {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px;
+  border: 1px dashed var(--line); border-radius: 4px; background: var(--bg); color: var(--muted);
+  font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.shown-cover:hover, .shown-cover:focus-visible { color: var(--fg); border-color: var(--muted); }
 /* Moved, deleted or changed into something else: an empty card that says so. */
 .shown-file.is-unloaded { opacity: 0.6; border-style: dashed; }
 .shown-file.is-unloaded .shown-name { text-decoration: line-through; }

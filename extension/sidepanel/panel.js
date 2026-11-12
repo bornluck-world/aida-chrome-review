@@ -3398,7 +3398,7 @@ function runTurn({ followId = null } = {}) {
           const shownFiles = run.shown ?? kept?.shown;
           if (shownFiles?.files?.length) {
             runFor(run.jobId).shown = shownFiles;
-            addShownFiles(first.wrap, shownFiles);
+            addShownFiles(first.wrap, shownFiles, { covered: true });
           }
           const thought = run.thought ?? kept?.thought;
           if (thought) runFor(run.jobId).thought = thought;
@@ -5951,8 +5951,13 @@ function shownBlob(id, file) {
   return shownReads.get(key);
 }
 
-/** A turn's shown files: one strip before its reply, after its pictures and downloads. */
-function addShownFiles(wrap, shown) {
+/**
+ * A turn's shown files: one strip before its reply, after its pictures and
+ * downloads. `covered` when the turn is drawn again rather than live — a
+ * reload, a reopened conversation, a turn joined late (D393): each preview
+ * waits behind an eye until it is pressed.
+ */
+function addShownFiles(wrap, shown, { covered = false } = {}) {
   if (!wrap || !shown?.files?.length) return;
   let strip = wrap.querySelector(':scope > .shown-files');
   if (!strip) {
@@ -5969,7 +5974,7 @@ function addShownFiles(wrap, shown) {
   }
   for (const file of shown.files) {
     if (!file?.path || [...strip.children].some((c) => c.dataset?.path === file.path)) continue;
-    strip.append(shownCard(file, id));
+    strip.append(shownCard(file, id, { covered }));
   }
 }
 
@@ -5987,8 +5992,12 @@ function extOf(name) {
  * One shown file: its name and facts, the tick that sends it with the next
  * message, what can be done with it, and its view — read from where it is.
  * A file that cannot be read as it was is an empty, unloaded card.
+ *
+ * `covered` (D393): nothing is read until the eye is pressed, unless this
+ * panel has already read it. A kind with no view needs no read to offer
+ * Download, so it is offered at once.
  */
-function shownCard(file, id) {
+function shownCard(file, id, { covered = false } = {}) {
   const card = document.createElement('div');
   card.className = 'shown-file';
   card.dataset.path = file.path;
@@ -6070,18 +6079,38 @@ function shownCard(file, id) {
     box.disabled = true;
     body.textContent = `Not available — ${why}`;
   };
+  // Read again: a file put back, or a read that failed once, shows (D393).
+  const retry = () => {
+    const again = act('Refresh', 'Read it again from where it is', () => {
+      again.remove();
+      card.classList.remove('is-unloaded');
+      box.disabled = false;
+      body.textContent = '';
+      load();
+    });
+    acts.prepend(again);
+  };
   if (!id) {
     unloaded('this conversation is not open.');
     return card;
   }
-  shownBlob(id, file).then(async ({ blob, kind, error, detail }) => {
+  const noView = () => {
+    body.textContent = 'No view for this kind of file.';
+    acts.prepend(download());
+  };
+  const load = () => shownBlob(id, file).then(async ({ blob, kind, error, detail }) => {
     if (!blob) {
-      if (error === 'too_large' || error === 'not_previewable') {
-        body.textContent = error === 'too_large' ? 'Too large to show here.' : 'No view for this kind of file.';
+      if (error === 'not_previewable') {
+        noView();
+        return;
+      }
+      if (error === 'too_large') {
+        body.textContent = 'Too large to show here.';
         acts.prepend(download());
         return;
       }
       unloaded(detail || 'it could not be read.');
+      retry();
       return;
     }
     card.dataset.kind = kind;
@@ -6121,6 +6150,24 @@ function shownCard(file, id) {
     }
     acts.prepend(download());
   });
+  if (!covered || shownReads.has(`${id}\n${file.path}`)) {
+    load();
+    return card;
+  }
+  if (file.kind === 'file') {
+    noView();
+    return card;
+  }
+  const eye = document.createElement('button');
+  eye.type = 'button';
+  eye.className = 'shown-cover';
+  eye.textContent = '👁 Show preview';
+  describeControl(eye, 'Read it from where it is and show it here. Nothing is read until you press this.');
+  eye.addEventListener('click', () => {
+    eye.remove();
+    load();
+  });
+  body.append(eye);
   return card;
 }
 
@@ -8933,8 +8980,8 @@ function drawRuns(t, runs) {
   for (const run of runs) if (run.image?.stored) addMadeImage(t.wrap, run.image);
   // And its downloads (D390).
   for (const run of runs) if (run.pack?.stored) addPackCard(t.wrap, run.pack);
-  // And the files it showed (D392).
-  for (const run of runs) if (run.shown?.files?.length) addShownFiles(t.wrap, run.shown);
+  // And the files it showed (D392), behind an eye until pressed (D393).
+  for (const run of runs) if (run.shown?.files?.length) addShownFiles(t.wrap, run.shown, { covered: true });
 
   const shown = blocks.slice(-RUNS_DRAWN);
   const hidden = blocks.length - shown.length;

@@ -1125,8 +1125,11 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   fold (the first 200 lines; **Open** has all of it, always as text), a PDF to
   open, audio and video to play, anything else with **Download**.
 - **Read from where it is.** Nothing is copied into `.aida`. A file moved,
-  deleted or replaced by a link is an empty card saying "Not available"; put
-  back, it shows again.
+  deleted or replaced by a link is an empty card saying "Not available", with
+  **Refresh** to read it again once it's put back.
+- **Covered on a reload.** Reopen the panel or the conversation and each
+  preview waits behind **👁 Show preview**; nothing is read until you press
+  it ([D393](SUMMARIZE.md#d393)). Shown live in a turn, it loads at once.
 - **The model doesn't read it.** It's told the name, kind and size only. Tick
   **Show the model next message** to send a picture with your next message, or
   to put a file's path line in it; or just ask.
