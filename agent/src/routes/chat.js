@@ -15,7 +15,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 // is shared between these two routes precisely so they cannot disagree about
 // what a message is; the count was left duplicated, and a transcript one
 // accepts and the other rejects is a conversation you can hold and never send.
-import { isSessionId, MAX_MESSAGES } from '../sessions/store.js';
+import { isSessionId, isModelRef, MAX_MESSAGES } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
@@ -690,6 +690,27 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
  * because those two are answered differently on each transport: a route
  * has a status code to refuse with, and a socket has only a frame.
  */
+/** A rate limit as a provider says it: waiting one out, or giving up on one. */
+export function rateLimited(event) {
+  return event?.type === 'rate_limited' || (event?.type === 'error' && event.code === 'rate_limited');
+}
+
+/**
+ * The conversation's text fallback (D385) as a provider and model to call, or
+ * null: none set, the same as the model answering, a provider that is gone, or
+ * a model it no longer offers.
+ */
+export function fallbackFor(ctx, session, provider, model) {
+  const chosen = session?.fallback;
+  if (!isModelRef(chosen)) return null;
+  if (chosen.provider === provider?.name && chosen.model === model) return null;
+  let target;
+  try { target = ctx.providers.resolve(chosen.provider); } catch { return null; }
+  const offered = Array.isArray(target?.models) ? target.models.map((m) => m?.id ?? m) : [];
+  if (offered.length && !offered.includes(chosen.model)) return null;
+  return { provider: target, model: chosen.model };
+}
+
 export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, bare = false, cacheTtl = undefined, onTurn = null }) {
 
   /**
@@ -733,7 +754,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * keeps a caller that names nothing — the gateway, a `curl` — working as
    * it did.
    */
-  const model = namedModel(body, provider);
+  // `let`, as `provider` is: a rate limit can move the turn to the
+  // conversation's fallback (D385), and everything below reads the moved one.
+  let model = namedModel(body, provider);
   /**
    * The rung this turn runs at, recorded beside the model it runs on.
    *
@@ -864,7 +887,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * and no tool of any kind. An option of the caller's, never read from the
    * request body.
    */
-  const { system, systemParts, tools, used: skillsUsed } = bare
+  let { system, systemParts, tools, used: skillsUsed } = bare
     ? { system: '', systemParts: [], tools: [], used: [] }
     : composeTurn(ctx, provider, body.system, session, model, { delegated });
   // Every command this turn runs lands in the conversation's own directory,
@@ -905,7 +928,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     offered.clear();
     for (const t of tools) offered.add(t.name);
   };
-  const house = session?.id
+  let house = session?.id
     ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider })
     : null;
   /*
@@ -919,8 +942,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * among the agent calls still running when each one ends: the first back
    * cannot take what the others will need.
    */
-  const windowTokens = contextWindowFor(provider, model);
-  const reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
+  let windowTokens = contextWindowFor(provider, model);
+  let reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
   const startTokens = estimateTokens(system ?? '') + estimateVolume(body.messages);
   let resultTokens = 0;
   let agentCallsRunning = 0;
@@ -1038,11 +1061,46 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   // deliberately not one, so the three terminal states stay distinguishable.
   let failure = null;
 
+  /*
+   * The conversation's text fallback (D385): where the turn goes when its own
+   * model is rate-limited. At the first 429 — no waiting it out — and before
+   * the round has said or asked anything, the rest of the turn runs on the
+   * fallback, from the round that was limited: the system prompt and tools
+   * are composed again for it, and the reply says so. Once per turn; the next
+   * turn starts on the conversation's own model again.
+   */
+  const fallback = fallbackFor(ctx, session, provider, model);
+  let fellBack = null;
+  // The rung chosen for the conversation's model; the fallback runs at its own default.
+  let streamEffort = body.effort;
+  const moveToFallback = () => {
+    const from = { provider: provider.name, model };
+    provider = fallback.provider;
+    model = fallback.model;
+    streamEffort = undefined;
+    if (!bare) ({ system, systemParts, tools } = composeTurn(ctx, provider, body.system, session, model, { delegated }));
+    offered.clear();
+    for (const t of tools) offered.add(t.name);
+    house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider }) : null;
+    windowTokens = contextWindowFor(provider, model);
+    reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
+    fellBack = { from, reason: 'rate_limited' };
+    // On the turn record, so a snapshot, the scribe and `chat_finished` name
+    // the model that answered.
+    Object.assign(turn, { provider: provider.name, model, effort: null, fallback: fellBack });
+    log.info('turn_fell_back', { id: turn.id, sessionId: session?.id ?? null, from: `${from.provider}/${from.model}`, to: `${provider.name}/${model}` });
+    turn.emit({ type: 'fallback', provider: provider.name, model, from, reason: 'rate_limited' });
+  };
+
   try {
     for (;;) {
       const toolCalls = [];
       let assistantContent = null;
       stopReason = null;
+      // Whether this round has said or asked anything yet: only a round that
+      // has not can be asked again of the fallback.
+      let roundSpoke = false;
+      let limited = false;
 
       for await (const event of provider.stream({
         messages: conversation,
@@ -1055,7 +1113,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // whole of the fix: the adapters already honour a named model, and
         // nothing was naming one.
         model,
-        effort: body.effort,
+        effort: streamEffort,
         // Codex's Fast mode, when this conversation has it on for this
         // provider and model (D277, D282). Read from the record, which Apply
         // writes before any turn; only Codex reads it.
@@ -1087,6 +1145,12 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         },
       })) {
         if (turn.stopped) break;
+
+        if (fallback && !fellBack && !roundSpoke && rateLimited(event)) {
+          limited = true;
+          break;
+        }
+        if (event.type === 'text' || event.type === 'thinking' || event.type === 'tool_use' || event.type === 'done') roundSpoke = true;
 
         if (event.type === 'tool_use') {
           toolCalls.push(event);
@@ -1129,6 +1193,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         turn.emit(event);
       }
 
+      if (limited && !turn.stopped) {
+        moveToFallback();
+        continue;
+      }
       if (turn.stopped || toolCalls.length === 0) break;
 
       const seen = guard.saw(toolCalls);

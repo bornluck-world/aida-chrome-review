@@ -1106,6 +1106,15 @@ besides the one it chats with, kept on the conversation like its other settings
   [Pictures](#pictures).
 - **TTS** — a speech model ticked on a key card. Kept for reading replies aloud,
   which isn't built yet.
+- **Fallback** — any model the Chat picker offers. At the conversation's first
+  rate limit (HTTP 429, including a Codex sign-in at its usage limit) the rest
+  of that turn runs on it at once, without waiting the limit out, from the
+  round that was limited, at the fallback's own default effort. The reply is
+  stamped with the fallback and says "Answered by the fallback · gpt-5.5 was
+  rate-limited". Once per turn; the next turn starts on the conversation's own
+  model again. A round that has already written something is not moved, and
+  nothing else (no credit, a server error, a refused key) moves a turn
+  ([D386](SUMMARIZE.md#d386)).
 
 A choice whose model has since been unticked stays shown as "no longer ticked",
 and the line under it says it isn't used.

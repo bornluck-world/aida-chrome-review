@@ -196,6 +196,8 @@ function emptySession(id, now) {
      */
     imageModel: null,
     ttsModel: null,
+    /** The text model a turn moves to when this one's is rate-limited, or null (D385). */
+    fallback: null,
     /**
      * Which model answers here, and at what rung.
      *
@@ -278,7 +280,7 @@ const metaOf = (s) => JSON.stringify([
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
-  s.imageModel ?? null, s.ttsModel ?? null,
+  s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null,
 ]);
 
 /**
@@ -592,6 +594,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // Checked by the route; null puts each back to its default (D385).
       if (patch.imageModel === null || patch.imageModel === 'off') session.imageModel = patch.imageModel;
       else if (isModelRef(patch.imageModel)) session.imageModel = { provider: patch.imageModel.provider, model: patch.imageModel.model };
+      if (patch.fallback === null) session.fallback = null;
+      else if (isModelRef(patch.fallback)) session.fallback = { provider: patch.fallback.provider, model: patch.fallback.model };
       if (patch.ttsModel === null) session.ttsModel = null;
       else if (isModelRef(patch.ttsModel)) session.ttsModel = { provider: patch.ttsModel.provider, model: patch.ttsModel.model };
       // `'5m'` and `null` are the same choice, kept as `null`.

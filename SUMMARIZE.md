@@ -382,6 +382,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D383](#d383) | A Google key has Fast (priority, and says when Google ran standard), keeps its requests out of AI Studio's logs, and a Gemini reply says why it ended | 2026-11-12 |
 | [D384](#d384) | A key's models show their price, cache price and Fast price, copied from OpenAI's and Google's pricing pages with the day they were read, and a price change or reroute takes over on its date | 2026-11-12 |
 | [D385](#d385) | A chat has a Settings tab — who draws for it (Default, Off, or a key's ticked image model) and its speech model; a key's ticked image and speech models leave the Chat picker, and its card's picture picker goes | 2026-11-12 |
+| [D386](#d386) | A chat's Settings has a text fallback: at the first rate limit the rest of the turn moves to it, once, and the reply says so | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21261,3 +21262,62 @@ Checked:
   use, no picker), `agents-ui.test.js` (nine tabs).
 - **Mutation-checked:** 30, each caught.
 - **Full suite:** 2,273 total, 2,258 passing, 1 failing (the macOS dialog-app timeout in `file-pick.test.js`, CHECKLIST; it passed alone), 14 skipped.
+
+## D386
+
+**A chat's Settings has a text fallback: at the first rate limit the rest of the turn moves to it, once, and the reply says so.** 2026-11-12.
+
+The second half of D385's plan. Asked: the fallback "support text now only;
+rate limit case only", and, of when to switch, "At the first 429": no waiting
+it out on the conversation's own model.
+
+**The setting:** `session.fallback`, `null` or `{ provider, model }`, any
+model the Chat picker offers; checked by `PATCH /sessions/:id`, kept as the
+name pair, and part of the settings' timecode. Settings has a third select,
+Fallback (None, then the Chat picker's list), with a line saying what it does,
+"The same as this chat's model, so it is never used", or "No longer offered
+in the Chat picker, so it is not used".
+
+**The move** (`runChatTurn`, `routes/chat.js`):
+- `fallbackFor` resolves the setting at the start of the turn: none, the same
+  as the model answering, a provider gone, or a model its provider no longer
+  offers is no fallback.
+- `rateLimited(event)`: a `rate_limited` event (a wait about to be taken) or
+  an `error` with code `rate_limited` (one given up on, such as a Codex usage
+  limit hours long). The first one, in a round that has not yet said, thought
+  or asked anything, ends that request and the round is asked again of the
+  fallback: no countdown, no wait.
+- The turn's `provider`, `model`, system prompt, tools, house calls and window
+  are taken again for the fallback; it runs at its own default rung (the
+  conversation's effort was chosen for its own model). Tool rounds already run
+  stay in the conversation it is given.
+- Once per turn: a fallback that is limited too says so as any limit does.
+  A round that has already written something is not moved, so nothing is said
+  twice by two models. Nothing but a rate limit moves a turn.
+- The turn record takes the new provider and model and `fallback: { from,
+  reason: 'rate_limited' }`; the scribe writes it on the reply, the snapshot
+  carries it, `chat_finished` names the model that answered, and
+  `turn_fell_back` is logged. A `fallback` event tells the panel.
+- `PATCH /sessions/:id` checks a message's `fallback` (the model it moved
+  from, and `rate_limited`), since a panel saves the line back.
+
+**The panel:** the `fallback` event restamps the reply with the model now
+answering and puts "Answered by the fallback · gpt-5.5 was rate-limited" over
+its words (the provider on hover); a reattached panel, a saved record and a
+reopened transcript keep it.
+
+Checked:
+- **Tests:** `chat-fallback.test.js`, 4 new, through the agent with two
+  scripted providers: a wait moves the turn at once (no countdown, the
+  fallback's model and default rung, the stored reply and the snapshot naming
+  both); a limit given up on moves too, after a tool round, with that round in
+  the conversation; no fallback, a round that spoke, a fallback limited too,
+  and a server error each stay as before; the setting resolved and checked, and
+  a reply's note checked on save. `chat-settings-ui.test.js`, 3 new: the select
+  and its notes, saving it, a choice that is the chat's own or no longer
+  offered, and the reply's line, once, above the words.
+- **Mutation-checked:** 21, each caught.
+- Updated: `chat-ui.test.js` pinned `chat.js`'s whole import line from the
+  store; it now checks only that `MAX_MESSAGES` comes from there, which was its
+  point (it failed the first full run when `isModelRef` joined the line).
+- **Full suite:** 2,280 total, 2,266 passing, 0 failing, 14 skipped.

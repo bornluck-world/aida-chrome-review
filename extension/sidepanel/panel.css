@@ -4380,3 +4380,5 @@ html[data-web] body.panel {
 .tool-info { opacity: 0.85; cursor: default; }
 .tool-info input { cursor: not-allowed; }
 .key-uses { margin: 0 0 2px; }
+/* Over a reply the conversation's fallback answered (D385). */
+.turn-fallback { font-size: 10px; color: var(--muted); margin: 0 0 2px; }

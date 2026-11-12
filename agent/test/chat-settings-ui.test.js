@@ -31,6 +31,7 @@ class Node {
   get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
   set textContent(v) { this.children = []; this.own = String(v); }
   append(...kids) { this.children.push(...kids); }
+  insertBefore(node, before) { this.children.splice(Math.max(0, this.children.indexOf(before)), 0, node); }
   replaceChildren(...kids) { this.children = []; this.own = ''; this.append(...kids); }
   setAttribute(k, v) { this.attrs[k] = v; }
   *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
@@ -47,8 +48,16 @@ const MEDIA = {
   },
 };
 
-function lift({ session = { id: 's1', imageModel: null, ttsModel: null }, media = MEDIA, reply = { ok: true, data: {} } } = {}) {
-  const nodes = { settingsImage: new Node('select'), settingsTts: new Node('select'), settingsImageNote: new Node('div'), settingsTtsNote: new Node('div') };
+const PICKER = [
+  { provider: 'codex', model: 'gpt-5.6-sol', label: 'subs · codex · gpt-5.6-sol' },
+  { provider: 'google-studio', model: 'gemini-3.8-flash', label: 'key · Studio · gemini-3.8-flash' },
+];
+
+function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback: null }, media = MEDIA, reply = { ok: true, data: {} }, bound = ['codex', 'gpt-5.6-sol'] } = {}) {
+  const nodes = {
+    settingsImage: new Node('select'), settingsTts: new Node('select'), settingsFallback: new Node('select'),
+    settingsImageNote: new Node('div'), settingsTtsNote: new Node('div'), settingsFallbackNote: new Node('div'),
+  };
   const sent = [];
   const scope = {
     document: { createElement: (tag) => new Node(tag) },
@@ -64,13 +73,20 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null }, media 
     refreshSentBody: () => {},
     renderTools: () => {},
     skillCatalog: null,
+    // The Chat picker's list, as `chatChoices` gives it from the providers.
+    chatChoices: (providers) => (providers === 'cache' ? PICKER : []),
+    providerCache: 'cache',
+    selectedProvider: bound[0],
+    selectedModel: bound[1],
+    providerShown: (name) => `shown:${name}`,
   };
   const code = [
     'let session = __session;',
     'let chatMedia = null;',
     constLine('mediaKey'),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia'].map(source),
-    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, renderChatSettings, session: () => session, setSession: (s) => { session = s; } };',
+    constLine('choiceKey'),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
   return { ...api, nodes, sent };
@@ -171,4 +187,59 @@ test('Settings is the last chat tab, its message has a handler, and a tick shows
   }
   assert.equal(typeof createHandlers()[MSG.SESSION_MEDIA], 'function');
   assert.match(source('setChatSection'), /if \(name === 'settings' \|\| name === 'tools'\) loadChatMedia\(\);/);
+});
+
+/* ---------- the text fallback ---------- */
+
+test('Fallback lists None and every model the Chat picker offers, and says when it is used', async () => {
+  const h = lift();
+  await h.loadChatMedia();
+  assert.deepEqual(options(h.nodes.settingsFallback), [
+    ['', 'None'],
+    ['codex::gpt-5.6-sol', 'subs · codex · gpt-5.6-sol'],
+    ['google-studio::gemini-3.8-flash', 'key · Studio · gemini-3.8-flash'],
+  ]);
+  assert.equal(h.nodes.settingsFallback.value, '');
+  assert.equal(h.nodes.settingsFallbackNote.textContent, 'Used when this chat’s model is rate-limited: the rest of that turn runs on it, at once.');
+  await h.chooseChatMedia('fallback', 'google-studio::gemini-3.8-flash');
+  assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', fallback: { provider: 'google-studio', model: 'gemini-3.8-flash' } }]);
+  assert.equal(h.nodes.settingsFallback.value, 'google-studio::gemini-3.8-flash');
+  assert.equal(h.nodes.settingsFallbackNote.textContent, 'At this chat’s first rate limit, the rest of that turn runs on it. The next turn starts on the chat’s own model again.');
+  await h.chooseChatMedia('fallback', '');
+  assert.deepEqual(h.sent.at(-2)[1], { id: 's1', fallback: null });
+});
+
+test('a fallback that is the chat\'s own model, or no longer offered, says it is not used', async () => {
+  const same = lift({ session: { id: 's1', fallback: { provider: 'codex', model: 'gpt-5.6-sol' } } });
+  await same.loadChatMedia();
+  assert.equal(same.nodes.settingsFallbackNote.textContent, 'The same as this chat’s model, so it is never used.');
+  const gone = lift({ session: { id: 's1', fallback: { provider: 'openai-x', model: 'gpt-5.5' } }, reply: { ok: false, error: 'down' } });
+  await gone.loadChatMedia();
+  assert.deepEqual(options(gone.nodes.settingsFallback).at(-1), ['openai-x::gpt-5.5', 'gpt-5.5 · no longer offered']);
+  assert.equal(gone.nodes.settingsFallbackNote.textContent, 'No longer offered in the Chat picker, so it is not used.');
+  await gone.chooseChatMedia('fallback', '');
+  assert.equal(gone.nodes.settingsFallbackNote.textContent, 'Could not save: down');
+});
+
+test('a reply the fallback answered says so over its words, once, and names what it moved from on hover', () => {
+  const h = lift();
+  const wrap = new Node('div');
+  const bubble = new Node('div');
+  wrap.append(new Node('div'), bubble);
+  const t = { wrap, bubble };
+  h.markFallback(t, { from: { provider: 'openai-o', model: 'gpt-5.5' }, reason: 'rate_limited' });
+  h.markFallback(t, { from: { provider: 'openai-o', model: 'gpt-5.5' }, reason: 'rate_limited' });
+  const lines = wrap.children.filter((n) => n.className === 'turn-fallback');
+  assert.equal(lines.length, 1);
+  assert.equal(wrap.children.indexOf(lines[0]), 1, 'above the words');
+  assert.equal(lines[0].textContent, 'Answered by the fallback · gpt-5.5 was rate-limited');
+  assert.match(lines[0].title, /^shown:openai-o · gpt-5\.5 was rate-limited/);
+  h.markFallback({ wrap: new Node('div'), bubble: new Node('div') }, null);
+  // The event, the snapshot, the saved record and a reopened transcript all carry it.
+  assert.match(panelJs, /case 'fallback':[\s\S]{0,400}markFallback\(first, turnFallback\)/);
+  assert.match(panelJs, /if \(snap\.fallback\?\.from\) turnFallback = snap\.fallback;/);
+  assert.match(panelJs, /\.\.\.\(turnFallback \? \{ fallback: turnFallback \} : \{\}\),/);
+  assert.match(panelJs, /\.\.\.\(m\.fallback\?\.from \? \{ fallback: m\.fallback \} : \{\}\),/);
+  assert.match(panelJs, /if \(m\.role === 'assistant' && m\.fallback\?\.from\) markFallback\(t, m\.fallback\);/);
+  assert.ok(panelHtml.includes('id="settingsFallback"'));
 });

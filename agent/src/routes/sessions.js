@@ -115,6 +115,9 @@ function invalidPatch(body) {
   if (body.ttsModel !== undefined && body.ttsModel !== null && !isModelRef(body.ttsModel)) {
     return 'ttsModel must be null or { provider, model }';
   }
+  if (body.fallback !== undefined && body.fallback !== null && !isModelRef(body.fallback)) {
+    return 'fallback must be null or { provider, model }';
+  }
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
     return 'useLongMemory must be a boolean';
   }
@@ -198,6 +201,12 @@ function invalidPatch(body) {
       // because a save sends the whole archive: refusing a line the agent
       // wrote would refuse every save of the conversation after it (D254).
       if (m.scheduled !== undefined && !isTaskId(m.scheduled)) return 'message scheduled must be a task id';
+      // The model a reply moved from when the conversation's fallback answered
+      // it (D385), which the agent writes and a panel saves back unchanged.
+      if (m.fallback !== undefined) {
+        if (!m.fallback || typeof m.fallback !== 'object' || !isModelRef(m.fallback.from)) return 'message fallback needs the model it moved from';
+        if (m.fallback.reason !== 'rate_limited') return 'message fallback reason must be rate_limited';
+      }
       // Which command a rerun line ran again (D318), named by its job id.
       if (m.rerun !== undefined) {
         if (m.role !== 'user' || !m.rerun || typeof m.rerun !== 'object' || Array.isArray(m.rerun)) {

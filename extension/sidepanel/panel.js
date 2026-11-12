@@ -3183,6 +3183,8 @@ function runTurn({ followId = null } = {}) {
       // intended — and the two differ exactly when it matters.
       provider: turnProvider ?? undefined,
       effort: turnEffort ?? undefined,
+      // The model it moved from at a rate limit (D385), as the agent writes it.
+      ...(turnFallback ? { fallback: turnFallback } : {}),
       at,
       ...(rounds ? { rounds } : {}),
       // Bookkeeping like `at` and `rounds`: stored on disk, stripped before
@@ -3231,6 +3233,8 @@ function runTurn({ followId = null } = {}) {
   // this waits for its answer rather than seeding a value it would then have
   // to unsay.
   let turnEffort = null;
+  // The model this turn moved from at a rate limit, once it has (D385).
+  let turnFallback = null;
 
   port.onMessage.addListener((event) => {
     switch (event.type) {
@@ -3272,6 +3276,7 @@ function runTurn({ followId = null } = {}) {
         if (snap.model) turnModel = snap.model;
         if (snap.provider) turnProvider = snap.provider;
         if (snap.effort !== undefined) turnEffort = snap.effort;
+        if (snap.fallback?.from) turnFallback = snap.fallback;
         // A turn that finished while nobody was watching reports no `done` to
         // this panel — the snapshot is what it gets instead. Both stamps are
         // the agent's, so the subtraction stays on one clock.
@@ -3293,6 +3298,7 @@ function runTurn({ followId = null } = {}) {
         // Onto the bubble this turn is writing into, not the first one: a
         // reattach mid-run happens after any number of round boundaries.
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
+        markFallback(first, turnFallback);
         /*
          * The reasoning. An agent that gives each command its round's reasoning
          * (`thought` on the run) also says what no command has claimed yet —
@@ -3688,6 +3694,19 @@ function runTurn({ followId = null } = {}) {
         follow();
         break;
       }
+
+      // The conversation's model was rate-limited and the rest of the turn
+      // runs on its fallback (D385): the reply is stamped with the one
+      // answering, and says why.
+      case 'fallback':
+        turnProvider = event.provider ?? turnProvider;
+        turnModel = event.model ?? turnModel;
+        turnEffort = null;
+        turnFallback = { from: event.from, reason: event.reason ?? 'rate_limited' };
+        stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
+        markFallback(first, turnFallback);
+        working.set(`Moved to ${event.model ?? 'the fallback'}`);
+        break;
 
       case 'rate_limited': {
         target().wrap.classList.remove('is-quiet');
@@ -4313,6 +4332,23 @@ async function continueWith(wrap, key) {
 }
 
 /** A line Continue sent, not the person (D364). */
+/**
+ * "Answered by the fallback · gpt-5.5 was rate-limited" over a reply the
+ * conversation's fallback answered (D385). The row above already names the
+ * model that did; this says why it is not the conversation's own.
+ */
+function markFallback(t, fallback) {
+  if (!t?.wrap || !t.bubble || !fallback?.from?.model) return;
+  const line = t.fallbackLine ?? document.createElement('div');
+  line.className = 'turn-fallback';
+  line.textContent = `Answered by the fallback · ${fallback.from.model} was rate-limited`;
+  line.title = `${providerShown(fallback.from.provider)} · ${fallback.from.model} was rate-limited, so the rest of the turn ran on this chat’s fallback (Settings).`;
+  if (!t.fallbackLine) {
+    t.wrap.insertBefore(line, t.bubble);
+    t.fallbackLine = line;
+  }
+}
+
 function markContinued(t) {
   const label = t?.wrap?.querySelector('.who > span');
   if (!label) return;
@@ -7465,6 +7501,7 @@ async function refreshSessionSettings() {
       autoTasks: next.autoTasks === true,
       imageModel: next.imageModel ?? null,
       ttsModel: next.ttsModel ?? null,
+      fallback: next.fallback ?? null,
       shortMemory: next.shortMemory ?? '',
       useLongMemory: next.useLongMemory !== false,
     };
@@ -7941,6 +7978,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // way back in — correct at every step and gone by the time you read it.
       ...(m.provider ? { provider: m.provider } : {}),
       ...(m.effort ? { effort: m.effort } : {}),
+      // Named here for the reason the comments around it give (D385).
+      ...(m.fallback?.from ? { fallback: m.fallback } : {}),
       ...(Number.isFinite(m.at) ? { at: m.at } : {}),
       // Every field the store keeps has to be named here, and this list is the
       // reason the comment above it exists — `rounds` was written to disk,
@@ -8644,6 +8683,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // A line written before these were recorded has a model and nothing else,
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
+    if (m.role === 'assistant' && m.fallback?.from) markFallback(t, m.fallback);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
     if (m.role === 'user' && m.continued === true) markContinued(t);
     const commandLine = userCommandLine(m);
@@ -13500,12 +13540,35 @@ function renderChatSettings() {
   el('settingsTtsNote').textContent = choices.speech.length || tts
     ? 'Kept for reading replies aloud, which is not built yet.'
     : 'Tick a speech model (…-tts) on a key card in Model → Keys to choose it here.';
+
+  // Fallback (D385): any model the Chat picker offers.
+  const fallbackSelect = el('settingsFallback');
+  if (!fallbackSelect) return;
+  const offered = chatChoices(providerCache ?? []);
+  const fallback = session?.fallback ?? null;
+  const fallbackValue = fallback ? mediaKey(fallback) : '';
+  const fallbackOptions = [option('', 'None'), ...offered.map((c) => option(choiceKey(c), c.label))];
+  if (fallback && !offered.some((c) => choiceKey(c) === fallbackValue)) {
+    fallbackOptions.push(option(fallbackValue, `${fallback.model} · no longer offered`));
+  }
+  fallbackSelect.replaceChildren(...fallbackOptions);
+  fallbackSelect.value = fallbackValue;
+  const own = selectedProvider && selectedModel ? `${selectedProvider}::${selectedModel}` : null;
+  el('settingsFallbackNote').textContent = !fallback
+    ? 'Used when this chat’s model is rate-limited: the rest of that turn runs on it, at once.'
+    : fallbackValue === own
+      ? 'The same as this chat’s model, so it is never used.'
+      : (offered.some((c) => choiceKey(c) === fallbackValue)
+        ? 'At this chat’s first rate limit, the rest of that turn runs on it. The next turn starts on the chat’s own model again.'
+        : 'No longer offered in the Chat picker, so it is not used.');
 }
 
 /** Save one Settings choice on the conversation, then ask the agent who draws now. */
 async function chooseChatMedia(field, value) {
   if (!session) return;
-  const options = chatMedia?.choices?.[field === 'imageModel' ? 'image' : 'speech'] ?? [];
+  const options = field === 'fallback'
+    ? chatChoices(providerCache ?? [])
+    : (chatMedia?.choices?.[field === 'imageModel' ? 'image' : 'speech'] ?? []);
   const found = options.find((c) => mediaKey(c) === value);
   const ref = found ? { provider: found.provider, model: found.model } : undefined;
   const next = field === 'imageModel'
@@ -13515,7 +13578,7 @@ async function chooseChatMedia(field, value) {
   if (next === undefined) return;
   const res = await send(MSG.SESSION_PATCH, { id: session.id, [field]: next });
   if (!res.ok) {
-    showError(el(field === 'imageModel' ? 'settingsImageNote' : 'settingsTtsNote'), `Could not save: ${explainReply(res)}`);
+    showError(el({ imageModel: 'settingsImageNote', ttsModel: 'settingsTtsNote', fallback: 'settingsFallbackNote' }[field]), `Could not save: ${explainReply(res)}`);
     return;
   }
   session = { ...session, ...res.data, [field]: next };
@@ -13525,6 +13588,7 @@ async function chooseChatMedia(field, value) {
 
 el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageModel', e.target.value));
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
+el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
 
 /* ---------- Chat: memory ---------- */
 

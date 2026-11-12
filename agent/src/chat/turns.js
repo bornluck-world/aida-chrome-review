@@ -179,6 +179,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       // reattaches labels the reply from this, and "which model" without "at
       // what effort" is half of what produced the answer.
       effort: turn.effort,
+      // The model it moved from, once the conversation's fallback took over (D385).
+      ...(turn.fallback ? { fallback: turn.fallback } : {}),
       startedAt: turn.startedAt,
       finishedAt: turn.finishedAt,
       // The agent's clock at the moment of the snapshot. A phone's clock is
