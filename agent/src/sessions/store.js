@@ -165,10 +165,13 @@ function emptySession(id, now) {
     /**
      * Whether this conversation's model may attach agents and manage scheduled
      * tasks on its own, with `add_agent`, and `schedule_task`, `list_tasks`,
-     * `update_task` and `cancel_task` (D313, D330). Off until a tick in the Agents or the Scheduler tab says so.
+     * `update_task` and `cancel_task` (D313, D330). Agents are off until a tick
+     * in the Agents tab says so; tasks are on in a new conversation (D394),
+     * and the Scheduler tab's tick turns them off. A conversation made before
+     * keeps what it had.
      */
     autoAgents: false,
-    autoTasks: false,
+    autoTasks: true,
     /**
      * A chat's Settings (D385). `imageModel`: null (Default — the chat's own
      * provider draws), `'off'`, or `{ provider, model }`, a key's ticked
@@ -272,11 +275,18 @@ const metaOf = (s) => JSON.stringify([
  * at all, to when it was made, so a new conversation is still the newest.
  */
 export function chattedAt(session) {
-  const messages = Array.isArray(session?.messages) ? session.messages : [];
+  // A scheduled ping's or command's line (D394) is not chatting: it does not
+  // bring a conversation up the list.
+  const messages = (Array.isArray(session?.messages) ? session.messages : []).filter((m) => !m?.aside);
   if (messages.length === 0) return session?.createdAt ?? session?.updatedAt ?? 0;
   // Kept in time order (inTimeOrder), so the last line is the newest.
   const last = messages.at(-1)?.at;
   return Number.isFinite(last) ? last : (session.updatedAt ?? session.createdAt ?? 0);
+}
+
+/** How many lines are the chat: all but the ones a scheduled ping or command wrote aside (D394). */
+export function chatCount(messages) {
+  return (Array.isArray(messages) ? messages : []).filter((m) => !m?.aside).length;
 }
 
 function summarise(session) {
@@ -284,7 +294,8 @@ function summarise(session) {
   // Compactions go the same way the transcript does, and for the same reason:
   // each one carries a whole summary, so twenty sessions in a dropdown would
   // drag every summary they have ever produced along with them.
-  return { ...rest, messageCount: messages.length, compactionCount: compactions?.length ?? 0, chattedAt: chattedAt(session) };
+  // Lines of the chat only: a scheduled ping's or command's (D394) is not one.
+  return { ...rest, messageCount: chatCount(messages), compactionCount: compactions?.length ?? 0, chattedAt: chattedAt(session) };
 }
 
 export function createSessionStore({ home = aidaHome() } = {}) {

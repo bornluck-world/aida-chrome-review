@@ -82,7 +82,7 @@ export function headlessBody(session, { provider, model, effort = null, ask, wir
  * for parks the turn until a panel opens the conversation, as a detached
  * turn's always has.
  */
-export function runHeadless({ body, provider, runTurn, delegated = null, scheduled = null, bare = false, cacheTtl = undefined, onTurn = null }) {
+export function runHeadless({ body, provider, runTurn, delegated = null, scheduled = null, aside = null, bare = false, cacheTtl = undefined, onTurn = null }) {
   return runTurn({
     body,
     provider,
@@ -90,6 +90,7 @@ export function runHeadless({ body, provider, runTurn, delegated = null, schedul
     headless: true,
     ...(delegated ? { delegated } : {}),
     ...(scheduled ? { scheduled } : {}),
+    ...(aside ? { aside } : {}),
     ...(bare ? { bare: true } : {}),
     // A scheduled task's own cache length, given only with its own model (D375).
     ...(cacheTtl !== undefined ? { cacheTtl } : {}),

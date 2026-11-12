@@ -96,7 +96,8 @@ test('the system prompt goes from what changes least to what changes most', asyn
   agent.ctx.providers = { size: 1, default: provider, resolve: () => provider, list: () => [] };
 
   const s = agent.ctx.sessions.create();
-  agent.ctx.sessions.update(s.id, { skills: ['notes'], shortMemory: 'we looked at C: earlier' });
+  // Tasks off (on in a new conversation, D394): the clock they add is not what this measures.
+  agent.ctx.sessions.update(s.id, { skills: ['notes'], shortMemory: 'we looked at C: earlier', autoTasks: false });
   agent.ctx.sessions.setLongMemory('the user prefers PowerShell 7');
 
   const res = await agent.fetch('/chat/preview', {
@@ -138,7 +139,7 @@ test('a turn hands the provider the same parts, so Claude can mark the stable on
   };
   agent.ctx.providers = { size: 1, default: provider, resolve: () => provider, list: () => [] };
   const s = agent.ctx.sessions.create();
-  agent.ctx.sessions.update(s.id, { shortMemory: 'we looked at C: earlier' });
+  agent.ctx.sessions.update(s.id, { shortMemory: 'we looked at C: earlier', autoTasks: false });
 
   const res = await agent.fetch('/chat', {
     method: 'POST',

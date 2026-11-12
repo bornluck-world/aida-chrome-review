@@ -111,6 +111,16 @@ const conversations = {
     ],
     compactions: [],
   },
+  'a scheduled ping and command, written aside (D394)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'kept' },
+      { id: 'm-2', role: 'user', content: 'ping', scheduled: 'task-1', aside: 'ping' },
+      { id: 'm-3', role: 'assistant', content: 'pong', aside: 'ping', thinking: 'hm' },
+      { id: 'm-4', role: 'user', content: '', scheduled: 'task-2', aside: 'command', tools: [{ id: 't-1', jobId: 'j1', command: 'ls', status: 'Exit 0', output: 'f' }] },
+      { id: 'm-5', role: 'assistant', content: 'also kept' },
+    ],
+    compactions: [],
+  },
 };
 
 for (const [name, session] of Object.entries(conversations)) {

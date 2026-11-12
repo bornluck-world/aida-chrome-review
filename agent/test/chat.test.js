@@ -429,6 +429,8 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
   withProvider(agent, { ...stubProvider([]), supportsTools: true, contextTokens: 1_050_000 });
 
   const s = agent.ctx.sessions.create();
+  // Tasks off (on in a new conversation, D394): their tools are not what this lists.
+  agent.ctx.sessions.update(s.id, { autoTasks: false });
   const before = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(before.body.skills.sort(), ['alpha', 'beta'], 'no opinion means both auto-load');
 
@@ -638,7 +640,7 @@ test('ticking a tool cannot raise the shell ceiling', async (t) => {
   withProvider(agent, { ...stubProvider([]), supportsTools: true });
 
   const s = agent.ctx.sessions.create();
-  agent.ctx.sessions.update(s.id, { tools: ['run_powershell'] });
+  agent.ctx.sessions.update(s.id, { tools: ['run_powershell'], autoTasks: false });
   const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(body.tools, []);
 });

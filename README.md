@@ -1267,14 +1267,23 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   Terminal.app on macOS, your desktop's terminal on Linux, a console on Windows.
   What it prints is also copied back: it goes into the conversation as your own
   line, **Scheduled task ran a command**, with a card like a Rerun's that fills
-  as the command runs and ends on its exit code. The model reads it on the next
-  turn as something you did. The window stays open as your shell when the
+  as the command runs and ends on its exit code. The window stays open as your shell when the
   command ends. The copy goes through a pipe, so a program that only draws
   colour or a progress bar on a terminal draws it plainly (D321).
   A **ping** (D366) sends its text and nothing else: no instruction, history,
   memory, skills, tools or files. It is for checking that a model answers.
   Its question and reply are still written into the conversation. An empty
   ping sends `ping`, and a row switched to Ping starts with that text.
+- **Only a prompt is part of the chat** ([D394](SUMMARIZE.md#d394)).
+  - **Ping and command lines are kept aside.** They show in the conversation,
+    a little faded, with **Not sent to the model**.
+  - **The model never reads them,** no compaction summarises them, and they
+    don't count as messages or move the conversation up the list.
+  - **Reply** on a ping's answer or a command's card puts the result at the top
+    of your draft, so the model reads it once you send.
+  - **A prompt fills the window like a typed message.** Once it passes 70% of
+    the model's window, the agent compacts the conversation, even with every
+    panel closed.
 - **A prompt's or ping's model** (D363), on the line under the head:
   "The conversation's model" (the default), or any model the chat picker
   offers. A chosen model is used for this task's sends only; the conversation
@@ -1324,8 +1333,9 @@ it, or with ▲ ▼. The order is for display only, kept in this browser.
 - **Limits**, all optional in `config.json`:
   `"scheduler": { "maxPerConversation": 20, "maxTasks": 200, "graceSeconds": 60 }`.
 
-**Let the model manage tasks** is a tick beside Add task, off until you tick
-it, per conversation. While it is on, the model is offered `schedule_task`,
+**Let the model manage tasks** is a tick beside Add task, per conversation.
+It's on in a new conversation (D394); conversations made before keep what they
+had, and unticking turns it off. While it is on, the model is offered `schedule_task`,
 `list_tasks`, `update_task` and `cancel_task`, and can add, read, change and
 remove this conversation's tasks while it answers, for example when you ask it
 to plan something and remind you, or to move a reminder to Friday.

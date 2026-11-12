@@ -50,7 +50,8 @@ export function manageRoutes(ctx) {
         // button never offers what the agent would refuse.
         compactions: groups.length,
         compactedAt: groups.at(-1)?.at ?? null,
-        toCompact: tail.length,
+        // Lines of the chat only (D394).
+        toCompact: tail.filter((m) => !m.aside).length,
         compactable: tail.length > 0 && wireMessages(whole).length > 0,
       };
     });

@@ -178,6 +178,12 @@ function invalidPatch(body) {
       // because a save sends the whole archive: refusing a line the agent
       // wrote would refuse every save of the conversation after it (D254).
       if (m.scheduled !== undefined && !isTaskId(m.scheduled)) return 'message scheduled must be a task id';
+      // A scheduled ping's or command's line (D394), which the agent writes:
+      // only on a line a task wrote, and only those two kinds.
+      if (m.aside !== undefined) {
+        if (m.aside !== 'ping' && m.aside !== 'command') return 'message aside must be ping or command';
+        if (m.role === 'user' && m.scheduled === undefined) return 'message aside is only on a line a scheduled task wrote';
+      }
       // The model a reply moved from when the conversation's fallback answered
       // it (D385), which the agent writes and a panel saves back unchanged.
       if (m.fallback !== undefined) {

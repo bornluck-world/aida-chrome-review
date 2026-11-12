@@ -137,14 +137,17 @@ const inAnHour = () => {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 };
 
-/* ---------- off by default ---------- */
+/* ---------- the defaults ---------- */
 
-test('both ticks start off, and with them off the model is offered neither and cannot call either', async (t) => {
+test('agents start off and tasks on (D394); with both off the model is offered neither and cannot call either', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const model = scripted([[{ name: 'schedule_task', input: { text: 'x', when: 'at', at: inAnHour() } }]]);
   withProviders(agent, [model]);
-  const a = conversation(agent);
+  const fresh = agent.ctx.sessions.create({ title: 'New' });
+  assert.equal(fresh.autoAgents, false);
+  assert.equal(fresh.autoTasks, true, 'a new conversation lets its model manage tasks');
+  const a = conversation(agent, { autoTasks: false });
   assert.equal(a.autoAgents, false);
   assert.equal(a.autoTasks, false);
 

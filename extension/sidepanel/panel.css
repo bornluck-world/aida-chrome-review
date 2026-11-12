@@ -1248,6 +1248,10 @@ body.panel { min-width: 360px; }
   opacity: 0.75;
 }
 .turn.rerun-line > .bubble + .tool-group { margin-top: 6px; }
+/* A scheduled ping's or command's line (D394): shown, never sent to the model. */
+.turn.is-aside > .bubble, .turn.is-aside > .tool-group { opacity: 0.72; }
+.aside-note { display: flex; align-items: center; gap: 10px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
+.aside-reply { font-size: 11px; }
 
 /*
   A rendered message.

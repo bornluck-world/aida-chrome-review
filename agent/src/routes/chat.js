@@ -710,7 +710,7 @@ export function fallbackFor(ctx, session, provider, model) {
   return { provider: target, model: chosen.model };
 }
 
-export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, bare = false, cacheTtl = undefined, onTurn = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, aside = null, bare = false, cacheTtl = undefined, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -774,6 +774,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     provider: provider.name,
     model,
     effort,
+    // Only from the scheduler's own arguments, never from the body (D394).
+    scheduled: Boolean(scheduled),
+    aside: scheduled && aside === 'ping' ? 'ping' : null,
   });
 
   // Every event the loop produces goes to the turn, which records it and
@@ -808,11 +811,13 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // never a caller's: a panel could otherwise label its own question as
       // somebody else's. `scheduled` — the task that sent it — likewise, and
       // it comes from the scheduler's own argument, never from the body.
-      const { from, scheduled: _claimed, ...asked } = body.question;
+      // `aside` (D394) the same: a ping's question, marked by the scheduler.
+      const { from, scheduled: _claimed, aside: _aside, ...asked } = body.question;
       const line = {
         ...asked,
         ...(delegated && from ? { from } : {}),
         ...(scheduled ? { scheduled } : {}),
+        ...(turn.aside ? { aside: turn.aside } : {}),
       };
       const written = ctx.sessions.writeMessage(turn.sessionId, { ...line, role: 'user' });
       if (written) {
@@ -1181,7 +1186,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
              * — per the note this replaces — it is validated in
              * `routes/sessions.js` like anything else written to disk.
              */
-            const finished = { ...event, ms: Date.now() - started };
+            // A scheduled turn says so, and a ping's says it is aside (D394):
+            // a panel watching neither compacts after it, nor takes a ping's
+            // usage for the conversation's.
+            const finished = {
+              ...event,
+              ms: Date.now() - started,
+              ...(turn.scheduled ? { scheduled: true } : {}),
+              ...(turn.aside ? { aside: turn.aside } : {}),
+            };
             turn.emit(spend.reported
               ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
               : finished);

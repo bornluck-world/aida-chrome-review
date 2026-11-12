@@ -75,6 +75,12 @@ Difficulty, on each point:
 - **easy** · Pictures in the model's own replies (`![](/path/x.png)`) are not drawn, by decision; render them through `show_files`' records if wanted — D392
 - **easy** · Look at the covered card in the panel (light and dark, narrowest width): the 👁 cover, its balloon, and Refresh on an unloaded card; reload a conversation with several shown files and press one — D393
 
+## feat(scheduler)
+
+- **easy** · Try D394 live: a ping and a command task with the panel open and closed; check the faded lines, Reply into the draft, the context meter left alone by a ping, the message count in Manage, and a long scheduled prompt compacting past 70% with every panel closed — D394
+- **easy** · Lines marked `aside` are covered by a compaction like the rest (behind "Show earlier"). If a recent ping or command result should stay on screen after Compact, draw lines marked `aside` after the compaction block instead — D394
+- **easy** · Older scheduled commands (before D394) have no `aside` and still reach the model; mark them on load if wanted (a scheduled line with no words and a run is always a command) — D394
+
 ## feat(keys)
 
 - **easy** · Look at the key card balloons in the panel at its narrowest (345px) and widest, light and dark: none clipped at the list's edges, none covering the control below while it is used — D391

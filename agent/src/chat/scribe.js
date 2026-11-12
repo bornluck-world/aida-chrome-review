@@ -206,6 +206,8 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(claimed ? { replyThinking } : {}),
       ...(spend ? { spend } : {}),
       ...(runs.size ? { tools: [...runs.values()] } : {}),
+      // A ping's reply (D394): shown, never sent to the model or counted.
+      ...(turn.aside ? { aside: turn.aside } : {}),
     };
   }
 

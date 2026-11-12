@@ -78,6 +78,8 @@ export function wireMessages(session, { thinking = false } = {}) {
   const byId = new Map(compactions.map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   return liveTail(session)
+    // A scheduled ping's or command's line (D394): shown, never sent.
+    .filter((m) => !m.aside)
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
     .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, describedBy }) }));
 }

@@ -3,7 +3,7 @@ import express from 'express';
 import { hostname } from 'node:os';
 import { healthRoutes } from './routes/health.js';
 import { pairRoutes } from './routes/pair.js';
-import { chatRoutes, runChatTurn, validateBody } from './routes/chat.js';
+import { chatRoutes, compactStoredSession, runChatTurn, validateBody } from './routes/chat.js';
 import { providerRoutes } from './routes/providers.js';
 import { keyRoutes } from './routes/keys.js';
 import { panelRoutes } from './routes/panel.js';
@@ -206,7 +206,12 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
    * switch and its context without a trip to the Subs tab.
    */
   ctx.subLimits = createLimitsRefresher(ctx);
-  ctx.scheduler = createScheduler(ctx, { runTurn: (options) => runChatTurn(ctx, options), validate: validateBody });
+  ctx.scheduler = createScheduler(ctx, {
+    runTurn: (options) => runChatTurn(ctx, options),
+    validate: validateBody,
+    // A conversation a scheduled prompt filled is compacted here (D394).
+    compact: (id, options) => compactStoredSession(ctx, id, options),
+  });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;

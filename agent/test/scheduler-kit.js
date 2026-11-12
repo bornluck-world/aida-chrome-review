@@ -75,7 +75,7 @@ export function withProviders(agent, providers) {
  * `restart()` builds a fresh scheduler from the same file, as an agent
  * starting again would — its first window opening at the clock's now.
  */
-export async function schedulerAgent({ providers = [stubProvider()], home, config } = {}) {
+export async function schedulerAgent({ providers = [stubProvider()], home, config, compact = null } = {}) {
   const agent = await startTestAgent(home ? { home } : {});
   if (config) Object.assign(agent.ctx.config, config);
   withProviders(agent, providers);
@@ -86,6 +86,7 @@ export async function schedulerAgent({ providers = [stubProvider()], home, confi
   const make = () => createScheduler(ctx, {
     runTurn: (options) => runChatTurn(ctx, options),
     validate: validateBody,
+    ...(compact ? { compact } : {}),
     now: () => clock.t,
     every: null,
   });

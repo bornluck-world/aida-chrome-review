@@ -10,6 +10,7 @@ import { parseCron, matches, nextAfter, CronError } from './cron.js';
 import { STATE } from '../shell/jobs.js';
 import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
 import { startCommandLine } from './rerun.js';
+import { wantsCompact } from './auto-compact.js';
 
 /**
  * Tasks: a prompt and a time, sent into a conversation when the time comes.
@@ -74,6 +75,14 @@ import { startCommandLine } from './rerun.js';
  *     back and written into the conversation as the person's own line, with
  *     a card that ends on the exit code (D321), so a command waits for the
  *     conversation to be free, as a prompt does, but does not hold it.
+ *
+ * Only a prompt is part of the chat (D394). A ping's question and reply, and
+ * a command's line, are written with `aside: 'ping' | 'command'`: shown in the
+ * conversation, but never sent to its model, summarised by a compaction or
+ * counted as its messages — the person's Reply puts one in the draft when
+ * they want it used. A prompt is a turn like a typed one, and fills the
+ * window like one: once it passes `AUTO_COMPACT_AT` the conversation is
+ * compacted here, panel or not.
  */
 
 const FILE = 'scheduler.json';
@@ -202,7 +211,7 @@ function readTask(raw) {
  * clock one tick at a time; `every: null` starts no loop at all, and the test
  * calls `tick()` itself.
  */
-export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.home ?? aidaHome(), now = Date.now, every = TICK_MS } = {}) {
+export function createScheduler(ctx, { runTurn, validate, compact = null, home = ctx.config?.home ?? aidaHome(), now = Date.now, every = TICK_MS } = {}) {
   const path = join(home, FILE);
   const writer = createWriter();
   /** Every task, by id. */
@@ -391,6 +400,7 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     if (invalid) return failed(entry, `It could not be sent: ${invalid}.`);
 
     let turn = null;
+    let usage = null;
     // Stopped is over the moment it is stopped (D308): `stop` marks the turn
     // finished at once, but the loop lets go only when the model next yields or
     // a running command ends — which can be minutes. Waiting for that kept the
@@ -403,12 +413,16 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       provider,
       runTurn,
       scheduled: entry.taskId,
+      // A ping is aside (D394): its lines are shown, not part of the chat.
+      ...(entry.kind === 'ping' ? { aside: 'ping' } : {}),
       bare: entry.kind === 'ping',
       // Likewise the cache length: the task's with its own model.
       ...(chosen ? { cacheTtl: entry.cacheTtl ?? null } : {}),
       onTurn: (t) => {
         turn = t;
         t.events.once('end', (snap) => { if (snap?.state === ctx.turns.STATE.STOPPED) stoppedNow(); });
+        // The last round's usage, which is what says how full the window is.
+        t.events.on('event', (event) => { if (event?.type === 'done' && event.usage) usage = event.usage; });
       },
     });
     // Still unwinding after a stop: whatever it ends with is not this entry's.
@@ -422,6 +436,12 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
     const snap = ctx.turns.snapshot(turn);
     if (snap.state === 'failed') {
       return failed(entry, snap.error?.message ?? String(snap.error?.code ?? 'The turn failed.'));
+    }
+    // A prompt that filled the window past the panel's line is compacted once
+    // the conversation is let go (D394), with the model that answered when it
+    // was the task's own, else the conversation's.
+    if (entry.kind === 'prompt' && snap.state === 'done' && wantsCompact(usage, provider, model)) {
+      entry.compactWith = chosen ? { provider: provider.name, model } : {};
     }
     return undefined;
   }
@@ -476,7 +496,8 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       job,
       command: entry.text,
       shell: entry.shell ?? null,
-      mark: { scheduled: entry.taskId },
+      // Aside (D394): shown, never sent to the model unless the person replies.
+      mark: { scheduled: entry.taskId, aside: 'command' },
     });
 
     // A window that could not open says so at once; one that opened is the
@@ -490,6 +511,21 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
   }
 
   const run = (entry) => (entry.kind === 'command' ? runCommand(entry) : runPrompt(entry));
+
+  /**
+   * Compact a conversation a prompt filled (D394). Logged, never thrown:
+   * the prompt was answered either way, and a conversation compacted by a
+   * panel meanwhile has nothing to compact.
+   */
+  function compactAfter(entry) {
+    Promise.resolve(compact(entry.sessionId, entry.compactWith))
+      .then((done) => {
+        if (done?.ok) log.info('scheduler_compacted', { id: entry.taskId, sessionId: entry.sessionId, covers: done.replaced });
+        else if (done?.error !== 'nothing_to_compact') log.warn('scheduler_compact_failed', { id: entry.taskId, sessionId: entry.sessionId, error: done?.error ?? null });
+      })
+      .catch((err) => log.warn('scheduler_compact_failed', { id: entry.taskId, sessionId: entry.sessionId, message: err?.message }))
+      .finally(() => startNext(entry.sessionId));
+  }
 
   /**
    * Start the next entry in a conversation if it is free.
@@ -523,6 +559,9 @@ export function createScheduler(ctx, { runTurn, validate, home = ctx.config?.hom
       .catch((err) => failed(entry, err?.message ?? 'The turn did not run.'))
       .finally(() => {
         if (holds) unclaim(ctx, sessionId);
+        // Compacted in the same step as the let-go, so the summary's lock is
+        // taken before the next entry, or anyone, can start a turn here.
+        if (entry.compactWith && compact) compactAfter(entry);
         running.delete(sessionId);
         announce(sessionId);
       });

@@ -1249,7 +1249,7 @@
           <button type="button" class="icon-button" id="schedulerAdd"
             aria-label="Add a scheduled task" data-balloon-pos="left">Add task</button>
         </div>
-        <!-- Off until ticked (D313): the model gets schedule_task, list_tasks, update_task and cancel_task while it is on (D330). -->
+        <!-- On in a new conversation (D394; off until ticked before, D313): the model gets schedule_task, list_tasks, update_task and cancel_task while it is on (D330). -->
         <label class="option-label auto-tick">
           <input type="checkbox" id="schedulerAuto" />
           <span>Let the model manage tasks
@@ -1260,6 +1260,8 @@
             Prompts sent into this conversation, answered by its own model, or commands run in
             a window under your shell approval settings — at a time, or every so often (cron, this
             machine's local time). A time that passes while the agent is off is skipped, never run late.
+            Only prompts are part of the chat: a ping's or command's result is shown, not sent to the
+            model, unless you press Reply on it.
           </span>
           <!-- What each of the five cron fields is, for the Every box (D289). -->
           <pre class="models-caption cron-help" aria-label="Cron: minute, hour, day of month, month, day of week">*/15 9-18 * * 1-5

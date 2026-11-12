@@ -181,6 +181,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       effort: turn.effort,
       // The model it moved from, once the conversation's fallback took over (D385).
       ...(turn.fallback ? { fallback: turn.fallback } : {}),
+      ...(turn.scheduled ? { scheduled: true } : {}),
+      ...(turn.aside ? { aside: turn.aside } : {}),
       startedAt: turn.startedAt,
       finishedAt: turn.finishedAt,
       // The agent's clock at the moment of the snapshot. A phone's clock is
@@ -374,11 +376,16 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     }
   }
 
-  function create({ sessionId = null, messageId = null, provider, model, effort = null }) {
+  function create({ sessionId = null, messageId = null, provider, model, effort = null, scheduled = false, aside = null }) {
     const turn = {
       id: newTurnId(),
       state: TURN_STATE.RUNNING,
       sessionId,
+      // Sent by a scheduled task (D394): the agent compacts after it, not a
+      // panel watching. `aside`: a ping's turn, kept from the model and from
+      // the conversation's count (D394).
+      scheduled: Boolean(scheduled),
+      aside: aside === 'ping' ? 'ping' : null,
       // Minted by the panel *before* the turn starts and passed in, so a
       // re-attaching client can say "replace the message with this id, or
       // append it" rather than guessing. Null when the caller did not offer

@@ -1459,6 +1459,8 @@ function forWire(list, { thinking = false } = {}) {
   const byId = new Map(compactions.map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   return list
+    // A scheduled ping's or command's line (D394): shown, never sent.
+    .filter((m) => !m.aside)
     // A turn that said nothing *and* ran nothing. One that ran something is a
     // record of what it did, and now carries it in its content.
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
@@ -3190,6 +3192,8 @@ function runTurn({ followId = null } = {}) {
       effort: turnEffort ?? undefined,
       // The model it moved from at a rate limit (D385), as the agent writes it.
       ...(turnFallback ? { fallback: turnFallback } : {}),
+      // Kept as the agent wrote it (D394), so a save does not unmark it.
+      ...(turnAside ? { aside: turnAside } : {}),
       at,
       ...(rounds ? { rounds } : {}),
       // Bookkeeping like `at` and `rounds`: stored on disk, stripped before
@@ -3240,6 +3244,11 @@ function runTurn({ followId = null } = {}) {
   let turnEffort = null;
   // The model this turn moved from at a rate limit, once it has (D385).
   let turnFallback = null;
+  // A scheduled ping's turn (D394), as the agent says: its reply is written
+  // aside, and its usage is not the conversation's.
+  let turnAside = null;
+  // Sent by a scheduled task (D394): the agent compacts after it, not this panel.
+  let turnScheduled = false;
 
   port.onMessage.addListener((event) => {
     switch (event.type) {
@@ -3282,6 +3291,8 @@ function runTurn({ followId = null } = {}) {
         if (snap.provider) turnProvider = snap.provider;
         if (snap.effort !== undefined) turnEffort = snap.effort;
         if (snap.fallback?.from) turnFallback = snap.fallback;
+        if (snap.aside === 'ping') turnAside = 'ping';
+        if (snap.scheduled === true) turnScheduled = true;
         // A turn that finished while nobody was watching reports no `done` to
         // this panel — the snapshot is what it gets instead. Both stamps are
         // the agent's, so the subtraction stays on one clock.
@@ -3926,6 +3937,8 @@ function runTurn({ followId = null } = {}) {
         if (event.spend) turnSpend = event.spend;
         // Before `recordTurn`, which is what writes it down.
         if (Number.isFinite(event.ms)) turnMs = event.ms;
+        if (event.aside === 'ping') turnAside = 'ping';
+        if (event.scheduled === true) turnScheduled = true;
         const t = target();
         // The last of many writes rather than the only one, and the one that
         // knows the reply is finished. `model` rides with the message so the
@@ -4005,12 +4018,16 @@ function runTurn({ followId = null } = {}) {
         // reached the panel (D234).
         // Providers that report a window get a usage line; the rest get
         // nothing rather than a fabricated limit.
-        const share = renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
+        // A ping's usage is its own bare question's, not the conversation's
+        // (D394): the meter keeps the last chat turn's.
+        const share = turnAside ? null : renderContextUsage(event.usage, { provider: turnProvider, model: turnModel });
+        if (turnAside) markAside({ wrap: t.wrap }, () => ({ m: own.messages[turnIndex], question: asideQuestion(own.messages, turnIndex) }));
         finish();
         // The reply is complete: unless the reader is reading, come to the end
         // of it.
         catchUp();
-        maybeAutoCompact(share);
+        // A scheduled turn is compacted by the agent once it ends (D394).
+        if (!turnScheduled) maybeAutoCompact(share);
         break;
       }
 
@@ -7261,7 +7278,9 @@ async function compactChat({ auto = null } = {}) {
   // archive is still full and this is empty, which is the difference between
   // "nothing has been said" and "nothing has been said *since*".
   const { summary: previous, tail } = liveView();
-  if (!provider || tail.length === 0 || !session?.id) return;
+  // Nothing of the chat since (D394): a scheduled ping's or command's lines
+  // alone are nothing to summarise.
+  if (!provider || forWire(tail).length === 0 || !session?.id) return;
   // One at a time per conversation; another conversation may have its own.
   if (ownCompaction()) return;
 
@@ -7445,7 +7464,7 @@ function maybeAutoCompact(share) {
     autoCompacted = false;
     return;
   }
-  if (autoCompacted || turnInFlight || liveView().tail.length === 0) return;
+  if (autoCompacted || turnInFlight || chatCount(liveView().tail) === 0) return;
   autoCompacted = true;
   // The reason travels *into* compaction rather than being written here first:
   // compacting empties the log, which swallowed the note explaining why it was
@@ -7597,7 +7616,7 @@ function syncChatBar() {
   // The live portion, not the archive: after a compaction there is a full
   // archive and nothing to compact, and a button offering to summarise nothing
   // would spend a model call producing a summary of a summary.
-  const empty = liveView().tail.length === 0;
+  const empty = chatCount(liveView().tail) === 0;
   const compact = el('chatCompact');
   // While a compaction is running the button is Stop, and Stop is the one thing
   // that must stay pressable — a redraw landing mid-compaction would otherwise
@@ -8391,6 +8410,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // ran (D321). Kept for the same reason: dropped, a save would turn a
       // scheduled command's line into an empty question.
       ...(typeof m.scheduled === 'string' && m.scheduled ? { scheduled: m.scheduled } : {}),
+      // A scheduled ping's or command's line (D394). Kept for the same reason:
+      // dropped, a save would put it back in what the model is sent.
+      ...(m.aside === 'ping' || m.aside === 'command' ? { aside: m.aside } : {}),
       // Sent by Continue after a failed turn (D364), drawn as Continue's.
       ...(m.continued === true ? { continued: true } : {}),
     });
@@ -8799,6 +8821,80 @@ function markRerunLine(t, label = 'Ran a command again') {
   t.wrap.querySelector('.turn-actions')?.remove();
 }
 
+/** How many lines are the chat: all but a scheduled ping's or command's (D394). */
+function chatCount(list) {
+  return (list ?? []).filter((m) => !m?.aside).length;
+}
+
+/** The question a ping's reply at `i` answers: the aside line before it, or null. */
+function asideQuestion(list, i) {
+  const before = list?.[i - 1];
+  return before?.role === 'user' && before.aside === 'ping' ? before.content : null;
+}
+
+/** A fence longer than any run of backticks in `text`. */
+function fenceFor(text) {
+  const longest = Math.max(0, ...(String(text).match(/`+/g) ?? []).map((r) => r.length));
+  return '`'.repeat(Math.max(3, longest + 1));
+}
+
+/**
+ * What Reply puts in the draft for a line written aside (D394): a ping's
+ * reply quoted under its question, or a command with how it ended and what it
+ * printed. Null for the ping's question, which has nothing to reply to.
+ */
+function asideReplyText(m, question = null) {
+  if (m?.aside === 'ping' && m.role === 'assistant') {
+    const asked = String(question ?? 'ping').trim().split('\n')[0].slice(0, 200) || 'ping';
+    const quoted = String(m.content ?? '').split('\n').map((l) => `> ${l}`).join('\n');
+    return `Scheduled ping "${asked}" replied:\n${quoted}`;
+  }
+  if (m?.aside === 'command') {
+    const run = (m.tools ?? [])[0];
+    if (!run) return null;
+    const ended = run.status ? ` (${run.status})` : ' (still running)';
+    const output = String(run.output ?? '').replace(/\s+$/, '');
+    const fence = fenceFor(output);
+    return `Scheduled command \`${run.command ?? ''}\`${ended} printed:\n${fence}\n${output}\n${fence}`;
+  }
+  return null;
+}
+
+/**
+ * A line a scheduled ping or command wrote (D394): drawn muted, said to be
+ * kept from the model, and — for a result — a Reply that puts it at the top
+ * of the draft. `read` gives the line as it is when Reply is pressed, so a
+ * command still running replies with what it has printed by then.
+ */
+function markAside(t, read) {
+  t.wrap.classList.add('is-aside');
+  if (t.wrap.querySelector(':scope > .aside-note')) return;
+  const note = document.createElement('div');
+  note.className = 'aside-note';
+  const words = document.createElement('span');
+  words.textContent = 'Not sent to the model';
+  note.append(words);
+  const { m } = read() ?? {};
+  if (m?.aside === 'command' || (m?.aside === 'ping' && m.role === 'assistant')) {
+    const reply = document.createElement('button');
+    reply.type = 'button';
+    reply.className = 'linky aside-reply';
+    reply.textContent = 'Reply';
+    describeControl(reply, 'Put this result at the top of your message, so the model reads it when you send', 'up');
+    reply.addEventListener('click', () => {
+      const now = read() ?? {};
+      const text = asideReplyText(now.m, now.question);
+      if (!text) return;
+      const rest = input.value.replace(/^\s+/, '');
+      input.value = rest ? `${text}\n\n${rest}` : text;
+      input.dispatchEvent(new Event('input'));
+      input.focus();
+    });
+    note.append(reply);
+  }
+  t.wrap.append(note);
+}
+
 function replayToolCard(run, { collapsible = true } = {}) {
   const said = collapsible ? collapsedAs(run) : null;
   if (said) return collapsedToolCard(run, said);
@@ -9077,6 +9173,8 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     if (m.role === 'user' && m.continued === true) markContinued(t);
     const commandLine = userCommandLine(m);
     if (commandLine) markRerunLine(t, commandLine);
+    // Shown, not sent (D394); its result can be put in the draft.
+    if (m.aside) markAside(t, () => ({ m, question: asideQuestion(messages, i) }));
     // How much work it took, beside who did it. Written by the turn that made
     // the message, so a reread says "4 rounds" a week later exactly as the
     // composer hint said it while the turn was running.
@@ -9413,7 +9511,7 @@ function askDeleteSession(target = null) {
   } else if (!session || sessionList.length <= 1 || turnInFlight) {
     return;
   }
-  const item = target ?? { id: session.id, title: session.title, messageCount: messages.length };
+  const item = target ?? { id: session.id, title: session.title, messageCount: chatCount(messages) };
   deleteTarget = item.id;
   const modal = el('sessionDeleteConfirm');
   if (!modal) return void confirmDeleteSession();
@@ -9559,7 +9657,7 @@ async function flushTranscript(target) {
   const row = sessionList.find((s) => s.id === target.session.id);
   if (row) {
     row.title = res.data?.title ?? row.title;
-    row.messageCount = target.messages.length;
+    row.messageCount = chatCount(target.messages);
   }
   renderSessionPicker();
 }

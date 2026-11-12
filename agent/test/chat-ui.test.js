@@ -297,7 +297,7 @@ test('Delete asks first, and names what goes', () => {
   // The same dialog serves Manage's rows, so it deletes what it named, not only the one on screen.
   assert.match(panelJs, /el\('sessionDeleteConfirmBtn'\)\?\.addEventListener\('click', confirmDeleteSession\)/);
   // "Are you sure?" on its own asks you to confirm something you cannot see.
-  assert.match(panelJs, /const item = target \?\? \{ id: session\.id, title: session\.title, messageCount: messages\.length \}/);
+  assert.match(panelJs, /const item = target \?\? \{ id: session\.id, title: session\.title, messageCount: chatCount\(messages\) \}/);
   assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = item\.title/);
   assert.match(panelJs, /message\$\{count === 1 \? '' : 's'\} go with it/);
   // The button keeps the strong word and the agent hides, so the dialog is

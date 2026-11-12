@@ -390,6 +390,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D391](#d391) | Model → Keys: every button and remark on a key card says what it does in a balloon on hover | 2026-11-12 |
 | [D392](#d392) | `show_files`: a chat shows files and pictures from where they are, never copied and never read by the model unless ticked; one no longer there is an unloaded card | 2026-11-12 |
 | [D393](#d393) | A shown file's preview is covered by an eye when its turn is drawn again (reload, reopened conversation, turn joined late), read only when pressed; a failed read has Refresh | 2026-11-12 |
+| [D394](#d394) | Scheduler: only a prompt is part of the chat (sent to the model, compacted, counted, and compacted by the agent past 70%); a ping's and a command's lines are written aside, with Reply into the draft; Let the model manage tasks is on in a new conversation | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21723,4 +21724,109 @@ Checked:
   text and its children's, as the DOM does.
 - **Mutation-checked:** 13; 13 caught (one only after that fix).
 - **Full suite:** 2,346 total, 2,332 passing, 0 failing, 14 skipped.
+
+## D394
+
+**Scheduler: only a prompt is part of the chat; a ping's and a command's lines are written aside, with Reply into the draft; Let the model manage tasks is on in a new conversation.** 2026-11-13.
+
+Asked: "Prompt -> will trigger auto compact; count as 1 chat; Command, Ping ->
+not, and does not count as 1 chat; but not visible to user, compact also doesnt
+count in; Command and Ping result can be reply, so when reply, will show in
+textbox". "Not visible to user" was confirmed to mean not visible to the
+model ("not visible to the model, u are right"). Approved with "yes, and add
+default scheduler is tick (let model manage task)".
+
+**The mark.** A scheduled ping's question and reply are written with
+`aside: 'ping'`, a scheduled command's line with `aside: 'command'`.
+- **Who sets it.** The agent's own arguments set it, never a request: the
+  scheduler passes `aside` through `runHeadless` to `runChatTurn`, which takes
+  it only beside `scheduled`, and strips any `aside` a caller puts on the
+  question. The turn (`turns.create`) holds it, the scribe writes it on the
+  reply, and `startCommandLine` writes it on the command line.
+- **Saving it.** A save accepts `aside` only as `ping` or `command`, and on a
+  user line only beside `scheduled`. The panel keeps it when loading and on
+  its own record of the turn, so a save never unmarks a line.
+- **Older lines.** Lines written before this have no mark and work as they
+  did. Before this, a scheduled command's output reached the model on the next
+  turn as "[scheduled] … The result is theirs" (D321). Now it does not.
+
+**What the mark keeps out:**
+- **The model.** `wireMessages` (agent) and `forWire` (panel) skip lines
+  marked `aside`. A parity fixture checks both.
+- **Compaction's summary.** Built from that wire. A tail of only lines marked
+  `aside` is `nothing_to_compact` on the agent, and Compact does nothing in the
+  panel.
+  - **Changed from the plan:** lines marked `aside` are still covered, so they
+    go behind "Show earlier" with the rest. Leaving them uncovered would have
+    made the first live line an old aside line, and the redraw would have
+    brought covered lines back on screen.
+- **The count.** `messageCount` (`chatCount`), Manage's `toCompact`, the
+  panel's list row and delete dialog, Compact's "empty" and the auto-compact
+  check all count the chat only.
+- **The list order.** `chattedAt` ignores lines marked `aside`.
+- **The meter.** A ping turn's `done` and snapshot say `aside`, so the panel
+  watching it neither draws its usage nor auto-compacts on it. The meter keeps
+  the last chat turn's.
+
+**Reply.** A line marked `aside` is drawn faded (`.turn.is-aside`) with "Not
+sent to the model". A ping's reply and a command's card add **Reply**
+(balloon), which puts this at the top of the draft:
+- for a ping, `Scheduled ping "<first line of the question>" replied:` and the
+  reply quoted;
+- for a command, ``Scheduled command `<command>` (<status>) printed:`` and the
+  output in a fence longer than any backtick run in it ("still running" if it
+  has not ended).
+
+The line is read when Reply is pressed, so a running command gives what it
+has printed by then. Once sent, it is an ordinary message. A ping's question
+has no Reply.
+
+**A prompt compacts.** After a scheduled prompt's turn ends `done`, the
+scheduler takes the last round's `usage`. If `wantsCompact` says so
+(`chat/auto-compact.js`), it calls `compactStoredSession`:
+- **The share.** `contextShare` divides `usage` by the stated window: the
+  turn's own, the model's listed `contextTokens`, the provider's, or a local
+  runtime's. There's no 128k guess: no stated window means no share. It
+  compacts at `AUTO_COMPACT_AT` = 0.7, the panel's line.
+- **When.** In the same step as the conversation is let go, so the summary's
+  lock is taken before the next queued entry can start.
+- **With which model.** The task's own if it has one, else the
+  conversation's.
+- **Failures** are logged, and the queue moves on.
+
+The panel watching a scheduled turn does not also compact: `done` and the
+snapshot say `scheduled`. A ping or a command never compacts.
+
+**The tick.** `autoTasks` is `true` in a new conversation. One made before
+loads as saved, so a missing field is still off. Agents stay off until ticked.
+
+Checked:
+- **Tests:** `scheduler-aside.test.js`, 14 new:
+  - lines marked for a ping and a command, none for a prompt;
+  - none sent to a later prompt, nor in `wireMessages`;
+  - not counted and not moving the list;
+  - the question can't be marked by a caller, and `aside` without
+    `scheduled` is ignored;
+  - the save checks;
+  - `done` and the snapshot;
+  - compacting once at or past 0.7, after the conversation is let go, never
+    under it nor for a ping or command, with the task's own model when it has
+    one, and moving on after a failed compaction;
+  - `contextShare` and its window order;
+  - a tail of only lines marked `aside` is nothing to compact.
+
+  `scheduler-aside-ui.test.js`, 5 new: Reply text for each kind and the fence;
+  the faded line, its note once, Reply at the top of the draft and read when
+  pressed, none on the question; the counts, the wire and compaction; the
+  wiring of load, record, `done` and the snapshot, the meter and the CSS.
+
+  Also updated:
+  - `wire-parity.test.js`: a fixture with lines marked `aside`;
+  - `house-tools.test.js`: tasks on and agents off by default;
+  - `scheduler-kit.js`: takes `compact`.
+  - `chat.test.js`, `cache-order.test.js`: two tests each turn tasks off in
+    their conversation, since they check exact tool lists and prompt parts;
+  - `chat-ui.test.js`: the delete dialog counts with `chatCount`.
+- **Mutation-checked:** 39; 39 caught (one only after a test was added).
+- **Full suite:** 2,366 total, 2,352 passing, 0 failing, 14 skipped.
 
