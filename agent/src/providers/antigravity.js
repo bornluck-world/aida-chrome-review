@@ -12,7 +12,7 @@ import { parseSSE } from './sse.js';
 import { log } from '../logger.js';
 import { aidaHome } from '../config.js';
 import {
-  readKey, writeKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelOf, errorText, googleOutOfCredit, wireModelId,
+  readKey, writeKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelsOf, tickedByUse, errorText, googleOutOfCredit, wireModelId,
 } from './api-keys.js';
 import { selectedModels } from './selection.js';
 
@@ -544,7 +544,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   const connected = () => (platform ? Boolean(keyRecord()) : Boolean(readSub(account, storeOpts)));
-  const offered = () => (platform ? selectedModels(name, { home: keyHome }) : subSelection(account, storeOpts));
+  // A key's ticks by use (D385): picture and speech models are a chat's
+  // Settings' to offer, not the Chat picker's.
+  const keyTicks = () => tickedByUse(keyRecord(), selectedModels(name, { home: keyHome }));
+  const offered = () => (platform ? keyTicks().chat : subSelection(account, storeOpts));
 
   /** The model a turn would go to: the active choice if still ticked, else the first ticked. */
   function currentModel() {
@@ -1071,10 +1074,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * envelope. Billed to the key, so one more try only on a dropped
    * connection or a 5xx.
    */
-  async function generateKeyImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
+  async function generateKeyImage({ prompt, aspectRatio = null, references = [], signal, model: asked = null } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
-    const model = imageModelOf(record);
+    // The model a chat's Settings chose, which the key must list, else the
+    // first picture model ticked on the key (D385).
+    let model = asked;
+    if (model && !imageModelsOf(record).includes(model)) throw new ProviderError('no_image_model', `${who()} does not list ${model}.`);
+    model ??= keyTicks().image[0] ?? null;
+    if (!model) throw new ProviderError('no_image_model', `No picture model is ticked on ${who()}: tick one on Model → Keys, or choose one in this chat's Settings.`);
     const body = {
       contents: [{
         role: 'user',
@@ -1213,6 +1221,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     count(text) { return estimateTokens(text); },
     type: platform ? GOOGLE_KEY_TYPE : type,
     generateImage,
+    // A key's ticked picture and speech models, for a chat's Settings (D385).
+    ...(platform ? { pictureModels: () => keyTicks().image, speechModels: () => keyTicks().speech } : {}),
     get model() {
       return currentModel();
     },

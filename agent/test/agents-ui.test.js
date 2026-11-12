@@ -144,8 +144,8 @@ const choices = [
   { provider: 'other', model: 'o-9', label: 'other · o-9' },
 ];
 
-test('the tabs run Conversation, Agents, Instruction, Tools, Skill, Memory, Scheduler, Overview', () => {
-  const order = ['Conversation', 'Agents', 'Instruction', 'Tools', 'Skill', 'Memory', 'Scheduler', 'Overview'];
+test('the tabs run Conversation, Agents, Instruction, Tools, Skill, Memory, Scheduler, Overview, Settings', () => {
+  const order = ['Conversation', 'Agents', 'Instruction', 'Tools', 'Skill', 'Memory', 'Scheduler', 'Overview', 'Settings'];
   const at = order.map((name) => panelHtml.indexOf(`id="chatTab${name}"`));
   assert.ok(at.every((i) => i > 0), 'every tab is there');
   assert.deepEqual([...at].sort((x, y) => x - y), at, 'in that order in the bar');

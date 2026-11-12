@@ -402,6 +402,7 @@ test('a picture through a key: generations as JSON, edits as multipart, both bil
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]).toString('base64');
   const seen = stubOpenAi(t, () => Response.json({ data: [{ b64_json: png }], output_format: 'png', size: '1536x1024' }));
   const provider = keyed(dir, { fast: true });
+  setSelectedModels('openai-personal', ['gpt-image-2'], { home: dir });
 
   const made = await provider.generateImage({ prompt: 'a red fox', aspectRatio: '16:9', transparent: true });
   assert.equal(seen[0].url, 'https://api.openai.com/v1/images/generations');
@@ -424,6 +425,7 @@ test('a picture the organization cannot pay for is said as that, and not tried t
   const dir = home(t);
   const seen = stubOpenAi(t, () => Response.json({ error: { code: 'insufficient_quota', message: 'quota' } }, { status: 429 }));
   const provider = keyed(dir);
+  setSelectedModels('openai-personal', ['gpt-image-2'], { home: dir });
   await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'credits_exhausted' });
   assert.equal(seen.length, 1);
   assert.ok(imageTool(provider).input_schema.properties.transparent_background, 'a key has transparency');

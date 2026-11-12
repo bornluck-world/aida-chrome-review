@@ -3,6 +3,7 @@ import { join, sep } from 'node:path';
 import { Readable } from 'node:stream';
 
 import { saveUpload, UPLOADS_DIR } from '../uploads.js';
+import { KEY_TYPES } from '../providers/api-keys.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -31,6 +32,52 @@ const PROMPT_MAX = 8_000;
 /** Whether this conversation's model can be offered the tool: its provider can make one. */
 export function canMakeImages(provider) {
   return typeof provider?.generateImage === 'function';
+}
+
+/**
+ * Whether a conversation is offered `generate_image`, and who draws (D385).
+ *
+ * A chat's Settings say: `null` (Default) — the chat model's own provider
+ * draws, a key with the first picture model ticked on it; `'off'`; or
+ * `{ provider, model }` — that key's picture model, ticked on its card,
+ * whatever model is chatting. Either way the chatting model has to call tools.
+ *
+ * Returns `{ offered, setting, provider, label, model, reason }`, and
+ * `imageProvider`, the provider to call, when offered. `reason` says why not:
+ * `off`, `no_model`, `no_tools`, `cannot_draw`, `none_ticked`, `gone`,
+ * `unticked`.
+ */
+export function pictureRoute(ctx, session, provider) {
+  const chosen = session?.imageModel ?? null;
+  if (chosen === 'off') return { offered: false, setting: 'off', reason: 'off' };
+  const setting = chosen ? 'model' : 'default';
+  if (!provider) return { offered: false, setting, reason: 'no_model' };
+  if (!provider.supportsTools) return { offered: false, setting, reason: 'no_tools' };
+  const said = (p) => ({ provider: p.name, label: p.label ?? p.name, type: p.type });
+  if (chosen) {
+    let target = null;
+    try { target = ctx.providers?.resolve?.(chosen.provider) ?? null; } catch { target = null; }
+    const asked = { provider: chosen.provider, label: target?.label ?? chosen.provider, model: chosen.model };
+    if (!target || !canMakeImages(target) || typeof target.pictureModels !== 'function') {
+      return { offered: false, setting, ...asked, reason: 'gone' };
+    }
+    if (!target.pictureModels().includes(chosen.model)) return { offered: false, setting, ...asked, reason: 'unticked' };
+    return { offered: true, setting, ...said(target), model: chosen.model, imageProvider: target };
+  }
+  if (!canMakeImages(provider)) return { offered: false, setting, ...said(provider), reason: 'cannot_draw' };
+  if (KEY_TYPES.has(provider.type)) {
+    const model = provider.pictureModels?.()[0] ?? null;
+    if (!model) return { offered: false, setting, ...said(provider), reason: 'none_ticked' };
+    return { offered: true, setting, ...said(provider), model, imageProvider: provider };
+  }
+  // A subscription draws with its own picture model, which it names itself.
+  return { offered: true, setting, ...said(provider), model: null, imageProvider: provider };
+}
+
+/** The route as the panel is told it: no provider object. */
+export function pictureStatus(route) {
+  const { imageProvider, ...said } = route;
+  return said;
 }
 
 /**
@@ -146,7 +193,7 @@ export function imageFileName(prompt, mediaType) {
  * `image` what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home }) {
+export async function makeImage({ provider, input, signal, home, model = null }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -171,6 +218,8 @@ export async function makeImage({ provider, input, signal, home }) {
       transparent: input?.transparent_background === true,
       references,
       signal,
+      // The picture model a chat's Settings chose, or the key's first ticked (D385).
+      ...(model ? { model } : {}),
     });
   } catch (err) {
     const stopped = signal?.aborted || err?.code === 'aborted';

@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { createHandlers } from '../../extension/lib/worker-handlers.js';
+import { MSG } from '../../extension/lib/messages.js';
+
+/**
+ * A chat's Settings tab and `generate_image` in its Tools tab (D385): the
+ * panel's own functions, lifted and run (D139) over a small DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelHtml = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+const source = (name) => {
+  let at = panelJs.indexOf(`\nfunction ${name}(`);
+  if (at < 0) at = panelJs.indexOf(`\nasync function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at + 1, panelJs.indexOf('\n}\n', at) + 2);
+};
+const constLine = (name) => {
+  const line = panelJs.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0];
+  assert.ok(line, `${name} is a one-line const`);
+  return line;
+};
+
+class Node {
+  constructor(tag) {
+    Object.assign(this, { tag, className: '', type: '', checked: false, disabled: false, value: '', children: [], own: '', attrs: {}, dataset: {} });
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
+  set textContent(v) { this.children = []; this.own = String(v); }
+  append(...kids) { this.children.push(...kids); }
+  replaceChildren(...kids) { this.children = []; this.own = ''; this.append(...kids); }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  find(fn) { return [...this.walk()].find(fn) ?? null; }
+}
+
+const STUDIO = { provider: 'google-studio', label: 'Studio', type: 'gemini-key' };
+const MEDIA = {
+  image: { offered: true, setting: 'default', ...STUDIO, model: 'gemini-3.1-flash-image' },
+  tts: null,
+  choices: {
+    image: [{ ...STUDIO, model: 'gemini-3.1-flash-image' }, { provider: 'openai-o', label: 'O', type: 'codex-key', model: 'gpt-image-2' }],
+    speech: [{ ...STUDIO, model: 'gemini-3.8-flash-tts' }],
+  },
+};
+
+function lift({ session = { id: 's1', imageModel: null, ttsModel: null }, media = MEDIA, reply = { ok: true, data: {} } } = {}) {
+  const nodes = { settingsImage: new Node('select'), settingsTts: new Node('select'), settingsImageNote: new Node('div'), settingsTtsNote: new Node('div') };
+  const sent = [];
+  const scope = {
+    document: { createElement: (tag) => new Node(tag) },
+    el: (id) => nodes[id] ?? null,
+    send: async (kind, payload) => {
+      sent.push([kind, payload]);
+      return kind === 'media' ? { ok: true, data: media } : (typeof reply === 'function' ? reply(kind, payload) : reply);
+    },
+    MSG: { SESSION_MEDIA: 'media', SESSION_PATCH: 'patch' },
+    explainReply: (res) => res.error ?? 'failed',
+    showError: (host, text) => { host.textContent = text; },
+    overviewOpen: () => false,
+    refreshSentBody: () => {},
+    renderTools: () => {},
+    skillCatalog: null,
+  };
+  const code = [
+    'let session = __session;',
+    'let chatMedia = null;',
+    constLine('mediaKey'),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia'].map(source),
+    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, renderChatSettings, session: () => session, setSession: (s) => { session = s; } };',
+  ].join('\n');
+  const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
+  return { ...api, nodes, sent };
+}
+
+const options = (select) => select.children.map((o) => [o.value, o.textContent]);
+
+test('Settings lists Default, Off and the ticked image models; TTS lists None and the ticked speech models', async () => {
+  const h = lift();
+  await h.loadChatMedia();
+  assert.deepEqual(h.sent[0], ['media', { id: 's1' }]);
+  assert.deepEqual(options(h.nodes.settingsImage), [
+    ['default', 'Default — the chat model’s own'],
+    ['off', 'Off — no pictures in this chat'],
+    ['google-studio::gemini-3.1-flash-image', 'gemini-3.1-flash-image · Google key Studio'],
+    ['openai-o::gpt-image-2', 'gpt-image-2 · OpenAI key O'],
+  ]);
+  assert.equal(h.nodes.settingsImage.value, 'default');
+  assert.equal(h.nodes.settingsImageNote.textContent, 'Offered — draws with gemini-3.1-flash-image through Google key Studio');
+  assert.deepEqual(options(h.nodes.settingsTts), [['', 'None'], ['google-studio::gemini-3.8-flash-tts', 'gemini-3.8-flash-tts · Google key Studio']]);
+  assert.equal(h.nodes.settingsTts.value, '');
+  assert.equal(h.nodes.settingsTtsNote.textContent, 'Kept for reading replies aloud, which is not built yet.');
+});
+
+test('a choice is saved on the conversation as Default (null), "off", or a provider and model', async () => {
+  const h = lift();
+  await h.loadChatMedia();
+  await h.chooseChatMedia('imageModel', 'openai-o::gpt-image-2');
+  assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', imageModel: { provider: 'openai-o', model: 'gpt-image-2' } }]);
+  assert.deepEqual(h.sent.at(-1), ['media', { id: 's1' }], 'and who draws is asked again');
+  assert.deepEqual(h.session().imageModel, { provider: 'openai-o', model: 'gpt-image-2' });
+  assert.equal(h.nodes.settingsImage.value, 'openai-o::gpt-image-2');
+  await h.chooseChatMedia('imageModel', 'off');
+  assert.deepEqual(h.sent.at(-2)[1], { id: 's1', imageModel: 'off' });
+  await h.chooseChatMedia('imageModel', 'default');
+  assert.deepEqual(h.sent.at(-2)[1], { id: 's1', imageModel: null });
+  await h.chooseChatMedia('ttsModel', 'google-studio::gemini-3.8-flash-tts');
+  assert.deepEqual(h.sent.at(-2)[1], { id: 's1', ttsModel: { provider: 'google-studio', model: 'gemini-3.8-flash-tts' } });
+  await h.chooseChatMedia('ttsModel', '');
+  assert.deepEqual(h.sent.at(-2)[1], { id: 's1', ttsModel: null });
+  const before = h.sent.length;
+  await h.chooseChatMedia('imageModel', 'gone::nothing');
+  assert.equal(h.sent.length, before, 'a value not offered sends nothing');
+});
+
+test('a saved choice no longer ticked stays shown as that; a failed save is said', async () => {
+  const h = lift({
+    session: { id: 's1', imageModel: { provider: 'openai-o', model: 'gpt-image-1.5' }, ttsModel: { provider: 'openai-o', model: 'gpt-4o-mini-tts' } },
+    media: { ...MEDIA, image: { offered: false, setting: 'model', provider: 'openai-o', label: 'O', model: 'gpt-image-1.5', reason: 'unticked' }, choices: { image: [], speech: [] } },
+    reply: { ok: false, error: 'busy' },
+  });
+  await h.loadChatMedia();
+  assert.deepEqual(options(h.nodes.settingsImage).at(-1), ['openai-o::gpt-image-1.5', 'gpt-image-1.5 · no longer ticked']);
+  assert.equal(h.nodes.settingsImage.value, 'openai-o::gpt-image-1.5');
+  assert.equal(h.nodes.settingsImageNote.textContent,
+    'Not offered — gpt-image-1.5 is no longer ticked on O · Tick an image model on a key card in Model → Keys to choose it here.');
+  assert.deepEqual(options(h.nodes.settingsTts).at(-1), ['openai-o::gpt-4o-mini-tts', 'gpt-4o-mini-tts · no longer ticked']);
+  await h.chooseChatMedia('imageModel', 'off');
+  assert.equal(h.nodes.settingsImageNote.textContent, 'Could not save: busy');
+  assert.equal(h.session().imageModel.model, 'gpt-image-1.5', 'unchanged');
+});
+
+test('every reason a chat cannot draw is said, and how to change it', () => {
+  const h = lift();
+  const said = (image) => h.pictureLine(image);
+  assert.equal(said({ offered: true, provider: 'codex', label: 'codex', type: 'codex', model: null }), 'Offered — draws with codex’s own picture model');
+  assert.equal(said({ offered: false, reason: 'off' }), 'Not offered — off in this chat’s Settings');
+  assert.equal(said({ offered: false, reason: 'no_model' }), 'Not offered — this chat has no model yet');
+  assert.equal(said({ offered: false, reason: 'no_tools' }), 'Not offered — this chat’s model can’t call tools');
+  assert.equal(said({ offered: false, reason: 'cannot_draw' }), 'Not offered — this chat’s model can’t draw; choose an image model in Settings');
+  assert.equal(said({ offered: false, reason: 'none_ticked', ...STUDIO }), 'Not offered — tick an image model on Google key Studio’s card in Model → Keys, or choose one in Settings');
+  assert.equal(said({ offered: false, reason: 'gone', provider: 'openai-x', label: 'openai-x' }), 'Not offered — openai-x, chosen in Settings, is gone');
+  assert.equal(said(null), '');
+});
+
+test('generate_image in Tools is a tick that cannot be clicked, saying whether it is offered and who draws', async () => {
+  const h = lift();
+  const before = h.pictureToolRow();
+  assert.equal(before.find((n) => n.tag === 'input').disabled, true);
+  assert.equal(before.find((n) => n.tag === 'input').checked, false);
+  assert.match(before.textContent, /^generate_imageWhether this chat can draw, and with what, is set in its Settings\.$/);
+  assert.equal(before.dataset.tool, undefined, 'never read as a ticked tool');
+  await h.loadChatMedia();
+  const row = h.pictureToolRow();
+  assert.equal(row.find((n) => n.tag === 'input').checked, true);
+  assert.equal(row.find((n) => n.className === 'section-item-note').textContent, 'Offered — draws with gemini-3.1-flash-image through Google key Studio');
+  // Another conversation's answer is not shown as this one's.
+  h.setSession({ id: 's2' });
+  assert.equal(h.pictureToolRow().find((n) => n.tag === 'input').checked, false);
+  // The tick list sent to the agent reads tool rows only.
+  assert.match(source('chooseTools'), /#toolList \.section-item\[data-tool\]/);
+});
+
+test('Settings is the last chat tab, its message has a handler, and a tick shows only real tools', () => {
+  assert.ok(panelHtml.indexOf('id="chatTabSettings"') > panelHtml.indexOf('id="chatTabOverview"'));
+  for (const id of ['chatSettingsPanel', 'settingsImage', 'settingsTts', 'settingsImageNote', 'settingsTtsNote']) {
+    assert.ok(panelHtml.includes(`id="${id}"`), id);
+  }
+  assert.equal(typeof createHandlers()[MSG.SESSION_MEDIA], 'function');
+  assert.match(source('setChatSection'), /if \(name === 'settings' \|\| name === 'tools'\) loadChatMedia\(\);/);
+});

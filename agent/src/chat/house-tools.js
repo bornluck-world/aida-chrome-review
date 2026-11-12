@@ -4,7 +4,7 @@ import { agentLimits, attachedAgents, agentName, hintOf } from './delegate.js';
 import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
-import { IMAGE_TOOL, canMakeImages, imageTool, makeImage } from './images.js';
+import { IMAGE_TOOL, imageTool, makeImage, pictureRoute } from './images.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -422,10 +422,25 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
       if (tool) out.push(tool);
     }
   }
-  // Wherever the model's own subscription can make a picture (D378): Codex and
-  // Antigravity. No tick: asking for a picture is asking for this.
-  if (canMakeImages(provider)) out.push(imageTool(provider));
+  // Wherever something can draw for this chat (D378, D385): its own provider,
+  // or the key its Settings chose. No tick: asking for a picture is asking
+  // for this, and the Tools tab only says whether it is offered.
+  const pictures = pictureRoute(ctx, session, provider);
+  if (pictures.offered) out.push(imageTool(pictures.imageProvider));
   return out;
+}
+
+/** Why this chat cannot draw right now, as the model is told it (D385). */
+export function pictureRefusal(route) {
+  return {
+    off: 'Pictures are switched off in this conversation\'s Settings.',
+    no_model: 'This conversation has no model.',
+    no_tools: 'This conversation\'s model cannot call tools.',
+    cannot_draw: 'This conversation\'s model cannot make pictures; a picture model can be chosen in its Settings.',
+    none_ticked: `No picture model is ticked on ${route.label ?? 'this key'}.`,
+    gone: `${route.label ?? 'The key'} chosen for pictures is gone.`,
+    unticked: `${route.model} is no longer ticked on ${route.label ?? 'its key'}.`,
+  }[route.reason] ?? 'Pictures cannot be made here.';
 }
 
 /** A settings change told to every device, as the PATCH route tells it. */
@@ -822,10 +837,18 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
-  /** A picture, made by the conversation's own subscription (D378). */
+  /** A picture, made by the conversation's own provider or the key its Settings chose (D378, D385). */
   async function generateImage(input) {
     return call(IMAGE_TOOL, input, async (done) => {
-      const { payload, image, note } = await makeImage({ provider, input, signal: turn.signal, home: ctx.config.home });
+      // Asked again at the call: a tick taken off since the turn began, or a
+      // setting changed, is said rather than drawn through.
+      const route = pictureRoute(ctx, ctx.sessions?.get?.(sessionId), provider);
+      if (!route.offered) {
+        return done({ status: 'refused', detail: pictureRefusal(route) }, 'No picture');
+      }
+      const { payload, image, note } = await makeImage({
+        provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home,
+      });
       if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited) });
       return done(payload, note, image ? { image } : {});
     });

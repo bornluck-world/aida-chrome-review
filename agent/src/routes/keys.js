@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import {
   listKeys, readKey, writeKey, removeKey, publicKey, keyIdFrom, cleanKeyLabel, cleanSecret,
-  labelTaken, fetchKeyModels, cleanVendor, vendorOfKey, imageModelsOf, TYPE_OF_VENDOR,
+  labelTaken, fetchKeyModels, cleanVendor, vendorOfKey, TYPE_OF_VENDOR,
 } from '../providers/api-keys.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
 import { aidaHome } from '../config.js';
@@ -71,14 +71,16 @@ export function keyRoutes(ctx) {
   });
 
   /**
-   * Rename, replace the secret, switch Fast, switch a Google key's AI Studio
-   * logging (D383), or choose the picture model (one the key lists). A new
-   * secret is checked first.
+   * Rename, replace the secret, switch Fast, or switch a Google key's AI Studio
+   * logging (D383). A new secret is checked first. The picture model is not
+   * chosen here any more (D385): it is a tick on the card, or a chat's Settings.
    */
   router.put('/keys/:id', async (req, res) => {
     const record = readKey(req.params.id, { home: home() });
     if (!record) return res.status(404).json({ error: 'not_found', detail: 'No such key.' });
     const next = { ...record };
+    // Chosen on the card before D385; ticks and a chat's Settings decide now.
+    delete next.imageModel;
     try {
       if (req.body?.label !== undefined) {
         next.label = cleanKeyLabel(req.body.label);
@@ -98,10 +100,7 @@ export function keyRoutes(ctx) {
         next.projectLogs = req.body.projectLogs;
       }
       if (req.body?.imageModel !== undefined) {
-        if (!imageModelsOf(record).includes(req.body.imageModel)) {
-          throw Object.assign(new Error('imageModel: a picture model this key lists.'), { code: 'invalid_request' });
-        }
-        next.imageModel = req.body.imageModel;
+        throw Object.assign(new Error('A key\'s picture model is the first picture model ticked on it, or the one a chat chooses in its Settings.'), { code: 'invalid_request' });
       }
       if (req.body?.key !== undefined) next.key = cleanSecret(req.body.key, vendorOfKey(record));
     } catch (err) {
@@ -121,7 +120,6 @@ export function keyRoutes(ctx) {
     ctx.providers?.reload?.(record.id);
     log.info('apikey_updated', {
       id: record.id, renamed: next.label !== record.label, replaced: next.key !== record.key, fast: next.fast === true,
-      imageModel: next.imageModel ?? null,
       projectLogs: next.projectLogs === true,
     });
     res.json({ key: shown(next) });

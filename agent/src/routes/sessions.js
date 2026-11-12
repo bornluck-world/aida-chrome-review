@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
-import { isSessionId, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
+import { isSessionId, isModelRef, MAX_COMPACTIONS, MAX_MESSAGES } from '../sessions/store.js';
+import { pictureRoute, pictureStatus } from '../chat/images.js';
 import { isStamp } from '../sessions/stamp.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
@@ -106,6 +107,13 @@ function invalidPatch(body) {
     if (new Set(body.agents.map((a) => a.id)).size !== body.agents.length) {
       return 'a conversation can be attached only once';
     }
+  }
+  // A chat's Settings (D385): a key's ticked model by provider and id.
+  if (body.imageModel !== undefined && body.imageModel !== null && body.imageModel !== 'off' && !isModelRef(body.imageModel)) {
+    return 'imageModel must be null, "off", or { provider, model }';
+  }
+  if (body.ttsModel !== undefined && body.ttsModel !== null && !isModelRef(body.ttsModel)) {
+    return 'ttsModel must be null or { provider, model }';
   }
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
     return 'useLongMemory must be a boolean';
@@ -539,6 +547,30 @@ export function sessionRoutes(ctx) {
     // After the flush, so a device told about it can read it at once (D258).
     ctx.live?.announceSessions?.(created.id, 'created', req.get('x-aida-client') ?? null);
     res.status(201).json(withWorkdir(ctx, created));
+  });
+
+  /**
+   * A chat's Settings (D385): whether it is offered `generate_image` and who
+   * draws, its speech model, and what each can be set to — the picture and
+   * speech models ticked on Model → Keys.
+   */
+  router.get('/sessions/:id/media', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const session = ctx.sessions.get(req.params.id);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    let chatting = null;
+    try { chatting = session.provider ? ctx.providers.resolve(session.provider) : null; } catch { chatting = null; }
+    const keys = (ctx.providers.all?.() ?? []).filter((p) => typeof p.pictureModels === 'function');
+    const choices = (list) => keys.flatMap((p) => list(p).map((model) => ({ provider: p.name, label: p.label ?? p.name, type: p.type, model })));
+    const tts = session.ttsModel ?? null;
+    const ttsKey = tts ? keys.find((p) => p.name === tts.provider) : null;
+    res.json({
+      image: { ...pictureStatus(pictureRoute(ctx, session, chatting)), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
+      tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
+      choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
+    });
   });
 
   router.get('/sessions/:id', (req, res) => {

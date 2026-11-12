@@ -7463,6 +7463,8 @@ async function refreshSessionSettings() {
       agents: next.agents ?? null,
       autoAgents: next.autoAgents === true,
       autoTasks: next.autoTasks === true,
+      imageModel: next.imageModel ?? null,
+      ttsModel: next.ttsModel ?? null,
       shortMemory: next.shortMemory ?? '',
       useLongMemory: next.useLongMemory !== false,
     };
@@ -11363,6 +11365,7 @@ const CHAT_SECTIONS = [
   ['memory', 'chatTabMemory', 'chatMemoryPanel'],
   ['scheduler', 'chatTabScheduler', 'chatSchedulerPanel'],
   ['overview', 'chatTabOverview', 'chatOverviewPanel'],
+  ['settings', 'chatTabSettings', 'chatSettingsPanel'],
 ];
 
 let chatSection = 'conversation';
@@ -11383,6 +11386,8 @@ function setChatSection(name) {
   if (name !== 'conversation') refreshSessionSettings();
   if (name === 'overview') refreshSentBody();
   if (name === 'skill' || name === 'tools') loadSkills();
+  // Who draws for this chat (D385): Settings sets it, Tools says it.
+  if (name === 'settings' || name === 'tools') loadChatMedia();
   if (name === 'memory') renderMemory();
   if (name === 'agents') {
     renderAgents();
@@ -13285,6 +13290,34 @@ function renderTools() {
     if (name === 'run_shell') block.append(approvalRow());
     host.append(block);
   }
+  // Not a choice: offered whenever something can draw for this chat (D385).
+  host.append(pictureToolRow());
+}
+
+/**
+ * `generate_image` in the Tools tab (D385): a tick that cannot be clicked,
+ * saying whether this chat is offered it and who draws. Set in Settings.
+ */
+function pictureToolRow() {
+  const media = chatMedia?.id && chatMedia.id === session?.id ? chatMedia : null;
+  const row = document.createElement('div');
+  row.className = 'section-item tool-info';
+  row.dataset.info = 'generate_image';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.disabled = true;
+  box.checked = media?.image?.offered === true;
+  box.setAttribute('aria-label', 'generate_image: set in this chat’s Settings, not here');
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const label = document.createElement('strong');
+  label.textContent = 'generate_image';
+  const note = document.createElement('span');
+  note.className = 'section-item-note';
+  note.textContent = media ? pictureLine(media.image) : 'Whether this chat can draw, and with what, is set in its Settings.';
+  text.append(label, note);
+  row.append(box, text);
+  return row;
 }
 
 /**
@@ -13370,7 +13403,8 @@ async function setShellMode(origin, mode) {
 
 async function chooseTools() {
   if (!session) return;
-  const picked = [...document.querySelectorAll('#toolList .section-item')]
+  // Rows with a tool name only: `generate_image` is shown there, not chosen (D385).
+  const picked = [...document.querySelectorAll('#toolList .section-item[data-tool]')]
     .filter((row) => row.querySelector('input').checked)
     .map((row) => row.dataset.tool);
   session = { ...session, tools: picked };
@@ -13379,6 +13413,118 @@ async function chooseTools() {
   const res = await send(MSG.SESSION_PATCH, { id: session.id, tools: picked });
   if (res.ok) session = { ...session, ...res.data };
 }
+
+/* ---------- Chat: Settings (D385) ---------- */
+
+/** This chat's media as the agent last said it: who draws, its speech model, and what can be chosen. */
+let chatMedia = null;
+
+async function loadChatMedia() {
+  const id = session?.id;
+  if (!id) return;
+  const res = await send(MSG.SESSION_MEDIA, { id });
+  if (!res.ok || session?.id !== id) return;
+  chatMedia = { ...res.data, id };
+  renderChatSettings();
+  if (skillCatalog) renderTools();
+}
+
+/** `provider::model`, the value a Settings option carries. */
+const mediaKey = (ref) => `${ref.provider}::${ref.model}`;
+
+/** "Google key Studio", "OpenAI key Personal", or a subscription's name. */
+function mediaOwner(ref) {
+  if (ref.type === 'gemini-key') return `Google key ${ref.label}`;
+  if (ref.type === 'codex-key') return `OpenAI key ${ref.label}`;
+  return ref.label ?? ref.provider;
+}
+
+/** Whether this chat is offered `generate_image`, and who draws, in words (D385). */
+function pictureLine(image) {
+  if (!image) return '';
+  if (image.offered) {
+    return image.model
+      ? `Offered — draws with ${image.model} through ${mediaOwner(image)}`
+      : `Offered — draws with ${mediaOwner(image)}’s own picture model`;
+  }
+  return {
+    off: 'Not offered — off in this chat’s Settings',
+    no_model: 'Not offered — this chat has no model yet',
+    no_tools: 'Not offered — this chat’s model can’t call tools',
+    cannot_draw: 'Not offered — this chat’s model can’t draw; choose an image model in Settings',
+    none_ticked: `Not offered — tick an image model on ${mediaOwner(image)}’s card in Model → Keys, or choose one in Settings`,
+    gone: `Not offered — ${mediaOwner(image)}, chosen in Settings, is gone`,
+    unticked: `Not offered — ${image.model} is no longer ticked on ${mediaOwner(image)}`,
+  }[image.reason] ?? 'Not offered';
+}
+
+/** The Settings tab: Image and TTS, each a select of what is ticked on Model → Keys (D385). */
+function renderChatSettings() {
+  const imageSelect = el('settingsImage');
+  const ttsSelect = el('settingsTts');
+  if (!imageSelect || !ttsSelect) return;
+  const media = chatMedia?.id === session?.id ? chatMedia : null;
+  const choices = media?.choices ?? { image: [], speech: [] };
+  const option = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  };
+  const labelOf = (c) => `${c.model} · ${mediaOwner(c)}`;
+
+  const image = session?.imageModel ?? null;
+  const imageValue = image === 'off' ? 'off' : (image ? mediaKey(image) : 'default');
+  const imageOptions = [
+    option('default', 'Default — the chat model’s own'),
+    option('off', 'Off — no pictures in this chat'),
+    ...choices.image.map((c) => option(mediaKey(c), labelOf(c))),
+  ];
+  // A choice since unticked stays shown, so the select says what is saved.
+  if (image && image !== 'off' && !choices.image.some((c) => mediaKey(c) === imageValue)) {
+    imageOptions.push(option(imageValue, `${image.model} · no longer ticked`));
+  }
+  imageSelect.replaceChildren(...imageOptions);
+  imageSelect.value = imageValue;
+  el('settingsImageNote').textContent = [
+    pictureLine(media?.image),
+    choices.image.length ? null : 'Tick an image model on a key card in Model → Keys to choose it here.',
+  ].filter(Boolean).join(' · ');
+
+  const tts = session?.ttsModel ?? null;
+  const ttsValue = tts ? mediaKey(tts) : '';
+  const ttsOptions = [option('', 'None'), ...choices.speech.map((c) => option(mediaKey(c), labelOf(c)))];
+  if (tts && !choices.speech.some((c) => mediaKey(c) === ttsValue)) ttsOptions.push(option(ttsValue, `${tts.model} · no longer ticked`));
+  ttsSelect.replaceChildren(...ttsOptions);
+  ttsSelect.value = ttsValue;
+  el('settingsTtsNote').textContent = choices.speech.length || tts
+    ? 'Kept for reading replies aloud, which is not built yet.'
+    : 'Tick a speech model (…-tts) on a key card in Model → Keys to choose it here.';
+}
+
+/** Save one Settings choice on the conversation, then ask the agent who draws now. */
+async function chooseChatMedia(field, value) {
+  if (!session) return;
+  const options = chatMedia?.choices?.[field === 'imageModel' ? 'image' : 'speech'] ?? [];
+  const found = options.find((c) => mediaKey(c) === value);
+  const ref = found ? { provider: found.provider, model: found.model } : undefined;
+  const next = field === 'imageModel'
+    ? (value === 'default' ? null : (value === 'off' ? 'off' : ref))
+    : (value === '' ? null : ref);
+  // The "no longer ticked" leftover, picked again: nothing to change.
+  if (next === undefined) return;
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, [field]: next });
+  if (!res.ok) {
+    showError(el(field === 'imageModel' ? 'settingsImageNote' : 'settingsTtsNote'), `Could not save: ${explainReply(res)}`);
+    return;
+  }
+  session = { ...session, ...res.data, [field]: next };
+  await loadChatMedia();
+  if (overviewOpen()) refreshSentBody();
+}
+
+el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageModel', e.target.value));
+el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 
 /* ---------- Chat: memory ---------- */
 
@@ -16955,9 +17101,24 @@ function keyModelMatches(models, query) {
   return { shown, words };
 }
 
-/** "Show in Chat — 3 of 112 ticked", with how many the search leaves. */
-function keyTickHead(chosen, total, shown) {
-  const base = `Show in Chat — ${chosen} of ${total} ticked`;
+/**
+ * "4 of 112 ticked — 2 for Chat · 1 for pictures · 1 for speech", with how
+ * many the search leaves. A ticked image or speech model is a chat's Settings
+ * choice, not the Chat picker's (D385).
+ */
+function keyTickHead(chosen, models, shown) {
+  const total = models.length;
+  const count = { chat: 0, image: 0, speech: 0 };
+  for (const m of models) {
+    if (!chosen.has(m.id)) continue;
+    count[m.kind === 'image' || m.kind === 'speech' ? m.kind : 'chat'] += 1;
+  }
+  const uses = [
+    `${count.chat} for Chat`,
+    count.image ? `${count.image} for pictures` : null,
+    count.speech ? `${count.speech} for speech` : null,
+  ].filter(Boolean).join(' · ');
+  const base = `${chosen.size} of ${total} ticked${chosen.size ? ` — ${uses}` : ''}`;
   return shown < total ? `${base} · ${shown} match` : base;
 }
 
@@ -17157,27 +17318,6 @@ function keyCard(key) {
       'Keep these requests out of the project’s AI Studio logs (sends store: false)', 'projectLogs', 'Could not switch logging');
   }
 
-  // Which model makes pictures through this key: one it lists (D380).
-  if (key.imageModels?.length) {
-    const row = document.createElement('label');
-    row.className = 'key-edit key-image';
-    const label = document.createElement('span');
-    label.textContent = 'Pictures';
-    const pick = document.createElement('select');
-    pick.setAttribute('aria-label', `The model ${key.label} makes pictures with`);
-    for (const id of key.imageModels) {
-      const option = document.createElement('option');
-      option.value = id;
-      option.textContent = id;
-      option.selected = id === key.imageModel;
-      pick.append(option);
-    }
-    pick.value = key.imageModel;
-    pick.addEventListener('change', () => act(pick, MSG.KEY_UPDATE, { imageModel: pick.value }, 'Could not choose the picture model'));
-    row.append(label, pick);
-    body.append(row);
-  }
-
   // Rename and replace: one row each, a field and its button.
   const editRow = (labelText, input, buttonText, onSave) => {
     const row = document.createElement('div');
@@ -17268,7 +17408,7 @@ function keyCard(key) {
   const draw = () => {
     keySearches.set(key.id, search.value);
     const { shown, words } = keyModelMatches(key.models, search.value);
-    head.textContent = keyTickHead(chosen.size, key.models.length, shown.length);
+    head.textContent = keyTickHead(chosen, key.models, shown.length);
     rows.innerHTML = '';
     for (const m of shown) {
       const label = document.createElement('label');
@@ -17278,7 +17418,7 @@ function keyCard(key) {
       box.checked = chosen.has(m.id);
       box.addEventListener('change', () => {
         if (box.checked) chosen.add(m.id); else chosen.delete(m.id);
-        head.textContent = keyTickHead(chosen.size, key.models.length, shown.length);
+        head.textContent = keyTickHead(chosen, key.models, shown.length);
         state.textContent = stateText();
         saveKeyModels(key.id, [...chosen]);
       });
@@ -17324,7 +17464,12 @@ function keyCard(key) {
     if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; draw(); }
   });
   draw();
-  wrap.append(head, search, rows);
+  // Where a tick lands (D385): the picker has no picture or speech models.
+  const uses = document.createElement('div');
+  uses.className = 'models-note key-uses';
+  uses.textContent = 'Ticked image and speech models are chosen in a chat’s Settings, not the Chat picker. '
+    + 'A chat whose Image is Default draws with the first image model ticked here.';
+  wrap.append(head, uses, search, rows);
   body.append(wrap);
   card.append(body);
   return card;

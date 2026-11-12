@@ -381,6 +381,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D382](#d382) | A Google key thinks by `thinkingLevel` on Gemini 3+, from the Chat effort control; Google's word on a model's stage shows on its card; a request names `baseModelId` where given | 2026-11-12 |
 | [D383](#d383) | A Google key has Fast (priority, and says when Google ran standard), keeps its requests out of AI Studio's logs, and a Gemini reply says why it ended | 2026-11-12 |
 | [D384](#d384) | A key's models show their price, cache price and Fast price, copied from OpenAI's and Google's pricing pages with the day they were read, and a price change or reroute takes over on its date | 2026-11-12 |
+| [D385](#d385) | A chat has a Settings tab — who draws for it (Default, Off, or a key's ticked image model) and its speech model; a key's ticked image and speech models leave the Chat picker, and its card's picture picker goes | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21173,3 +21174,90 @@ Checked:
 - **Full suite:** 2,261 total, 2,247 passing, 0 failing, 14 skipped.
 - **Live:** the given keys' records through `publicKey` (ids and prices only
   printed): 60 of 96 and 22 of 63 priced, as above.
+
+## D385
+
+**A chat has a Settings tab — who draws for it (Default, Off, or a key's ticked image model) and its speech model; a key's ticked image and speech models leave the Chat picker, and its card's picture picker goes.** 2026-11-12.
+
+Asked, after "why have picture selection under models?": "under each chat →
+conversation, skill, tools… and 1 more call Settings and inside is each chat
+configuration include (tts, image, text fallback model); generate_image show in
+tools but untickable, just show for info if the model support image
+generation". Then, of the plan's questions: image choices are the models
+"ticked on the key card which support image out only"; TTS "just show for
+now; tts model selection only"; the fallback (text, on a rate limit only) is
+a second commit; nothing else moves into Settings. A ticked image or speech
+model is a Settings choice only, not a Chat one. Then "the picture dropdown
+should be remove too", and, asked what Default then means on a key: the
+first image model ticked on it.
+
+**Ticks by use** (`tickedByUse` in `api-keys.js`):
+- A key's ticks split three ways: `chat` (in the order ticked; any model not
+  an image or speech one, including an id the list no longer has), `image`
+  (ticked picture models a call can use, in the key's list order, newest
+  first on OpenAI), `speech` (ticked `…-tts` models).
+- A key provider's `models`, and so the Chat picker, is `chat` only. Each key
+  provider has `pictureModels()` and `speechModels()` for Settings.
+- The card counts them apart: "4 of 112 ticked — 2 for Chat · 1 for pictures
+  · 1 for speech", with a line saying where image and speech ticks go.
+
+**The card's Pictures picker is gone** (D380 had put it there):
+- `PUT /keys/:id { imageModel }` is a 400 that says where the choice is now;
+  `publicKey` no longer has `imageModel` or `imageModels`; an `imageModel`
+  kept on a record is never read and is dropped on the key's next change.
+- `imageModelOf(record, selected)` is the first ticked picture model or null;
+  the vendor defaults (`gpt-image-2`, `gemini-3.1-flash-image`) are gone. A key
+  call with none ticked is `no_image_model`, and says to tick one or choose one
+  in the chat's Settings. A call may name the model (`generateImage({ model })`),
+  which the key must list.
+
+**Settings** (the ninth chat tab, after Overview):
+- `session.imageModel`: `null` (Default), `'off'`, or `{ provider, model }`;
+  `session.ttsModel`: `null` or `{ provider, model }`. Checked by `PATCH
+  /sessions/:id`, kept as the name pair only, and part of the settings'
+  timecode so other devices hear of a change.
+- `pictureRoute(ctx, session, provider)` (`chat/images.js`) decides whether
+  the chat is offered `generate_image` and who draws: Off; no model; a model
+  that cannot call tools; Default — the chat's own provider (a subscription
+  with its own picture model, a key with its first ticked, none ticked →
+  `none_ticked`, anything else → `cannot_draw`); or the chosen key's model
+  while it stays ticked (`gone`, `unticked` otherwise). A chosen model draws
+  for any chat model that calls tools, and the tool offered is the drawing
+  provider's (transparency on an OpenAI key, though the chat is Gemini).
+- The house call asks the route again when it runs, so a setting changed or a
+  tick taken off mid-turn is refused in words (`pictureRefusal`) rather than
+  drawn through.
+- `GET /sessions/:id/media`: the route as words for the panel (no provider
+  object), the TTS choice and whether it is still ticked, and the choices —
+  every key's ticked picture and speech models.
+- The tab: two selects, Image (Default — the chat model's own; Off; each ticked
+  image model as "gemini-3.1-flash-image · Google key Studio") and TTS (None;
+  each ticked speech model), each with a line saying what it does now. A saved
+  choice since unticked stays in its select as "no longer ticked".
+- TTS is kept only; reading aloud is CHECKLIST.
+
+**`generate_image` in Tools:** a row after the tools, its tick disabled and
+showing whether the tool is offered, its note the route in words ("Offered —
+draws with gemini-3.1-flash-image through Google key Studio", "Not offered —
+tick an image model on Google key Studio's card in Model → Keys, or choose one
+in Settings"). The tick list sent to the agent reads rows with a tool name
+only, so it is never saved as a tool.
+
+On the given keys nothing is ticked yet, so a chat on either key is not offered
+`generate_image` until an image model is ticked on its card.
+
+Checked:
+- **Tests:** `chat-settings.test.js`, 6 new: Default for a subscription and a
+  key, not offered for each reason, a chosen key drawing for any tool-calling
+  model while ticked, the tool and the call going to the drawing provider with
+  the model (and refused once switched off mid-turn), every refusal in words,
+  and through the agent the settings checked, kept and read back as media.
+  `chat-settings-ui.test.js`, 6 new: the selects and notes, each choice saved,
+  a leftover choice and a failed save, every reason in words, the Tools row,
+  and the tab, its handler and its markup. Updated: `google-keys.test.js` (ticks
+  by use, the picker refused and its old choice dropped, pictures by tick or
+  by a chat's model, ticked image models out of the Chat picker),
+  `api-keys.test.js` (pictures need a tick), `api-keys-ui.test.js` (the count by
+  use, no picker), `agents-ui.test.js` (nine tabs).
+- **Mutation-checked:** 30, each caught.
+- **Full suite:** 2,273 total, 2,258 passing, 1 failing (the macOS dialog-app timeout in `file-pick.test.js`, CHECKLIST; it passed alone), 14 skipped.

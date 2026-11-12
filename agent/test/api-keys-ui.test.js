@@ -118,7 +118,8 @@ test('a key\'s card says its name, its last four, what is ticked, and lists ever
   assert.deepEqual(rows.map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini', 'gpt-image-2', 'text-embedding-3-small']);
   assert.deepEqual(rows.map((r) => r.children[2].textContent), ['chat', 'chat', 'image', 'embedding']);
   assert.deepEqual(rows.map((r) => r.children[0].checked), [true, false, false, false]);
-  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 1 of 4 ticked');
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '1 of 4 ticked — 1 for Chat');
+  assert.match(card.find((n) => n.className === 'models-note key-uses').textContent, /chosen in a chat’s Settings, not the Chat picker/);
   assert.equal(JSON.stringify(card, (k, v) => (k === 'parent' ? undefined : v)).includes('testkey'), false);
 });
 
@@ -130,7 +131,7 @@ test('a tick is saved for that key, and the head and summary count it', () => {
   box.checked = true;
   box.fire('change');
   assert.deepEqual(h.saved, [['openai-personal', ['gpt-5.5', 'gpt-image-2']]]);
-  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 2 of 4 ticked');
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '2 of 4 ticked — 1 for Chat · 1 for pictures', 'a ticked image model is for pictures (D385)');
   assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 2 ticked');
 });
 
@@ -143,7 +144,7 @@ test('the search keeps models with every word, marks them, and Escape clears it'
   search.fire('input');
   assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini']);
   assert.equal(rowsOf(card)[0].children[1].children[0].tag, 'mark');
-  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 1 of 4 ticked · 2 match');
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '1 of 4 ticked — 1 for Chat · 2 match');
   search.value = 'chat';
   search.fire('input');
   assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini'], 'the kind is searched too');
@@ -282,8 +283,6 @@ const STUDIO = {
     { id: 'gemini-3.1-flash-image', kind: 'image', name: 'Nano Banana 2' },
     { id: 'gemini-2.5-flash-image', kind: 'image', name: 'Nano Banana' },
   ],
-  imageModels: ['gemini-3.1-flash-image', 'gemini-2.5-flash-image'],
-  imageModel: 'gemini-3.1-flash-image',
   selected: [],
 };
 
@@ -296,22 +295,17 @@ test('keys are grouped by vendor, OpenAI first, each under its name', () => {
   assert.deepEqual(h.list.children.map((c) => c.dataset.key ?? c.textContent), ['Google AI Studio (Gemini)', 'google-studio']);
 });
 
-test('a Google card has the billing and free-tier note, Fast and the logging switch; its picture model is picked from its list', async () => {
-  const h = lift({ reply: (kind, payload) => ({ ok: true, data: { key: { ...STUDIO, ...(payload.imageModel ? { imageModel: payload.imageModel } : {}) } } }) });
-  h.renderKeys([STUDIO]);
-  let [card] = h.cards();
+test('a Google card has the billing and free-tier note, Fast and the logging switch, and no picture picker', () => {
+  const h = lift();
+  h.renderKeys([{ ...STUDIO, selected: ['gemini-3.8-flash', 'gemini-3.1-flash-image', 'gemini-3.8-flash-tts'], models: [...STUDIO.models, { id: 'gemini-3.8-flash-tts', kind: 'speech' }] }]);
+  const [card] = h.cards();
   assert.match(card.find((n) => n.className === 'key-fast').textContent, /Google’s priority tier .* 75–100% above standard/);
   assert.match(card.find((n) => n.className === 'key-fast key-logs').textContent, /out of the project’s AI Studio logs \(sends store: false\)/);
   assert.equal(card.find((n) => n.className === 'key-fast key-logs').children[0].checked, true, 'kept out unless switched off');
   assert.match(card.find((n) => n.className === 'key-note').textContent, /Cloud billing account linked to this key’s project; Google AI plan credits apply first/);
   assert.match(card.find((n) => n.className === 'key-note').textContent, /free tier.*may use free-tier prompts/);
-  const pick = card.find((n) => n.tag === 'select');
-  assert.deepEqual(pick.children.map((o) => [o.value, o.selected]), [['gemini-3.1-flash-image', true], ['gemini-2.5-flash-image', false]]);
-  pick.value = 'gemini-2.5-flash-image';
-  await pick.fire('change');
-  assert.deepEqual(h.sent.at(-1), ['update', { id: 'google-studio', imageModel: 'gemini-2.5-flash-image' }]);
-  [card] = h.cards();
-  assert.equal(card.find((n) => n.tag === 'select').value, 'gemini-2.5-flash-image');
+  assert.equal(card.find((n) => n.tag === 'select'), null, 'the picture model is a tick and a chat\'s Settings (D385)');
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '3 of 4 ticked — 1 for Chat · 1 for pictures · 1 for speech');
   assert.equal(card.all((n) => n.className === 'key-edit')[1].children[1].placeholder, 'a new AIza… or AQ.… key');
 });
 

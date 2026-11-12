@@ -752,6 +752,11 @@ export async function getSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`);
 }
 
+/** A chat's Settings as the agent reads them (D385). */
+export async function sessionMedia(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/media`);
+}
+
 export async function patchSession(id, fields) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }

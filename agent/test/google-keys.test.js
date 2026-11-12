@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import {
-  cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, vendorOfKey,
+  cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, tickedByUse, vendorOfKey,
   googleOutOfCredit, writeKey, publicKey, readKey, wireModelId,
 } from '../src/providers/api-keys.js';
 import { createAntigravityProvider, usesThinkingLevel, stopDetailOf } from '../src/providers/antigravity.js';
@@ -150,19 +150,24 @@ test('what each Google model is for comes from the calls it takes and its name',
   assert.equal(modelKind('gpt-5.5'), 'chat', 'an OpenAI id is read as before');
 });
 
-test('the picture model is the chosen one while listed, else the default, else the first listed', async () => {
+test('a key draws with the first picture model ticked on it; ticks split into Chat, pictures and speech', async () => {
   const models = await storedModels();
   const google = { vendor: 'google', models };
   assert.deepEqual(imageModelsOf(google), ['gemini-2.5-flash-image', 'gemini-3.1-flash-image', 'gemini-nano-banana-2.1'], 'not Imagen, which is another call; a Nano Banana by its name');
-  assert.equal(imageModelOf(google), 'gemini-3.1-flash-image');
-  assert.equal(imageModelOf({ ...google, imageModel: 'gemini-2.5-flash-image' }), 'gemini-2.5-flash-image');
-  assert.equal(imageModelOf({ ...google, imageModel: 'gone-image' }), 'gemini-3.1-flash-image');
-  assert.equal(imageModelOf({ vendor: 'google', models: models.filter((m) => m.id !== 'gemini-3.1-flash-image') }), 'gemini-2.5-flash-image');
-  assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }] }), 'gpt-image-2');
-  assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }), 'gpt-image-1.5');
-  const shown = publicKey({ id: 'google-studio', label: 'S', vendor: 'google', key: NEWER, models }, { selected: [] });
+  assert.equal(imageModelOf(google), null, 'nothing ticked, nothing to draw with (D385)');
+  assert.equal(imageModelOf(google, ['gemini-3.8-flash']), null);
+  assert.equal(imageModelOf(google, ['gemini-nano-banana-2.1', 'gemini-3.1-flash-image']), 'gemini-3.1-flash-image', 'in the key\'s list order, not the order ticked');
+  assert.equal(imageModelOf({ ...google, imageModel: 'gemini-2.5-flash-image' }, ['gemini-3.1-flash-image']), 'gemini-3.1-flash-image', 'a choice kept from the old card is not read');
+  assert.equal(imageModelOf(google, ['imagen-5']), null, 'Imagen is ticked but nothing here calls it');
+  assert.deepEqual(tickedByUse(google, ['gemini-3.8-flash-tts', 'gemini-3.1-flash-image', 'gemini-3.8-flash', 'imagen-5', 'gone-model']), {
+    chat: ['gemini-3.8-flash', 'gone-model'],
+    image: ['gemini-3.1-flash-image'],
+    speech: ['gemini-3.8-flash-tts'],
+  });
+  assert.deepEqual(tickedByUse(null, ['gpt-5.5', 'gpt-image-2']), { chat: ['gpt-5.5'], image: [], speech: [] }, 'a key gone keeps its chat ticks by their names');
+  const shown = publicKey({ id: 'google-studio', label: 'S', vendor: 'google', key: NEWER, models, imageModel: 'gemini-2.5-flash-image' }, { selected: [] });
   assert.equal(shown.vendor, 'google');
-  assert.equal(shown.imageModel, 'gemini-3.1-flash-image');
+  assert.equal('imageModel' in shown || 'imageModels' in shown, false, 'the card has no picture picker (D385)');
   assert.equal(shown.models.find((m) => m.id === 'gemini-3.1-flash-image').name, 'Nano Banana 2');
   assert.equal(shown.models[0].contextTokens, 1048576);
   assert.equal(JSON.stringify(shown).includes(NEWER), false);
@@ -217,27 +222,28 @@ test('a Google key is checked with Google, becomes a gemini-key provider, and it
   assert.equal(added.body.key.vendor, 'google');
   assert.equal(added.body.key.hint, 'AQ.…wxyz');
   assert.equal(added.body.key.models.length, 10);
-  assert.equal(added.body.key.imageModel, 'gemini-3.1-flash-image');
   assert.equal(JSON.parse(readFileSync(join(dir, 'keys', 'google-studio.json'), 'utf8')).vendor, 'google');
 
-  await call('PUT', '/keys/google-studio/models', { models: ['gemini-3.8-flash'] });
+  await call('PUT', '/keys/google-studio/models', { models: ['gemini-3.8-flash', 'gemini-3.1-flash-image', 'gemini-3.8-flash-tts'] });
   const row = (await providers()).find((p) => p.name === 'google-studio');
   assert.equal(row.type, 'gemini-key');
   assert.equal(row.label, 'Studio');
-  assert.deepEqual(row.models, [{ id: 'gemini-3.8-flash', vendor: 'google', contextTokens: 1048576 }]);
+  assert.deepEqual(row.models, [{ id: 'gemini-3.8-flash', vendor: 'google', contextTokens: 1048576 }], 'a ticked picture or speech model is a Settings choice, not a Chat one (D385)');
 
-  const chosen = await call('PUT', '/keys/google-studio', { imageModel: 'gemini-2.5-flash-image' });
-  assert.equal(chosen.body.key.imageModel, 'gemini-2.5-flash-image');
-  assert.equal((await call('PUT', '/keys/google-studio', { imageModel: 'imagen-5' })).status, 400, 'not one generateContent makes');
+  // The card's picture picker is gone (D385); a choice kept from it is dropped on the next change.
+  writeKey({ ...readKey('google-studio', { home: dir }), imageModel: 'gemini-2.5-flash-image' }, { home: dir });
+  const picker = await call('PUT', '/keys/google-studio', { imageModel: 'gemini-2.5-flash-image' });
+  assert.equal(picker.status, 400);
+  assert.match(picker.body.detail, /first picture model ticked on it, or the one a chat chooses in its Settings/);
   const fast = await call('PUT', '/keys/google-studio', { fast: true });
   assert.equal(fast.body.key.fast, true, 'Google has a priority tier too (D383)');
+  assert.equal('imageModel' in readKey('google-studio', { home: dir }), false, 'the old choice is dropped');
   const logs = await call('PUT', '/keys/google-studio', { projectLogs: true });
   assert.equal(logs.body.key.projectLogs, true);
   assert.equal((await call('PUT', '/keys/google-studio', { projectLogs: 'yes' })).status, 400);
 
   const refetched = await call('POST', '/keys/google-studio/refetch');
   assert.equal(refetched.body.key.status, 'ok');
-  assert.equal(refetched.body.key.imageModel, 'gemini-2.5-flash-image', 'the choice survives a refetch');
   assert.ok(said.every((text) => !text.includes(NEWER)), 'no answer carries the key');
 });
 
@@ -355,14 +361,17 @@ test('a key that is gone, or with nothing ticked, says so rather than calling an
   assert.equal(seen.filter((s) => s.url.includes(':stream')).length, 0);
 });
 
-test('a picture through a Google key: generateContent on the chosen model, references ahead of the words', async (t) => {
+test('a picture through a Google key: generateContent on the model a chat chose, references ahead of the words', async (t) => {
   const dir = home(t);
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9]).toString('base64');
-  const provider = await googleKey(dir, { imageModel: 'gemini-2.5-flash-image' });
+  const provider = await googleKey(dir);
   const seen = stubGoogle(t, (url) => (url.includes(':generateContent')
     ? Response.json({ candidates: [{ content: { parts: [{ text: 'here' }, { inlineData: { mimeType: 'image/png', data: png } }] } }], modelVersion: 'gemini-2.5-flash-image' })
     : null));
-  const made = await provider.generateImage({ prompt: 'a fox', aspectRatio: '16:9', references: [{ path: '/x.jpg', mediaType: 'image/jpeg', data: 'AAAA' }] });
+  await assert.rejects(provider.generateImage({ prompt: 'a fox' }), { code: 'no_image_model', message: /No picture model is ticked on Google key "Studio"/ });
+  await assert.rejects(provider.generateImage({ prompt: 'a fox', model: 'imagen-5' }), { code: 'no_image_model', message: /does not list imagen-5/ });
+  assert.equal(seen.filter((s) => s.url.includes(':generateContent')).length, 0, 'neither reached Google');
+  const made = await provider.generateImage({ prompt: 'a fox', aspectRatio: '16:9', references: [{ path: '/x.jpg', mediaType: 'image/jpeg', data: 'AAAA' }], model: 'gemini-2.5-flash-image' });
   assert.equal(seen[0].url, `${GEMINI}/models/gemini-2.5-flash-image:generateContent`);
   assert.equal(keyOf(seen[0].init), NEWER);
   const body = JSON.parse(seen[0].init.body);
@@ -379,6 +388,7 @@ test('a picture through a Google key: generateContent on the chosen model, refer
 test('a picture Google declines says why; one the billing cannot pay for is not tried twice', async (t) => {
   const dir = home(t);
   const provider = await googleKey(dir);
+  setSelectedModels('google-studio', ['gemini-3.1-flash-image'], { home: dir });
   let answer = 'declined';
   const seen = stubGoogle(t, (url) => {
     if (!url.includes(':generateContent')) return null;
@@ -392,14 +402,23 @@ test('a picture Google declines says why; one the billing cannot pay for is not 
   assert.equal(seen.filter((s) => s.url.includes(':generateContent')).length, 2);
 });
 
-test('an OpenAI key makes pictures with the model chosen on its card', async (t) => {
+test('an OpenAI key draws with its first ticked picture model, or the one a chat asks for', async (t) => {
   const dir = home(t);
-  writeKey({ id: 'openai-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }, { home: dir });
+  writeKey({ id: 'openai-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-2' }, { home: dir });
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
   const seen = stubGoogle(t, () => Response.json({ data: [{ b64_json: png }], output_format: 'png' }));
-  const made = await createCodexProvider({ name: 'openai-o', config: { home: dir, platform: true } }).generateImage({ prompt: 'x' });
+  const provider = createCodexProvider({ name: 'openai-o', config: { home: dir, platform: true } });
+  await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'no_image_model', message: /No picture model is ticked on OpenAI key "O"/ });
+  setSelectedModels('openai-o', ['gpt-image-1.5'], { home: dir });
+  const made = await provider.generateImage({ prompt: 'x' });
   assert.equal(JSON.parse(seen[0].init.body).model, 'gpt-image-1.5');
   assert.equal(made.model, 'gpt-image-1.5');
+  await provider.generateImage({ prompt: 'x', model: 'gpt-image-2' });
+  assert.equal(JSON.parse(seen[1].init.body).model, 'gpt-image-2', 'a chat\'s choice, listed by the key');
+  await assert.rejects(provider.generateImage({ prompt: 'x', model: 'dall-e-9' }), { code: 'no_image_model', message: /does not list dall-e-9/ });
+  assert.equal(seen.length, 2);
+  assert.deepEqual(provider.pictureModels(), ['gpt-image-1.5']);
+  assert.deepEqual(provider.models, [], 'a picture model is not offered in Chat');
 });
 
 test('the registry builds each key by its vendor', async (t) => {
@@ -498,6 +517,7 @@ test('Google\'s word on a model\'s stage is kept on the key, shown on its card, 
 test('a picture\'s reply says the stage too', async (t) => {
   const dir = home(t);
   const provider = await googleKey(dir);
+  setSelectedModels('google-studio', ['gemini-3.1-flash-image'], { home: dir });
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
   stubGoogle(t, (url) => (url.includes(':generateContent')
     ? Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] } }], modelStatus: { modelStage: 'PREVIEW' } })
@@ -549,6 +569,7 @@ test('a second refusal in one request is said, never retried in a loop', async (
 test('a model the key lists but may no longer use ends the turn at once, and its card says unavailable', async (t) => {
   const dir = home(t);
   const provider = await googleKey(dir);
+  setSelectedModels('google-studio', ['gemini-3.1-flash-image'], { home: dir });
   const said = 'This model models/gemini-3.8-flash is no longer available to new users. Please update your code to use models/gemini-4-argon.';
   const seen = stubGoogle(t, (url) => (url.includes(':stream') || url.includes(':generateContent')
     ? Response.json({ error: { code: 404, message: said, status: 'NOT_FOUND' } }, { status: 404 })

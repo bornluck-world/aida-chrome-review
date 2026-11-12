@@ -1054,20 +1054,31 @@ without the model that failed.
 
 ### Pictures
 
-A conversation on a **Codex** or **Antigravity** model can make pictures: its
-model is offered a `generate_image` tool, and the agent makes the picture with
-that conversation's own subscription, the way each vendor's own client does
+A conversation can make pictures: its model is offered a `generate_image` tool,
+and the agent makes the picture, the way each vendor's own client does
 ([D378](SUMMARIZE.md#d378), [findings](docs/image-generation-findings.md)).
+Who draws is the conversation's **Settings → Image** ([D385](SUMMARIZE.md#d385)):
+
+- **Default:** the chat model's own provider. A **Codex** or **Antigravity**
+  sign-in draws with its own picture model. A key from Model → Keys draws with
+  the first image model ticked on its card, and with none ticked isn't offered
+  the tool.
+- **Off:** no `generate_image` in this conversation.
+- **An image model ticked on a key card**, which then draws for any chat model
+  that can call tools — a local model, Claude, or Codex drawing through your
+  Google key — billed to that key.
+
+The Tools tab shows `generate_image` with a tick you can't click, and says
+whether it's offered and who draws, or why not.
 
 - **Codex** asks `gpt-image-2` (`…/codex/images/generations`, or `/edits` to
   change a picture). About 15–30 s.
-- **An OpenAI API key** (Model → Keys) asks `gpt-image-2` on the platform
-  (`/v1/images/generations`, or `/v1/images/edits`), billed to the key
-  ([D379](SUMMARIZE.md#d379)).
-- **A Google AI Studio key** asks `gemini-3.1-flash-image` (Nano Banana 2)
-  through `:generateContent`, billed to the key. About 10–15 s. Either kind of
-  key can be set to another of its image models on its card
-  ([D380](SUMMARIZE.md#d380)).
+- **An OpenAI API key** (Model → Keys) asks its image model (`gpt-image-2`, …)
+  on the platform (`/v1/images/generations`, or `/v1/images/edits`), billed to
+  the key ([D379](SUMMARIZE.md#d379)).
+- **A Google AI Studio key** asks its image model (`gemini-3.1-flash-image`,
+  Nano Banana 2, …) through `:generateContent`, billed to the key. About
+  10–15 s ([D380](SUMMARIZE.md#d380)).
 - **Antigravity** asks the image model the server names for the account
   (`gemini-3.1-flash-image` today) through `generateContent`. Its first try
   often never answers, so each try gets a minute and there are three; about
@@ -1084,6 +1095,20 @@ that conversation's own subscription, the way each vendor's own client does
 - Pictures appear between the turn's commands and its reply, and open whole
   on a click. They are saved in `.aida/uploads/`, listed in Manage → Files,
   and kept on the reply, so a reopened conversation shows them again.
+
+### Chat Settings
+
+The last of a conversation's tabs, **Settings**, holds the models that serve it
+besides the one it chats with, kept on the conversation like its other settings
+([D385](SUMMARIZE.md#d385)):
+
+- **Image** — Default, Off, or an image model ticked on a key card; see
+  [Pictures](#pictures).
+- **TTS** — a speech model ticked on a key card. Kept for reading replies aloud,
+  which isn't built yet.
+
+A choice whose model has since been unticked stays shown as "no longer ticked",
+and the line under it says it isn't used.
 
 ### Agents
 
@@ -1388,11 +1413,15 @@ subscription, and it doesn't use up Codex limits.
 - **Fast**, per key: every turn through it is sent at the `priority` service
   tier, billed at the platform's higher priority rate. Overview shows the tier
   and who pays.
+- **Ticks by use** ([D385](SUMMARIZE.md#d385)): a ticked chat model is offered
+  in the Chat picker; a ticked image or speech (`…-tts`) model is offered in a
+  conversation's **Settings** instead, and the card counts them apart
+  ("4 of 112 ticked — 2 for Chat · 1 for pictures · 1 for speech").
 - **Pictures:** `generate_image` works through a key too
   (`/v1/images/generations`, or `/v1/images/edits` to change one; on Google,
-  `:generateContent` on an image model), billed to the key. Each card's
-  **Pictures** picker chooses which of the key's image models it uses
-  (`gpt-image-2` and `gemini-3.1-flash-image` until you choose).
+  `:generateContent` on an image model), billed to the key. A conversation on
+  the key draws with the first image model ticked on it, unless its Settings
+  choose another (see [Pictures](#pictures)).
 - **Prices** ([D384](SUMMARIZE.md#d384)): a model row shows what it costs per
   1M tokens, `$2.00 in · $0.10 cached · $10.00 out per 1M tokens`, or a picture's price by
   size, and the Fast price while Fast is on. Hover for the rest: prompts above

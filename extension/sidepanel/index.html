@@ -899,11 +899,12 @@
         outgoing body, and two rows of controls — none of which change more
         than once a session.
 
-        Eight, and each answers one question: what did we say (Conversation),
+        Nine, and each answers one question: what did we say (Conversation),
         what am I telling it (Instruction), what does it know how to do
         (Skill), what may it use (Tools), what does it remember (Memory), whom
-        may it ask (Agents), what will be said to it later (Scheduler), and
-        what exactly goes out (Overview).
+        may it ask (Agents), what will be said to it later (Scheduler), what
+        exactly goes out (Overview), and which other models serve it — who
+        draws, who speaks (Settings, D385).
       -->
       <nav class="chat-tabs" aria-label="Chat sections">
         <button class="chat-tab active" id="chatTabConversation" type="button" aria-selected="true">Conversation</button>
@@ -914,6 +915,7 @@
         <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="chatTabScheduler" type="button" aria-selected="false">Scheduler</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
+        <button class="chat-tab" id="chatTabSettings" type="button" aria-selected="false">Settings</button>
       </nav>
 
       <!--
@@ -1299,6 +1301,27 @@
              tables in here, and `pre` takes phrasing content. The source
              view keeps `white-space: pre-wrap` from the class. -->
         <div class="sent-text" id="sentText">…</div>
+      </section>
+
+      <!--
+        Settings (D385): the models that serve this conversation besides the
+        one it chats with. Each choice is a model ticked on Model → Keys, and
+        is kept on the conversation like its other settings.
+      -->
+      <section class="chat-section" id="chatSettingsPanel" hidden>
+        <div class="section-head">
+          <span>Settings</span>
+        </div>
+        <p class="section-note">
+          Models this conversation uses besides the one it chats with. Image and
+          speech models are ticked on a key card in Model → Keys.
+        </p>
+        <label class="memory-label" for="settingsImage">Image — what draws when the model calls <code>generate_image</code></label>
+        <select id="settingsImage" class="device-select settings-select"></select>
+        <div class="section-item-note settings-note" id="settingsImageNote" role="status"></div>
+        <label class="memory-label" for="settingsTts">TTS — the speech model</label>
+        <select id="settingsTts" class="device-select settings-select"></select>
+        <div class="section-item-note settings-note" id="settingsTtsNote" role="status"></div>
       </section>
     </section>
 

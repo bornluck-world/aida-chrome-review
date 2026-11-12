@@ -50,7 +50,6 @@ export const OPENAI_API = 'https://api.openai.com/v1';
 export const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
 
 /** The picture model a key uses until one is chosen on its card. */
-const DEFAULT_IMAGE_MODEL = { openai: 'gpt-image-2', google: 'gemini-3.1-flash-image' };
 
 /** A record's vendor: what it says, or OpenAI for one written before there was a choice. */
 export function vendorOfKey(record) {
@@ -170,13 +169,32 @@ export function imageModelsOf(record) {
     .map((m) => m.id);
 }
 
-/** The picture model a key uses: its chosen one while listed, else the default, else the first listed. */
-export function imageModelOf(record) {
-  const listed = imageModelsOf(record);
-  const vendor = vendorOfKey(record);
-  if (record?.imageModel && listed.includes(record.imageModel)) return record.imageModel;
-  if (!listed.length || listed.includes(DEFAULT_IMAGE_MODEL[vendor])) return DEFAULT_IMAGE_MODEL[vendor];
-  return listed[0];
+/** Kinds a tick offers in a chat's Settings rather than in the Chat picker (D385). */
+export const SETTINGS_KINDS = new Set(['image', 'speech']);
+
+/**
+ * A key's ticks by where each is offered (D385): `chat` in the Chat picker, in
+ * the order ticked; `image` and `speech` in a chat's Settings, in the key's
+ * list order (newest first where the vendor dates its models). A picture model
+ * Google lists without `generateContent` is in neither: nothing here can call it.
+ */
+export function tickedByUse(record, selected = []) {
+  const ticked = new Set(selected);
+  const entries = new Map((record?.models ?? []).map((m) => [m.id, m]));
+  const kindFor = (id) => (entries.has(id) ? kindOf(entries.get(id)) : modelKind(id));
+  return {
+    chat: selected.filter((id) => !SETTINGS_KINDS.has(kindFor(id))),
+    image: imageModelsOf(record).filter((id) => ticked.has(id)),
+    speech: (record?.models ?? []).filter((m) => ticked.has(m.id) && kindOf(m) === 'speech').map((m) => m.id),
+  };
+}
+
+/**
+ * The picture model a key draws with when a chat leaves Image at Default
+ * (D385): the first picture model ticked on it, or null when none is.
+ */
+export function imageModelOf(record, selected = []) {
+  return tickedByUse(record, selected).image[0] ?? null;
 }
 
 /** The model name a request sends: Google's `baseModelId` where its list gave one, else the id (D382). */
@@ -240,8 +258,6 @@ export function publicKey(record, { selected = [], now = Date.now() } = {}) {
       ...((price) => (price ? { price } : {}))(modelPrice(vendor, m.id, { now })),
     })),
     prices: priceSource(vendor),
-    imageModels: imageModelsOf(record),
-    imageModel: imageModelOf(record),
     selected,
   };
 }

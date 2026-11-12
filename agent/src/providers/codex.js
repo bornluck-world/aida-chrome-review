@@ -12,7 +12,7 @@ import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools
 import { runToolRound } from '../chat/tool-round.js';
 import { promptCacheKeyFor } from '../sessions/keys.js';
 import { aidaHome } from '../config.js';
-import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelOf } from './api-keys.js';
+import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
 import { selectedModels } from './selection.js';
 
 const SUB_ID = 'codex';
@@ -117,7 +117,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   let summaryRefused = false;
 
   const connected = () => (platform ? Boolean(keyRecord()) : Boolean(readSub(account, storeOpts)));
-  const offered = () => (platform ? selectedModels(name, { home: keyHome }) : subSelection(account, storeOpts));
+  // A key's ticks by use (D385): picture and speech models are a chat's
+  // Settings' to offer, not the Chat picker's.
+  const keyTicks = () => tickedByUse(keyRecord(), selectedModels(name, { home: keyHome }));
+  const offered = () => (platform ? keyTicks().chat : subSelection(account, storeOpts));
 
   function currentModel() {
     const list = offered();
@@ -855,18 +858,30 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return generateSubImage(args);
   }
 
+  /** The picture model a key call uses: the one asked for, which the key must list, else its first ticked (D385). */
+  function pictureModel(record, asked) {
+    if (asked) {
+      if (!imageModelsOf(record).includes(asked)) throw new ProviderError('no_image_model', `${who()} does not list ${asked}.`);
+      return asked;
+    }
+    const first = keyTicks().image[0];
+    if (!first) throw new ProviderError('no_image_model', `No picture model is ticked on ${who()}: tick one on Model → Keys, or choose one in this chat's Settings.`);
+    return first;
+  }
+
   /**
    * One picture through a platform key (D379): `/v1/images/generations`, or
    * `/v1/images/edits` as multipart when there are pictures to change. Billed
    * to the key's organization, so one try and no more, except a dropped
    * connection or a 5xx before anything was made.
    */
-  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
+  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], signal, model = null } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
-    // The key's chosen picture model (D380), `gpt-image-2` until one is chosen.
-    const imageModel = imageModelOf(record);
+    // The model a chat's Settings chose, else the first picture model ticked
+    // on the key (D385).
+    const imageModel = pictureModel(record, model);
     const fields = {
       model: imageModel,
       prompt,
@@ -998,6 +1013,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     name,
     type: platform ? KEY_TYPE : 'codex',
     generateImage,
+    // A key's ticked picture and speech models, for a chat's Settings (D385).
+    ...(platform ? { pictureModels: () => keyTicks().image, speechModels: () => keyTicks().speech } : {}),
     supportsTools: true,
     count,
     get model() { return currentModel(); },

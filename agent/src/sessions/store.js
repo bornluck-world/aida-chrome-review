@@ -151,6 +151,12 @@ function agentRow(a) {
   return row;
 }
 
+/** `{ provider, model }`: a model a chat's Settings name (D385), each a name of at most 200 characters. */
+export function isModelRef(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return ['provider', 'model'].every((k) => typeof value[k] === 'string' && value[k].length > 0 && value[k].length <= 200);
+}
+
 function emptySession(id, now) {
   return {
     id,
@@ -182,6 +188,14 @@ function emptySession(id, now) {
      */
     autoAgents: false,
     autoTasks: false,
+    /**
+     * A chat's Settings (D385). `imageModel`: null (Default — the chat's own
+     * provider draws), `'off'`, or `{ provider, model }`, a key's ticked
+     * picture model. `ttsModel`: null, or `{ provider, model }`, a key's ticked
+     * speech model, kept for reading aloud later.
+     */
+    imageModel: null,
+    ttsModel: null,
     /**
      * Which model answers here, and at what rung.
      *
@@ -264,6 +278,7 @@ const metaOf = (s) => JSON.stringify([
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
+  s.imageModel ?? null, s.ttsModel ?? null,
 ]);
 
 /**
@@ -574,6 +589,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
       if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;
+      // Checked by the route; null puts each back to its default (D385).
+      if (patch.imageModel === null || patch.imageModel === 'off') session.imageModel = patch.imageModel;
+      else if (isModelRef(patch.imageModel)) session.imageModel = { provider: patch.imageModel.provider, model: patch.imageModel.model };
+      if (patch.ttsModel === null) session.ttsModel = null;
+      else if (isModelRef(patch.ttsModel)) session.ttsModel = { provider: patch.ttsModel.provider, model: patch.ttsModel.model };
       // `'5m'` and `null` are the same choice, kept as `null`.
       if (patch.cacheTtl === null || patch.cacheTtl === '5m') session.cacheTtl = null;
       if (patch.cacheTtl === '1h') session.cacheTtl = '1h';

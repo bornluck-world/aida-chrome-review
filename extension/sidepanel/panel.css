@@ -4363,8 +4363,7 @@ html[data-web] body.panel {
 /* Google keys (D380): a heading per vendor, the billing note, the picture model. */
 .keys-group-head { font-size: 10.5px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-top: 4px; }
 .key-note { font-size: 11px; color: var(--muted); line-height: 1.4; }
-.key-field select,
-.key-image select { flex: 1; min-width: 0; font-size: 11px; font-family: var(--mono); }
+.key-field select { flex: 1; min-width: 0; font-size: 11px; font-family: var(--mono); }
 /* A model's stage from Google (D382): a note, red once it is legacy or retired. */
 .key-stage[data-stage='legacy'],
 .key-stage[data-stage='retired'],
@@ -4374,3 +4373,10 @@ html[data-web] body.panel {
 .key-model-rows .sub-model { flex-wrap: wrap; }
 .key-price { flex-basis: 100%; padding-left: 19px; white-space: normal; overflow-wrap: anywhere; opacity: 0.85; cursor: help; }
 .key-prices a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+/* A chat's Settings (D385): a select per model, and a line saying what it does now. */
+.settings-select { width: 100%; font-family: var(--mono); font-size: 11px; }
+.settings-note { display: block; margin: 2px 0 6px; }
+/* generate_image in Tools: shown, not chosen. */
+.tool-info { opacity: 0.85; cursor: default; }
+.tool-info input { cursor: not-allowed; }
+.key-uses { margin: 0 0 2px; }
