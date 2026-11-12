@@ -1,0 +1,69 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { openaiWindow, WINDOW_TABLE, WINDOWS_PAGE, WINDOWS_READ } from '../src/providers/key-windows.js';
+import { publicKey, writeKey } from '../src/providers/api-keys.js';
+import { createCodexProvider } from '../src/providers/codex.js';
+import { setSelectedModels } from '../src/providers/selection.js';
+
+/**
+ * A key's models with their context window and output ceiling (D387): from
+ * Google's own list, and from OpenAI's model pages, which its API does not say.
+ */
+
+const KEY = ['sk', 'proj', 'windowtest'.repeat(3)].join('-');
+
+test('an OpenAI model\'s window is its page\'s, by the id it prints or a dated snapshot of it', () => {
+  assert.deepEqual(openaiWindow('gpt-5.5'), { context: 1_050_000, output: 128_000 });
+  assert.deepEqual(openaiWindow('gpt-6-astra'), { context: 1_050_000, output: 128_000, input: 922_000 });
+  assert.deepEqual(openaiWindow('gpt-5.4-mini-2026-03-17'), { context: 400_000, output: 128_000, input: 272_000 });
+  assert.deepEqual(openaiWindow('gpt-5-pro'), { context: 400_000, output: 272_000 });
+  assert.equal(openaiWindow('gpt-5.4-2026-03-05').context, 1_050_000, 'gpt-5.4, not gpt-5.4-mini');
+  for (const id of ['gpt-5-search-api', 'gpt-5.4-minix', 'gpt-5.4-mini-2026-03', 'gpt-4o-2024', 'gpt-image-2', 'text-embedding-3-small', 'constructor', undefined]) {
+    assert.equal(openaiWindow(id), null, String(id));
+  }
+});
+
+test('every row is a sane window: output and any input limit inside it', () => {
+  for (const [id, row] of Object.entries(WINDOW_TABLE)) {
+    assert.ok(Number.isInteger(row.context) && row.context > 0, id);
+    assert.ok(Number.isInteger(row.output) && row.output > 0 && row.output <= row.context, id);
+    if (row.input) assert.ok(row.input < row.context, id);
+  }
+});
+
+test('a key\'s card has each model\'s window: Google\'s list for a Google key, the pages for an OpenAI key', () => {
+  const openai = publicKey({
+    id: 'openai-x', label: 'X', vendor: 'openai', key: KEY,
+    models: [{ id: 'gpt-5.4-mini' }, { id: 'gpt-5.5-2026-04-23' }, { id: 'gpt-image-2' }],
+  });
+  assert.deepEqual(openai.models.map((m) => [m.contextTokens, m.maxOutputTokens, m.maxInputTokens]), [
+    [400_000, 128_000, 272_000],
+    [1_050_000, 128_000, undefined],
+    [undefined, undefined, undefined],
+  ]);
+  assert.deepEqual(openai.windows, { page: WINDOWS_PAGE, read: WINDOWS_READ });
+  const google = publicKey({
+    id: 'google-x', label: 'G', vendor: 'google', key: 'k',
+    models: [{ id: 'gemini-3.8-flash', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536 }, { id: 'aqa' }],
+  });
+  assert.deepEqual([google.models[0].contextTokens, google.models[0].maxOutputTokens], [1_048_576, 65_536]);
+  assert.equal('contextTokens' in google.models[1], false);
+  assert.deepEqual(google.windows, { list: true });
+  // A Google model's window is never looked up in OpenAI's table.
+  const named = publicKey({ id: 'google-y', label: 'G', vendor: 'google', key: 'k', models: [{ id: 'gpt-5.5' }] });
+  assert.equal('contextTokens' in named.models[0], false);
+});
+
+test('a turn through an OpenAI key still budgets 128k: the pages are shown, not spent', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-keywindows-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: KEY, models: [{ id: 'gpt-5.5' }] }, { home: dir });
+  setSelectedModels('openai-x', ['gpt-5.5'], { home: dir });
+  const provider = createCodexProvider({ name: 'openai-x', config: { home: dir, platform: true } });
+  assert.equal(provider.contextTokens, 128000);
+  assert.deepEqual(provider.models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
+});

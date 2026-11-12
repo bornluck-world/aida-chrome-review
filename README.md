@@ -1444,6 +1444,16 @@ subscription, and it doesn't use up Codex limits.
   out of date. A model the page doesn't list by that id (audio, realtime,
   speech, music, `-latest` and `-preview` twins) shows no price rather than a
   guess; a dated OpenAI snapshot takes the price of the model it pins.
+- **Context window** ([D387](SUMMARIZE.md#d387)): a model row says how much
+  it takes and gives, `1050k ctx · 128k out`, with the exact figures, and any
+  lower input limit, on hover. A Google key's come from Google's model list. An
+  OpenAI key's are copied by hand from OpenAI's model pages
+  (`agent/src/providers/key-windows.js`), since its API doesn't say, with the
+  date they were read; a model without a page there (`gpt-5-search-api`, the
+  picture, embedding, speech and moderation models) shows none. Shown only: a
+  turn through an OpenAI key still budgets 128k, because a 1,050,000 window
+  would let a conversation run to about 840k tokens before compacting, and
+  OpenAI bills input double above 272k.
 - **When it stops:** a refused key, or an organization with no credit left
   (`insufficient_quota`), ends the turn at once and says where to look
   (Model → Keys, or Billing → Credit grants on platform.openai.com). The

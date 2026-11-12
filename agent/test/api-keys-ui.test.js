@@ -93,7 +93,7 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
     'const keyFolds = new Map();',
     'const keySearches = new Map();',
     constLine('KEY_VENDORS'),
-    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'renderKeys', 'keyCard'].map(source),
+    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
     'return { keyCard, renderKeys, keyModelMatches, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -447,4 +447,30 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   assert.equal(h.cards()[0].find((n) => n.className === 'key-checked key-prices'), null);
   assert.deepEqual([h.usd(2), h.usd(0.1), h.usd(0.075), h.usd(0.0336)], ['$2.00', '$0.10', '$0.075', '$0.0336']);
   assert.equal(h.keyPriceText(modelPrice('google', 'gemini-embedding-2', day('2026-11-12'))), '$0.20 in per 1M tokens');
+});
+
+test('a model row says its context window and output ceiling, and where they were read', () => {
+  const h = lift();
+  h.renderKeys([
+    {
+      ...KEY,
+      models: [
+        { id: 'gpt-5.4-mini', kind: 'chat', contextTokens: 400_000, maxOutputTokens: 128_000, maxInputTokens: 272_000 },
+        { id: 'gpt-image-2', kind: 'image' },
+      ],
+      windows: { page: 'https://developers.openai.com/api/docs/models', read: '2026-11-12' },
+    },
+    { ...STUDIO, models: [{ id: 'gemini-3.8-flash', kind: 'chat', contextTokens: 1_048_576, maxOutputTokens: 65_536 }], windows: { list: true } },
+  ]);
+  const [openai, google] = h.cards();
+  const size = (card, id) => rowsOf(card).find((r) => r.textContent.startsWith(id)).find((n) => n.className === 'sub-model-ctx key-window');
+  const mini = size(openai, 'gpt-5.4-mini');
+  assert.equal(mini.textContent, '400k ctx · 128k out');
+  assert.equal(mini.title, 'Context window 400,000 tokens\nAt most 272,000 tokens in\nAt most 128,000 tokens out\nFrom OpenAI’s model pages, read 12 Nov 2026. A turn through this key still budgets 128k.');
+  assert.equal(size(openai, 'gpt-image-2'), null, 'nothing said where nothing is known');
+  const flash = size(google, 'gemini-3.8-flash');
+  assert.equal(flash.textContent, '1049k ctx · 65.5k out');
+  assert.equal(flash.title, 'Context window 1,048,576 tokens\nAt most 65,536 tokens out\nFrom Google’s model list for this key.');
+  const kindAt = rowsOf(openai)[0].children.findIndex((n) => n.className?.includes('key-kind'));
+  assert.equal(rowsOf(openai)[0].children[kindAt + 1], mini, 'just after the kind');
 });

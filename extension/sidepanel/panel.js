@@ -17225,6 +17225,18 @@ function keyPriceText(price, fast = false) {
   return text;
 }
 
+/** A model's window in full, and where it was read, for its row's hover (D387). */
+function keyWindowTitle(m, source = null) {
+  const said = (n) => Number(n).toLocaleString('en-US');
+  const lines = [`Context window ${said(m.contextTokens)} tokens`];
+  if (m.maxInputTokens) lines.push(`At most ${said(m.maxInputTokens)} tokens in`);
+  if (m.maxOutputTokens) lines.push(`At most ${said(m.maxOutputTokens)} tokens out`);
+  lines.push(source?.page
+    ? `From OpenAI’s model pages, read ${priceDay(source.read)}. A turn through this key still budgets 128k.`
+    : 'From Google’s model list for this key.');
+  return lines.join('\n');
+}
+
 /** Everything the page says about a model's price, for its row's hover (D384). */
 function keyPriceTitle(price, source = null) {
   const lines = [];
@@ -17496,6 +17508,14 @@ function keyCard(key) {
       kind.dataset.kind = m.kind;
       kind.textContent = m.kind;
       label.append(box, name, kind);
+      // How much it takes and gives (D387): Google's list says, OpenAI's pages do.
+      if (m.contextTokens) {
+        const size = document.createElement('span');
+        size.className = 'sub-model-ctx key-window';
+        size.textContent = [tokens(m.contextTokens), m.maxOutputTokens ? `${compact(m.maxOutputTokens)} out` : null].filter(Boolean).join(' · ');
+        size.title = keyWindowTitle(m, key.windows);
+        label.append(size);
+      }
       // Google's word on the model's stage, once a reply has said it (D382):
       // "legacy", "retired", "preview", and when it retires.
       if (m.stage || m.retires) {

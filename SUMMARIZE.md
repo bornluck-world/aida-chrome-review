@@ -383,6 +383,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D384](#d384) | A key's models show their price, cache price and Fast price, copied from OpenAI's and Google's pricing pages with the day they were read, and a price change or reroute takes over on its date | 2026-11-12 |
 | [D385](#d385) | A chat has a Settings tab — who draws for it (Default, Off, or a key's ticked image model) and its speech model; a key's ticked image and speech models leave the Chat picker, and its card's picture picker goes | 2026-11-12 |
 | [D386](#d386) | A chat's Settings has a text fallback: at the first rate limit the rest of the turn moves to it, once, and the reply says so | 2026-11-12 |
+| [D387](#d387) | A key's model rows say their context window and output ceiling: Google's from its list, OpenAI's copied from its model pages; shown, not yet used for an OpenAI key's turns | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21321,3 +21322,49 @@ Checked:
   store; it now checks only that `MAX_MESSAGES` comes from there, which was its
   point (it failed the first full run when `isModelRef` joined the line).
 - **Full suite:** 2,280 total, 2,266 passing, 0 failing, 14 skipped.
+
+## D387
+
+**A key's model rows say their context window and output ceiling: Google's from its list, OpenAI's copied from its model pages; shown, not yet used for an OpenAI key's turns.** 2026-11-12.
+
+Asked "the model list have ctx?"; told no — Google's list states both figures
+for every model and the card drew neither, OpenAI's `/v1/models` states none —
+and offered (1) Google's on the rows and (2) OpenAI's from its model pages.
+Answer: "1 and 2".
+
+**Google:** `publicKey` gives each model `contextTokens` (`inputTokenLimit`, as
+before) and now `maxOutputTokens` (`outputTokenLimit`). All 63 on the given key
+have both.
+
+**OpenAI** (`agent/src/providers/key-windows.js`): 35 model pages read on
+2026-11-12 (`developers.openai.com/api/docs/models/<id>`), each giving a
+context window and a max output, and for some a lower "Maximum input tokens"
+(272,000 on the 400K models, 922,000 on gpt-6-astra), kept as `input`. Matched
+as prices are (D384): the id the page prints or a dated snapshot of it, nothing
+by a close name. `gpt-5-search-api` has no page (404, not in the index), and
+picture, embedding, speech, transcription and moderation models are not in the
+table. On the given key, 58 of 96 models have a window.
+
+**The card:** after the kind, `1050k ctx · 128k out` in the panel's own token
+format (`tokens`, `compact`), and on hover the exact figures, the input limit
+where there is one, and where they came from — "From OpenAI's model pages, read
+12 Nov 2026. A turn through this key still budgets 128k.", or "From Google's
+model list for this key." `publicKey` says the source as `windows`.
+
+**Not used for turns:** an OpenAI key's provider still reports 128,000 and
+gives its models no window. Handing it 1,050,000 would move auto-compaction
+from about 100K tokens to about 840K, and OpenAI bills input double above 272K
+(D384), so a conversation would quietly cost far more; CHECKLIST has it, with a
+compaction line under 272K. A Google key's turns already used its list's
+window (D380).
+
+Checked:
+- **Tests:** `key-windows.test.js`, 4 new: the page's figures by id and dated
+  snapshot, none for a close name, a partial date, a missing page or a picture
+  model; every row sane; `publicKey` from Google's list and from the pages, and
+  never the table for a Google key; an OpenAI key's turns still 128k.
+  `api-keys-ui.test.js`, 1 new: the row's text after the kind, its hover for
+  each source, and nothing where nothing is known.
+- **Mutation-checked:** 12, each caught (one, a looser snapshot pattern, only
+  after a partial date was added to the test).
+- **Full suite:** 2,285 total, 2,271 passing, 0 failing, 14 skipped.

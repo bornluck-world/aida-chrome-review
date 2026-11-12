@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync } from 'nod
 import { join } from 'node:path';
 
 import { modelPrice, priceSource } from './key-prices.js';
+import { openaiWindow, WINDOWS_PAGE, WINDOWS_READ } from './key-windows.js';
 
 /**
  * API keys, added on Model → Keys: OpenAI Platform keys (D379) and Google AI
@@ -214,6 +215,23 @@ export function keyModelLimits(record, id) {
   };
 }
 
+/** A model's context window and output ceiling for its card (D387), from Google's list or OpenAI's pages. */
+function windowOf(vendor, m) {
+  if (vendor === 'google') {
+    return {
+      ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+      ...(Number.isFinite(m.outputTokenLimit) ? { maxOutputTokens: m.outputTokenLimit } : {}),
+    };
+  }
+  const stated = openaiWindow(m.id);
+  if (!stated) return {};
+  return {
+    contextTokens: stated.context,
+    maxOutputTokens: stated.output,
+    ...(stated.input ? { maxInputTokens: stated.input } : {}),
+  };
+}
+
 /** A model's stage as the card shows it: only when it is not plain `STABLE` (D382). */
 function stageOf(status) {
   if (!status || typeof status !== 'object') return {};
@@ -251,13 +269,16 @@ export function publicKey(record, { selected = [], now = Date.now() } = {}) {
       kind: kindOf(m),
       created: m.created ?? null,
       ...(m.name ? { name: m.name } : {}),
-      ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+      // How much it takes and gives (D387): Google's list says, OpenAI's pages do.
+      ...windowOf(vendor, m),
       // Google's word on its stage, from the last reply that carried one (D382).
       ...stageOf(record.modelStatus?.[m.id]),
       // Its vendor's published price, where the page lists it (D384).
       ...((price) => (price ? { price } : {}))(modelPrice(vendor, m.id, { now })),
     })),
     prices: priceSource(vendor),
+    // Where an OpenAI key's windows come from; a Google key's are its own list's (D387).
+    windows: vendor === 'openai' ? { page: WINDOWS_PAGE, read: WINDOWS_READ } : { list: true },
     selected,
   };
 }
