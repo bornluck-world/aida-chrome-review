@@ -380,8 +380,9 @@ export async function addApiKey({ label, key, vendor }) {
 }
 
 /** Rename a key, replace its secret, switch its Fast, or choose its picture model. Only the fields given. */
-export async function updateApiKey(id, { label, key, fast, imageModel } = {}) {
+export async function updateApiKey(id, { label, key, fast, imageModel, projectLogs } = {}) {
   const body = {};
+  if (projectLogs !== undefined) body.projectLogs = projectLogs;
   if (label !== undefined) body.label = label;
   if (key !== undefined) body.key = key;
   if (fast !== undefined) body.fast = fast;

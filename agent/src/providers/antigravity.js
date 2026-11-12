@@ -79,9 +79,50 @@ function stopReasonOf(reason) {
     case 'SAFETY':
     case 'RECITATION':
     case 'BLOCKLIST':
-    case 'PROHIBITED_CONTENT': return 'refusal';
-    default: return 'end_turn';
+    case 'PROHIBITED_CONTENT':
+    case 'SPII':
+    case 'LANGUAGE':
+    case 'IMAGE_SAFETY':
+    case 'IMAGE_PROHIBITED_CONTENT':
+    case 'IMAGE_RECITATION': return 'refusal';
+    default: return STOP_WORDS[reason] ? 'other' : 'end_turn';
   }
+}
+
+/**
+ * Why Google ended a reply, in words, for every finish reason the reference
+ * lists that is not an ordinary end (D383). Without these a reply that stopped
+ * on a malformed tool call, a missing thought signature or personal data read
+ * as an answer with nothing in it.
+ */
+const STOP_WORDS = {
+  SAFETY: 'it was flagged for safety',
+  RECITATION: 'it would have repeated source material',
+  BLOCKLIST: 'it contained a blocked term',
+  PROHIBITED_CONTENT: 'it was prohibited content',
+  SPII: 'it contained sensitive personal information',
+  LANGUAGE: 'the language is not supported',
+  IMAGE_SAFETY: 'the picture was flagged for safety',
+  IMAGE_PROHIBITED_CONTENT: 'the picture was prohibited content',
+  IMAGE_RECITATION: 'the picture would have repeated source material',
+  IMAGE_OTHER: 'the picture could not be made',
+  NO_IMAGE: 'no picture was made',
+  MALFORMED_FUNCTION_CALL: 'the model wrote a tool call that could not be read',
+  UNEXPECTED_TOOL_CALL: 'the model called a tool it was not offered',
+  TOO_MANY_TOOL_CALLS: 'the model made too many tool calls in one reply',
+  MISSING_THOUGHT_SIGNATURE: 'a tool round went back without its thought signature',
+  MALFORMED_RESPONSE: 'Google could not form a reply',
+  OTHER: 'for a reason Google did not name',
+};
+
+/** The sentence a reply's end is said with, or null for an ordinary end (D383). */
+export function stopDetailOf(reason, message = null, blocked = null) {
+  if (blocked) {
+    const words = STOP_WORDS[blocked] ?? 'for a reason Google did not name';
+    return `Google blocked the message before answering (${blocked}): ${words}.${message ? ` ${message}` : ''}`;
+  }
+  if (!reason || !STOP_WORDS[reason]) return null;
+  return `Google stopped the reply (${reason}): ${STOP_WORDS[reason]}.${message ? ` ${message}` : ''}`;
 }
 
 /**
@@ -464,6 +505,22 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   }
 
   /**
+   * The tier Google says it ran a Fast turn at (D383), kept on the key so its
+   * card can say when
+   * priority was asked for and not given. Written only when it changed.
+   */
+  function rememberTier(ran) {
+    if (!platform || typeof ran !== 'string' || !ran) return;
+    try {
+      const record = keyRecord();
+      if (!record || record.fast !== true || record.lastServiceTier?.ran === ran) return;
+      writeKey({ ...record, lastServiceTier: { ran, at: Date.now() } }, { home: keyHome });
+    } catch (err) {
+      log.warn('key_service_tier_not_kept', { name, error: err.message });
+    }
+  }
+
+  /**
    * What Google said about a model's stage (D382): `modelStatus` on a reply,
    * kept on the key's record for its card, and written only when it changed.
    * Never a reason to fail a turn.
@@ -600,7 +657,12 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // The public API has no labels; a key sends none (D380).
       labels: platform ? null : 'trajectory_id = UUIDv4 of the conversation',
       contextSize: null,
-      ...(platform ? { billing: `${who()}: the Cloud billing account linked to its project` } : {}),
+      ...(platform ? {
+        billing: `${who()}: the Cloud billing account linked to its project`,
+        serviceTier: keyRecord()?.fast === true ? 'priority' : null,
+        ...(keyRecord()?.fast === true ? { serviceTierRate: 'Google priority price, 75–100% above standard; may run at standard' } : {}),
+        logs: keyRecord()?.projectLogs === true ? 'the project\'s own AI Studio logging' : 'store: false (kept out of AI Studio logs)',
+      } : {}),
       ...(key ? {
         effort: key.level ? effort : null,
         thinking: key.label,
@@ -680,6 +742,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // A key sends the request alone: `project`, `userAgent` and `requestType`
     // are the Antigravity backend's envelope (D380).
     const body = platform ? envelope.request : envelope;
+    if (platform) {
+      const record = keyRecord();
+      // Fast (D383): Google's priority tier, asked for on every turn while on.
+      // Google may still run it at standard; the tier that ran is read below.
+      if (record?.fast === true) body.serviceTier = 'priority';
+      // Kept out of the project's AI Studio request logs unless the card says
+      // to follow the project (D383).
+      if (record?.projectLogs !== true) body.store = false;
+    }
     // The name Google says to send, where its list gives one (D382).
     const url = platform
       ? `${GEMINI_API}/models/${encodeURIComponent(wireModelId(keyRecord(), model))}:streamGenerateContent?alt=sse`
@@ -835,6 +906,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     let spokeThoughts = false;
     // What Google says about the model's stage, on any frame (D382).
     let modelStatus = null;
+    // Google's own words on how the reply ended, and a prompt it blocked (D383).
+    let finishMessage = null;
+    let blockReason = null;
 
     try {
       for await (const frame of parseSSE(res.body)) {
@@ -850,6 +924,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
 
         const resp = data.response ?? data;
         const candidate = resp.candidates?.[0];
+        if (typeof candidate?.finishMessage === 'string' && candidate.finishMessage) finishMessage = candidate.finishMessage;
+        if (resp.promptFeedback?.blockReason) blockReason = resp.promptFeedback.blockReason;
         for (const part of candidate?.content?.parts ?? []) {
           modelParts.push(part);
           if (part.functionCall) {
@@ -895,11 +971,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      * asked is not reported as withholding anything.
      */
     rememberStatus(model, modelStatus);
+    // The tier Google ran, which Fast may not have got (D383): the header
+    // Google documents for it, or, on this streaming call, which sends no such
+    // header (seen live), `usageMetadata.serviceTier`.
+    rememberTier(res.headers?.get?.('x-gemini-service-tier') || usage.serviceTier);
     if (!spokeThoughts && (params.thinkingBudget !== null || params.thinkingConfig) && (usage.thoughtsTokenCount ?? 0) > 0) {
       yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
     }
     yield {
-      ...doneEvent(stopReasonOf(finishReason), {
+      ...doneEvent(blockReason ? 'refusal' : stopReasonOf(finishReason), {
         prompt_tokens: usage.promptTokenCount,
         completion_tokens: completion || usage.candidatesTokenCount,
         // The part of the prompt Google served from its cache. A breakdown of
@@ -910,6 +990,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       }),
       // The verbatim replay, for the next round of a tool loop.
       content: modelParts,
+      // Why it ended, when that is worth a sentence; the panel shows it (D383).
+      ...((stopDetail) => (stopDetail ? { stopDetail } : {}))(stopDetailOf(finishReason, finishMessage, blockReason)),
     };
   }
 
@@ -1002,6 +1084,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         responseModalities: ['IMAGE'],
         ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
       },
+      // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).
+      ...(record.projectLogs === true ? {} : { store: false }),
     };
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const limit = AbortSignal.timeout(KEY_IMAGE_TIMEOUT_MS);

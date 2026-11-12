@@ -9,7 +9,7 @@ import {
   cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, vendorOfKey,
   googleOutOfCredit, writeKey, publicKey, readKey, wireModelId,
 } from '../src/providers/api-keys.js';
-import { createAntigravityProvider, usesThinkingLevel } from '../src/providers/antigravity.js';
+import { createAntigravityProvider, usesThinkingLevel, stopDetailOf } from '../src/providers/antigravity.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { createRegistry } from '../src/providers/index.js';
 import { setSelectedModels } from '../src/providers/selection.js';
@@ -229,7 +229,11 @@ test('a Google key is checked with Google, becomes a gemini-key provider, and it
   const chosen = await call('PUT', '/keys/google-studio', { imageModel: 'gemini-2.5-flash-image' });
   assert.equal(chosen.body.key.imageModel, 'gemini-2.5-flash-image');
   assert.equal((await call('PUT', '/keys/google-studio', { imageModel: 'imagen-5' })).status, 400, 'not one generateContent makes');
-  assert.equal((await call('PUT', '/keys/google-studio', { fast: true })).status, 400, 'Google has no Fast');
+  const fast = await call('PUT', '/keys/google-studio', { fast: true });
+  assert.equal(fast.body.key.fast, true, 'Google has a priority tier too (D383)');
+  const logs = await call('PUT', '/keys/google-studio', { projectLogs: true });
+  assert.equal(logs.body.key.projectLogs, true);
+  assert.equal((await call('PUT', '/keys/google-studio', { projectLogs: 'yes' })).status, 400);
 
   const refetched = await call('POST', '/keys/google-studio/refetch');
   assert.equal(refetched.body.key.status, 'ok');
@@ -365,6 +369,7 @@ test('a picture through a Google key: generateContent on the chosen model, refer
   assert.deepEqual(body, {
     contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: 'a fox' }] }],
     generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
+    store: false,
   });
   assert.equal(made.mediaType, 'image/png');
   assert.equal(made.model, 'gemini-2.5-flash-image');
@@ -556,4 +561,88 @@ test('a model the key lists but may no longer use ends the turn at once, and its
   assert.deepEqual([shown.stage, shown.stageNote], ['unavailable', said]);
   await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'model_unavailable' });
   assert.equal(readKey('google-studio', { home: dir }).modelStatus['gemini-3.1-flash-image'].stage, 'UNAVAILABLE');
+});
+
+/* ---------- Fast, logging and why a reply ended (D383) ---------- */
+
+test('Fast asks Google for priority on every turn, and the card learns when Google ran standard', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir, { fast: true });
+  const seen = stubGoogle(t, (url) => (url.includes(':stream')
+    ? new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })}\n\n`, { headers: { 'content-type': 'text/event-stream', 'x-gemini-service-tier': 'standard' } })
+    : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  const body = JSON.parse(seen[0].init.body);
+  assert.equal(body.serviceTier, 'priority', 'lower case: Google refuses PRIORITY');
+  const record = readKey('google-studio', { home: dir });
+  assert.equal(record.lastServiceTier.ran, 'standard');
+  assert.equal(publicKey(record).lastServiceTier, 'standard');
+  const p = provider.describe({ model: 'gemini-3.8-flash' });
+  assert.equal(p.serviceTier, 'priority');
+  assert.match(p.serviceTierRate, /may run at standard/);
+});
+
+test('on the streaming call the tier that ran comes from the usage, which is where Google says it there', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir, { fast: true });
+  stubGoogle(t, (url) => (url.includes(':stream')
+    ? sse([{ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, serviceTier: 'standard' } }])
+    : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(readKey('google-studio', { home: dir }).lastServiceTier.ran, 'standard');
+});
+
+test('without Fast no tier is asked and none is kept', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const seen = stubGoogle(t, (url) => (url.includes(':stream')
+    ? new Response(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }] })}\n\n`, { headers: { 'content-type': 'text/event-stream', 'x-gemini-service-tier': 'standard' } })
+    : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal('serviceTier' in JSON.parse(seen[0].init.body), false);
+  assert.equal(readKey('google-studio', { home: dir }).lastServiceTier, undefined);
+  assert.equal(provider.describe({ model: 'gemini-3.8-flash' }).serviceTier, null);
+});
+
+test('requests are kept out of AI Studio logs unless the key follows the project', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const seen = stubGoogle(t, (url) => (url.includes(':stream') ? REPLY() : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(JSON.parse(seen[0].init.body).store, false);
+  assert.match(provider.describe({ model: 'gemini-3.8-flash' }).logs, /store: false/);
+  writeKey({ ...readKey('google-studio', { home: dir }), projectLogs: true }, { home: dir });
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal('store' in JSON.parse(seen[1].init.body), false, 'the project decides');
+  assert.match(provider.describe({ model: 'gemini-3.8-flash' }).logs, /project's own/);
+});
+
+test('a reply Google ended for a reason is said with that reason and its words', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  let frame;
+  stubGoogle(t, (url) => (url.includes(':stream') ? sse([frame]) : null));
+  const end = async (f) => { frame = f; return (await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }))).at(-1); };
+
+  let done = await end({ candidates: [{ content: { parts: [] }, finishReason: 'MALFORMED_FUNCTION_CALL', finishMessage: 'Malformed function call: get_time(' }] });
+  assert.equal(done.stopReason, 'other');
+  assert.equal(done.stopDetail, 'Google stopped the reply (MALFORMED_FUNCTION_CALL): the model wrote a tool call that could not be read. Malformed function call: get_time(');
+  done = await end({ candidates: [{ content: { parts: [{ text: 'my number is' }] }, finishReason: 'SPII' }] });
+  assert.equal(done.stopReason, 'refusal');
+  assert.match(done.stopDetail, /\(SPII\): it contained sensitive personal information\.$/);
+  done = await end({ promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } });
+  assert.equal(done.stopReason, 'refusal');
+  assert.equal(done.stopDetail, 'Google blocked the message before answering (PROHIBITED_CONTENT): it was prohibited content.');
+  done = await end({ candidates: [{ content: { parts: [{ text: 'fine' }] }, finishReason: 'STOP' }] });
+  assert.equal(done.stopReason, 'end_turn');
+  assert.equal('stopDetail' in done, false, 'an ordinary end says nothing');
+});
+
+test('every finish reason the reference lists ends as an ordinary end or with a sentence', () => {
+  for (const reason of ['STOP', 'FINISH_REASON_UNSPECIFIED', 'MAX_TOKENS', 'CONTINUATION']) assert.equal(stopDetailOf(reason), null, reason);
+  for (const reason of ['SAFETY', 'RECITATION', 'LANGUAGE', 'OTHER', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'MALFORMED_FUNCTION_CALL',
+    'IMAGE_SAFETY', 'IMAGE_PROHIBITED_CONTENT', 'IMAGE_OTHER', 'NO_IMAGE', 'IMAGE_RECITATION', 'UNEXPECTED_TOOL_CALL', 'TOO_MANY_TOOL_CALLS',
+    'MISSING_THOUGHT_SIGNATURE', 'MALFORMED_RESPONSE']) {
+    assert.match(stopDetailOf(reason), new RegExp(`^Google stopped the reply \\(${reason}\\): .+\\.$`), reason);
+  }
 });

@@ -296,11 +296,13 @@ test('keys are grouped by vendor, OpenAI first, each under its name', () => {
   assert.deepEqual(h.list.children.map((c) => c.dataset.key ?? c.textContent), ['Google AI Studio (Gemini)', 'google-studio']);
 });
 
-test('a Google card has the billing and free-tier note and no Fast; its picture model is picked from its list', async () => {
+test('a Google card has the billing and free-tier note, Fast and the logging switch; its picture model is picked from its list', async () => {
   const h = lift({ reply: (kind, payload) => ({ ok: true, data: { key: { ...STUDIO, ...(payload.imageModel ? { imageModel: payload.imageModel } : {}) } } }) });
   h.renderKeys([STUDIO]);
   let [card] = h.cards();
-  assert.equal(card.find((n) => n.className === 'key-fast'), null);
+  assert.match(card.find((n) => n.className === 'key-fast').textContent, /Google’s priority tier .* 75–100% above standard/);
+  assert.match(card.find((n) => n.className === 'key-fast key-logs').textContent, /out of the project’s AI Studio logs \(sends store: false\)/);
+  assert.equal(card.find((n) => n.className === 'key-fast key-logs').children[0].checked, true, 'kept out unless switched off');
   assert.match(card.find((n) => n.className === 'key-note').textContent, /Cloud billing account linked to this key’s project; Google AI plan credits apply first/);
   assert.match(card.find((n) => n.className === 'key-note').textContent, /free tier.*may use free-tier prompts/);
   const pick = card.find((n) => n.tag === 'select');
@@ -313,11 +315,12 @@ test('a Google card has the billing and free-tier note and no Fast; its picture 
   assert.equal(card.all((n) => n.className === 'key-edit')[1].children[1].placeholder, 'a new AIza… or AQ.… key');
 });
 
-test('an OpenAI card has Fast and no Google note; a key with no picture models has no picker', () => {
+test('an OpenAI card has Fast and no Google note or logging switch; a key with no picture models has no picker', () => {
   const h = lift();
   h.renderKeys([KEY]);
   const [card] = h.cards();
-  assert.ok(card.find((n) => n.className === 'key-fast'));
+  assert.match(card.find((n) => n.className === 'key-fast').textContent, /^Fast — the priority tier on every turn through this key/);
+  assert.equal(card.find((n) => n.className === 'key-fast key-logs'), null);
   assert.equal(card.find((n) => n.className === 'key-note'), null);
   assert.equal(card.find((n) => n.tag === 'select'), null);
 });
@@ -363,4 +366,23 @@ test('a model Google calls legacy or preview says so on its row, with the retire
   assert.equal(chips[0].title, 'Use gemini-4-argon.');
   assert.equal(chips[1].textContent, 'preview');
   assert.equal(chips[2], null, 'nothing said, nothing shown');
+});
+
+test('Fast on a Google key says when Google ran the last turn at standard; the logging switch sends its opposite', async () => {
+  const h = lift({ reply: (kind, payload) => ({ ok: true, data: { key: { ...STUDIO, projectLogs: payload.projectLogs === true } } }) });
+  h.renderKeys([{ ...STUDIO, fast: true, lastServiceTier: 'standard' }]);
+  const [card] = h.cards();
+  assert.match(card.find((n) => n.className === 'key-fast').textContent, /· Google ran the last turn at standard$/);
+  const logs = card.find((n) => n.className === 'key-fast key-logs').children[0];
+  logs.checked = false;
+  await logs.fire('change');
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'google-studio', projectLogs: true }], 'unticked: follow the project');
+  h.renderKeys([{ ...STUDIO, fast: true, lastServiceTier: 'priority' }]);
+  assert.doesNotMatch(h.cards()[0].find((n) => n.className === 'key-fast').textContent, /ran the last turn/);
+});
+
+test('a reply\'s end is said in the provider\'s words where it gave them', () => {
+  assert.match(panelJs, /const why = event\.stopDetail \?\? STOP_REASONS\[event\.stopReason\];/);
+  const parameterLines = new Function(`${source('parameterLines')}\nreturn parameterLines;`)();
+  assert.match(parameterLines({ model: 'm', logs: 'store: false (kept out of AI Studio logs)' }), /^logs: store: false \(kept out of AI Studio logs\)$/m);
 });

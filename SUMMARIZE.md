@@ -379,6 +379,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D380](#d380) | Model → Keys takes Google AI Studio keys too, each a provider through the Antigravity adapter at the public Gemini API, with a picture model chosen per key | 2026-11-11 |
 | [D381](#d381) | Keys from Model → Keys live in `.aida/keys` as `<vendor>-<name>.json`, and their id is `<vendor>-<name>` | 2026-11-12 |
 | [D382](#d382) | A Google key thinks by `thinkingLevel` on Gemini 3+, from the Chat effort control; Google's word on a model's stage shows on its card; a request names `baseModelId` where given | 2026-11-12 |
+| [D383](#d383) | A Google key has Fast (priority, and says when Google ran standard), keeps its requests out of AI Studio's logs, and a Gemini reply says why it ended | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21033,4 +21034,75 @@ Checked:
   thinking).
 - **Full suite:** 2,244 total, 2,230 passing, 0 failing, 14 skipped.
 - **Live:** the five calls above, from a throwaway copy of the key's record.
+
+## D383
+
+**A Google key has Fast (priority, and says when Google ran standard), keeps its requests out of AI Studio's logs, and a Gemini reply says why it ended.** 2026-11-12.
+
+Asked, of the three findings left from D382's review ("Fast for Google
+keys", "replies that end on reasons like MALFORMED_FUNCTION_CALL",
+"store: false"): "1 2 3 proceed", after asking what `store: false` means.
+
+**Fast** (D380 said Google had no faster tier; the reference lists
+`serviceTier` with `standard`, `flex` and `priority`):
+- A Google card has the Fast switch too. While on, a turn's body carries
+  `serviceTier: "priority"`. Measured live: lower case is taken,
+  `"PRIORITY"` is a 400.
+- Google's priority-inference page (preview) documents priority for the
+  Interactions API, 75–100% above standard, quietly downgraded to standard
+  when priority capacity is short, and reported in the `x-gemini-service-tier`
+  header. On `generateContent` the header is there; on
+  `streamGenerateContent`, which AIDA uses, there is none, and the tier is in
+  each frame's `usageMetadata.serviceTier`. Every live call through the given
+  key, with priority asked for or not, ran `standard`.
+- So the tier that ran is read (the header, else the usage) and kept on the
+  key as `lastServiceTier` while Fast is on, written only when it changes, and
+  dropped when Fast is switched. The card says "· Google ran the last turn at
+  standard" when priority was asked for and not given. Overview's tier line
+  says "Google priority price, 75–100% above standard; may run at standard".
+- Turns only, as on an OpenAI key: no picture asks for a tier. The OpenAI
+  card's Fast text had said "every turn and picture"; it now says "every turn".
+
+**`store: false`** (the reference: "overrides the project-level logging
+config"):
+- A Google key's turns and pictures send `store: false` — kept out of the
+  project's AI Studio request logs whatever the project is set to — unless the
+  card's switch "Keep these requests out of the project's AI Studio logs" is
+  off, when nothing is sent and the project decides (`projectLogs` on the
+  record; `PUT /keys/:id { projectLogs }`, Google keys only). Taken live. It
+  does not change whether free-tier prompts may be used by Google; that is the
+  plan's terms.
+- Overview has a `logs:` line.
+
+**Why a reply ended** (`antigravity.js`, so an Antigravity sign-in gets it too):
+- `stopDetailOf(reason, finishMessage, blockReason)` gives a sentence for every
+  finish reason the reference lists that is not an ordinary end, with Google's
+  own `finishMessage` after it; `promptFeedback.blockReason` (no candidates)
+  is "Google blocked the message before answering (…)".
+- `stopReasonOf` now counts `SPII`, `LANGUAGE` and the three picture safety
+  reasons as `refusal`, and the tool and response failures
+  (`MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`, `TOO_MANY_TOOL_CALLS`,
+  `MISSING_THOUGHT_SIGNATURE`, `MALFORMED_RESPONSE`, `NO_IMAGE`, `IMAGE_OTHER`,
+  `OTHER`) as `other`; they had all been `end_turn`, an empty answer with no
+  reason.
+- The done event carries `stopDetail`; the panel's end-of-reply note shows it
+  ahead of its own fixed sentences.
+
+Checked:
+- **Tests:** `google-keys.test.js`, 7 new: Fast's body and spelling, the tier
+  kept from a header, from the streaming usage, and not without Fast; logging
+  sent, and left to the project; a malformed call, SPII and a blocked prompt
+  said with their words, an ordinary end silent; every listed finish reason
+  covered. Three older assertions updated (Fast on Google allowed, the picture
+  body's `store`, the Google card). `api-keys-ui.test.js`, 2 new: the downgrade
+  note and the logging switch's inverted field; the panel note and Overview's
+  logs line. `api-keys.test.js`: the logging switch refused on an OpenAI key.
+- **Mutation-checked:** 25, each caught (two only after their tests were given
+  a tier header without Fast and an OpenAI key to refuse; one more, the
+  streaming usage's tier ignored, after the live call showed no header).
+- **Full suite:** 2,252 total, 2,238 passing, 0 failing, 14 skipped.
+- **Live**, through the given key: `store: false` and `serviceTier: "priority"`
+  taken on `generateContent` and `streamGenerateContent`; the tier ran
+  standard each time; a turn through the provider with Fast on recorded
+  `lastServiceTier: standard`.
 

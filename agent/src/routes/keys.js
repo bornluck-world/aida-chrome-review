@@ -71,8 +71,9 @@ export function keyRoutes(ctx) {
   });
 
   /**
-   * Rename, replace the secret, switch Fast (OpenAI only), or choose the
-   * picture model (one the key lists). A new secret is checked first.
+   * Rename, replace the secret, switch Fast, switch a Google key's AI Studio
+   * logging (D383), or choose the picture model (one the key lists). A new
+   * secret is checked first.
    */
   router.put('/keys/:id', async (req, res) => {
     const record = readKey(req.params.id, { home: home() });
@@ -87,9 +88,14 @@ export function keyRoutes(ctx) {
       }
       if (req.body?.fast !== undefined) {
         if (typeof req.body.fast !== 'boolean') throw Object.assign(new Error('fast is true or false.'), { code: 'invalid_request' });
-        // Google's API has no faster tier to ask for (D380).
-        if (vendorOfKey(record) !== 'openai') throw Object.assign(new Error('Fast is an OpenAI key\'s switch.'), { code: 'invalid_request' });
         next.fast = req.body.fast;
+        // A tier seen before the switch moved says nothing about the next turn.
+        delete next.lastServiceTier;
+      }
+      if (req.body?.projectLogs !== undefined) {
+        if (typeof req.body.projectLogs !== 'boolean') throw Object.assign(new Error('projectLogs is true or false.'), { code: 'invalid_request' });
+        if (vendorOfKey(record) !== 'google') throw Object.assign(new Error('AI Studio logging is a Google key\'s switch.'), { code: 'invalid_request' });
+        next.projectLogs = req.body.projectLogs;
       }
       if (req.body?.imageModel !== undefined) {
         if (!imageModelsOf(record).includes(req.body.imageModel)) {
@@ -116,6 +122,7 @@ export function keyRoutes(ctx) {
     log.info('apikey_updated', {
       id: record.id, renamed: next.label !== record.label, replaced: next.key !== record.key, fast: next.fast === true,
       imageModel: next.imageModel ?? null,
+      projectLogs: next.projectLogs === true,
     });
     res.json({ key: shown(next) });
   });

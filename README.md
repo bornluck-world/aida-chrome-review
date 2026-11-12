@@ -1357,6 +1357,12 @@ switch, and it notes that a project with no billing runs on the free tier,
 where Google may use prompts to improve its products. An API key can't read the
 credit balance or which billing account it lands on.
 
+A Google card also has **Fast**, which asks for Google's priority tier
+(75–100% above standard, a preview feature). Google may run the turn at
+standard anyway; the card says when it did. And **Keep these requests out of
+the project's AI Studio logs**, on by default, sends `store: false`; switched
+off, the project's own logging setting decides ([D383](SUMMARIZE.md#d383)).
+
 On Gemini 3 and later, the Chat effort control (minimal, low, medium, high) is
 sent as Google's `thinkingLevel`; with none chosen the model uses its own, and
 2.x and Gemma models think on a dynamic budget. A model Google calls legacy,
@@ -1379,9 +1385,9 @@ subscription, and it doesn't use up Codex limits.
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
   **Replace** swaps the secret after checking the new one. **Refetch models**
   asks again, and a key OpenAI now refuses turns red with OpenAI's words.
-- **Fast**, per key: every turn and picture through it is sent at the
-  `priority` service tier, billed at the platform's higher priority rate.
-  Overview shows the tier and who pays.
+- **Fast**, per key: every turn through it is sent at the `priority` service
+  tier, billed at the platform's higher priority rate. Overview shows the tier
+  and who pays.
 - **Pictures:** `generate_image` works through a key too
   (`/v1/images/generations`, or `/v1/images/edits` to change one; on Google,
   `:generateContent` on an image model), billed to the key. Each card's

@@ -266,6 +266,8 @@ test('a key is renamed, switched to Fast, and replaced only by one OpenAI accept
 
   const fast = await call('PUT', '/keys/openai-personal', { fast: true });
   assert.equal(fast.body.key.fast, true);
+  const logs = await call('PUT', '/keys/openai-personal', { projectLogs: true });
+  assert.equal(logs.status, 400, 'AI Studio logging is a Google key\'s switch (D383)');
   assert.equal((await call('PUT', '/keys/openai-personal', { fast: 'yes' })).status, 400);
 
   const bad = await call('PUT', '/keys/openai-personal', { key: WRONG });

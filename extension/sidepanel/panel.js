@@ -3928,7 +3928,8 @@ function runTurn({ followId = null } = {}) {
         // Said as a note rather than an error, because nothing failed: the
         // model stopped for a reason it reported, and the reader needs the
         // reason to know whether the answer is complete.
-        const why = STOP_REASONS[event.stopReason];
+        // A provider's own words first, where it gave them (D383).
+        const why = event.stopDetail ?? STOP_REASONS[event.stopReason];
         if (why) turn('note', why);
         // After the chain, not inside it: the history has just changed, so
         // Clear and Compact become meaningful.
@@ -11158,6 +11159,8 @@ function parameterLines(p) {
   if (p.serviceTier) lines.push(`service tier: ${p.serviceTier} (${p.serviceTierRate ?? 'x1.5'})`);
   // Who pays, where it is not the subscription: a platform key's organization (D379).
   if (p.billing) lines.push(`billing: ${p.billing}`);
+  // Whether a Google key's request is kept out of AI Studio's logs (D383).
+  if (p.logs) lines.push(`logs: ${p.logs}`);
   lines.push(`tools offered: ${p.tools ?? 0}`);
   lines.push(`stream: ${p.stream ? 'yes' : 'no'}`);
   return lines.join('\n');
@@ -17025,18 +17028,34 @@ function keyCard(key) {
     note.textContent = 'Billed to the Cloud billing account linked to this key’s project; Google AI plan credits apply first. '
       + 'A project with no billing runs on the free tier, with lower limits, and Google may use free-tier prompts to improve its products.';
     body.append(note);
-  } else {
-    // Fast: `priority` on every turn through this key, billed higher (D379).
-    const fastRow = document.createElement('label');
-    fastRow.className = 'key-fast';
-    const fast = document.createElement('input');
-    fast.type = 'checkbox';
-    fast.checked = key.fast === true;
-    fast.addEventListener('change', () => act(fast, MSG.KEY_UPDATE, { fast: fast.checked }, 'Could not switch Fast'));
-    const fastText = document.createElement('span');
-    fastText.textContent = 'Fast — the priority tier on every turn and picture through this key, billed at a higher rate';
-    fastRow.append(fast, fastText);
-    body.append(fastRow);
+  }
+  // A switch row: a box and what it does (D379, D383).
+  const switchRow = (className, checked, text, field, failText) => {
+    const row = document.createElement('label');
+    row.className = className;
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = checked;
+    box.addEventListener('change', () => act(box, MSG.KEY_UPDATE, { [field]: field === 'projectLogs' ? !box.checked : box.checked }, failText));
+    const words = document.createElement('span');
+    words.textContent = text;
+    row.append(box, words);
+    body.append(row);
+    return row;
+  };
+  // Fast: the priority tier on every turn through this key, billed higher.
+  // Google may run a turn at standard anyway; the card says when it did (D383).
+  const fastWords = google
+    ? 'Fast — ask for Google’s priority tier on every turn through this key, billed 75–100% above standard'
+    : 'Fast — the priority tier on every turn through this key, billed at a higher rate';
+  const ranAt = google && key.fast && key.lastServiceTier && key.lastServiceTier !== 'priority'
+    ? ` · Google ran the last turn at ${key.lastServiceTier}`
+    : '';
+  switchRow('key-fast', key.fast === true, `${fastWords}${ranAt}`, 'fast', 'Could not switch Fast');
+  if (google) {
+    // `store: false` unless this is off: the project's AI Studio logs (D383).
+    switchRow('key-fast key-logs', key.projectLogs !== true,
+      'Keep these requests out of the project’s AI Studio logs (sends store: false)', 'projectLogs', 'Could not switch logging');
   }
 
   // Which model makes pictures through this key: one it lists (D380).

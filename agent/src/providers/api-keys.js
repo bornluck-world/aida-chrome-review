@@ -220,6 +220,11 @@ export function publicKey(record, { selected = [] } = {}) {
     status: record.status ?? null,
     detail: record.detail ?? null,
     fast: record.fast === true,
+    // Google keys (D383): whether requests follow the project's AI Studio
+    // logging rather than being kept out of it, and the tier the last Fast
+    // turn actually ran at.
+    projectLogs: record.projectLogs === true,
+    ...(record.lastServiceTier?.ran ? { lastServiceTier: record.lastServiceTier.ran } : {}),
     models: (record.models ?? []).map((m) => ({
       id: m.id,
       kind: kindOf(m),
