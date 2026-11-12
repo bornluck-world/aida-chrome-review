@@ -394,6 +394,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D395](#d395) | A refused sign-in or refresh says why in words for every subscription (OpenAI's `error` object read as its message and code, not "[object Object]"); the intermittent "an off task does not fire" test fixed | 2026-11-13 |
 | [D396](#d396) | A picture `generate_image` makes is saved in `.aida/downloads/` with its conversation, not `uploads/`; drawn, saved and previewed from there, while an older one is still drawn from `uploads/` | 2026-11-13 |
 | [D397](#d397) | A shown file's card stays inside the chat (a long line scrolls sideways in it), its tick sits beside its label, and its foot's lines are one line tall | 2026-11-13 |
+| [D398](#d398) | The tick on a shown file and on a made picture is labelled "Let model see" (was "Show the model next message"), so a card's foot is one line at side-panel width | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21971,4 +21972,23 @@ Checked:
 - **Screenshots** before and after at 340, 360 and 420 px.
 - **Tests:** `shown-files-ui.test.js`, 1 new: the width limits, the tick's and
   its input's overrides, and the foot's spacing.
+- **Full suite:** 2,377 total, 2,363 passing, 0 failing, 14 skipped.
+
+## D398
+
+**The tick on a shown file and on a made picture says "Let model see".** 2026-11-13.
+
+Asked to relabel "Show the model next message", choosing from a list of
+shorter words; "Let model see" was chosen. Changed on both ticks that carried
+it, a `show_files` card (D392) and a `generate_image` picture (D378), so they
+still match. The tooltip still says what it does in full: attached to the next
+message only, and not sent otherwise.
+
+With D397's spacing, the tick and Download, Open and Copy path now share one
+line at 340 px and wider (checked in headless Chrome); the old label needed
+about 380 px.
+
+Checked:
+- **Tests:** `shown-files-ui.test.js` checks the label exactly, and
+  `made-image-ui.test.js` checks the caption holds it.
 - **Full suite:** 2,377 total, 2,363 passing, 0 failing, 14 skipped.

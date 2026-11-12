@@ -253,7 +253,7 @@ test('the tick: a picture goes with the next message as a picture; any other fil
   const pic = h.shownCard(file({ path: '/w/chart.png', name: 'chart.png', kind: 'image', bytes: 3 }), 's1');
   const notes = h.shownCard(file({ path: '/w/notes.md', name: 'notes.md', bytes: 40 }), 's1');
   await settle();
-  assert.match(pic.find((n) => n.className === 'shown-tick').textContent, /Show the model next message/);
+  assert.equal(pic.find((n) => n.className === 'shown-tick').textContent, 'Let model see');
 
   const picBox = pic.find((n) => n.tag === 'input');
   picBox.checked = true;

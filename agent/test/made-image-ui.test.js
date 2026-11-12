@@ -126,7 +126,7 @@ test('a made picture sits between the turn\'s box and its reply, once however of
   assert.equal(fig.querySelector(':scope > .bubble'), null);
   assert.equal(fig.children[0].children[0].src, 'blob:made', 'drawn from the agent, read once');
   assert.deepEqual(h.sent, [['preview', { stored: IMAGE.stored }]]);
-  assert.match(fig.children[1].textContent, /Show the model next message/);
+  assert.match(fig.children[1].textContent, /Let model see/);
   assert.match(fig.children[1].textContent, /gpt-image-2 · 2048 B/);
   assert.equal(tickOf(fig).checked, false, 'not shown to the model unless ticked');
 });

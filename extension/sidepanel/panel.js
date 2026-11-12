@@ -5857,7 +5857,7 @@ function madeImageFigure(image) {
   box.type = 'checkbox';
   box.checked = attachedTabsContext.some((item) => item.madeFrom === image.stored);
   tick.title = 'Attach this picture to your next message, so the model sees it. It is not sent otherwise.';
-  tick.append(box, document.createTextNode('Show the model next message'));
+  tick.append(box, document.createTextNode('Let model see'));
   const facts = document.createElement('span');
   facts.className = 'made-image-facts';
   facts.textContent = [image.edited ? 'Changed' : null, image.model, formatBytes(image.bytes)].filter(Boolean).join(' · ');
@@ -6059,7 +6059,7 @@ function shownCard(file, id, { covered = false } = {}) {
   tick.title = file.kind === 'image'
     ? 'Attach this picture to your next message, so the model sees it. It is not sent otherwise.'
     : 'Put this file’s path in your next message, so the model reads it. Its contents are not sent otherwise.';
-  tick.append(box, document.createTextNode('Show the model next message'));
+  tick.append(box, document.createTextNode('Let model see'));
   const acts = document.createElement('span');
   acts.className = 'shown-acts';
   const act = (label, title, onClick) => {

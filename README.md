@@ -1109,7 +1109,7 @@ whether it's offered and who draws, or why not.
   model writes can't send another file on the machine to the vendor.
 - **What the model sees.** It is told where the picture was saved, not shown
   it: a picture costs input tokens on every later request it stays in. Each
-  picture in the chat has a tick, **Show the model next message**: ticked, it
+  picture in the chat has a tick, **Let model see**: ticked, it
   goes with your next message as an attached picture, once, and the tick
   clears when you send.
 - Pictures appear between the turn's commands and its reply, and open whole
@@ -1137,7 +1137,7 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   preview waits behind **👁 Show preview**; nothing is read until you press
   it ([D393](SUMMARIZE.md#d393)). Shown live in a turn, it loads at once.
 - **The model doesn't read it.** It's told the name, kind and size only. Tick
-  **Show the model next message** to send a picture with your next message, or
+  **Let model see** to send a picture with your next message, or
   to put a file's path line in it; or just ask.
 - Over 10 MB, a card offers Download instead of a view.
 - Offered where the chat can run commands, as `pack_files` is, and never for
