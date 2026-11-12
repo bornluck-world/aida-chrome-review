@@ -21151,7 +21151,8 @@ announced rises. So the prices are a transcription, and say so.
 
 **Shown:** `publicKey` gives each model its `price` for the day it is shown,
 and the key `prices: { page, read }`. A card's row has its price on its own
-line under the id: `$2.00 in · $0.10 cached · $10.00 out`, or `$0.067 a 1K
+line under the id: `$2.00 in · $0.10 cached · $10.00 out per 1M tokens` (the
+unit on the row itself, asked for after the first build: "mention unit too"), or `$0.067 a 1K
 picture`, then `· billed as …` and `· changes 1 Dec 2026` where they apply.
 With Fast on, the row shows the Fast price, or says none is listed. Hover
 gives the whole row. Under "Checked …" the card says "Prices from OpenAI's

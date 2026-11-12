@@ -399,9 +399,9 @@ test('a priced model says what it costs under its id, the Fast price while Fast 
   h.renderKeys([priced]);
   const card = h.cards()[0];
   const cost = (c, id) => rowsOf(c).find((r) => r.textContent.startsWith(id)).find((n) => n.className.includes('key-price'));
-  assert.equal(cost(card, 'gpt-5.5').textContent, '$5.00 in · $0.50 cached · $30.00 out');
-  assert.equal(cost(card, 'gpt-5.4-mini').textContent, '$0.75 in · $0.075 cached · $4.50 out');
-  assert.equal(cost(card, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out');
+  assert.equal(cost(card, 'gpt-5.5').textContent, '$5.00 in · $0.50 cached · $30.00 out per 1M tokens');
+  assert.equal(cost(card, 'gpt-5.4-mini').textContent, '$0.75 in · $0.075 cached · $4.50 out per 1M tokens');
+  assert.equal(cost(card, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out per 1M tokens');
   assert.equal(cost(card, 'text-embedding-3-small'), null, 'a model the page does not list shows no price');
   const title = cost(card, 'gpt-5.5').title;
   assert.match(title, /^Standard: input \$5\.00, cached \$0\.50, output \$30\.00 per 1M tokens$/m);
@@ -415,8 +415,8 @@ test('a priced model says what it costs under its id, the Fast price while Fast 
 
   h.renderKeys([{ ...priced, fast: true }]);
   const fast = h.cards()[0];
-  assert.equal(cost(fast, 'gpt-5.5').textContent, 'Fast $12.50 in · $1.25 cached · $75.00 out');
-  assert.equal(cost(fast, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out (no Fast price listed)');
+  assert.equal(cost(fast, 'gpt-5.5').textContent, 'Fast $12.50 in · $1.25 cached · $75.00 out per 1M tokens');
+  assert.equal(cost(fast, 'gpt-image-2').textContent, '$5.00 in · $1.25 cached · $30.00 picture out per 1M tokens (no Fast price listed)');
 
   // Read long ago, the card says the prices may be out of date.
   h.renderKeys([{ ...priced, prices: { ...priced.prices, read: '2025-01-01' } }]);
@@ -432,7 +432,7 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   assert.equal(h.keyPriceText(modelPrice('google', 'gemini-3.1-flash-image', day('2026-11-12'))), '$0.067 a 1K picture');
   assert.equal(h.keyPriceText(modelPrice('google', 'gemini-2.5-flash-image', day('2026-11-12')), true), 'Fast $0.0702 a 1K picture');
   const argon = modelPrice('google', 'gemini-4-argon', day('2026-11-12'));
-  assert.equal(h.keyPriceText(argon), '$2.00 in · $0.10 cached · $10.00 out · changes 1 Dec 2026');
+  assert.equal(h.keyPriceText(argon), '$2.00 in · $0.10 cached · $10.00 out per 1M tokens · changes 1 Dec 2026');
   const title = h.keyPriceTitle(argon, priceSource('google'));
   assert.match(title, /^From 1 Dec 2026: input \$4\.00, cached \$0\.20, output \$20\.00; Fast \$7\.20 in \/ \$36\.00 out$/m);
   assert.match(title, /^Not on the free tier\.$/m);
@@ -443,7 +443,7 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   const pro = modelPrice('google', 'gemini-2.5-pro', day('2026-11-12'));
   assert.match(h.keyPriceTitle(pro), /^From 1 Dec 2026 it runs on gemini-3\.8-flash, billed at its rates\.$/m);
   const moved = modelPrice('google', 'gemini-2.5-pro', day('2026-12-02'));
-  assert.equal(h.keyPriceText(moved), '$0.75 in · $0.075 cached · $3.75 out · billed as gemini-3.8-flash · changes 1 Jan 2027');
+  assert.equal(h.keyPriceText(moved), '$0.75 in · $0.075 cached · $3.75 out per 1M tokens · billed as gemini-3.8-flash · changes 1 Jan 2027');
   assert.match(h.keyPriceTitle(moved), /^Now runs on gemini-3\.8-flash/);
   const snap = modelPrice('openai', 'gpt-5.4-2026-03-05', day('2026-11-12'));
   assert.match(h.keyPriceTitle(snap), /^A dated snapshot of gpt-5\.4, priced as it\.$/m);
@@ -452,4 +452,5 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   h.renderKeys([STUDIO]);
   assert.equal(h.cards()[0].find((n) => n.className === 'key-checked key-prices'), null);
   assert.deepEqual([h.usd(2), h.usd(0.1), h.usd(0.075), h.usd(0.0336)], ['$2.00', '$0.10', '$0.075', '$0.0336']);
+  assert.equal(h.keyPriceText(modelPrice('google', 'gemini-embedding-2', day('2026-11-12'))), '$0.20 in per 1M tokens');
 });

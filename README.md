@@ -1394,7 +1394,7 @@ subscription, and it doesn't use up Codex limits.
   **Pictures** picker chooses which of the key's image models it uses
   (`gpt-image-2` and `gemini-3.1-flash-image` until you choose).
 - **Prices** ([D384](SUMMARIZE.md#d384)): a model row shows what it costs per
-  1M tokens, `$2.00 in · $0.10 cached · $10.00 out`, or a picture's price by
+  1M tokens, `$2.00 in · $0.10 cached · $10.00 out per 1M tokens`, or a picture's price by
   size, and the Fast price while Fast is on. Hover for the rest: prompts above
   272K (OpenAI) or 200K (Google), cache writes or cache storage, the free tier,
   and a price change or reroute the page has announced (Gemini 4 doubles on

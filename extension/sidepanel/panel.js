@@ -16981,6 +16981,9 @@ function priceDay(iso) {
 function keyPriceText(price, fast = false) {
   const rate = fast && price.fast ? { ...price, ...price.fast } : price;
   const parts = [];
+  // The unit is said on the row, not left to the hover: "$2.00 in" alone
+  // reads as two dollars a message.
+  let unit = '';
   if (rate.perImage) {
     const [size, each] = Object.entries(rate.perImage).find(([s]) => s === '1K') ?? Object.entries(rate.perImage)[0];
     parts.push(`${usd(each)} a ${size} picture`);
@@ -16988,8 +16991,9 @@ function keyPriceText(price, fast = false) {
     parts.push(`${usd(rate.in)} in`);
     if (rate.cached != null) parts.push(`${usd(rate.cached)} cached`);
     if (rate.out != null) parts.push(`${usd(rate.out)} ${rate.picture ? 'picture out' : 'out'}`);
+    unit = ' per 1M tokens';
   }
-  let text = parts.join(' · ');
+  let text = `${parts.join(' · ')}${unit}`;
   if (fast) text = price.fast ? `Fast ${text}` : `${text} (no Fast price listed)`;
   if (price.billedAs) text += ` · billed as ${price.billedAs}`;
   if (price.next) text += ` · changes ${priceDay(price.next.from)}`;
