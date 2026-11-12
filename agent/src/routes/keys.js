@@ -14,7 +14,7 @@ import { log } from '../logger.js';
  *
  * Each one is checked with `GET /v1/models` before it is kept — that call is
  * free and is the list of what the key can call — and becomes the provider
- * `key-<slug>`. Nothing here ever answers with the key: `publicKey` carries
+ * `<vendor>-<slug>`, kept in `.aida/keys/<vendor>-<slug>.json` (D381). Nothing here ever answers with the key: `publicKey` carries
  * its last four characters.
  */
 export function keyRoutes(ctx) {
@@ -55,7 +55,7 @@ export function keyRoutes(ctx) {
     const taken = new Set([...records.map((r) => r.id), ...Object.keys(ctx.config.providers ?? {})]);
     const now = Date.now();
     const record = writeKey({
-      id: keyIdFrom(label, taken),
+      id: keyIdFrom(label, vendor, taken),
       label,
       vendor,
       key,

@@ -1364,13 +1364,13 @@ organization — where a Pro plan's monthly API credits go — not to your ChatG
 subscription, and it doesn't use up Codex limits.
 
 - **Add key:** a name and the key. The agent checks it with
-  `GET /v1/models` (free) and keeps it in `.aida/apikeys/<id>.json`, mode
+  `GET /v1/models` (free) and keeps it in `.aida/keys/<vendor>-<name>.json`, mode
   0600. The panel only ever sees `sk-…` and the last four characters.
 - **Models:** every model the key lists, newest first, with a tag saying what
   it's for (chat, image, embedding, audio…) and a search box. Nothing is
   offered in Chat until you tick it. The tag is a hint only: a model that
   can't chat answers with OpenAI's own error.
-- **Name** can be changed at any time; the id (`key-personal`) is fixed at Add.
+- **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
   **Replace** swaps the secret after checking the new one. **Refetch models**
   asks again, and a key OpenAI now refuses turns red with OpenAI's words.
 - **Fast**, per key: every turn and picture through it is sent at the
@@ -1392,6 +1392,12 @@ Two places, checked in order:
 
 1. the environment — `ANTHROPIC_API_KEY`, or `AIDA_PROVIDER_<NAME>_KEY`
 2. `.aida/keys/<name>` — one key per file, gitignored
+
+A key added on Model → Keys sits in the same folder as a record,
+`.aida/keys/<vendor>-<name>.json` (`openai-personal.json`), with its name, its
+model list and its settings beside the key ([D381](SUMMARIZE.md#d381)). The
+`.json` keeps it apart from a provider's plain key file, and an endpoint can't
+take a key's id.
 
 The environment wins: a variable exported for one run should not be overridden
 by a file written months ago. Keys are never read from `config.json`, which is

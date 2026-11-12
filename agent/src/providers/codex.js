@@ -105,7 +105,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * An OpenAI Platform key from Model → Keys (D379): the same Responses body,
    * sent to `api.openai.com/v1/responses` with the key, and billed to the
    * key's API organization. Its key, name and Fast switch are read from
-   * `.aida/apikeys/<name>.json` on every use, so an edit there is live; its
+   * `.aida/keys/<name>.json` on every use, so an edit there is live; its
    * ticks are the ordinary `.aida/models.json` list.
    */
   const platform = config.platform === true;

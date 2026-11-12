@@ -407,7 +407,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * without the Antigravity envelope, sent to the public Gemini API with the
    * key, and billed to the Cloud billing account linked to the key's project.
    * Its key, name, chosen picture model and model list are read from
-   * `.aida/apikeys/<name>.json` on every use; its ticks are `.aida/models.json`.
+   * `.aida/keys/<name>.json` on every use; its ticks are `.aida/models.json`.
    */
   const platform = config.platform === true;
   const keyHome = home ?? aidaHome();

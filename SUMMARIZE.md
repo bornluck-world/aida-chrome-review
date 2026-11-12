@@ -377,6 +377,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D378](#d378) | Codex and Antigravity conversations can make and change pictures with `generate_image`, shown in the chat and shown to the model only when ticked | 2026-11-11 |
 | [D379](#d379) | Model → Keys: OpenAI Platform API keys, as many as you like, each a provider through the Codex adapter, with every model listed and ticked by hand | 2026-11-11 |
 | [D380](#d380) | Model → Keys takes Google AI Studio keys too, each a provider through the Antigravity adapter at the public Gemini API, with a picture model chosen per key | 2026-11-11 |
+| [D381](#d381) | Keys from Model → Keys live in `.aida/keys` as `<vendor>-<name>.json`, and their id is `<vendor>-<name>` | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20913,4 +20914,43 @@ Checked:
   own call id and its signature, and the second round answered from the
   result; `gemini-3.1-flash-image` made a 1024×1024 JPEG in 12.3 s. The
   test copy of the key was deleted afterwards.
+
+## D381
+
+**Keys from Model → Keys live in `.aida/keys` as `<vendor>-<name>.json`, and their id is `<vendor>-<name>`.** 2026-11-12.
+
+Asked: "rename the keys; (can rename safely due to now still in development
+stage) <provider>-<key-id>.json; all in .aida/apikeys move to .aida/keys".
+
+- **Where:** `KEYS_DIR` is `keys`, the folder every provider's key already
+  lives in (`.aida/keys/<name>`, no extension). A key record is
+  `<id>.json`, so the two kinds never share a file; `listKeys` reads only
+  `.json` files whose name is a key id.
+- **The id**, which is the provider name, the ticks' key and the file's name:
+  `<vendor>-<slug>` (`openai-personal`, `google-studio`), from
+  `keyIdFrom(label, vendor, taken)`, numbered past one taken. `isKeyId` is
+  `^(openai|google)-…`; the old `key-…` shape is gone. Read "provider" in the
+  request as the vendor, the word the Keys tab groups by.
+- **Endpoints:** a new endpoint's id is numbered past every key's id too
+  (`routes/providers.js`, both Add and Edit), so one name is never both an
+  endpoint and a key. A key's id was already numbered past every configured
+  provider's.
+- **No migration code**, as asked. The two keys on this machine were moved by
+  a one-off script: `key-aida-sa-me-01` → `openai-aida-sa-me-01`,
+  `key-gen-lang-client-0350497809` → `google-gen-lang-client-0350497809`,
+  each read back (key and model count) before the old file was removed; no
+  ticks or conversations named the old ids; `.aida/apikeys` removed.
+- **Comments and docs:** the panel's Keys note, `messages.js`, the two
+  adapters, README ("Where keys live", the Keys section) and PLAN name the new
+  place.
+
+Checked:
+- **Tests:** the id tests rewritten for `<vendor>-<slug>`; every test id and
+  path moved (`openai-…`, `google-…`, `keys/`); 2 new: a key beside a plain
+  key file of the same name, neither touching the other, and no `apikeys`
+  folder made; an endpoint named like a key numbered past it.
+- **Mutation-checked:** 5, each caught: the old folder, the vendor left out of
+  the id, any name taken for a key, an endpoint allowed a key's id, the route
+  not passing the vendor.
+- **Full suite:** 2,234 total, 2,220 passing, 0 failing, 14 skipped.
 

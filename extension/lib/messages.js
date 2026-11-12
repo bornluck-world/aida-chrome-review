@@ -162,7 +162,7 @@ export const MSG = {
   // Which Models tab was last open, remembered by the agent so it is the same
   // one in the next window.
   // OpenAI Platform keys on Model → Keys (D379). The key goes to the agent,
-  // which keeps it in `.aida/apikeys/`; nothing answers with it again.
+  // which keeps it in `.aida/keys/<vendor>-<name>.json`; nothing answers with it again.
   KEYS: 'aida/keys',
   KEY_ADD: 'aida/keyAdd',
   KEY_UPDATE: 'aida/keyUpdate',

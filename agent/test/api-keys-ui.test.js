@@ -53,7 +53,7 @@ class Node {
 }
 
 const KEY = {
-  id: 'key-personal',
+  id: 'openai-personal',
   label: 'Personal',
   hint: 'sk-proj-…abcd',
   checkedAt: Date.now() - 120_000,
@@ -109,7 +109,7 @@ test('a key\'s card says its name, its last four, what is ticked, and lists ever
   const h = lift();
   h.renderKeys([KEY]);
   const [card] = h.cards();
-  assert.equal(card.dataset.key, 'key-personal');
+  assert.equal(card.dataset.key, 'openai-personal');
   const summary = card.children[0];
   assert.equal(summary.children[0].textContent, 'Personal');
   assert.equal(summary.children[2].textContent, 'sk-proj-…abcd · 1 ticked');
@@ -129,7 +129,7 @@ test('a tick is saved for that key, and the head and summary count it', () => {
   const box = rowsOf(card)[2].children[0];
   box.checked = true;
   box.fire('change');
-  assert.deepEqual(h.saved, [['key-personal', ['gpt-5.5', 'gpt-image-2']]]);
+  assert.deepEqual(h.saved, [['openai-personal', ['gpt-5.5', 'gpt-image-2']]]);
   assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 2 of 4 ticked');
   assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 2 ticked');
 });
@@ -161,7 +161,7 @@ test('Fast, Rename and Refetch send what changed and draw the card again from th
   const fast = card.find((n) => n.className === 'key-fast').children[0];
   fast.checked = true;
   await fast.fire('change');
-  assert.deepEqual(h.sent.at(-1), ['update', { id: 'key-personal', fast: true }]);
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'openai-personal', fast: true }]);
   [card] = h.cards();
   assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 1 ticked · Fast');
   assert.equal(card.attrs.open, '', 'kept open');
@@ -169,13 +169,13 @@ test('Fast, Rename and Refetch send what changed and draw the card again from th
   const nameRow = card.all((n) => n.className === 'key-edit')[0];
   nameRow.children[1].value = 'Pro credits';
   await nameRow.children[2].fire('click');
-  assert.deepEqual(h.sent.at(-1), ['update', { id: 'key-personal', label: 'Pro credits' }]);
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'openai-personal', label: 'Pro credits' }]);
   [card] = h.cards();
   assert.equal(card.children[0].children[0].textContent, 'Pro credits');
 
   const refetch = card.find((n) => n.textContent === 'Refetch models' && n.tag === 'button');
   await refetch.fire('click');
-  assert.deepEqual(h.sent.at(-1), ['refetch', { id: 'key-personal' }]);
+  assert.deepEqual(h.sent.at(-1), ['refetch', { id: 'openai-personal' }]);
   assert.ok(h.providers() >= 3, 'the picker is read again');
 });
 
@@ -194,16 +194,16 @@ test('a refused key is red with OpenAI\'s words; a failed change is said on the 
 });
 
 test('Remove asks for a second press, then takes the card', async () => {
-  const h = lift({ reply: { ok: true, data: { removed: 'key-personal' } } });
-  h.renderKeys([KEY, { ...KEY, id: 'key-work', label: 'Work' }]);
+  const h = lift({ reply: { ok: true, data: { removed: 'openai-personal' } } });
+  h.renderKeys([KEY, { ...KEY, id: 'openai-work', label: 'Work' }]);
   const card = h.cards()[0];
   const remove = card.find((n) => n.tag === 'button' && n.textContent === 'Remove');
   await remove.fire('click');
   assert.equal(h.sent.length, 0, 'the first press only arms it');
   assert.equal(remove.textContent, 'Remove — press again');
   await remove.fire('click');
-  assert.deepEqual(h.sent, [['remove', { id: 'key-personal' }]]);
-  assert.deepEqual(h.cards().map((c) => c.dataset.key), ['key-work']);
+  assert.deepEqual(h.sent, [['remove', { id: 'openai-personal' }]]);
+  assert.deepEqual(h.cards().map((c) => c.dataset.key), ['openai-work']);
 });
 
 test('no keys says how to start', () => {
@@ -235,11 +235,11 @@ function choicesOf(providers) {
 
 test('a key is its own kind in the Chat picker, by its name, with only its ticked models', () => {
   const choices = choicesOf([
-    { name: 'key-personal', type: 'codex-key', label: 'Personal', connected: true, models: [{ id: 'gpt-5.5', vendor: 'openai' }], selected: ['gpt-5.5'] },
-    { name: 'key-none', type: 'codex-key', label: 'Nothing ticked', connected: true, selected: [] },
-    { name: 'key-gone', type: 'codex-key', label: 'Gone', connected: false, models: [{ id: 'gpt-5.5' }], selected: ['gpt-5.5'] },
+    { name: 'openai-personal', type: 'codex-key', label: 'Personal', connected: true, models: [{ id: 'gpt-5.5', vendor: 'openai' }], selected: ['gpt-5.5'] },
+    { name: 'openai-none', type: 'codex-key', label: 'Nothing ticked', connected: true, selected: [] },
+    { name: 'openai-gone', type: 'codex-key', label: 'Gone', connected: false, models: [{ id: 'gpt-5.5' }], selected: ['gpt-5.5'] },
   ]);
-  assert.deepEqual(choices, [{ provider: 'key-personal', model: 'gpt-5.5', label: 'key · Personal · openai/gpt-5.5' }]);
+  assert.deepEqual(choices, [{ provider: 'openai-personal', model: 'gpt-5.5', label: 'key · Personal · openai/gpt-5.5' }]);
 });
 
 test('a key is drawn on its own tab, not in the API list, and the tab is remembered like the rest', () => {
@@ -270,7 +270,7 @@ test('every Keys message has a handler, in the extension and the web panel alike
 /* ---------- Google keys (D380) ---------- */
 
 const STUDIO = {
-  id: 'key-studio',
+  id: 'google-studio',
   label: 'Studio',
   vendor: 'google',
   hint: 'AQ.…wxyz',
@@ -291,9 +291,9 @@ test('keys are grouped by vendor, OpenAI first, each under its name', () => {
   const h = lift();
   h.renderKeys([STUDIO, KEY]);
   assert.deepEqual(h.list.children.map((c) => c.dataset.key ?? c.textContent),
-    ['OpenAI (Codex)', 'key-personal', 'Google AI Studio (Gemini)', 'key-studio']);
+    ['OpenAI (Codex)', 'openai-personal', 'Google AI Studio (Gemini)', 'google-studio']);
   h.renderKeys([STUDIO]);
-  assert.deepEqual(h.list.children.map((c) => c.dataset.key ?? c.textContent), ['Google AI Studio (Gemini)', 'key-studio']);
+  assert.deepEqual(h.list.children.map((c) => c.dataset.key ?? c.textContent), ['Google AI Studio (Gemini)', 'google-studio']);
 });
 
 test('a Google card has the billing and free-tier note and no Fast; its picture model is picked from its list', async () => {
@@ -307,7 +307,7 @@ test('a Google card has the billing and free-tier note and no Fast; its picture 
   assert.deepEqual(pick.children.map((o) => [o.value, o.selected]), [['gemini-3.1-flash-image', true], ['gemini-2.5-flash-image', false]]);
   pick.value = 'gemini-2.5-flash-image';
   await pick.fire('change');
-  assert.deepEqual(h.sent.at(-1), ['update', { id: 'key-studio', imageModel: 'gemini-2.5-flash-image' }]);
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'google-studio', imageModel: 'gemini-2.5-flash-image' }]);
   [card] = h.cards();
   assert.equal(card.find((n) => n.tag === 'select').value, 'gemini-2.5-flash-image');
   assert.equal(card.all((n) => n.className === 'key-edit')[1].children[1].placeholder, 'a new AIza… or AQ.… key');
@@ -335,9 +335,9 @@ test('Google\'s own model names are searched, and shown on hover', () => {
 
 test('a Google key is a key in the picker, by its name, with Google as the maker', () => {
   const choices = choicesOf([
-    { name: 'key-studio', type: 'gemini-key', label: 'Studio', connected: true, models: [{ id: 'gemini-3.8-flash', vendor: 'google' }], selected: ['gemini-3.8-flash'] },
+    { name: 'google-studio', type: 'gemini-key', label: 'Studio', connected: true, models: [{ id: 'gemini-3.8-flash', vendor: 'google' }], selected: ['gemini-3.8-flash'] },
   ]);
-  assert.deepEqual(choices, [{ provider: 'key-studio', model: 'gemini-3.8-flash', label: 'key · Studio · google/gemini-3.8-flash' }]);
+  assert.deepEqual(choices, [{ provider: 'google-studio', model: 'gemini-3.8-flash', label: 'key · Studio · google/gemini-3.8-flash' }]);
 });
 
 test('Add key asks which vendor, and the key field follows it', () => {

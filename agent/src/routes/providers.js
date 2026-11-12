@@ -10,12 +10,13 @@ const FACTORIES_FOR_TEST = {
   'openai-compat': createOpenAICompatProvider,
   anthropic: createAnthropicProvider,
 };
-import { persistProviderDevice, persistProviderModel, persistProviderFields } from '../config.js';
+import { persistProviderDevice, persistProviderModel, persistProviderFields, aidaHome } from '../config.js';
 import {
   validateEndpoint, saveEndpoint, removeEndpoint, endpointProvider, readEndpoint, shownNames,
   MIN_MAX_TOKENS, DEFAULT_MAX_TOKENS,
 } from '../providers/endpoints.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
+import { listKeys } from '../providers/api-keys.js';
 import { SUB_NAMES } from '../providers/index.js';
 import { log } from '../logger.js';
 
@@ -32,6 +33,9 @@ import { log } from '../logger.js';
  */
 let active = null; // { name, received, total, startedAt }
 let lastFailure = null; // { name, code, message } — cleared when a new one starts
+
+/** The ids keys on Model → Keys hold, which an endpoint may not take (D381). */
+const keyIds = (ctx) => listKeys({ home: ctx.config.home ?? aidaHome() }).map((r) => r.id);
 
 export function providerRoutes(ctx) {
   const router = Router();
@@ -185,7 +189,7 @@ export function providerRoutes(ctx) {
       // The id is made from the label here, never by the panel, so two
       // devices adding at once cannot be handed the same one (D377).
       ({ name, record } = validateEndpoint(req.body, {
-        taken: new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]),
+        taken: new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES, ...keyIds(ctx)]),
         shown: shownNames(ctx.config.home),
       }));
     } catch (err) {
@@ -227,7 +231,7 @@ export function providerRoutes(ctx) {
     }
     let record;
     try {
-      const taken = new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES]);
+      const taken = new Set([...Object.keys(ctx.config.providers ?? {}), ...SUB_NAMES, ...keyIds(ctx)]);
       taken.delete(name);
       const stored = readEndpoint(ctx.config.home, name);
       ({ record } = validateEndpoint(

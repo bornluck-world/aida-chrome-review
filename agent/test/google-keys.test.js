@@ -86,8 +86,8 @@ async function storedModels() {
 
 async function googleKey(dir, extra = {}) {
   const models = await storedModels();
-  writeKey({ id: 'key-studio', label: 'Studio', vendor: 'google', key: NEWER, addedAt: 1, checkedAt: 1, status: 'ok', models, ...extra }, { home: dir });
-  return createAntigravityProvider({ name: 'key-studio', config: { home: dir, platform: true } });
+  writeKey({ id: 'google-studio', label: 'Studio', vendor: 'google', key: NEWER, addedAt: 1, checkedAt: 1, status: 'ok', models, ...extra }, { home: dir });
+  return createAntigravityProvider({ name: 'google-studio', config: { home: dir, platform: true } });
 }
 
 function sse(frames) {
@@ -160,7 +160,7 @@ test('the picture model is the chosen one while listed, else the default, else t
   assert.equal(imageModelOf({ vendor: 'google', models: models.filter((m) => m.id !== 'gemini-3.1-flash-image') }), 'gemini-2.5-flash-image');
   assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }] }), 'gpt-image-2');
   assert.equal(imageModelOf({ models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }), 'gpt-image-1.5');
-  const shown = publicKey({ id: 'key-studio', label: 'S', vendor: 'google', key: NEWER, models }, { selected: [] });
+  const shown = publicKey({ id: 'google-studio', label: 'S', vendor: 'google', key: NEWER, models }, { selected: [] });
   assert.equal(shown.vendor, 'google');
   assert.equal(shown.imageModel, 'gemini-3.1-flash-image');
   assert.equal(shown.models.find((m) => m.id === 'gemini-3.1-flash-image').name, 'Nano Banana 2');
@@ -218,20 +218,20 @@ test('a Google key is checked with Google, becomes a gemini-key provider, and it
   assert.equal(added.body.key.hint, 'AQ.…wxyz');
   assert.equal(added.body.key.models.length, 10);
   assert.equal(added.body.key.imageModel, 'gemini-3.1-flash-image');
-  assert.equal(JSON.parse(readFileSync(join(dir, 'apikeys', 'key-studio.json'), 'utf8')).vendor, 'google');
+  assert.equal(JSON.parse(readFileSync(join(dir, 'keys', 'google-studio.json'), 'utf8')).vendor, 'google');
 
-  await call('PUT', '/keys/key-studio/models', { models: ['gemini-3.8-flash'] });
-  const row = (await providers()).find((p) => p.name === 'key-studio');
+  await call('PUT', '/keys/google-studio/models', { models: ['gemini-3.8-flash'] });
+  const row = (await providers()).find((p) => p.name === 'google-studio');
   assert.equal(row.type, 'gemini-key');
   assert.equal(row.label, 'Studio');
   assert.deepEqual(row.models, [{ id: 'gemini-3.8-flash', vendor: 'google', contextTokens: 1048576 }]);
 
-  const chosen = await call('PUT', '/keys/key-studio', { imageModel: 'gemini-2.5-flash-image' });
+  const chosen = await call('PUT', '/keys/google-studio', { imageModel: 'gemini-2.5-flash-image' });
   assert.equal(chosen.body.key.imageModel, 'gemini-2.5-flash-image');
-  assert.equal((await call('PUT', '/keys/key-studio', { imageModel: 'imagen-5' })).status, 400, 'not one generateContent makes');
-  assert.equal((await call('PUT', '/keys/key-studio', { fast: true })).status, 400, 'Google has no Fast');
+  assert.equal((await call('PUT', '/keys/google-studio', { imageModel: 'imagen-5' })).status, 400, 'not one generateContent makes');
+  assert.equal((await call('PUT', '/keys/google-studio', { fast: true })).status, 400, 'Google has no Fast');
 
-  const refetched = await call('POST', '/keys/key-studio/refetch');
+  const refetched = await call('POST', '/keys/google-studio/refetch');
   assert.equal(refetched.body.key.status, 'ok');
   assert.equal(refetched.body.key.imageModel, 'gemini-2.5-flash-image', 'the choice survives a refetch');
   assert.ok(said.every((text) => !text.includes(NEWER)), 'no answer carries the key');
@@ -242,7 +242,7 @@ test('a Google key is checked with Google, becomes a gemini-key provider, and it
 test('a turn goes to the public Gemini API with the key in a header, and none of the Antigravity envelope', async (t) => {
   const dir = home(t);
   const provider = await googleKey(dir);
-  setSelectedModels('key-studio', ['gemini-3.8-flash', 'gemma-4-31b-it'], { home: dir });
+  setSelectedModels('google-studio', ['gemini-3.8-flash', 'gemma-4-31b-it'], { home: dir });
   const seen = stubGoogle(t, (url) => (url.includes(':streamGenerateContent') ? sse([
     { candidates: [{ content: { role: 'model', parts: [{ text: 'thinking…', thought: true }] } }] },
     { candidates: [{ content: { role: 'model', parts: [{ text: 'hello' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 2, thoughtsTokenCount: 5, cachedContentTokenCount: 4 }, modelVersion: 'gemini-3.8-flash' },
@@ -338,7 +338,7 @@ test('a refused key and an empty billing account end the turn at once, each with
 test('a key that is gone, or with nothing ticked, says so rather than calling anything', async (t) => {
   const dir = home(t);
   const seen = stubGoogle(t);
-  const gone = createAntigravityProvider({ name: 'key-gone', config: { home: dir, platform: true } });
+  const gone = createAntigravityProvider({ name: 'google-gone', config: { home: dir, platform: true } });
   assert.equal(gone.connected, false);
   assert.equal((await drain(gone.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }))).at(-1).code, 'not_connected');
   const provider = await googleKey(dir);
@@ -386,10 +386,10 @@ test('a picture Google declines says why; one the billing cannot pay for is not 
 
 test('an OpenAI key makes pictures with the model chosen on its card', async (t) => {
   const dir = home(t);
-  writeKey({ id: 'key-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }, { home: dir });
+  writeKey({ id: 'openai-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [{ id: 'gpt-image-2' }, { id: 'gpt-image-1.5' }], imageModel: 'gpt-image-1.5' }, { home: dir });
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
   const seen = stubGoogle(t, () => Response.json({ data: [{ b64_json: png }], output_format: 'png' }));
-  const made = await createCodexProvider({ name: 'key-o', config: { home: dir, platform: true } }).generateImage({ prompt: 'x' });
+  const made = await createCodexProvider({ name: 'openai-o', config: { home: dir, platform: true } }).generateImage({ prompt: 'x' });
   assert.equal(JSON.parse(seen[0].init.body).model, 'gpt-image-1.5');
   assert.equal(made.model, 'gpt-image-1.5');
 });
@@ -397,7 +397,7 @@ test('an OpenAI key makes pictures with the model chosen on its card', async (t)
 test('the registry builds each key by its vendor', async (t) => {
   const dir = home(t);
   await googleKey(dir);
-  writeKey({ id: 'key-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [] }, { home: dir });
+  writeKey({ id: 'openai-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [] }, { home: dir });
   const rows = createRegistry({ home: dir, providers: {} }).list();
-  assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]).sort(), [['key-o', 'codex-key', 'O'], ['key-studio', 'gemini-key', 'Studio']]);
+  assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]).sort(), [['google-studio', 'gemini-key', 'Studio'], ['openai-o', 'codex-key', 'O']]);
 });

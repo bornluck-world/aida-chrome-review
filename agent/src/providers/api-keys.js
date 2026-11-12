@@ -7,14 +7,16 @@ import { join } from 'node:path';
  *
  * A key is billed to its API organization — the one a Pro plan's monthly API
  * credits are linked to — not to the ChatGPT subscription, so it is a source of
- * its own beside Subs. Each key becomes one provider, `key-<slug>`, answered by
- * the Codex adapter pointed at the platform Responses endpoint
- * (`providers/codex.js`, `platform` mode).
+ * its own beside Subs. Each key becomes one provider, `<vendor>-<slug>`
+ * (`openai-personal`), answered by the Codex adapter pointed at the platform
+ * Responses endpoint (`providers/codex.js`, `platform` mode).
  *
- * **One file per key, `.aida/apikeys/<id>.json`, mode 0600.** The key is the
- * only secret in it, and it never leaves this module except to the provider
- * and to OpenAI: everything the panel reads goes through `publicKey`, which
- * carries the last four characters and nothing more. Never `config.json`.
+ * **One file per key, `.aida/keys/<vendor>-<slug>.json`, mode 0600** (D381).
+ * The same folder as every other provider's key, `.aida/keys/<name>`, which
+ * has no extension, so the two never share a file. The key is the only secret
+ * in it, and it never leaves this module except to the provider and to its
+ * vendor: everything the panel reads goes through `publicKey`, which carries
+ * the kind of key and its last four characters. Never `config.json`.
  *
  * Which models are offered in Chat is the ordinary tick list,
  * `.aida/models.json` under the provider's name (`selection.js`), so a new key
@@ -30,17 +32,17 @@ import { join } from 'node:path';
  * Takes `home` from its caller, as `endpoints.js` does.
  */
 
-export const KEYS_DIR = 'apikeys';
+export const KEYS_DIR = 'keys';
 export const KEY_TYPE = 'codex-key';
 export const GOOGLE_KEY_TYPE = 'gemini-key';
 export const VENDORS = ['openai', 'google'];
 /** The provider type that answers a vendor's key. */
 export const TYPE_OF_VENDOR = { openai: KEY_TYPE, google: GOOGLE_KEY_TYPE };
 export const KEY_TYPES = new Set(Object.values(TYPE_OF_VENDOR));
-export const KEY_PREFIX = 'key-';
 export const LABEL_MAX = 60;
 const KEY_MAX = 400;
-const ID = /^key-[a-z0-9][a-z0-9-]{0,39}$/;
+/** A key's id, its provider name and its file's: the vendor, then the name's slug (D381). */
+const ID = /^(openai|google)-[a-z0-9][a-z0-9-]{0,39}$/;
 
 export const OPENAI_API = 'https://api.openai.com/v1';
 export const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
@@ -211,13 +213,13 @@ export function publicKey(record, { selected = [] } = {}) {
   };
 }
 
-/** A new key's id from its name: `key-` and its slug, numbered past any taken. */
-export function keyIdFrom(label, taken = new Set()) {
+/** A new key's id from its vendor and name: `openai-personal`, numbered past any taken (D381). */
+export function keyIdFrom(label, vendor = 'openai', taken = new Set()) {
   const slug = String(label ?? '')
     .normalize('NFKD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '')
     .slice(0, 36).replace(/-+$/, '');
-  const base = `${KEY_PREFIX}${slug || 'openai'}`;
+  const base = `${vendor}-${slug || 'key'}`;
   if (slug && !taken.has(base)) return base;
   for (let n = 2; ; n += 1) {
     const id = `${base}-${n}`;

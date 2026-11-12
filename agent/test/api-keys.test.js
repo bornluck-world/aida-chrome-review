@@ -83,7 +83,7 @@ async function drain(gen) {
   return out;
 }
 
-function keyed(dir, { id = 'key-personal', label = 'Personal', key = SECRET, fast = false } = {}) {
+function keyed(dir, { id = 'openai-personal', label = 'Personal', key = SECRET, fast = false } = {}) {
   writeKey({ id, label, vendor: 'openai', key, addedAt: 1, checkedAt: 1, status: 'ok', fast, models: MODELS }, { home: dir });
   return createCodexProvider({ name: id, config: { home: dir, platform: true } });
 }
@@ -91,14 +91,19 @@ function keyed(dir, { id = 'key-personal', label = 'Personal', key = SECRET, fas
 /* ---------- the store ---------- */
 
 test('a key\'s id is key- and its name\'s slug, numbered past one taken', () => {
-  assert.equal(keyIdFrom('Personal'), 'key-personal');
-  assert.equal(keyIdFrom('Work Org (prod)'), 'key-work-org-prod');
-  assert.equal(keyIdFrom('Personal', new Set(['key-personal'])), 'key-personal-2');
-  assert.equal(keyIdFrom('Personal', new Set(['key-personal', 'key-personal-2'])), 'key-personal-3');
-  assert.equal(keyIdFrom('日本'), 'key-openai-2');
+  assert.equal(keyIdFrom('Personal'), 'openai-personal');
+  assert.equal(keyIdFrom('Work Org (prod)', 'openai'), 'openai-work-org-prod');
+  assert.equal(keyIdFrom('Studio', 'google'), 'google-studio');
+  assert.equal(keyIdFrom('Personal', 'openai', new Set(['openai-personal'])), 'openai-personal-2');
+  assert.equal(keyIdFrom('Personal', 'openai', new Set(['openai-personal', 'openai-personal-2'])), 'openai-personal-3');
+  assert.equal(keyIdFrom('Personal', 'google', new Set(['openai-personal'])), 'google-personal', 'another vendor\'s is not taken');
+  assert.equal(keyIdFrom('日本'), 'openai-key-2');
   assert.ok(isKeyId(keyIdFrom('x'.repeat(80))));
+  assert.ok(isKeyId(keyIdFrom('x'.repeat(80), 'google')));
   assert.equal(isKeyId('../token'), false);
   assert.equal(isKeyId('codex'), false);
+  assert.equal(isKeyId('key-personal'), false, 'the old shape is gone');
+  assert.equal(isKeyId('openrouter'), false, 'a provider\'s plain key file in the same folder is not a key record');
 });
 
 test('a key is shown by its last four characters and never in full', () => {
@@ -108,7 +113,7 @@ test('a key is shown by its last four characters and never in full', () => {
   assert.equal(maskKey(`${SK}admin-abcdefghijklmnop1234`), 'sk-admin-…1234');
   assert.equal(maskKey(`${SK}other-abcdefghijklmnop1234`), 'sk-…1234', 'an unknown kind is not shown');
   assert.equal(maskKey('short'), '…');
-  const shown = publicKey({ id: 'key-a', label: 'A', key: SECRET, models: MODELS }, { selected: ['gpt-5.5'] });
+  const shown = publicKey({ id: 'openai-a', label: 'A', key: SECRET, models: MODELS }, { selected: ['gpt-5.5'] });
   assert.equal(JSON.stringify(shown).includes(SECRET), false);
   assert.equal(JSON.stringify(shown).includes(SECRET.slice(0, -4)), false);
   assert.deepEqual(shown.selected, ['gpt-5.5']);
@@ -144,15 +149,15 @@ test('a name and a key are checked as typed', () => {
 
 test('a key file is the owner\'s alone, and the list keeps the order keys were added in', (t) => {
   const dir = home(t);
-  writeKey({ id: 'key-b', label: 'B', key: OTHER, addedAt: 2 }, { home: dir });
-  writeKey({ id: 'key-a', label: 'A', key: SECRET, addedAt: 1 }, { home: dir });
-  writeFileSync(join(dir, 'apikeys', 'junk.json'), '{nonsense');
-  writeFileSync(join(dir, 'apikeys', 'key-c.json'), JSON.stringify({ id: 'key-other', key: 'x' }));
+  writeKey({ id: 'openai-b', label: 'B', key: OTHER, addedAt: 2 }, { home: dir });
+  writeKey({ id: 'openai-a', label: 'A', key: SECRET, addedAt: 1 }, { home: dir });
+  writeFileSync(join(dir, 'keys', 'junk.json'), '{nonsense');
+  writeFileSync(join(dir, 'keys', 'openai-c.json'), JSON.stringify({ id: 'openai-other', key: 'x' }));
   if (process.platform !== 'win32') {
-    assert.equal(statSync(join(dir, 'apikeys', 'key-a.json')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(dir, 'keys', 'openai-a.json')).mode & 0o777, 0o600);
   }
-  assert.deepEqual(listKeys({ home: dir }).map((r) => r.id), ['key-a', 'key-b']);
-  assert.equal(readKey('key-c', { home: dir }), null, 'a file whose id is not its name is not a key');
+  assert.deepEqual(listKeys({ home: dir }).map((r) => r.id), ['openai-a', 'openai-b']);
+  assert.equal(readKey('openai-c', { home: dir }), null, 'a file whose id is not its name is not a key');
   assert.equal(readKey('../token', { home: dir }), null);
 });
 
@@ -204,22 +209,22 @@ test('a key is checked, kept 0600, listed by its last four, and offered once a m
 
   const added = await call('POST', '/keys', { label: 'Personal', key: SECRET });
   assert.equal(added.status, 201);
-  assert.equal(added.body.key.id, 'key-personal');
+  assert.equal(added.body.key.id, 'openai-personal');
   assert.equal(added.body.key.hint, 'sk-proj-…abcd');
   assert.deepEqual(added.body.key.selected, [], 'nothing ticked until you tick it');
-  const file = join(dir, 'apikeys', 'key-personal.json');
+  const file = join(dir, 'keys', 'openai-personal.json');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).key, SECRET);
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
 
-  let row = (await providers()).find((p) => p.name === 'key-personal');
+  let row = (await providers()).find((p) => p.name === 'openai-personal');
   assert.equal(row.type, 'codex-key');
   assert.equal(row.label, 'Personal');
   assert.equal(row.connected, true);
   assert.equal(row.models, undefined, 'no model in the picker yet');
 
-  const ticked = await call('PUT', '/keys/key-personal/models', { models: ['gpt-5.5', 'text-embedding-3-small', 'not-listed'] });
+  const ticked = await call('PUT', '/keys/openai-personal/models', { models: ['gpt-5.5', 'text-embedding-3-small', 'not-listed'] });
   assert.deepEqual(ticked.body.selected, ['gpt-5.5', 'text-embedding-3-small'], 'only models the key lists');
-  row = (await providers()).find((p) => p.name === 'key-personal');
+  row = (await providers()).find((p) => p.name === 'openai-personal');
   assert.deepEqual(row.models.map((m) => m.id), ['gpt-5.5', 'text-embedding-3-small']);
   assert.deepEqual(row.selected, ['gpt-5.5', 'text-embedding-3-small']);
 
@@ -235,7 +240,7 @@ test('a refused key is not kept; a second name or the same key twice is refused'
   const refused = await call('POST', '/keys', { label: 'Bad', key: WRONG });
   assert.equal(refused.status, 400);
   assert.equal(refused.body.error, 'key_refused');
-  assert.equal(existsSync(join(dir, 'apikeys', 'key-bad.json')), false);
+  assert.equal(existsSync(join(dir, 'keys', 'openai-bad.json')), false);
 
   assert.equal((await call('POST', '/keys', { label: 'Personal', key: SECRET })).status, 201);
   const sameName = await call('POST', '/keys', { label: 'personal', key: OTHER });
@@ -244,7 +249,7 @@ test('a refused key is not kept; a second name or the same key twice is refused'
   const sameKey = await call('POST', '/keys', { label: 'Again', key: SECRET });
   assert.equal(sameKey.body.error, 'key_exists');
   const second = await call('POST', '/keys', { label: 'Work', key: OTHER });
-  assert.equal(second.body.key.id, 'key-work');
+  assert.equal(second.body.key.id, 'openai-work');
   assert.equal((await call('POST', '/keys', { label: 'x', key: 'nope' })).body.error, 'invalid_key');
 });
 
@@ -252,21 +257,21 @@ test('a key is renamed, switched to Fast, and replaced only by one OpenAI accept
   stubOpenAi(t);
   const { home: dir, call, providers } = await agentIn(t);
   await call('POST', '/keys', { label: 'Personal', key: SECRET });
-  await call('PUT', '/keys/key-personal/models', { models: ['gpt-5.5'] });
+  await call('PUT', '/keys/openai-personal/models', { models: ['gpt-5.5'] });
 
-  const renamed = await call('PUT', '/keys/key-personal', { label: 'Pro credits' });
-  assert.equal(renamed.body.key.id, 'key-personal', 'the id stays');
+  const renamed = await call('PUT', '/keys/openai-personal', { label: 'Pro credits' });
+  assert.equal(renamed.body.key.id, 'openai-personal', 'the id stays');
   assert.equal(renamed.body.key.label, 'Pro credits');
-  assert.equal((await providers()).find((p) => p.name === 'key-personal').label, 'Pro credits');
+  assert.equal((await providers()).find((p) => p.name === 'openai-personal').label, 'Pro credits');
 
-  const fast = await call('PUT', '/keys/key-personal', { fast: true });
+  const fast = await call('PUT', '/keys/openai-personal', { fast: true });
   assert.equal(fast.body.key.fast, true);
-  assert.equal((await call('PUT', '/keys/key-personal', { fast: 'yes' })).status, 400);
+  assert.equal((await call('PUT', '/keys/openai-personal', { fast: 'yes' })).status, 400);
 
-  const bad = await call('PUT', '/keys/key-personal', { key: WRONG });
+  const bad = await call('PUT', '/keys/openai-personal', { key: WRONG });
   assert.equal(bad.status, 400);
-  assert.equal(readKey('key-personal', { home: dir }).key, SECRET, 'the old key is kept');
-  const replaced = await call('PUT', '/keys/key-personal', { key: OTHER });
+  assert.equal(readKey('openai-personal', { home: dir }).key, SECRET, 'the old key is kept');
+  const replaced = await call('PUT', '/keys/openai-personal', { key: OTHER });
   assert.equal(replaced.body.key.hint, 'sk-proj-…wxyz');
   assert.deepEqual(replaced.body.key.selected, ['gpt-5.5'], 'ticks survive a new key');
 });
@@ -278,21 +283,21 @@ test('a refetch the key fails is shown on its card; Remove takes the key, its ti
     : null));
   const { home: dir, call, providers } = await agentIn(t);
   await call('POST', '/keys', { label: 'Personal', key: SECRET });
-  await call('PUT', '/keys/key-personal/models', { models: ['gpt-5.5'] });
+  await call('PUT', '/keys/openai-personal/models', { models: ['gpt-5.5'] });
 
   refuse = true;
-  const refetched = await call('POST', '/keys/key-personal/refetch');
+  const refetched = await call('POST', '/keys/openai-personal/refetch');
   assert.equal(refetched.status, 200);
   assert.equal(refetched.body.key.status, 'refused');
   assert.match(refetched.body.key.detail, /revoked/);
   assert.equal(refetched.body.key.models.length, 4, 'the last list is kept');
 
-  const removed = await call('DELETE', '/keys/key-personal');
-  assert.equal(removed.body.removed, 'key-personal');
-  assert.equal(existsSync(join(dir, 'apikeys', 'key-personal.json')), false);
-  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'models.json'), 'utf8'))['key-personal'].models, []);
-  assert.equal((await providers()).some((p) => p.name === 'key-personal'), false);
-  assert.equal((await call('DELETE', '/keys/key-personal')).status, 404);
+  const removed = await call('DELETE', '/keys/openai-personal');
+  assert.equal(removed.body.removed, 'openai-personal');
+  assert.equal(existsSync(join(dir, 'keys', 'openai-personal.json')), false);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, 'models.json'), 'utf8'))['openai-personal'].models, []);
+  assert.equal((await providers()).some((p) => p.name === 'openai-personal'), false);
+  assert.equal((await call('DELETE', '/keys/openai-personal')).status, 404);
 });
 
 /* ---------- the provider ---------- */
@@ -301,7 +306,7 @@ test('a turn goes to the platform Responses endpoint with the key, and nothing o
   const dir = home(t);
   const seen = stubOpenAi(t, (url) => (url.endsWith('/v1/responses') ? sse(REPLY) : null));
   const provider = keyed(dir);
-  setSelectedModels('key-personal', ['gpt-5.5'], { home: dir });
+  setSelectedModels('openai-personal', ['gpt-5.5'], { home: dir });
   assert.equal(provider.type, 'codex-key');
   assert.equal(provider.label, 'Personal');
   assert.deepEqual(provider.models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
@@ -332,7 +337,7 @@ test('Fast on a key sends priority on every turn, whatever the turn asks', async
   const dir = home(t);
   const seen = stubOpenAi(t, () => sse(REPLY));
   const provider = keyed(dir, { fast: true });
-  setSelectedModels('key-personal', ['gpt-5.5'], { home: dir });
+  setSelectedModels('openai-personal', ['gpt-5.5'], { home: dir });
   // A Codex sign-in on the same machine that offers Fast on this model: a
   // key reads nothing of it.
   mkdirSync(join(dir, 'subs'), { recursive: true });
@@ -383,7 +388,7 @@ test('a refused key and spent credit end the turn at once, each with the way out
 test('a key that is gone says so rather than calling anything', async (t) => {
   const dir = home(t);
   const seen = stubOpenAi(t);
-  const provider = createCodexProvider({ name: 'key-gone', config: { home: dir, platform: true } });
+  const provider = createCodexProvider({ name: 'openai-gone', config: { home: dir, platform: true } });
   assert.equal(provider.connected, false);
   const events = await drain(provider.stream({ messages: [{ role: 'user', content: 'hi' }], model: 'gpt-5.5' }));
   assert.equal(events.at(-1).code, 'not_connected');
@@ -426,16 +431,41 @@ test('a picture the organization cannot pay for is said as that, and not tried t
 
 test('every key on disk is a provider at start, with its name; one removed is forgotten', (t) => {
   const dir = home(t);
-  keyed(dir, { id: 'key-a', label: 'A' });
-  keyed(dir, { id: 'key-b', label: 'B', key: OTHER });
-  setSelectedModels('key-a', ['gpt-5.5'], { home: dir });
+  keyed(dir, { id: 'openai-a', label: 'A' });
+  keyed(dir, { id: 'openai-b', label: 'B', key: OTHER });
+  setSelectedModels('openai-a', ['gpt-5.5'], { home: dir });
   const registry = createRegistry({ home: dir, providers: {} });
   const rows = registry.list();
-  assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]), [['key-a', 'codex-key', 'A'], ['key-b', 'codex-key', 'B']]);
+  assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]), [['openai-a', 'codex-key', 'A'], ['openai-b', 'codex-key', 'B']]);
   assert.deepEqual(rows[0].models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
   assert.ok(rows.every((r) => !JSON.stringify(r).includes(SECRET)));
-  rmSync(join(dir, 'apikeys', 'key-b.json'));
-  registry.forget('key-b');
-  assert.deepEqual(registry.list().map((r) => r.name), ['key-a']);
-  mkdirSync(join(dir, 'apikeys'), { recursive: true });
+  rmSync(join(dir, 'keys', 'openai-b.json'));
+  registry.forget('openai-b');
+  assert.deepEqual(registry.list().map((r) => r.name), ['openai-a']);
+  mkdirSync(join(dir, 'keys'), { recursive: true });
+});
+
+/* ---------- where keys live (D381) ---------- */
+
+test('a key lives in .aida/keys as <vendor>-<name>.json, beside the plain key files, and neither is the other', (t) => {
+  const dir = home(t);
+  mkdirSync(join(dir, 'keys'), { recursive: true });
+  writeFileSync(join(dir, 'keys', 'openrouter'), 'not-a-record\n');
+  writeFileSync(join(dir, 'keys', 'openai-personal'), 'an endpoint\'s plain key\n');
+  writeKey({ id: 'openai-personal', label: 'Personal', key: SECRET, addedAt: 1 }, { home: dir });
+  writeKey({ id: 'google-studio', label: 'Studio', vendor: 'google', key: OTHER, addedAt: 2 }, { home: dir });
+  assert.ok(existsSync(join(dir, 'keys', 'openai-personal.json')));
+  assert.ok(existsSync(join(dir, 'keys', 'google-studio.json')));
+  assert.equal(readFileSync(join(dir, 'keys', 'openai-personal'), 'utf8'), 'an endpoint\'s plain key\n', 'the plain file is left alone');
+  assert.deepEqual(listKeys({ home: dir }).map((r) => r.id), ['openai-personal', 'google-studio']);
+  assert.equal(existsSync(join(dir, 'apikeys')), false);
+});
+
+test('an endpoint may not take a key\'s id, so a provider name is never both', async (t) => {
+  stubOpenAi(t);
+  const { call } = await agentIn(t);
+  assert.equal((await call('POST', '/keys', { label: 'Gateway', key: SECRET })).body.key.id, 'openai-gateway');
+  const added = await call('POST', '/endpoints', { label: 'openai gateway', baseUrl: 'http://127.0.0.1:9/v1', model: 'm', key: 'k' });
+  assert.equal(added.status, 200);
+  assert.equal(added.body.name, 'openai-gateway-2', 'numbered past the key that holds it');
 });
