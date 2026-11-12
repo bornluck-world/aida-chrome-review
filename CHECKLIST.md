@@ -71,8 +71,6 @@ Difficulty, on each point:
 - **easy** · Downloads are kept until deleted by hand in Manage → Files → Downloads, with no limit on their total size; a clean-up by age, or a total shown on the Files tab, if they pile up — D390
 - **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
 - **easy** · Try `show_files` live: a picture, a long log, a PDF, an mp4, and a 50 MB video (Download only today); from the web panel on another computer; then move one and reopen the conversation — D392
-- **medium** · Play a shown audio or video over 10 MB from where it is: a ranged, ticketed stream the `<video>` can seek in, instead of Download only — D392
-- **easy** · Pictures in the model's own replies (`![](/path/x.png)`) are not drawn, by decision; render them through `show_files`' records if wanted — D392
 - **easy** · Look at the covered card in the panel (light and dark, narrowest width): the 👁 cover, its balloon, and Refresh on an unloaded card; reload a conversation with several shown files and press one — D393
 
 ## feat(scheduler)
