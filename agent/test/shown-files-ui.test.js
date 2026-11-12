@@ -368,3 +368,14 @@ test('wired: drawn live, on joining a turn, on a reread; kept with its run; hand
   assert.match(panelCss, /\.shown-text \{[^}]*white-space: pre/);
   assert.match(panelCss, /\.shown-cover \{[^}]*cursor: pointer/);
 });
+
+test('a shown card stays inside the chat and its foot is one line tall (D397)', () => {
+  // A long line scrolls inside the card; the card is never wider than the turn.
+  assert.match(panelCss, /\.shown-files \{[^}]*max-width: 100%;[^}]*min-width: 0/);
+  assert.match(panelCss, /\.shown-file \{[^}]*max-width: 100%/);
+  assert.match(panelCss, /\.shown-text \{[^}]*max-width: 100%;[^}]*overflow: auto/);
+  // ui.css makes every label a block with a margin, and every input 100% wide and padded.
+  assert.match(panelCss, /\.shown-tick \{[^}]*display: inline-flex;[^}]*gap: 4px;[^}]*margin: 0;[^}]*white-space: nowrap/);
+  assert.match(panelCss, /\.shown-tick input \{ width: auto; margin: 0; padding: 0; \}/);
+  assert.match(panelCss, /\.shown-foot \{[^}]*gap: 0 8px;[^}]*line-height: 1\.3/);
+});

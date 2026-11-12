@@ -393,6 +393,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D394](#d394) | Scheduler: only a prompt is part of the chat (sent to the model, compacted, counted, and compacted by the agent past 70%); a ping's and a command's lines are written aside, with Reply into the draft; Let the model manage tasks is on in a new conversation | 2026-11-13 |
 | [D395](#d395) | A refused sign-in or refresh says why in words for every subscription (OpenAI's `error` object read as its message and code, not "[object Object]"); the intermittent "an off task does not fire" test fixed | 2026-11-13 |
 | [D396](#d396) | A picture `generate_image` makes is saved in `.aida/downloads/` with its conversation, not `uploads/`; drawn, saved and previewed from there, while an older one is still drawn from `uploads/` | 2026-11-13 |
+| [D397](#d397) | A shown file's card stays inside the chat (a long line scrolls sideways in it), its tick sits beside its label, and its foot's lines are one line tall | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21931,3 +21932,43 @@ Checked:
   message.
 - **Mutation-checked:** 18; 18 caught.
 - **Full suite:** 2,376 total, 2,362 passing, 0 failing, 14 skipped.
+
+## D397
+
+**A shown file's card stays inside the chat, and its foot is one line tall.** 2026-11-13.
+
+Asked, of `show_files` (D392): a markdown file "failed to fit the width" (allow
+horizontal scroll); the gap between the tick and its label "is huge"; and the
+foot should be one line tall, "now huge gap".
+
+**Why**, reproduced in headless Chrome at side-panel width with the CSS before
+and after:
+- **Too wide.** A `.turn` lays its children out with `align-items:
+  flex-start`, so the strip took its content's width, and a `<pre>` with
+  `white-space: pre` is as wide as its longest line. The card ran past the
+  panel, and the `<pre>`'s own `overflow: auto` never came into play.
+- **The tick.** `ui.css` makes every `input` `width: 100%` with `padding: 8px
+  10px`, and every `label` a block with `margin-bottom: 4px`. The made
+  picture's tick undoes that (`.made-image-tick input`); the shown file's
+  didn't, so its checkbox stretched across the foot, squeezing "Show the model
+  next message" onto three lines and making the foot tall.
+
+**The fix**, CSS only:
+- `.shown-files`, `.shown-file` and `.shown-text` get `max-width: 100%`, so a
+  long line scrolls sideways inside the card. This covers any text kind (code,
+  logs, CSV), not only markdown.
+- `.shown-tick`: no margin, no wrap, 4 px between box and label; its input
+  `width: auto; margin: 0; padding: 0`.
+- `.shown-foot` and `.shown-acts`: no gap between rows, 8 px between items,
+  `line-height: 1.3`; the links have 1 px of padding.
+
+The tick and Download, Open and Copy path share one line once the card has
+about 340 px inside (a panel of about 380 px). Narrower, the links take a
+second line, each line still one line tall; 10.5 px links didn't make it fit
+at 360 px, so they stay 11 px.
+
+Checked:
+- **Screenshots** before and after at 340, 360 and 420 px.
+- **Tests:** `shown-files-ui.test.js`, 1 new: the width limits, the tick's and
+  its input's overrides, and the foot's spacing.
+- **Full suite:** 2,377 total, 2,363 passing, 0 failing, 14 skipped.

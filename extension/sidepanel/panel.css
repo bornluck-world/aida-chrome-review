@@ -1858,11 +1858,12 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .made-pack-acts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; }
 .made-pack-act { font-size: 11px; }
 /* A file show_files put in the chat (D392), read from where it is. */
-.shown-files { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
+/* Never wider than the turn: a long line scrolls inside its card, not the card past the chat. */
+.shown-files { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; max-width: 100%; min-width: 0; }
 .shown-note { font-size: 11.5px; color: var(--muted); }
 .shown-file {
   display: flex; flex-direction: column; gap: 5px; padding: 7px 10px;
-  border: 1px solid var(--line); border-radius: 6px; background: var(--field); min-width: 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--field); min-width: 0; max-width: 100%;
 }
 .shown-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .shown-name { font-size: 12px; overflow-wrap: anywhere; }
@@ -1872,15 +1873,17 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .shown-frame { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; }
 .shown-frame img { display: block; max-width: 100%; max-height: 360px; border-radius: 4px; }
 .shown-text {
-  margin: 0; max-height: 320px; overflow: auto; padding: 6px 8px; border-radius: 4px;
+  margin: 0; max-width: 100%; max-height: 320px; overflow: auto; padding: 6px 8px; border-radius: 4px;
   background: var(--bg); color: var(--fg); font-family: var(--mono); font-size: 11px; white-space: pre; tab-size: 4;
 }
 .shown-more { margin-top: 3px; font-size: 10.5px; }
 .shown-player { display: block; width: 100%; max-height: 360px; }
-.shown-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11px; }
-.shown-tick { display: inline-flex; align-items: center; gap: 4px; }
-.shown-acts { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-left: auto; }
-.shown-act { font-size: 11px; }
+/* Each line one line tall (D397): ui.css makes every label a block with a margin, and every input full width and padded. */
+.shown-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 11px; line-height: 1.3; }
+.shown-tick { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 11px; color: var(--fg); cursor: pointer; white-space: nowrap; }
+.shown-tick input { width: auto; margin: 0; padding: 0; }
+.shown-acts { display: flex; flex-wrap: wrap; gap: 0 8px; margin-left: auto; }
+.shown-act { font-size: 11px; padding: 1px 0; white-space: nowrap; }
 /* A turn drawn again (D393): the preview waits behind an eye until pressed. */
 .shown-cover {
   display: flex; align-items: center; justify-content: center; width: 100%; min-height: 56px;

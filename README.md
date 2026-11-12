@@ -1127,7 +1127,9 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
 
 - Each file gets a card before the reply: a picture drawn, text and code in a
   fold (the first 200 lines; **Open** has all of it, always as text), a PDF to
-  open, audio and video to play, anything else with **Download**.
+  open, audio and video to play, anything else with **Download**. A long line
+  scrolls sideways inside the card, which never gets wider than the chat
+  ([D397](SUMMARIZE.md#d397)).
 - **Read from where it is.** Nothing is copied into `.aida`. A file moved,
   deleted or replaced by a link is an empty card saying "Not available", with
   **Refresh** to read it again once it's put back.
