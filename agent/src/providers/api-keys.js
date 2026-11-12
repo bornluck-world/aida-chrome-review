@@ -177,6 +177,12 @@ export function imageModelOf(record) {
   return listed[0];
 }
 
+/** The model name a request sends: Google's `baseModelId` where its list gave one, else the id (D382). */
+export function wireModelId(record, id) {
+  const m = (record?.models ?? []).find((x) => x.id === id);
+  return typeof m?.baseModelId === 'string' && m.baseModelId ? m.baseModelId : id;
+}
+
 /** What a key's model list says about one model: window, ceiling, whether it thinks. */
 export function keyModelLimits(record, id) {
   const m = (record?.models ?? []).find((x) => x.id === id);
@@ -185,6 +191,20 @@ export function keyModelLimits(record, id) {
     ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
     ...(Number.isFinite(m.outputTokenLimit) ? { maxOutputTokens: m.outputTokenLimit } : {}),
     ...(typeof m.thinking === 'boolean' ? { thinking: m.thinking } : {}),
+  };
+}
+
+/** A model's stage as the card shows it: only when it is not plain `STABLE` (D382). */
+function stageOf(status) {
+  if (!status || typeof status !== 'object') return {};
+  const stage = typeof status.stage === 'string' && !['STABLE', 'MODEL_STAGE_UNSPECIFIED'].includes(status.stage)
+    ? status.stage.toLowerCase() : null;
+  const retires = typeof status.retirementTime === 'string' ? status.retirementTime : null;
+  if (!stage && !retires) return {};
+  return {
+    ...(stage ? { stage } : {}),
+    ...(retires ? { retires } : {}),
+    ...(typeof status.message === 'string' && status.message ? { stageNote: status.message } : {}),
   };
 }
 
@@ -206,6 +226,8 @@ export function publicKey(record, { selected = [] } = {}) {
       created: m.created ?? null,
       ...(m.name ? { name: m.name } : {}),
       ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+      // Google's word on its stage, from the last reply that carried one (D382).
+      ...stageOf(record.modelStatus?.[m.id]),
     })),
     imageModels: imageModelsOf(record),
     imageModel: imageModelOf(record),
@@ -319,6 +341,9 @@ async function fetchGoogleModels(key, { fetchImpl, signal }) {
         ...(Number.isFinite(m.inputTokenLimit) ? { inputTokenLimit: m.inputTokenLimit } : {}),
         ...(Number.isFinite(m.outputTokenLimit) ? { outputTokenLimit: m.outputTokenLimit } : {}),
         thinking: m.thinking === true,
+        // The name the reference says to send (D382). Not in any list seen
+        // so far, though marked required; kept for when it is.
+        ...(typeof m.baseModelId === 'string' && m.baseModelId ? { baseModelId: m.baseModelId } : {}),
       });
     }
     page = typeof data?.nextPageToken === 'string' ? data.nextPageToken : '';

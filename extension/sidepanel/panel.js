@@ -17174,6 +17174,16 @@ function keyCard(key) {
       kind.dataset.kind = m.kind;
       kind.textContent = m.kind;
       label.append(box, name, kind);
+      // Google's word on the model's stage, once a reply has said it (D382):
+      // "legacy", "retired", "preview", and when it retires.
+      if (m.stage || m.retires) {
+        const stage = document.createElement('span');
+        stage.className = 'sub-model-ctx key-stage';
+        stage.dataset.stage = m.stage ?? '';
+        stage.textContent = [m.stage, m.retires ? `retires ${String(m.retires).slice(0, 10)}` : null].filter(Boolean).join(' · ');
+        if (m.stageNote) stage.title = m.stageNote;
+        label.append(stage);
+      }
       rows.append(label);
     }
     if (!shown.length) {

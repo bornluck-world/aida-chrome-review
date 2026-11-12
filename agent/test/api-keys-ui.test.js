@@ -345,3 +345,22 @@ test('Add key asks which vendor, and the key field follows it', () => {
   assert.match(panelJs, /send\(MSG\.KEY_ADD, \{ vendor: el\('keyAddVendor'\)\?\.value \|\| 'openai',/);
   assert.match(panelJs, /el\('keyAddSecret'\)\.placeholder = el\('keyAddVendor'\)\.value === 'google' \? 'AIza… or AQ\.…' : 'sk-…';/);
 });
+
+test('a model Google calls legacy or preview says so on its row, with the retirement date and Google\'s words on hover', () => {
+  const h = lift();
+  h.renderKeys([{
+    ...STUDIO,
+    models: [
+      { id: 'gemini-3.8-flash', kind: 'chat', stage: 'legacy', retires: '2026-12-01T00:00:00Z', stageNote: 'Use gemini-4-argon.' },
+      { id: 'gemini-3.1-flash-image', kind: 'image', stage: 'preview' },
+      { id: 'gemini-2.5-flash-image', kind: 'image' },
+    ],
+  }]);
+  const [card] = h.cards();
+  const chips = rowsOf(card).map((r) => r.find((n) => n.className === 'sub-model-ctx key-stage'));
+  assert.equal(chips[0].textContent, 'legacy · retires 2026-12-01');
+  assert.equal(chips[0].dataset.stage, 'legacy');
+  assert.equal(chips[0].title, 'Use gemini-4-argon.');
+  assert.equal(chips[1].textContent, 'preview');
+  assert.equal(chips[2], null, 'nothing said, nothing shown');
+});

@@ -1357,6 +1357,12 @@ switch, and it notes that a project with no billing runs on the free tier,
 where Google may use prompts to improve its products. An API key can't read the
 credit balance or which billing account it lands on.
 
+On Gemini 3 and later, the Chat effort control (minimal, low, medium, high) is
+sent as Google's `thinkingLevel`; with none chosen the model uses its own, and
+2.x and Gemma models think on a dynamic budget. A model Google calls legacy,
+retired or no longer available to the key is marked so on its row, with
+Google's message on hover ([D382](SUMMARIZE.md#d382)).
+
 **OpenAI keys** — one per API organization or project. Each key is its own
 provider in the Chat picker (`key · <name> · openai/<model>`), answered by the
 Codex adapter at `api.openai.com/v1/responses`. A key is billed to its API

@@ -7,9 +7,9 @@ import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
 import {
   cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, vendorOfKey,
-  googleOutOfCredit, writeKey, publicKey,
+  googleOutOfCredit, writeKey, publicKey, readKey, wireModelId,
 } from '../src/providers/api-keys.js';
-import { createAntigravityProvider } from '../src/providers/antigravity.js';
+import { createAntigravityProvider, usesThinkingLevel } from '../src/providers/antigravity.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { createRegistry } from '../src/providers/index.js';
 import { setSelectedModels } from '../src/providers/selection.js';
@@ -249,7 +249,10 @@ test('a turn goes to the public Gemini API with the key in a header, and none of
   ]) : null));
   assert.equal(provider.type, 'gemini-key');
   assert.equal(provider.label, 'Studio');
-  assert.deepEqual(provider.options, { efforts: [] });
+  assert.deepEqual(provider.options, {
+    efforts: [],
+    byModel: { 'gemini-3.8-flash': { efforts: ['minimal', 'low', 'medium', 'high'], effort: 'high' } },
+  }, 'the effort control on a model that takes a level; none on Gemma, which Google lists as not thinking');
 
   const events = await drain(provider.stream({
     model: 'gemini-3.8-flash', system: 'be brief', sessionId: 'conv-1', trajectoryId: 'traj-1',
@@ -277,7 +280,7 @@ test('a turn goes to the public Gemini API with the key in a header, and none of
   assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: 'hi' }] }]);
   assert.equal(body.systemInstruction.parts[0].text, 'be brief');
   assert.equal(body.tools[0].functionDeclarations[0].name, 'get_time');
-  assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true, thinkingBudget: -1 });
+  assert.deepEqual(body.generationConfig.thinkingConfig, { includeThoughts: true }, 'Gemini 3 with no rung chosen: its own level');
   assert.equal(body.generationConfig.maxOutputTokens, 65536, 'the ceiling Google lists');
 
   await drain(provider.stream({ model: 'gemma-4-31b-it', messages: [{ role: 'user', content: 'hi' }] }));
@@ -400,4 +403,157 @@ test('the registry builds each key by its vendor', async (t) => {
   writeKey({ id: 'openai-o', label: 'O', key: `sk-${'p'.repeat(30)}`, models: [] }, { home: dir });
   const rows = createRegistry({ home: dir, providers: {} }).list();
   assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]).sort(), [['google-studio', 'gemini-key', 'Studio'], ['openai-o', 'codex-key', 'O']]);
+});
+
+/* ---------- thinking level, model status, model id (D382) ---------- */
+
+test('Gemini 3 and later take a level; 2.x, Gemma and the other families keep the budget', () => {
+  const table = Object.fromEntries([
+    'gemini-3.8-flash', 'gemini-3-flash-preview', 'gemini-3.1-pro-preview', 'gemini-4-argon', 'gemini-flash-latest',
+    'gemini-pro-latest', 'gemini-2.5-flash', 'gemini-2.5-pro', 'gemma-4-31b-it', 'gemini-robotics-er-2-preview',
+    'deep-research-preview-04-2026', 'gemini-omni-1.2-flash', 'antigravity-preview-latest',
+  ].map((id) => [id, usesThinkingLevel(id)]));
+  assert.deepEqual(table, {
+    'gemini-3.8-flash': true, 'gemini-3-flash-preview': true, 'gemini-3.1-pro-preview': true, 'gemini-4-argon': true,
+    'gemini-flash-latest': true, 'gemini-pro-latest': true, 'gemini-2.5-flash': false, 'gemini-2.5-pro': false,
+    'gemma-4-31b-it': false, 'gemini-robotics-er-2-preview': false, 'deep-research-preview-04-2026': false,
+    'gemini-omni-1.2-flash': false, 'antigravity-preview-latest': false,
+  });
+});
+
+const REPLY = (extra = {}) => sse([{ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 }, ...extra }]);
+const thinkingOf = (req) => JSON.parse(req.init.body).generationConfig.thinkingConfig;
+
+test('the Chat rung is sent as thinkingLevel on Gemini 3, and a 2.x model keeps the dynamic budget', async (t) => {
+  const dir = home(t);
+  const models = await storedModels();
+  models.push({ id: 'gemini-2.5-flash', created: null, methods: ['generateContent'], inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true });
+  writeKey({ id: 'google-studio', label: 'Studio', vendor: 'google', key: NEWER, models }, { home: dir });
+  const provider = createAntigravityProvider({ name: 'google-studio', config: { home: dir, platform: true } });
+  const seen = stubGoogle(t, (url) => (url.includes(':stream') ? REPLY() : null));
+  const turn = (model, effort) => drain(provider.stream({ model, effort, messages: [{ role: 'user', content: 'hi' }] }));
+
+  await turn('gemini-3.8-flash', 'low');
+  assert.deepEqual(thinkingOf(seen[0]), { includeThoughts: true, thinkingLevel: 'LOW' });
+  await turn('gemini-3.8-flash', 'minimal');
+  assert.deepEqual(thinkingOf(seen[1]), { includeThoughts: true, thinkingLevel: 'MINIMAL' });
+  await turn('gemini-3.8-flash', 'xhigh');
+  assert.deepEqual(thinkingOf(seen[2]), { includeThoughts: true }, 'a rung with no level: the model\'s own');
+  await turn('gemini-2.5-flash', 'high');
+  assert.deepEqual(thinkingOf(seen[3]), { includeThoughts: true, thinkingBudget: -1 }, 'no level on 2.x, which the reference says is an error');
+  assert.equal(JSON.parse(seen[0].init.body).generationConfig.temperature, undefined, 'no temperature beside thinking');
+
+  const p = provider.describe({ model: 'gemini-3.8-flash', effort: 'medium' });
+  assert.equal(p.thinking, 'level MEDIUM · signed');
+  assert.equal(p.effort, 'medium');
+  assert.equal(provider.describe({ model: 'gemini-2.5-flash', effort: 'medium' }).effort, null, 'a budget model reports no rung');
+  assert.equal(provider.describe({ model: 'gemini-3.8-flash' }).thinking, 'the model\'s own level · signed');
+});
+
+test('a level Google refuses for a model is sent again at once with the budget, and not asked for again', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const seen = stubGoogle(t, (url, init) => {
+    if (!url.includes(':stream')) return null;
+    const level = JSON.parse(init.body).generationConfig.thinkingConfig?.thinkingLevel;
+    return level === 'MINIMAL'
+      ? Response.json({ error: { code: 400, message: 'Thinking level MINIMAL is not supported for this model.', status: 'INVALID_ARGUMENT' } }, { status: 400 })
+      : REPLY();
+  });
+  const turn = (effort) => drain(provider.stream({ model: 'gemini-3.8-flash', effort, messages: [{ role: 'user', content: 'hi' }] }));
+  const events = await turn('minimal');
+  assert.equal(events.some((e) => e.type === 'error'), false);
+  assert.deepEqual([thinkingOf(seen[0]), thinkingOf(seen[1])], [
+    { includeThoughts: true, thinkingLevel: 'MINIMAL' },
+    { includeThoughts: true, thinkingBudget: -1 },
+  ]);
+  await turn('minimal');
+  assert.deepEqual(thinkingOf(seen[2]), { includeThoughts: true, thinkingBudget: -1 }, 'remembered');
+  await turn('high');
+  assert.deepEqual(thinkingOf(seen[3]), { includeThoughts: true, thinkingLevel: 'HIGH' }, 'only that level');
+  assert.equal(provider.describe({ model: 'gemini-3.8-flash', effort: 'minimal' }).thinking, 'budget dynamic · signed');
+});
+
+test('Google\'s word on a model\'s stage is kept on the key, shown on its card, and written only when it changes', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const status = { modelStage: 'LEGACY', retirementTime: '2026-12-01T00:00:00Z', message: 'Use gemini-3.8-flash.' };
+  stubGoogle(t, (url) => (url.includes(':stream') ? REPLY({ modelStatus: status }) : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  const kept = readKey('google-studio', { home: dir }).modelStatus['gemini-3.8-flash'];
+  assert.deepEqual({ ...kept, seenAt: typeof kept.seenAt }, { stage: 'LEGACY', retirementTime: '2026-12-01T00:00:00Z', message: 'Use gemini-3.8-flash.', seenAt: 'number' });
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(readKey('google-studio', { home: dir }).modelStatus['gemini-3.8-flash'].seenAt, kept.seenAt, 'the same word is not written again');
+  const shown = publicKey(readKey('google-studio', { home: dir })).models.find((m) => m.id === 'gemini-3.8-flash');
+  assert.deepEqual([shown.stage, shown.retires, shown.stageNote], ['legacy', '2026-12-01T00:00:00Z', 'Use gemini-3.8-flash.']);
+  const stable = publicKey({ id: 'google-x', key: NEWER, models: [{ id: 'm' }], modelStatus: { m: { stage: 'STABLE' } } }).models[0];
+  assert.equal('stage' in stable, false, 'stable says nothing');
+});
+
+test('a picture\'s reply says the stage too', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64');
+  stubGoogle(t, (url) => (url.includes(':generateContent')
+    ? Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: png } }] } }], modelStatus: { modelStage: 'PREVIEW' } })
+    : null));
+  await provider.generateImage({ prompt: 'x' });
+  assert.equal(readKey('google-studio', { home: dir }).modelStatus['gemini-3.1-flash-image'].stage, 'PREVIEW');
+});
+
+test('a request names the model as Google\'s baseModelId where its list gives one', async (t) => {
+  const dir = home(t);
+  const models = (await storedModels()).map((m) => (m.id === 'gemini-3.8-flash' ? { ...m, baseModelId: 'gemini-3.8-flash-base' } : m));
+  writeKey({ id: 'google-studio', label: 'Studio', vendor: 'google', key: NEWER, models }, { home: dir });
+  const provider = createAntigravityProvider({ name: 'google-studio', config: { home: dir, platform: true } });
+  const seen = stubGoogle(t, (url) => (url.includes(':stream') ? REPLY() : null));
+  await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  await drain(provider.stream({ model: 'gemini-3.5-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(seen[0].url, `${GEMINI}/models/gemini-3.8-flash-base:streamGenerateContent?alt=sse`);
+  assert.equal(seen[1].url, `${GEMINI}/models/gemini-3.5-flash:streamGenerateContent?alt=sse`);
+  assert.equal(wireModelId({ models }, 'gone'), 'gone');
+});
+
+test('Google\'s baseModelId is kept from the list when it gives one', async (t) => {
+  stubGoogle(t, (url) => (url.startsWith(`${GEMINI}/models?`)
+    ? Response.json({ models: [{ name: 'models/gemini-x-latest', baseModelId: 'gemini-x', supportedGenerationMethods: ['generateContent'] }] })
+    : null));
+  const [m] = await fetchKeyModels(NEWER, { vendor: 'google' });
+  assert.equal(m.baseModelId, 'gemini-x');
+});
+
+
+test('a second refusal in one request is said, never retried in a loop', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const seen = stubGoogle(t, (url) => (url.includes(':stream')
+    ? Response.json({ error: { code: 400, message: 'Thinking level is not supported, nor is a budget.', status: 'INVALID_ARGUMENT' } }, { status: 400 })
+    : null));
+  const events = await drain(provider.stream({ model: 'gemini-3.8-flash', effort: 'low', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(events.at(-1).type, 'error');
+  const sent = seen.filter((s) => s.url.includes(':stream')).map(thinkingOf);
+  // The level once, then the budget, which the shared ladder retries as it
+  // retries any refusal, and then the turn ends.
+  assert.deepEqual(sent, [
+    { includeThoughts: true, thinkingLevel: 'LOW' },
+    { includeThoughts: true, thinkingBudget: -1 },
+    { includeThoughts: true, thinkingBudget: -1 },
+  ]);
+});
+
+test('a model the key lists but may no longer use ends the turn at once, and its card says unavailable', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  const said = 'This model models/gemini-3.8-flash is no longer available to new users. Please update your code to use models/gemini-4-argon.';
+  const seen = stubGoogle(t, (url) => (url.includes(':stream') || url.includes(':generateContent')
+    ? Response.json({ error: { code: 404, message: said, status: 'NOT_FOUND' } }, { status: 404 })
+    : null));
+  const events = await drain(provider.stream({ model: 'gemini-3.8-flash', messages: [{ role: 'user', content: 'hi' }] }));
+  assert.equal(seen.length, 1, 'not retried');
+  assert.equal(events.at(-1).code, 'model_unavailable');
+  assert.match(events.at(-1).message, /gemini-3\.8-flash is no longer available to this key — untick it on Model → Keys/);
+  const shown = publicKey(readKey('google-studio', { home: dir })).models.find((m) => m.id === 'gemini-3.8-flash');
+  assert.deepEqual([shown.stage, shown.stageNote], ['unavailable', said]);
+  await assert.rejects(provider.generateImage({ prompt: 'x' }), { code: 'model_unavailable' });
+  assert.equal(readKey('google-studio', { home: dir }).modelStatus['gemini-3.1-flash-image'].stage, 'UNAVAILABLE');
 });

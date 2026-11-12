@@ -12,7 +12,7 @@ import { parseSSE } from './sse.js';
 import { log } from '../logger.js';
 import { aidaHome } from '../config.js';
 import {
-  readKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelOf, errorText, googleOutOfCredit,
+  readKey, writeKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelOf, errorText, googleOutOfCredit, wireModelId,
 } from './api-keys.js';
 import { selectedModels } from './selection.js';
 
@@ -369,6 +369,25 @@ export const ANTIGRAVITY_IMAGE_MODEL = 'gemini-3.1-flash-image';
 export const ANTIGRAVITY_IMAGE_ATTEMPT_MS = 60_000;
 export const ANTIGRAVITY_IMAGE_ATTEMPTS = 3;
 const IMAGE_MODEL_TTL_MS = 60 * 60 * 1000;
+/**
+ * Whether a model through a Google key takes `thinkingLevel` rather than a
+ * budget (D382): Gemini 3 and later, and the `-latest` aliases, which point
+ * at them. The reference says a level on an earlier model is an error, and a
+ * model's `version` in the list does not tell (`gemini-3.8-flash` says
+ * `3.0`, an alias says its display name), so the id decides. Gemma, 2.x and
+ * every other family keep the budget, which they take.
+ */
+export function usesThinkingLevel(model) {
+  const m = String(model ?? '').toLowerCase();
+  const major = m.match(/^gemini-(\d+)(?:[.-]|$)/);
+  if (major) return Number(major[1]) >= 3;
+  return /^gemini-(flash|flash-lite|pro)-latest$/.test(m);
+}
+
+/** The Chat effort control's rungs for a level model, and the level each sends (D382). */
+export const KEY_THINKING_EFFORTS = ['minimal', 'low', 'medium', 'high'];
+const LEVEL_OF_EFFORT = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH' };
+
 /** A picture through a Google key: one call, which answers in seconds when it answers (D380). */
 export const KEY_IMAGE_TIMEOUT_MS = 120_000;
 
@@ -413,6 +432,59 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   const keyHome = home ?? aidaHome();
   const keyRecord = () => (platform ? readKey(name, { home: keyHome }) : null);
   const who = () => (platform ? `Google key "${keyRecord()?.label ?? name}"` : 'Antigravity');
+  // `model:LEVEL` pairs Google refused (D382), sent with the budget instead
+  // for as long as this provider lives.
+  const refusedLevels = new Set();
+
+  /**
+   * How a turn through a key asks to think (D382): nothing for a model Google
+   * lists as not thinking; the Chat rung as `thinkingLevel` on Gemini 3+, or
+   * the model's own level when no rung was chosen; the dynamic budget on
+   * anything else, and on a level Google has refused for this model.
+   */
+  function keyThinkingFor(model, stated, effort) {
+    if (stated.supportsThinking === false) {
+      return { config: null, budget: null, level: null, label: 'off · Google lists it as not thinking' };
+    }
+    const level = LEVEL_OF_EFFORT[effort] ?? null;
+    if (usesThinkingLevel(model) && !(level && refusedLevels.has(`${model}:${level}`))) {
+      return {
+        config: { includeThoughts: true, ...(level ? { thinkingLevel: level } : {}) },
+        budget: null,
+        level,
+        label: level ? `level ${level} · signed` : 'the model\'s own level · signed',
+      };
+    }
+    return {
+      config: { includeThoughts: true, thinkingBudget: DYNAMIC_THINKING },
+      budget: DYNAMIC_THINKING,
+      level: null,
+      label: 'budget dynamic · signed',
+    };
+  }
+
+  /**
+   * What Google said about a model's stage (D382): `modelStatus` on a reply,
+   * kept on the key's record for its card, and written only when it changed.
+   * Never a reason to fail a turn.
+   */
+  function rememberStatus(model, status) {
+    if (!platform || !status || typeof status !== 'object') return;
+    try {
+      const record = keyRecord();
+      if (!record) return;
+      const next = {
+        stage: typeof status.modelStage === 'string' ? status.modelStage : null,
+        retirementTime: typeof status.retirementTime === 'string' ? status.retirementTime : null,
+        message: typeof status.message === 'string' ? status.message.slice(0, 300) : null,
+      };
+      const prev = record.modelStatus?.[model];
+      if (prev && prev.stage === next.stage && prev.retirementTime === next.retirementTime && prev.message === next.message) return;
+      writeKey({ ...record, modelStatus: { ...(record.modelStatus ?? {}), [model]: { ...next, seenAt: Date.now() } } }, { home: keyHome });
+    } catch (err) {
+      log.warn('key_model_status_not_kept', { name, model, error: err.message });
+    }
+  }
 
   const connected = () => (platform ? Boolean(keyRecord()) : Boolean(readSub(account, storeOpts)));
   const offered = () => (platform ? selectedModels(name, { home: keyHome }) : subSelection(account, storeOpts));
@@ -454,7 +526,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * The same seam every other adapter exposes for Overview ([D76](../../../SUMMARIZE.md#d76)).
    * `stream` reads it below, so the pane cannot drift from the request.
    */
-  function describe({ maxTokens = null, model: forModel = null } = {}) {
+  function describe({ maxTokens = null, model: forModel = null, effort = null } = {}) {
     const model = forModel || currentModel();
     const stated = limitsFor(model);
     /*
@@ -484,6 +556,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       ? null
       : thinkingLevel ? 0
       : (Number.isFinite(stated.thinkingBudget) ? stated.thinkingBudget : DYNAMIC_THINKING);
+    // A key decides its own (D382); the fields it sets win over the ones above.
+    const key = platform ? keyThinkingFor(model, stated, effort) : null;
     const ceiling = Number.isFinite(stated.maxOutputTokens) ? stated.maxOutputTokens : null;
     const asked = maxTokens ?? config.maxTokens ?? ceiling ?? FALLBACK_MAX_OUTPUT;
     return {
@@ -527,10 +601,18 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       labels: platform ? null : 'trajectory_id = UUIDv4 of the conversation',
       contextSize: null,
       ...(platform ? { billing: `${who()}: the Cloud billing account linked to its project` } : {}),
+      ...(key ? {
+        effort: key.level ? effort : null,
+        thinking: key.label,
+        thinkingBudget: key.budget,
+        thinkingLevel: key.level,
+        thinkingConfig: key.config,
+        temperature: key.config ? null : temperature,
+      } : {}),
     };
   }
 
-  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp, sessionId = null, trajectoryId = null } = {}) {
+  async function* stream({ messages, system, tools, toolChoice, maxTokens, signal, model: reqModel, temperature: reqTemp, sessionId = null, trajectoryId = null, effort = null } = {}) {
     if (!connected()) {
       // A turn to a signed-out subscription is a stated failure the panel can
       // read, not a throw that ends the turn without a reason.
@@ -555,7 +637,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       return;
     }
 
-    const params = describe({ maxTokens, model });
+    const params = describe({ maxTokens, model, effort });
     // The public API takes neither the IDE's session id nor its labels (D380).
     const llmSession = platform ? null : sessionIdFor(sessionId);
     // The conversation's trajectory, as the IDE labels every request of a
@@ -580,7 +662,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         generationConfig: {
           ...(params.temperature === null ? {} : { temperature: reqTemp ?? params.temperature }),
           maxOutputTokens: params.maxOutputTokens,
-          ...(params.thinkingBudget === null
+          ...(platform
+            ? (params.thinkingConfig ? { thinkingConfig: { ...params.thinkingConfig } } : {})
+            : params.thinkingBudget === null
             ? {}
             : {
                 thinkingConfig: {
@@ -596,8 +680,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // A key sends the request alone: `project`, `userAgent` and `requestType`
     // are the Antigravity backend's envelope (D380).
     const body = platform ? envelope.request : envelope;
+    // The name Google says to send, where its list gives one (D382).
     const url = platform
-      ? `${GEMINI_API}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`
+      ? `${GEMINI_API}/models/${encodeURIComponent(wireModelId(keyRecord(), model))}:streamGenerateContent?alt=sse`
       : `${c.apiBase}/v1internal:streamGenerateContent?alt=sse`;
     const headers = () => (platform
       ? { 'x-goog-api-key': token, 'content-type': 'application/json' }
@@ -622,6 +707,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      */
     let res = null;
     let refreshed = false;
+    let levelFellBack = false;
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       let dropped = null;
       try {
@@ -649,6 +735,26 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       // A key's refusals that trying again cannot mend (D380): the key, and
       // the billing account behind it.
       if (platform && res) {
+        // A level this model does not take: the budget instead, at once, and
+        // for this model and level from now on (D382).
+        const sentLevel = body.generationConfig?.thinkingConfig?.thinkingLevel;
+        // Once per request: a second refusal is said, not retried.
+        if (res.status === 400 && sentLevel && !levelFellBack && /thinking/i.test(detail) && /level/i.test(detail)) {
+          levelFellBack = true;
+          refusedLevels.add(`${model}:${sentLevel}`);
+          body.generationConfig.thinkingConfig = { includeThoughts: true, thinkingBudget: DYNAMIC_THINKING };
+          log.info('key_thinking_level_refused', { name, model, thinkingLevel: sentLevel });
+          attempt -= 1;
+          continue;
+        }
+        // A model the key lists but may not use: "no longer available to new
+        // users" (seen live on gemini-2.5-flash). Said at once, and kept on
+        // the card as the model's stage (D382).
+        if (res.status >= 400 && res.status < 500 && /no longer available/i.test(detail)) {
+          rememberStatus(model, { modelStage: 'UNAVAILABLE', message: detail });
+          yield errorEvent(new ProviderError('model_unavailable', `${who()}: ${model} is no longer available to this key — untick it on Model → Keys. (${detail})`));
+          return;
+        }
         const refused = res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail));
         if ((res.status === 429 || res.status === 403) && googleOutOfCredit(detail)) {
           yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the billing account has no credit or balance left (${detail}). Check AI Studio → Billing.`));
@@ -727,6 +833,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      * half that has to be remembered while the stream runs.
      */
     let spokeThoughts = false;
+    // What Google says about the model's stage, on any frame (D382).
+    let modelStatus = null;
 
     try {
       for await (const frame of parseSSE(res.body)) {
@@ -754,6 +862,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         }
         if (candidate?.finishReason) finishReason = candidate.finishReason;
         if (resp.usageMetadata) usage = resp.usageMetadata;
+        if (resp.modelStatus) modelStatus = resp.modelStatus;
       }
     } catch (err) {
       if (signal?.aborted) { yield doneEvent('aborted'); return; }
@@ -785,7 +894,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
      * only when thoughts were asked for, so a model that was deliberately not
      * asked is not reported as withholding anything.
      */
-    if (!spokeThoughts && params.thinkingBudget !== null && (usage.thoughtsTokenCount ?? 0) > 0) {
+    rememberStatus(model, modelStatus);
+    if (!spokeThoughts && (params.thinkingBudget !== null || params.thinkingConfig) && (usage.thoughtsTokenCount ?? 0) > 0) {
       yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
     }
     yield {
@@ -897,7 +1007,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       const limit = AbortSignal.timeout(KEY_IMAGE_TIMEOUT_MS);
       let res;
       try {
-        res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(model)}:generateContent`, {
+        res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(wireModelId(record, model))}:generateContent`, {
           method: 'POST',
           headers: { 'x-goog-api-key': record.key, 'content-type': 'application/json' },
           body: JSON.stringify(body),
@@ -920,10 +1030,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail))) {
           throw new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys.`);
         }
+        if (res.status >= 400 && res.status < 500 && /no longer available/i.test(detail)) {
+          rememberStatus(model, { modelStage: 'UNAVAILABLE', message: detail });
+          throw new ProviderError('model_unavailable', `${who()}: ${model} is no longer available to this key — choose another picture model on Model → Keys.`);
+        }
         throw new ProviderError(res.status === 429 ? 'rate_limited' : 'image_failed', `Google refused the picture on ${model} (HTTP ${res.status}): ${detail}`);
       }
       let data = null;
       try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Google answered with something that is not JSON.'); }
+      rememberStatus(model, data?.modelStatus);
       const parts = data?.candidates?.[0]?.content?.parts ?? [];
       const picture = parts.find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
       if (!picture) {
@@ -1071,8 +1186,17 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // control for both kinds. A subscription's rung is per subscription rather
     // than per model, which is why there is no `byModel` here.
     get options() {
-      // A key's turn sends no rung (`effort: null` above), so it offers none.
-      if (platform) return { efforts: [] };
+      // A key offers the Chat effort control on each ticked model that takes a
+      // level (D382), as an API provider does: per model, `byModel`.
+      if (platform) {
+        const byModel = {};
+        for (const id of offered()) {
+          if (limitsFor(id).supportsThinking !== false && usesThinkingLevel(id)) {
+            byModel[id] = { efforts: KEY_THINKING_EFFORTS, effort: 'high' };
+          }
+        }
+        return { efforts: [], byModel };
+      }
       return { efforts: EFFORTS, effort: subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT, efforts: EFFORTS }) };
     },
     describe,

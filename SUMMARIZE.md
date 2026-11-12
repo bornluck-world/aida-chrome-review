@@ -378,6 +378,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D379](#d379) | Model → Keys: OpenAI Platform API keys, as many as you like, each a provider through the Codex adapter, with every model listed and ticked by hand | 2026-11-11 |
 | [D380](#d380) | Model → Keys takes Google AI Studio keys too, each a provider through the Antigravity adapter at the public Gemini API, with a picture model chosen per key | 2026-11-11 |
 | [D381](#d381) | Keys from Model → Keys live in `.aida/keys` as `<vendor>-<name>.json`, and their id is `<vendor>-<name>` | 2026-11-12 |
+| [D382](#d382) | A Google key thinks by `thinkingLevel` on Gemini 3+, from the Chat effort control; Google's word on a model's stage shows on its card; a request names `baseModelId` where given | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -20953,4 +20954,83 @@ Checked:
   the id, any name taken for a key, an endpoint allowed a key's id, the route
   not passing the vendor.
 - **Full suite:** 2,234 total, 2,220 passing, 0 failing, 14 skipped.
+
+## D382
+
+**A Google key thinks by `thinkingLevel` on Gemini 3+, from the Chat effort control; Google's word on a model's stage shows on its card; a request names `baseModelId` where given.** 2026-11-12.
+
+Asked: "check anything is missing from https://aistudio.google.com/api-reference",
+then, of what was found: "Picture sizes -> checklist; Model status -> fix now;
+Model id -> fix now; Interactions API -> checklist; v1 vs v1beta -> checklist;
+proceed for thinkingLevel". The reference was read by a fetch agent: the
+overview, models, models.list, generateContent, streamGenerateContent, API keys
+and API versions pages (two of them only in part); it documents no error codes.
+
+**Thinking** (`antigravity.js`, key mode):
+- `usesThinkingLevel(model)`: Gemini 3 and later by the id (`gemini-<n>` with
+  n ≥ 3) and the `gemini-flash|flash-lite|pro-latest` aliases. The reference
+  says a level on an earlier model is an error, and the list's `version` does
+  not tell: `gemini-3.8-flash` reports `3.0`, an alias its display name.
+  Gemma, 2.x, Omni, Robotics, Deep Research keep the dynamic budget.
+- `keyThinkingFor`: nothing for a model Google lists as not thinking; on a
+  level model `{ includeThoughts: true, thinkingLevel }` from the Chat rung
+  (`minimal`, `low`, `medium`, `high` → `MINIMAL`…`HIGH`), or no level when no
+  rung (the model's own); anything else `{ includeThoughts: true,
+  thinkingBudget: -1 }`. Never both. No temperature beside thinking. Overview's
+  thinking line says which.
+- The Chat effort control: `options.byModel` carries the four rungs, `high`
+  first chosen, on each ticked model that takes a level, as an API provider
+  publishes them; the turn's `effort` reaches `stream` and `describe`.
+- A 400 about the thinking level is sent again at once with the budget, once
+  per request, and that model and level go by the budget from then on.
+- Live, through the given key: `gemini-3.8-flash` took `LOW` and `HIGH`; at
+  `HIGH` (227 characters) and with no level (263) its reasoning came back as
+  text, where the dynamic budget had returned none (D380). `gemini-flash-latest`
+  took `MEDIUM`. `gemini-3.1-pro-preview` refused `MINIMAL` and answered on the
+  budget fallback.
+
+**Model status:**
+- `modelStatus` (`modelStage`, `retirementTime`, `message`) on a turn's or a
+  picture's reply is kept on the key's record per model (`rememberStatus`),
+  written only when it changed. `publicKey` gives a model `stage` (lower case,
+  never for `STABLE`), `retires` and `stageNote`; the card shows a chip —
+  "legacy · retires 2026-12-01", red for legacy, retired and unavailable —
+  with Google's words on hover. No reply carried one in the live calls.
+- Found live: `gemini-2.5-flash` is in the key's list and answers "This model …
+  is no longer available to new users". A 4xx saying "no longer available" now
+  ends the turn (or the picture) at once with `model_unavailable` and "untick it
+  on Model → Keys", and marks the model `UNAVAILABLE` on the card. It had been a
+  generic error, retried once.
+
+**Model id:** the reference marks `baseModelId` required as "the name to pass
+to generation requests". No model in the key's list (63) carries it. It is kept
+from the list when given, and `wireModelId` sends it in the turn's and the
+picture's URL; otherwise the id, as before.
+
+**Also:** a log field named `level` overwrote the log line's own level; it is
+`thinkingLevel`.
+
+**Not in this:** the review's other findings — `serviceTier` (Google does have
+`standard`, `flex` and `priority`, so D380's "no faster tier" was wrong),
+the finish reasons a reply can end on beyond the five mapped and
+`promptFeedback.blockReason`, and `store: false` — were not chosen this round.
+Picture sizes, the Interactions API and `v1` are in CHECKLIST `feat(keys)`.
+
+Checked:
+- **Tests:** `google-keys.test.js`, 9 new: which models take a level; the rung
+  as the level, a rung with no level, the budget on 2.x, no temperature, the
+  thinking line and the rung reported; a refused level resent with the budget
+  and remembered for that level only; a second refusal ended, not looped; the
+  stage kept, not rewritten, shown, and silent when stable; a picture's stage;
+  `baseModelId` sent and kept; an unavailable model ended at once and marked.
+  The effort control assertion updated. `api-keys-ui.test.js`, 1 new: the
+  stage chip, its date and its words.
+- **Mutation-checked:** 30, 27 caught (three of them on the unavailable
+  model: in a turn, in a picture, and not marked); the 3 left cannot change a result: the
+  id regex's anchor on real ids, the once-per-request guard (the budget
+  resend already carries no level; the guard stops a hang if that ever breaks),
+  and the temperature override (the older rule already sends none beside
+  thinking).
+- **Full suite:** 2,244 total, 2,230 passing, 0 failing, 14 skipped.
+- **Live:** the five calls above, from a throwaway copy of the key's record.
 

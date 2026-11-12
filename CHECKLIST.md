@@ -66,7 +66,9 @@ Difficulty, on each point:
 
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
 - **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
-- **easy** · Gemini 3.8 Flash through a key billed reasoning but sent no summary of it with `thinkingBudget: -1`; try `thinkingLevel` for Gemini 3.x models and keep whichever returns thoughts — D380
+- **easy** · Picture sizes for a Google key: `generationConfig.imageConfig.imageSize` (`512`, `1K` default, `2K`, `4K`) and the shapes the reference lists beyond the tool's seven (`1:4`, `4:1`, `1:8`, `8:1`, `4:5`, `5:4`, `21:9`); `generate_image` would take a size and offer each backend its own shapes — D382
+- **medium** · Google's Interactions API (`POST /v1beta/interactions`): the AI Studio reference now calls `generateContent`/`streamGenerateContent` "Legacy" ("existing integrations remain supported") and points new projects there (`/docs/migrate-to-interactions`). Read it and decide whether a Google key moves — D382
+- **easy** · `v1` against `v1beta` for a Google key: Google's SDKs default to `v1` from November 2026; the generateContent pages still use `v1beta`, and Live, speech output and explicit caching are `v1beta` only. Check which features a key turn uses that `v1` lacks before switching `GEMINI_API` — D382
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
 - **easy** · Per-key reasoning effort and a remembered model per key (today the turn's effort applies, and the first ticked model is the default) — D379
 
