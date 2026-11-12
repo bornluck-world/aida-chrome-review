@@ -37,7 +37,6 @@ Difficulty, on each point:
 - **easy** · A `userAgent` stated in `config.json` under `subs.<type>` is never sent while the account's record (`.aida/subs/<id>.json`) has its own, because `subUserAgent` reads the record first, then config, then what it can work out from the installed client (`agent/src/subs/user-agent.js`). Seen 2026-11-11: `subs.antigravity.userAgent` says `os_type=windows`, but the IDE sends the record's `os_type=darwin`. There's no `subs["antigravity-cli"]` entry at all; the CLI sends its records' `antigravity/cli/1.4.7 (…; cl=1006008713; auth_method=consumer)`, worked out from the 1.4.7 floor because no `agy` is installed. The order is deliberate (D188, "A subscription writes down which client it claims to be": config is a fallback, not a pin, so Refresh can pick up a client update), so the fix is to make it visible: show on the subscription card which value is being sent and where it came from, and say when a config value is shadowed by the record. Today the only way to use the config value is to delete `userAgent` from the record by hand
 - **hard** · The Claude billing line's suffix: derived from the first user message (2.1.289 sent `81d`, `f4d` and `69e` in one capture, the same for the same message whatever the model); a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
-- **easy** · A refused Codex token refresh is reported as `Codex token request failed: [object Object]`: the error body's object is put in the message as it is (`agent/src/subs/codex/auth.js`, `tokenRequest`). Say its `error_description` or `error`. Seen 2026-11-11 on the first Codex account, whose saved refresh token no longer works (the D357 shared-login case); that account needs Refetch or a new sign-in — D378
 - **easy** · `agy` is installed at `~/.gemini/bin/agy` (1.5.5 on this machine), which `cliPaths` does not look in (`agent/src/subs/antigravity/cli.js`), so the CLI's User-Agent still says the 1.4.7 floor. Add the path, then check that 1.5.5's header is answered and capture its `cl=` build — D378
 
 ## test(windows)
@@ -116,5 +115,4 @@ Difficulty, on each point:
 
 ## watch
 
-- The scheduler-every test "an off task does not fire on its time…": failed once in a full run on 2026-10-29 (D361), beside the macOS dialog-app timeouts, and passed 3 of 3 on its own. Not seen since; look into it if it comes back — D373
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write

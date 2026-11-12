@@ -159,7 +159,10 @@ test('an off task does not fire on its time; Send now still sends it; back on, i
   assert.equal(every.enabled, false);
   assert.equal(every.next, null, 'no next time while off');
   kit.scheduler.update(once.id, { enabled: false });
-  const m = nextMinute(kit);
+  // At least 5 s ahead (D395): with the clock under 2.5 s before a minute,
+  // the once task's time fell after it, inside the next window, and fired
+  // once back on — the intermittent failure on the watch list since D361.
+  const m = nextMinute(kit) - kit.clock.t < 5_000 ? nextMinute(kit) + MINUTE : nextMinute(kit);
   reach(kit, m);
   await kit.drain();
   assert.equal(provider.asked.length, 0, 'neither fired');

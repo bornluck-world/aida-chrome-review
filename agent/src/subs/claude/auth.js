@@ -3,6 +3,7 @@ import { subUserAgent, deriveSubUserAgents } from '../user-agent.js';
 import { claudeConfig } from './constants.js';
 import { readSub, saveSub } from '../store.js';
 import { beginAuth, takeAuth } from '../pkce.js';
+import { tokenErrorDetail } from '../token-error.js';
 
 const SUB_ID = 'claude';
 
@@ -50,8 +51,8 @@ async function tokenRequest(c, body, { fetchImpl = fetch } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || (!data.access_token && !data.refresh_token)) {
-    const detail = data.error_description || data.error || `HTTP ${res.status}`;
-    const err = new Error(`Claude token request failed: ${detail}`);
+    // Either shape of refusal, in words (D395): OpenAI's `error` is an object.
+    const err = new Error(`Claude token request failed: ${tokenErrorDetail(data, res.status)}`);
     err.code = 'oauth_failed';
     throw err;
   }

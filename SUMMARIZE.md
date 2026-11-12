@@ -391,6 +391,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D392](#d392) | `show_files`: a chat shows files and pictures from where they are, never copied and never read by the model unless ticked; one no longer there is an unloaded card | 2026-11-12 |
 | [D393](#d393) | A shown file's preview is covered by an eye when its turn is drawn again (reload, reopened conversation, turn joined late), read only when pressed; a failed read has Refresh | 2026-11-12 |
 | [D394](#d394) | Scheduler: only a prompt is part of the chat (sent to the model, compacted, counted, and compacted by the agent past 70%); a ping's and a command's lines are written aside, with Reply into the draft; Let the model manage tasks is on in a new conversation | 2026-11-13 |
+| [D395](#d395) | A refused sign-in or refresh says why in words for every subscription (OpenAI's `error` object read as its message and code, not "[object Object]"); the intermittent "an off task does not fire" test fixed | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21829,4 +21830,53 @@ Checked:
   - `chat-ui.test.js`: the delete dialog counts with `chatCount`.
 - **Mutation-checked:** 39; 39 caught (one only after a test was added).
 - **Full suite:** 2,366 total, 2,352 passing, 0 failing, 14 skipped.
+
+## D395
+
+**A refused sign-in or refresh says why in words for every subscription; the intermittent "an off task does not fire" test fixed.** 2026-11-13.
+
+Asked to check the CHECKLIST item: "A refused Codex token refresh is reported
+as `Codex token request failed: [object Object]`".
+
+**Confirmed live.** `.aida/agent.log` has it five times on 2026-11-11
+(`sub_signin_expired`, `Codex token request failed: [object Object]`), and the
+card showed the same text after "sign-in expired". `tokenRequest` read
+`data.error_description || data.error`. That fits the OAuth shape (RFC 6749
+§5.2: `error` a code string), but OpenAI's token endpoint answers in its API's
+shape, `error: { message, type, code, param }`, and the object was put in the
+sentence as it was.
+
+**The fix** (`agent/src/subs/token-error.js`): `tokenErrorDetail(data,
+status)` reads both shapes, plus a stray top-level `message` or `code`:
+- **The output.** `HTTP 401: <message> (<code>)`. The code is not repeated
+  when the message already holds it. With neither, just `HTTP <status>`; with
+  a 200 that holds no token, `no token in the reply`.
+- **What it never puts in.** An object, an array, a number or the body
+  itself; and it's at most 300 characters.
+- **Where it's used.** The Codex, Claude and Antigravity `tokenRequest` all
+  use it, so all three say the same kind of thing. The error stays
+  `oauth_failed`, and the route still answers `signin_expired` with this in
+  brackets.
+
+**The flaky test.** Its full suite failed once: the `watch` item "an off task
+does not fire on its time…" (D361, D373). Found and fixed:
+- **The cause.** The test sets a once-task 2.5 s after the kit's clock and
+  steps to the next minute `m`. When a run starts under about 2 s before a
+  minute boundary, the once-task's time falls after `m + 0.5 s`, inside the
+  next tick's window, so it fires when switched back on (`[tick, once, tick]`).
+  That's about 1 run in 30. A bug in the test, not in the scheduler.
+- **The fix.** `m` is moved a minute on when it's under 5 s ahead.
+- **The proof.** Reproduced by putting the clock 1.5 s before a minute, then
+  probed at 1.5, 2, 2.6, 4.9, 5, 30 and 59.5 s before one, all passing.
+
+Checked:
+- **Tests:** `token-error.test.js`, 6 new: OpenAI's shape (message and code,
+  code only, type, no repeat, empty); the OAuth shape, a stray message or code,
+  no body, an array, a 200 with no token, blanks; never an object or the body,
+  and at most 300 characters; and each of Codex, Claude and Antigravity, a
+  refused refresh through a stubbed endpoint, with the full message. Each runs
+  on a throwaway `.aida` and user home.
+- **Mutation-checked:** 15; 13 caught. The two missed were guards against an
+  array body or `error`, which can't change the output, so they were removed.
+- **Full suite:** 2,372 total, 2,358 passing, 0 failing, 14 skipped.
 
