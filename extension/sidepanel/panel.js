@@ -17106,6 +17106,8 @@ el('modelsKeysBtn')?.addEventListener('click', () => setModelsSource('keys'));
 const keyFolds = new Map();
 /** What each card's model search holds, so a redraw after a tick keeps it. */
 const keySearches = new Map();
+/** Which type each card's list is narrowed to (D388), kept as its search is. */
+const keyKinds = new Map();
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago". */
 function sinceText(ms, now = Date.now()) {
@@ -17156,13 +17158,26 @@ function renderKeys(keys) {
 const KEY_VENDORS = [['openai', 'OpenAI (Codex)'], ['google', 'Google AI Studio (Gemini)']];
 
 /**
- * Which of a key's models a search shows: every word in the id. Returns the
- * words, so the list can mark them.
+ * Which of a key's models a search shows: every word in the id, and only the
+ * type chosen beside it, if one is (D388). Returns the words, so the list can
+ * mark them.
  */
-function keyModelMatches(models, query) {
+function keyModelMatches(models, query, kind = '') {
   const words = String(query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = words.length ? models.filter((m) => words.every((w) => `${m.id} ${m.kind} ${m.name ?? ''}`.toLowerCase().includes(w))) : models;
+  const ofKind = kind ? models.filter((m) => m.kind === kind) : models;
+  const shown = words.length ? ofKind.filter((m) => words.every((w) => `${m.id} ${m.kind} ${m.name ?? ''}`.toLowerCase().includes(w))) : ofKind;
   return { shown, words };
+}
+
+/**
+ * The type filter's choices (D388): "All types", then each type the key lists,
+ * most models first, each with its count — never a type with nothing in it.
+ */
+function keyKindChoices(models) {
+  const counts = new Map();
+  for (const m of models) counts.set(m.kind, (counts.get(m.kind) ?? 0) + 1);
+  const kinds = [...counts].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  return [['', `All types · ${models.length}`], ...kinds.map(([kind, n]) => [kind, `${kind} · ${n}`])];
 }
 
 /**
@@ -17461,6 +17476,7 @@ function keyCard(key) {
     }
     keyFolds.delete(key.id);
     keySearches.delete(key.id);
+    keyKinds.delete(key.id);
     card.remove();
     if (!el('keysList')?.childElementCount) renderKeys([]);
     loadProviders();
@@ -17479,11 +17495,29 @@ function keyCard(key) {
   search.placeholder = 'Search models…';
   search.setAttribute('aria-label', `Search ${key.label}'s models`);
   search.value = keySearches.get(key.id) ?? '';
+  // Beside the search: one type at a time (D388). A type kept from before a
+  // refetch that the key no longer lists falls back to all.
+  const kindPick = document.createElement('select');
+  kindPick.className = 'key-kind-filter';
+  kindPick.setAttribute('aria-label', `Show one type of ${key.label}'s models`);
+  const kindChoices = keyKindChoices(key.models);
+  for (const [value, text] of kindChoices) {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    kindPick.append(option);
+  }
+  const keptKind = keyKinds.get(key.id) ?? '';
+  kindPick.value = kindChoices.some(([value]) => value === keptKind) ? keptKind : '';
+  const filters = document.createElement('div');
+  filters.className = 'key-filters';
+  filters.append(search, kindPick);
   const rows = document.createElement('div');
   rows.className = 'key-model-rows';
   const draw = () => {
     keySearches.set(key.id, search.value);
-    const { shown, words } = keyModelMatches(key.models, search.value);
+    keyKinds.set(key.id, kindPick.value);
+    const { shown, words } = keyModelMatches(key.models, search.value, kindPick.value);
     head.textContent = keyTickHead(chosen, key.models, shown.length);
     rows.innerHTML = '';
     for (const m of shown) {
@@ -17544,6 +17578,7 @@ function keyCard(key) {
     }
   };
   search.addEventListener('input', draw);
+  kindPick.addEventListener('change', draw);
   search.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = ''; draw(); }
   });
@@ -17553,7 +17588,7 @@ function keyCard(key) {
   uses.className = 'models-note key-uses';
   uses.textContent = 'Ticked image and speech models are chosen in a chat’s Settings, not the Chat picker. '
     + 'A chat whose Image is Default draws with the first image model ticked here.';
-  wrap.append(head, uses, search, rows);
+  wrap.append(head, uses, filters, rows);
   body.append(wrap);
   card.append(body);
   return card;

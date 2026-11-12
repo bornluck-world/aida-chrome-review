@@ -1413,7 +1413,9 @@ subscription, and it doesn't use up Codex limits.
   `GET /v1/models` (free) and keeps it in `.aida/keys/<vendor>-<name>.json`, mode
   0600. The panel only ever sees `sk-…` and the last four characters.
 - **Models:** every model the key lists, newest first, with a tag saying what
-  it's for (chat, image, embedding, audio…) and a search box. Nothing is
+  it's for (chat, image, embedding, audio…), a search box, and beside it a type
+  filter listing each type the key has with its count ("chat · 40"), to show
+  one type at a time, alone or with the search ([D388](SUMMARIZE.md#d388)). Nothing is
   offered in Chat until you tick it. The tag is a hint only: a model that
   can't chat answers with OpenAI's own error.
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.

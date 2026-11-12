@@ -92,9 +92,10 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
   const code = [
     'const keyFolds = new Map();',
     'const keySearches = new Map();',
+    'const keyKinds = new Map();',
     constLine('KEY_VENDORS'),
-    ...['sinceText', 'keyModelMatches', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
-    'return { keyCard, renderKeys, keyModelMatches, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
+    ...['sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
+    'return { keyCard, renderKeys, keyModelMatches, keyKindChoices, keyKinds, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
   // The cards, without the vendor headings between them (D380).
@@ -304,7 +305,7 @@ test('a Google card has the billing and free-tier note, Fast and the logging swi
   assert.equal(card.find((n) => n.className === 'key-fast key-logs').children[0].checked, true, 'kept out unless switched off');
   assert.match(card.find((n) => n.className === 'key-note').textContent, /Cloud billing account linked to this key’s project; Google AI plan credits apply first/);
   assert.match(card.find((n) => n.className === 'key-note').textContent, /free tier.*may use free-tier prompts/);
-  assert.equal(card.find((n) => n.tag === 'select'), null, 'the picture model is a tick and a chat\'s Settings (D385)');
+  assert.equal(card.find((n) => n.tag === 'select' && n.className !== 'key-kind-filter'), null, 'the picture model is a tick and a chat\'s Settings (D385)');
   assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '3 of 4 ticked — 1 for Chat · 1 for pictures · 1 for speech');
   assert.equal(card.all((n) => n.className === 'key-edit')[1].children[1].placeholder, 'a new AIza… or AQ.… key');
 });
@@ -316,7 +317,7 @@ test('an OpenAI card has Fast and no Google note or logging switch; a key with n
   assert.match(card.find((n) => n.className === 'key-fast').textContent, /^Fast — the priority tier on every turn through this key/);
   assert.equal(card.find((n) => n.className === 'key-fast key-logs'), null);
   assert.equal(card.find((n) => n.className === 'key-note'), null);
-  assert.equal(card.find((n) => n.tag === 'select'), null);
+  assert.equal(card.find((n) => n.tag === 'select' && n.className !== 'key-kind-filter'), null);
 });
 
 test('Google\'s own model names are searched, and shown on hover', () => {
@@ -473,4 +474,48 @@ test('a model row says its context window and output ceiling, and where they wer
   assert.equal(flash.title, 'Context window 1,048,576 tokens\nAt most 65,536 tokens out\nFrom Google’s model list for this key.');
   const kindAt = rowsOf(openai)[0].children.findIndex((n) => n.className?.includes('key-kind'));
   assert.equal(rowsOf(openai)[0].children[kindAt + 1], mini, 'just after the kind');
+});
+
+test('a type filter beside the search shows one type, with each type\'s count, alone or with the search', () => {
+  const h = lift();
+  h.renderKeys([KEY]);
+  let [card] = h.cards();
+  const filters = card.find((n) => n.className === 'key-filters');
+  assert.deepEqual(filters.children.map((n) => n.className), ['key-search', 'key-kind-filter'], 'beside the search');
+  const pick = filters.children[1];
+  assert.deepEqual(pick.children.map((o) => [o.value, o.textContent]), [
+    ['', 'All types · 4'], ['chat', 'chat · 2'], ['embedding', 'embedding · 1'], ['image', 'image · 1'],
+  ], 'most first, then by name; only types the key has');
+  assert.equal(pick.value, '');
+  pick.value = 'chat';
+  pick.fire('change');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini']);
+  assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '1 of 4 ticked — 1 for Chat · 2 match');
+  const search = card.find((n) => n.className === 'key-search');
+  search.value = 'mini';
+  search.fire('input');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-5.4-mini'], 'both at once');
+  search.value = '';
+  search.fire('input');
+  pick.value = 'image';
+  pick.fire('change');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-image-2']);
+  search.value = 'gpt';
+  search.fire('input');
+  assert.deepEqual(rowsOf(card).map((r) => r.children[1].textContent), ['gpt-image-2'], 'a word in three models, one of them this type');
+  search.value = '';
+  search.fire('input');
+
+  // Kept through a redraw, as the search is; a type the key no longer lists falls back to all.
+  h.renderKeys([KEY]);
+  [card] = h.cards();
+  assert.equal(card.find((n) => n.className === 'key-kind-filter').value, 'image');
+  assert.equal(rowsOf(card).length, 1);
+  h.keyKinds.set('openai-personal', 'video');
+  h.renderKeys([KEY]);
+  [card] = h.cards();
+  assert.equal(card.find((n) => n.className === 'key-kind-filter').value, '');
+  assert.equal(rowsOf(card).length, 4);
+  assert.deepEqual(h.keyModelMatches(KEY.models, '', 'embedding').shown.map((m) => m.id), ['text-embedding-3-small']);
+  assert.deepEqual(h.keyKindChoices([]), [['', 'All types · 0']]);
 });

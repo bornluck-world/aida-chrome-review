@@ -4345,6 +4345,10 @@ html[data-web] body.panel {
 .key-fast { display: flex; align-items: flex-start; gap: 6px; font-size: 11px; cursor: pointer; }
 .key-fast input { width: auto; flex: none; margin: 1px 0 0; }
 .key-actions { margin-left: 0; }
+/* The search and the type filter beside it (D388), on one line. */
+.key-filters { display: flex; gap: 4px; align-items: center; margin: 2px 0 4px; }
+.key-filters .key-search { flex: 1; min-width: 0; margin: 0; }
+.key-kind-filter { flex: none; max-width: 45%; font-size: 11px; padding: 3px 4px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--fg); }
 .key-search {
   width: 100%;
   margin: 2px 0 4px;

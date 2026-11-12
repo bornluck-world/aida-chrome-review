@@ -384,6 +384,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D385](#d385) | A chat has a Settings tab — who draws for it (Default, Off, or a key's ticked image model) and its speech model; a key's ticked image and speech models leave the Chat picker, and its card's picture picker goes | 2026-11-12 |
 | [D386](#d386) | A chat's Settings has a text fallback: at the first rate limit the rest of the turn moves to it, once, and the reply says so | 2026-11-12 |
 | [D387](#d387) | A key's model rows say their context window and output ceiling: Google's from its list, OpenAI's copied from its model pages; shown, not yet used for an OpenAI key's turns | 2026-11-12 |
+| [D388](#d388) | A key card's model list has a type filter beside its search | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21368,3 +21369,31 @@ Checked:
 - **Mutation-checked:** 12, each caught (one, a looser snapshot pattern, only
   after a partial date was added to the test).
 - **Full suite:** 2,285 total, 2,271 passing, 0 failing, 14 skipped.
+
+## D388
+
+**A key card's model list has a type filter beside its search.** 2026-11-12.
+
+Asked: "add type filter beside the search under models", read as the model
+list on a Model → Keys card, the one with a search.
+
+- A select beside the search box, on one line: "All types · 96", then each
+  type the key lists (the kind tag each row already carries: chat, image,
+  speech, embedding…), most models first, then by name, each with its count.
+  A type with no models is never offered.
+- `keyModelMatches(models, query, kind)` narrows to the type first, then the
+  search's words, so the two work alone or together; the tick head's
+  "· N match" counts what both leave.
+- Kept per card for the panel's life, as the search is (`keyKinds`), so a tick
+  or a redraw keeps it; a kept type the key no longer lists (after a refetch)
+  falls back to all. Removing a key forgets it.
+
+Checked:
+- **Tests:** `api-keys-ui.test.js`, 1 new: its place beside the search, its
+  choices and counts, one type alone and with a search matching several types,
+  kept through a redraw, and a type gone falling back. Two older assertions
+  ("no select on the card", for the picture picker D385 removed) narrowed to
+  "no select but the type filter".
+- **Mutation-checked:** 8, each caught (one, the search ignoring the type, only
+  after the test searched a word three types share).
+- **Full suite:** 2,286 total, 2,272 passing, 0 failing, 14 skipped.
