@@ -387,6 +387,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D388](#d388) | A key card's model list has a type filter beside its search | 2026-11-12 |
 | [D389](#d389) | No caps on a conversation's messages, compactions, runs, rounds or reasoning; a command's output past 256 KB goes whole to `.aida/run-logs`, and the model reads the rest itself in 256 KB parts | 2026-11-12 |
 | [D390](#d390) | `pack_files`: a chat makes files into one download — a single file as it is, anything more as one zip — kept in `.aida/downloads` and listed in Manage → Files → Downloads | 2026-11-12 |
+| [D391](#d391) | Model → Keys: every button and remark on a key card says what it does in a balloon on hover | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21571,3 +21572,42 @@ Checked:
   central directory's ZIP64 fields, and a link reaching the wrong folder when
   an upload and a pack share a stored name).
 - **Full suite:** 2,323 total, 2,309 passing, 0 failing, 14 skipped.
+
+## D391
+
+**Model → Keys: every button and remark on a key card says what it does in a balloon on hover.** 2026-11-12.
+
+Asked: "model -> keys: remove and other button put balloon.css description,
+or other remarks also put description".
+
+`describeControl(node, text, position)` in `panel.js` sets `aria-label` and
+`data-balloon-pos`, the balloon.css pair the panel already uses (themed in
+`ui.css`, wrapping at 200px). On a key card:
+- **Buttons:** Rename, Replace and Remove (`down-right`), Refetch models
+  (`down-left`). Remove's changes once armed ("Press again within 4 seconds …")
+  and goes back with its label. The add form's Check and add and Cancel, in the
+  markup.
+- **Remarks:** the status dot (`down`), the summary line (`down-right`), and on
+  the left (`down-left`): the "Checked" line, the prices line, Fast and the
+  logs switch, the tick count, the search and type filter (on the row that
+  holds them: an input or a select draws no balloon), and each vendor heading.
+- Model rows keep their native hover titles (price, window, Google's name):
+  they sit in a list that scrolls inside the card, which would clip a balloon.
+
+`down-left` is new in `ui.css`, the mirror of `down-right` under the element,
+for lines that start at the left edge of a scrolling list. The balloon test in
+`flow-ui.test.js` now also reads `describeControl(…, 'pos')` calls, and holds
+each compound position to all four of its rules, not just a mention.
+
+Fixed on the way: a Google key's dot said "Refused by OpenAI", a refused
+Google key's line said "OpenAI did not accept the key", and the add form said
+"Checking the key with OpenAI…" for a Google key. Each now names the vendor.
+
+Checked:
+- **Tests:** `api-keys-ui.test.js`, 2 new: every button and remark described,
+  Remove's armed words, the vendor in each; a refused Google key.
+  `flow-ui.test.js`: positions from `describeControl` checked, and every rule of
+  a compound one.
+- **Mutation-checked:** 12, each caught (the `down-left` rule only after the
+  position test was tightened).
+- **Full suite:** 2,325 total, 2,311 passing, 0 failing, 14 skipped.

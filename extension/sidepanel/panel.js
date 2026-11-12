@@ -17480,6 +17480,7 @@ function renderKeys(keys) {
     const head = document.createElement('div');
     head.className = 'keys-group-head';
     head.textContent = title;
+    describeControl(head, KEY_VENDOR_NOTES[vendor], 'down-left');
     list.append(head);
     for (const key of mine) list.append(keyCard(key));
   }
@@ -17487,6 +17488,24 @@ function renderKeys(keys) {
 
 /** The vendors on Model → Keys, in the order their groups are drawn. */
 const KEY_VENDORS = [['openai', 'OpenAI (Codex)'], ['google', 'Google AI Studio (Gemini)']];
+
+/** What each vendor's heading on Model → Keys says on hover. */
+const KEY_VENDOR_NOTES = {
+  openai: 'Keys from platform.openai.com. Turns go to OpenAI’s API and are billed to the key’s organization, not a ChatGPT plan.',
+  google: 'Keys from aistudio.google.com. Turns go to the Gemini API and are billed to the key’s Cloud project, not a Google One plan.',
+};
+
+/**
+ * A balloon.css description on a control or a remark: shown on hover, and
+ * read as its name by a screen reader. Never on an input or a select, which
+ * draw no `::after`; describe what holds them instead. Positions are the ones
+ * balloon.css and `ui.css` define (`flow-ui.test.js` holds every one used).
+ */
+function describeControl(node, text, position = 'down') {
+  node.setAttribute('aria-label', text);
+  node.setAttribute('data-balloon-pos', position);
+  return node;
+}
 
 /**
  * Which of a key's models a search shows: every word in the id, and only the
@@ -17638,10 +17657,13 @@ function keyCard(key) {
   dot.className = 'sub-dot';
   const refused = key.status === 'refused';
   dot.dataset.tone = refused ? 'bad' : 'ok';
-  dot.title = refused ? 'Refused by OpenAI' : 'Checked';
+  const google = key.vendor === 'google';
+  const vendorName = google ? 'Google' : 'OpenAI';
+  describeControl(dot, refused ? `${vendorName} refused this key when it was last checked` : `${vendorName} accepted this key when it was last checked`);
   const state = document.createElement('span');
   state.className = 'sub-state';
   state.dataset.tone = refused ? 'bad' : 'muted';
+  describeControl(state, 'The key’s last characters, how many of its models are ticked, and Fast when it is on', 'down-right');
   const chosen = new Set(key.selected ?? []);
   const stateText = () => [key.hint, refused ? 'refused' : `${chosen.size} ticked`, key.fast ? 'Fast' : null]
     .filter(Boolean).join(' · ');
@@ -17652,13 +17674,13 @@ function keyCard(key) {
   const body = document.createElement('div');
   body.className = 'sub-body key-body';
 
-  const google = key.vendor === 'google';
   const checked = document.createElement('div');
   checked.className = 'key-checked';
   checked.textContent = refused
-    ? `Refused ${sinceText(key.checkedAt)}: ${key.detail ?? 'OpenAI did not accept the key.'}`
+    ? `Refused ${sinceText(key.checkedAt)}: ${key.detail ?? `${vendorName} did not accept the key.`}`
     : `Checked ${sinceText(key.checkedAt)} · ${key.models.length} models listed`;
   if (refused) checked.dataset.tone = 'bad';
+  describeControl(checked, `When ${vendorName} last answered for this key, and how many models it listed then. Refetch models asks again.`, 'down-left');
   body.append(checked);
 
   // Where the prices on the rows come from, and how old they are (D384).
@@ -17679,6 +17701,7 @@ function keyCard(key) {
       document.createTextNode(`, read ${priceDay(key.prices.read)} · ${priced} of ${key.models.length} models priced${stale ? ' · may be out of date' : ''}`),
     );
     if (stale) line.dataset.tone = 'bad';
+    describeControl(line, 'Each model row’s price is copied from this page on the date read. Hover a price for all of it. Past 90 days the line says it may be out of date.', 'down-left');
     body.append(line);
   }
 
@@ -17712,9 +17735,10 @@ function keyCard(key) {
     body.append(note);
   }
   // A switch row: a box and what it does (D379, D383).
-  const switchRow = (className, checked, text, field, failText) => {
+  const switchRow = (className, checked, text, field, failText, description) => {
     const row = document.createElement('label');
     row.className = className;
+    describeControl(row, description, 'down-left');
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = checked;
@@ -17733,15 +17757,17 @@ function keyCard(key) {
   const ranAt = google && key.fast && key.lastServiceTier && key.lastServiceTier !== 'priority'
     ? ` · Google ran the last turn at ${key.lastServiceTier}`
     : '';
-  switchRow('key-fast', key.fast === true, `${fastWords}${ranAt}`, 'fast', 'Could not switch Fast');
+  switchRow('key-fast', key.fast === true, `${fastWords}${ranAt}`, 'fast', 'Could not switch Fast',
+    'On: every turn through this key asks for priority processing, quicker and steadier, at the Fast price on each row. Off: standard.');
   if (google) {
     // `store: false` unless this is off: the project's AI Studio logs (D383).
     switchRow('key-fast key-logs', key.projectLogs !== true,
-      'Keep these requests out of the project’s AI Studio logs (sends store: false)', 'projectLogs', 'Could not switch logging');
+      'Keep these requests out of the project’s AI Studio logs (sends store: false)', 'projectLogs', 'Could not switch logging',
+      'On: requests go with store: false and are not kept in the project’s AI Studio logs. Off: Google logs them there.');
   }
 
   // Rename and replace: one row each, a field and its button.
-  const editRow = (labelText, input, buttonText, onSave) => {
+  const editRow = (labelText, input, buttonText, onSave, description) => {
     const row = document.createElement('div');
     row.className = 'key-edit';
     const label = document.createElement('span');
@@ -17750,6 +17776,7 @@ function keyCard(key) {
     button.type = 'button';
     button.className = 'secondary sub-btn';
     button.textContent = buttonText;
+    describeControl(button, description, 'down-right');
     button.addEventListener('click', () => onSave(button));
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); onSave(button); } });
     row.append(label, input, button);
@@ -17763,7 +17790,7 @@ function keyCard(key) {
   body.append(editRow('Name', nameInput, 'Rename', (button) => {
     if (nameInput.value.trim() === key.label) return;
     act(button, MSG.KEY_UPDATE, { label: nameInput.value }, 'Could not rename');
-  }));
+  }, 'Save the name typed beside it: what this key is called here and in the Chat picker. The key itself does not change.'));
   const secretInput = document.createElement('input');
   secretInput.type = 'password';
   secretInput.placeholder = google ? 'a new AIza… or AQ.… key' : 'a new sk-… key';
@@ -17773,7 +17800,7 @@ function keyCard(key) {
     if (!secretInput.value.trim()) return;
     act(button, MSG.KEY_UPDATE, { key: secretInput.value }, 'Could not replace the key')
       .then(() => { secretInput.value = ''; });
-  }));
+  }, `Swap in the new key typed beside it, checked with ${vendorName} first. Its name, ticks and switches stay.`));
 
   const actions = document.createElement('div');
   actions.className = 'sub-actions key-actions';
@@ -17781,6 +17808,7 @@ function keyCard(key) {
   refetch.type = 'button';
   refetch.className = 'secondary sub-btn';
   refetch.textContent = 'Refetch models';
+  describeControl(refetch, `Ask ${vendorName} for this key’s model list again, which also checks the key still works.`, 'down-left');
   refetch.addEventListener('click', () => act(refetch, MSG.KEY_REFETCH, {}, 'Could not refetch'));
   // Two presses, the second within 4 s: a key removed by a stray click is one
   // that has to be found and pasted again.
@@ -17788,11 +17816,18 @@ function keyCard(key) {
   remove.type = 'button';
   remove.className = 'secondary danger sub-btn';
   remove.textContent = 'Remove';
+  const removeSays = 'Take this key off the agent: it leaves the Chat picker, and a chat using it needs another model. Press twice to remove.';
+  describeControl(remove, removeSays, 'down-right');
   let armed = null;
   remove.addEventListener('click', async () => {
     if (!armed) {
       remove.textContent = 'Remove — press again';
-      armed = setTimeout(() => { armed = null; remove.textContent = 'Remove'; }, 4000);
+      describeControl(remove, 'Press again within 4 seconds to remove the key. Its secret is deleted from this machine.', 'down-right');
+      armed = setTimeout(() => {
+        armed = null;
+        remove.textContent = 'Remove';
+        describeControl(remove, removeSays, 'down-right');
+      }, 4000);
       return;
     }
     clearTimeout(armed);
@@ -17820,6 +17855,7 @@ function keyCard(key) {
   wrap.className = 'sub-models key-models';
   const head = document.createElement('div');
   head.className = 'sub-subhead';
+  describeControl(head, 'Ticked chat models appear under this key in the Chat picker; ticked image and speech models in a chat’s Settings.', 'down-left');
   const search = document.createElement('input');
   search.type = 'search';
   search.className = 'key-search';
@@ -17842,6 +17878,8 @@ function keyCard(key) {
   kindPick.value = kindChoices.some(([value]) => value === keptKind) ? keptKind : '';
   const filters = document.createElement('div');
   filters.className = 'key-filters';
+  // On the row: an input or a select draws no balloon of its own.
+  describeControl(filters, 'Search by model id, type or name, and show one type at a time. Both are kept for this card.', 'down-left');
   filters.append(search, kindPick);
   const rows = document.createElement('div');
   rows.className = 'key-model-rows';
@@ -17972,7 +18010,7 @@ el('keyAddForm')?.addEventListener('submit', async (event) => {
   const msg = el('keyAddMsg');
   save.disabled = true;
   msg.dataset.tone = 'muted';
-  msg.textContent = 'Checking the key with OpenAI…';
+  msg.textContent = `Checking the key with ${el('keyAddVendor')?.value === 'google' ? 'Google' : 'OpenAI'}…`;
   const res = await send(MSG.KEY_ADD, { vendor: el('keyAddVendor')?.value || 'openai', label: el('keyAddLabel').value, key: el('keyAddSecret').value });
   save.disabled = false;
   if (!res.ok) {

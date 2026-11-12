@@ -1464,6 +1464,9 @@ subscription, and it doesn't use up Codex limits.
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
   **Replace** swaps the secret after checking the new one. **Refetch models**
   asks again, and a key OpenAI now refuses turns red with OpenAI's words.
+- **Hover anything on a card** — a button, the dot, a line, a switch, the
+  filters — and a balloon says what it does ([D391](SUMMARIZE.md#d391)). A
+  model row's price and window say theirs in its own hover.
 - **Fast**, per key: every turn through it is sent at the `priority` service
   tier, billed at the platform's higher priority rate. Overview shows the tier
   and who pays.

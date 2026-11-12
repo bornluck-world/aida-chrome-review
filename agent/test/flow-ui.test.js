@@ -159,6 +159,8 @@ test('every balloon position used is one that actually exists', () => {
     ...[...panelHtml.matchAll(/data-balloon-pos="([^"]+)"/g)].map((m) => m[1]),
     ...[...panelJs.matchAll(/data-balloon-pos',\s*'([^']+)'/g)].map((m) => m[1]),
     ...[...panelJs.matchAll(/position = '([^']+)'/g)].map((m) => m[1]),
+    // `describeControl(node, text, 'pos')` (D391), the last argument of a call.
+    ...[...panelJs.matchAll(/describeControl\(.*, '((?:up|down|left|right)[a-z-]*)'\)/g)].map((m) => m[1]),
   ]);
 
   assert.ok(used.size > 0, 'the panel should use some tooltips');
@@ -167,6 +169,13 @@ test('every balloon position used is one that actually exists', () => {
       builtIn.has(pos) || added.has(pos),
       `data-balloon-pos="${pos}" is defined neither by balloon.css nor by ui.css`,
     );
+    // A compound one needs all of its rules, not a mention: the bubble and the
+    // arrow anchored, and both settled on hover.
+    if (!builtIn.has(pos)) {
+      for (const part of ['::after', '::before', ':hover::after', ':hover::before']) {
+        assert.ok(uiCss.includes(`[aria-label][data-balloon-pos="${pos}"]${part}`), `ui.css has no ${part} rule for "${pos}"`);
+      }
+    }
   }
 });
 

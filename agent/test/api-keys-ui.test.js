@@ -24,6 +24,12 @@ const constLine = (name) => {
   assert.ok(line, `${name} is a one-line const`);
   return line;
 };
+/** A `const` object spanning lines, up to its closing `};`. */
+const constBlock = (name) => {
+  const at = panelJs.indexOf(`\nconst ${name} = {`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at + 1, panelJs.indexOf('\n};\n', at) + 3);
+};
 
 class Node {
   constructor(tag) {
@@ -94,7 +100,8 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
     'const keySearches = new Map();',
     'const keyKinds = new Map();',
     constLine('KEY_VENDORS'),
-    ...['sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
+    constBlock('KEY_VENDOR_NOTES'),
+    ...['describeControl', 'sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
     'return { keyCard, renderKeys, keyModelMatches, keyKindChoices, keyKinds, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -206,6 +213,61 @@ test('Remove asks for a second press, then takes the card', async () => {
   await remove.fire('click');
   assert.deepEqual(h.sent, [['remove', { id: 'openai-personal' }]]);
   assert.deepEqual(h.cards().map((c) => c.dataset.key), ['openai-work']);
+});
+
+test('every button and remark on a key card says what it does on hover, in a balloon (D391)', async () => {
+  const h = lift({ reply: { ok: false, error: 'nope' } });
+  h.renderKeys([KEY, STUDIO]);
+  const said = (n) => [n.attrs['aria-label'], n.attrs['data-balloon-pos']];
+  const [openai, google] = h.cards();
+  const button = (card, text) => card.find((n) => n.tag === 'button' && n.textContent === text);
+
+  for (const [text, pattern] of [
+    ['Rename', /^Save the name typed beside it/],
+    ['Replace', /^Swap in the new key typed beside it, checked with OpenAI first/],
+    ['Refetch models', /^Ask OpenAI for this key’s model list again/],
+    ['Remove', /^Take this key off the agent: .* Press twice to remove\.$/],
+  ]) {
+    const [label, pos] = said(button(openai, text));
+    assert.match(label, pattern, text);
+    assert.ok(['down-right', 'down-left'].includes(pos), `${text} at ${pos}`);
+  }
+  assert.match(said(button(google, 'Replace'))[0], /checked with Google first/);
+  assert.match(said(button(google, 'Refetch models'))[0], /^Ask Google/);
+
+  // Armed, Remove says what the second press does, and settles back.
+  const remove = button(openai, 'Remove');
+  await remove.fire('click');
+  assert.match(remove.attrs['aria-label'], /^Press again within 4 seconds/);
+
+  // The remarks: the dot, the summary line, the checked line, the switches, the tick count, the filters.
+  const summary = openai.children[0];
+  assert.deepEqual(said(summary.children[1]), ['OpenAI accepted this key when it was last checked', 'down']);
+  assert.equal(google.children[0].children[1].attrs['aria-label'], 'Google accepted this key when it was last checked');
+  assert.match(said(summary.children[2])[0], /how many of its models are ticked/);
+  assert.match(openai.find((n) => n.className === 'key-checked').attrs['aria-label'], /^When OpenAI last answered/);
+  assert.match(openai.find((n) => n.className === 'key-fast').attrs['aria-label'], /priority processing/);
+  assert.match(google.find((n) => n.className === 'key-fast key-logs').attrs['aria-label'], /store: false/);
+  assert.match(openai.find((n) => n.className === 'sub-subhead').attrs['aria-label'], /Chat picker.*Settings/);
+  assert.match(openai.find((n) => n.className === 'key-filters').attrs['aria-label'], /^Search by model id/);
+  // The vendor headings too.
+  const heads = h.list.children.filter((c) => c.className === 'keys-group-head');
+  assert.deepEqual(heads.map((c) => c.attrs['data-balloon-pos']), ['down-left', 'down-left']);
+  assert.match(heads[0].attrs['aria-label'], /platform\.openai\.com/);
+  assert.match(heads[1].attrs['aria-label'], /aistudio\.google\.com/);
+  // The add form's buttons, in the markup.
+  assert.match(panelHtml, /id="keyAddSave"\s+aria-label="Check the key with its vendor[^"]*" data-balloon-pos="down-right"/);
+  assert.match(panelHtml, /id="keyAddCancel"\s+aria-label="Close without adding[^"]*" data-balloon-pos="down-right"/);
+  // And it checks with the vendor chosen, not always OpenAI.
+  assert.match(panelJs, /msg\.textContent = `Checking the key with \$\{el\('keyAddVendor'\)\?\.value === 'google' \? 'Google' : 'OpenAI'\}…`;/);
+});
+
+test('a refused Google key says Google refused it', () => {
+  const h = lift();
+  h.renderKeys([{ ...STUDIO, status: 'refused', detail: null }]);
+  const [card] = h.cards();
+  assert.equal(card.children[0].children[1].attrs['aria-label'], 'Google refused this key when it was last checked');
+  assert.match(card.textContent, /Refused 1 min ago: Google did not accept the key\./);
 });
 
 test('no keys says how to start', () => {

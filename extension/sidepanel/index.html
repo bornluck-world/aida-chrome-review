@@ -421,8 +421,10 @@
             <input id="keyAddSecret" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false" />
           </label>
           <div class="key-form-actions">
-            <button type="submit" id="keyAddSave">Check and add</button>
-            <button type="button" class="secondary" id="keyAddCancel">Cancel</button>
+            <button type="submit" id="keyAddSave"
+              aria-label="Check the key with its vendor, then add it. It is kept on this machine; the panel only ever shows its last characters." data-balloon-pos="down-right">Check and add</button>
+            <button type="button" class="secondary" id="keyAddCancel"
+              aria-label="Close without adding; what was typed is cleared" data-balloon-pos="down-right">Cancel</button>
           </div>
           <div class="key-form-msg" id="keyAddMsg" role="status"></div>
         </form>

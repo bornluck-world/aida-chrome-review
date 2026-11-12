@@ -73,6 +73,7 @@ Difficulty, on each point:
 
 ## feat(keys)
 
+- **easy** · Look at the key card balloons in the panel at its narrowest (345px) and widest, light and dark: none clipped at the list's edges, none covering the control below while it is used — D391
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
 - **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
 - **easy** · Picture sizes for a Google key: `generationConfig.imageConfig.imageSize` (`512`, `1K` default, `2K`, `4K`) and the shapes the reference lists beyond the tool's seven (`1:4`, `4:1`, `1:8`, `8:1`, `4:5`, `5:4`, `21:9`); `generate_image` would take a size and offer each backend its own shapes — D382
