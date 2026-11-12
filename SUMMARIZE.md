@@ -388,6 +388,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D389](#d389) | No caps on a conversation's messages, compactions, runs, rounds or reasoning; a command's output past 256 KB goes whole to `.aida/run-logs`, and the model reads the rest itself in 256 KB parts | 2026-11-12 |
 | [D390](#d390) | `pack_files`: a chat makes files into one download — a single file as it is, anything more as one zip — kept in `.aida/downloads` and listed in Manage → Files → Downloads | 2026-11-12 |
 | [D391](#d391) | Model → Keys: every button and remark on a key card says what it does in a balloon on hover | 2026-11-12 |
+| [D392](#d392) | `show_files`: a chat shows files and pictures from where they are, never copied and never read by the model unless ticked; one no longer there is an unloaded card | 2026-11-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21611,3 +21612,72 @@ Checked:
 - **Mutation-checked:** 12, each caught (the `down-left` rule only after the
   position test was tightened).
 - **Full suite:** 2,325 total, 2,311 passing, 0 failing, 14 skipped.
+
+## D392
+
+**`show_files`: a chat shows files and pictures from where they are, never copied and never read by the model unless ticked; one no longer there is an unloaded card.** 2026-11-12.
+
+Asked: "if a chat need to show file/image, suppose not consume, unless user
+ask to process, but need to show inside aida chatbox". The first plan copied
+each file into `.aida/uploads`; the answer was "the byte dont live in aida, if
+the file cannot show, just put empty unload card". Then, from the plan: a file
+changed since is shown as it is now, text shows its first 200 lines, ticking a
+non-picture adds its path line, the name `show_files`, and Markdown pictures in
+a reply are not rendered.
+
+**The tool** (`chat/show.js`, a house tool beside `pack_files`): `paths` and an
+optional `note`. Each file's first 8 KB says its kind (`kindOf`): `image` (a
+raster whose bytes agree with its name), `text` (no NUL, valid UTF-8; always
+`text/plain`, so `.html` and `.svg` show as source), `pdf` (`%PDF-`), `audio`
+and `video` (mp3, wav, ogg, flac, m4a, mp4, mov, webm by their magic), or
+`file`. Folders, paths not here, relative paths and anything in the agent's
+own folder (less uploads, downloads, run logs) are said one by one; the same
+path once. The model is told `path, name, kind, bytes` per file and that it has
+not seen them — **never the contents**, on the payload, the card's output or
+the record. Offered behind `pack_files`' gate (the chat could run commands),
+asked again at the call; not a tick.
+
+**Nothing is copied.** The run keeps `shown: { note?, files: [{ path, real,
+name, kind, mediaType, bytes, at }] }`, checked on save. The bytes are read
+from the disk each time a card is drawn:
+- `POST /sessions/:id/shown/preview {path}`: up to 10 MB as base64 with its kind
+  now; 413 past that, 415 for a kind with no view (the card offers Download).
+- `POST /sessions/:id/shown/link {path}`: the one-use, one-minute link
+  uploads use; the fetch checks again.
+- **Only a path that conversation recorded as shown** — in its transcript, or
+  still in a turn the scribe has not saved (`rememberShown`, the newest 500 a
+  conversation) — and only while it still resolves to the same real path, is
+  a regular file, and is outside the agent's own folder. Anything else is
+  `unloaded` (404) with why: moved or deleted, now leads elsewhere, not a file.
+
+**The panel:** a strip before the reply, after any pictures and downloads, with
+the call's note above. One card per file: name (hover: path), kind and size,
+then by kind — a picture (opens whole), a text fold of the first 200 lines
+(40,000 characters at most; "The first 200 of 2,400 lines — Open shows all of
+it"), a PDF's Open, an audio or video player — and Download and Copy path. Too
+large or no view: said, with Download. **Unloaded:** dashed, faded, its name
+struck through, "Not available — <why>", the tick off, only Copy path; asked
+again on the next draw, so a file put back shows again. **Show the model next
+message:** a picture attaches as a picture once (`setImageForNext`, now taking a
+reader and a key); any other file puts its "File on this machine: …" line in
+the draft, and unticking takes it out. Ticks follow sending, as a made
+picture's do. Drawn live, on joining a running turn and on a reread. Tools tab:
+`show_files` under `pack_files`, a tick that cannot be clicked.
+
+Checked:
+- **Tests:** `show-files.test.js`, 11 new: kinds by name and bytes; what the
+  model is told and that nothing is written to `.aida`; per-file refusals; a
+  link shown as its file; offered by the gate, a call end to end and refused
+  once off; read back by kind, as changed now, and nothing never shown, or
+  shown elsewhere; moved, put back, swapped for a link; over 10 MB, the link,
+  a swap and a delete after the link; the agent's folder; the transcript
+  keeping `shown` and `pack` from the turn; the save check and Settings.
+  `shown-files-ui.test.js`, 8 new: placement and the note; picture, text,
+  markup as text; PDF, audio, video, Download; too large, no view and
+  unloaded; the tick both ways; ticks after sending; no conversation; the
+  wiring. Updated: `chat.test.js` (the preview's tools),
+  `made-image-ui.test.js` (the stand-in DOM).
+- **Mutation-checked:** 32; 31 caught (five only after tests were added), and
+  one equivalent: the size check before reading a preview, which the check
+  after it answers the same.
+- **Full suite:** 2,344 total, 2,330 passing, 0 failing, 14 skipped.

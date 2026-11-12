@@ -48,6 +48,8 @@ class Node {
     if (sel === ':scope > .bubble') return classes.includes('bubble');
     if (sel === '.made-image') return classes.includes('made-image');
     if (sel === '.made-image-tick input') return this.tag === 'input' && this.parent?.className === 'made-image-tick';
+    if (sel === '.shown-file') return classes.includes('shown-file');
+    if (sel === '.shown-tick input') return this.tag === 'input' && this.parent?.className === 'shown-tick';
     throw new Error(`no stand-in for ${sel}`);
   }
   querySelector(sel) {

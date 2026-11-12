@@ -70,6 +70,9 @@ Difficulty, on each point:
 - **easy** · Try `pack_files` live: a large folder (several GB, past 4 GB for ZIP64) opened in Finder/Archive Utility and Windows Explorer, a Download from the web panel on another computer, and Stop mid-pack. Tested with Python's `zipfile` and `unzip`, and ZIP64 forced on small files only — D390
 - **easy** · Downloads are kept until deleted by hand in Manage → Files → Downloads, with no limit on their total size; a clean-up by age, or a total shown on the Files tab, if they pile up — D390
 - **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
+- **easy** · Try `show_files` live: a picture, a long log, a PDF, an mp4, and a 50 MB video (Download only today); from the web panel on another computer; then move one and reopen the conversation — D392
+- **medium** · Play a shown audio or video over 10 MB from where it is: a ranged, ticketed stream the `<video>` can seek in, instead of Download only — D392
+- **easy** · Pictures in the model's own replies (`![](/path/x.png)`) are not drawn, by decision; render them through `show_files`' records if wanted — D392
 
 ## feat(keys)
 

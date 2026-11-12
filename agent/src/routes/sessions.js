@@ -282,6 +282,20 @@ function invalidPatch(body) {
             if (run.log.parts !== undefined && (!Number.isInteger(run.log.parts) || run.log.parts < 1)) return 'tool run log parts must be a count';
             if (run.log.bytes !== undefined && run.log.bytes !== null && (!Number.isFinite(run.log.bytes) || run.log.bytes < 0)) return 'tool run log bytes must be a size';
           }
+          // Files `show_files` put in the chat (D392): paths and facts, no bytes.
+          if (run.shown !== undefined) {
+            if (!run.shown || typeof run.shown !== 'object' || !Array.isArray(run.shown.files)) return 'tool run shown needs its files';
+            if (run.shown.note !== undefined && typeof run.shown.note !== 'string') return 'tool run shown note must be a string';
+            for (const f of run.shown.files) {
+              if (!f || typeof f !== 'object' || typeof f.path !== 'string' || !f.path) return 'each shown file needs a path';
+              for (const field of ['real', 'name', 'kind', 'mediaType']) {
+                if (f[field] !== undefined && typeof f[field] !== 'string') return `shown file ${field} must be a string`;
+              }
+              for (const field of ['bytes', 'at']) {
+                if (f[field] !== undefined && (!Number.isFinite(f[field]) || f[field] < 0)) return `shown file ${field} must be a number`;
+              }
+            }
+          }
           // Files `pack_files` made into a download (D390).
           if (run.pack !== undefined) {
             if (!run.pack || typeof run.pack !== 'object' || typeof run.pack.stored !== 'string' || !run.pack.stored) return 'tool run pack needs its stored name';
@@ -565,6 +579,8 @@ export function sessionRoutes(ctx) {
       tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
       choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
       pack: packOffered(ctx, chatting),
+      // `show_files` (D392), behind the same gate.
+      show: packOffered(ctx, chatting),
     });
   });
 

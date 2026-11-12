@@ -7,6 +7,8 @@ import { extname } from 'node:path';
 import { readIndex, readHidden, uploadPath, hideUpload } from '../uploads.js';
 import { readDownloads, downloadPath, removeDownload } from '../downloads.js';
 import { PREVIEW_MAX_BYTES, previewType } from './files.js';
+import { shownRecord, reachShown, kindOf } from '../chat/show.js';
+import { isSessionId } from '../sessions/store.js';
 import { log } from '../logger.js';
 
 /**
@@ -32,6 +34,11 @@ import { log } from '../logger.js';
  * **Downloads** (D390) sit beside: what `pack_files` made, in
  * `.aida/downloads/`, listed with the conversation that asked, downloaded by
  * the same kind of ticket, and deleted for real — a pack is a copy.
+ *
+ * **Shown files** (D392): what `show_files` put in a chat, read from where
+ * they are. Only a path a conversation recorded as shown, and only while it
+ * still resolves to the same real file outside the agent's own folder;
+ * anything else answers `unloaded`, which the card draws empty.
  */
 
 /** How long a download link is good for: long enough to be clicked, no longer. */
@@ -189,6 +196,64 @@ export function uploadRoutes(ctx) {
     return res.json(ticket('download', req.params.stored));
   });
 
+  /** A shown file's record for a request, or an answer already sent. */
+  const shownFor = (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+      return null;
+    }
+    const record = shownRecord(ctx, req.params.id, req.body?.path);
+    if (!record) res.status(404).json({ error: 'unloaded', detail: 'This conversation showed no file at that path.' });
+    return record;
+  };
+
+  /**
+   * A shown file's bytes for its card, as the preview of an upload is: up to
+   * 10 MB, base64, with its kind as it is now. Past that, or a kind with no
+   * inline view, the card offers Download instead.
+   */
+  router.post('/sessions/:id/shown/preview', async (req, res) => {
+    const record = shownFor(req, res);
+    if (!record) return undefined;
+    const reached = await reachShown(record, home());
+    if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });
+    if (reached.info.size > PREVIEW_MAX_BYTES) {
+      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
+    }
+    let bytes;
+    try {
+      const handle = await open(reached.real, 'r');
+      try {
+        bytes = await handle.readFile();
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return res.status(404).json({ error: 'unloaded', detail: 'It could not be read.' });
+    }
+    if (bytes.length > PREVIEW_MAX_BYTES) {
+      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
+    }
+    const { kind, mediaType } = kindOf(reached.real, bytes.subarray(0, 8192));
+    if (kind === 'file') {
+      return res.status(415).json({ error: 'not_previewable', detail: `${record.name} has no view here; download it instead.` });
+    }
+    log.info('shown_preview', { bytes: bytes.length, kind });
+    return res.json({ name: record.name, kind, mediaType, bytes: bytes.length, at: Math.round(reached.info.mtimeMs), data: bytes.toString('base64') });
+  });
+
+  router.post('/sessions/:id/shown/link', async (req, res) => {
+    const record = shownFor(req, res);
+    if (!record) return undefined;
+    const reached = await reachShown(record, home());
+    if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });
+    sweep();
+    const id = randomBytes(24).toString('hex');
+    const expires = Date.now() + LINK_TTL_MS;
+    links.set(id, { kind: 'shown', record, expires });
+    return res.json({ path: `/uploads/download/${id}`, expires });
+  });
+
   router.delete('/downloads/:stored', async (req, res) => {
     try {
       const held = await removeDownload(req.params.stored, home());
@@ -224,22 +289,32 @@ export function uploadRoutes(ctx) {
     if (!link || link.expires <= Date.now()) {
       return res.status(404).json({ error: 'link_expired', detail: 'This download link has been used or has expired. Press Download again.' });
     }
-    const pack = link.kind === 'download';
-    const path = pack ? downloadPath(link.stored, home()) : uploadPath(link.stored, home());
+    let path;
     let info;
-    try {
-      if (!path) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
-      info = await stat(path);
-    } catch {
-      return res.status(404).json({ error: 'missing', detail: `That ${pack ? 'download' : 'upload'} is no longer on the disk.` });
+    let name;
+    if (link.kind === 'shown') {
+      // Checked again at the fetch: the file may have moved since the link.
+      const reached = await reachShown(link.record, home());
+      if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });
+      ({ real: path, info } = reached);
+      name = link.record.name || 'file';
+    } else {
+      const pack = link.kind === 'download';
+      path = pack ? downloadPath(link.stored, home()) : uploadPath(link.stored, home());
+      try {
+        if (!path) throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+        info = await stat(path);
+      } catch {
+        return res.status(404).json({ error: 'missing', detail: `That ${pack ? 'download' : 'upload'} is no longer on the disk.` });
+      }
+      name = (pack ? readDownloads(home())[link.stored]?.name : readIndex(home())[link.stored]) || link.stored;
     }
-    const name = (pack ? readDownloads(home())[link.stored]?.name : readIndex(home())[link.stored]) || link.stored;
     res.setHeader('Content-Type', 'application/octet-stream');
     res.setHeader('Content-Length', String(info.size));
     res.setHeader('Content-Disposition', disposition(name));
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    log.info(pack ? 'download_download' : 'upload_download', { bytes: info.size });
+    log.info(`${link.kind}_download`, { bytes: info.size });
     const stream = createReadStream(path);
     stream.once('error', () => res.destroy());
     return stream.pipe(res);

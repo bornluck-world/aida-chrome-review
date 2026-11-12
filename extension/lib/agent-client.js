@@ -856,6 +856,19 @@ export async function downloadLink(stored) {
   return { ...data, url: `${base}${data.path}` };
 }
 
+/** A file a conversation showed (D392), read from where it is: up to 10 MB, base64, with its kind now. */
+export async function shownPreview(id, path) {
+  return request(`/sessions/${encodeURIComponent(id)}/shown/preview`, { method: 'POST', body: { path } });
+}
+
+/** A one-use link to download a shown file from where it is; made absolute as `uploadLink` does. */
+export async function shownLink(id, path) {
+  const data = await request(`/sessions/${encodeURIComponent(id)}/shown/link`, { method: 'POST', body: { path } });
+  const settings = await getSettings();
+  const base = webPanel() ? '' : agentBase({ port: settings.port });
+  return { ...data, url: `${base}${data.path}` };
+}
+
 /** Delete a pack: the file goes, since it is a copy. */
 export async function deleteDownload(stored) {
   return request(`/downloads/${encodeURIComponent(stored)}`, { method: 'DELETE' });

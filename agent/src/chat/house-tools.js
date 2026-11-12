@@ -6,6 +6,7 @@ import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
 import { IMAGE_TOOL, imageTool, makeImage, pictureRoute } from './images.js';
 import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
+import { SHOW_TOOL, showTool, showFiles, rememberShown } from './show.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -41,7 +42,7 @@ export const UPDATE_TOOL = 'update_task';
 export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
-  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL,
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -430,7 +431,9 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   if (pictures.offered) out.push(imageTool(pictures.imageProvider));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
-  if (packOffered(ctx, provider).offered) out.push(packTool());
+  // Files shown in the chat where they are, unread by the model (D392): the
+  // same gate, since it reads the disk.
+  if (packOffered(ctx, provider).offered) out.push(packTool(), showTool());
   return out;
 }
 
@@ -472,7 +475,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     turn.emit({ type: 'tool_started', jobId, command });
     // `extra` rides on the end event: a picture's record (D378).
     const done = (payload, note, extra = {}) => {
-      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed'].includes(payload.status);
+      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
@@ -878,9 +881,25 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
+  /** Files shown in the chat from where they are; the model is not given them (D392). */
+  async function show(input) {
+    return call(SHOW_TOOL, input, async (done) => {
+      if (!packOffered(ctx, provider).offered) {
+        return done({ status: 'refused', detail: 'Running commands is switched off in the Tools tab, so files are not read or shown.' }, 'Nothing shown');
+      }
+      const { payload, shown, note } = await showFiles({ input, home: ctx.config.home });
+      if (shown) {
+        rememberShown(sessionId, shown.files);
+        log.info('files_shown', { sessionId, files: shown.files.length, kinds: [...new Set(shown.files.map((f) => f.kind))] });
+      }
+      return done(payload, note, shown ? { shown } : {});
+    });
+  }
+
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
+      if (name === SHOW_TOOL) return show(input);
       if (name === IMAGE_TOOL) return generateImage(input);
       if (name === PACK_TOOL) return pack(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);

@@ -1365,6 +1365,8 @@ function condenseRun(run) {
     ...(run.image ? { image: run.image } : {}),
     // Files it made into a download (D390): the card's Download, again on reopen.
     ...(run.pack?.stored ? { pack: run.pack } : {}),
+    // Files it showed (D392): where they are, drawn again on reopen.
+    ...(run.shown?.files?.length ? { shown: run.shown } : {}),
   };
 }
 
@@ -3392,6 +3394,12 @@ function runTurn({ followId = null } = {}) {
             runFor(run.jobId).pack = madePack;
             addPackCard(first.wrap, madePack);
           }
+          // Files it already showed (D392).
+          const shownFiles = run.shown ?? kept?.shown;
+          if (shownFiles?.files?.length) {
+            runFor(run.jobId).shown = shownFiles;
+            addShownFiles(first.wrap, shownFiles);
+          }
           const thought = run.thought ?? kept?.thought;
           if (thought) runFor(run.jobId).thought = thought;
           if (cards.has(run.jobId)) continue;
@@ -3865,6 +3873,11 @@ function runTurn({ followId = null } = {}) {
         if (event.pack?.stored) {
           run.pack = event.pack;
           addPackCard(first.wrap, event.pack);
+        }
+        // Files `show_files` put in the chat (D392), read from where they are.
+        if (event.shown?.files?.length) {
+          run.shown = event.shown;
+          addShownFiles(first.wrap, event.shown);
         }
         working.set('Waiting for the model');
         /*
@@ -5861,10 +5874,10 @@ function madeImageFigure(image) {
  * in the draft; sending spends it as it spends any picture, and the tick
  * clears with it (`syncMadeImageTicks`). Unticked, both go.
  */
-async function setImageForNext(image, on) {
+async function setImageForNext(image, on, read = madeImageBlob, key = image.stored) {
   if (!on) {
-    const was = attachedTabsContext.find((item) => item.madeFrom === image.stored);
-    attachedTabsContext = attachedTabsContext.filter((item) => item.madeFrom !== image.stored);
+    const was = attachedTabsContext.find((item) => item.madeFrom === key);
+    attachedTabsContext = attachedTabsContext.filter((item) => item.madeFrom !== key);
     if (was) {
       const line = imageReference(was);
       if (input.value.includes(line)) {
@@ -5875,15 +5888,15 @@ async function setImageForNext(image, on) {
     updateAttachmentUI();
     return true;
   }
-  if (attachedTabsContext.some((item) => item.madeFrom === image.stored)) return true;
-  const { blob, error } = await madeImageBlob(image);
+  if (attachedTabsContext.some((item) => item.madeFrom === key)) return true;
+  const { blob, error } = await read(image);
   if (!blob) {
     notice(`Could not attach ${image.name ?? 'the picture'}: ${error}`);
     return false;
   }
   const item = await prepareImage(blob, image.name ?? 'picture');
   const kept = {
-    ...item, blob, path: image.path, url: image.path, savedName: image.name, savedBytes: image.bytes, madeFrom: image.stored,
+    ...item, blob, path: image.path, url: image.path, savedName: image.name, savedBytes: image.bytes, madeFrom: key,
   };
   attachedTabsContext = [...attachedTabsContext, kept];
   const line = imageReference(kept);
@@ -5901,6 +5914,214 @@ function syncMadeImageTicks() {
     const box = fig.querySelector('.made-image-tick input');
     if (box) box.checked = attachedTabsContext.some((item) => item.madeFrom === fig.dataset.stored);
   }
+  // And each shown file's (D392): a picture by its attachment, a file by its line in the draft.
+  for (const card of document.querySelectorAll('.shown-file')) {
+    const box = card.querySelector('.shown-tick input');
+    if (!box) continue;
+    box.checked = card.dataset.kind === 'image'
+      ? attachedTabsContext.some((item) => item.madeFrom === card.dataset.tick)
+      : Boolean(card.dataset.line) && input.value.includes(card.dataset.line);
+  }
+}
+
+/* ---------- files `show_files` put in the chat (D392) ---------- */
+
+/** How much of a text file its card shows; Open has the rest. */
+const SHOWN_TEXT_LINES = 200;
+const SHOWN_TEXT_CHARS = 40_000;
+
+/**
+ * Each shown file, read from the agent once per conversation and path:
+ * `{ blob, kind }` or `{ error, detail }`. A failed read is forgotten, so the
+ * next draw asks again — a file put back is shown again.
+ */
+const shownReads = new Map();
+
+function shownBlob(id, file) {
+  const key = `${id}\n${file.path}`;
+  if (!shownReads.has(key)) {
+    shownReads.set(key, send(MSG.SHOWN_PREVIEW, { id, path: file.path }).then((res) => {
+      if (!res.ok || typeof res.data?.data !== 'string') {
+        shownReads.delete(key);
+        return { error: res.error ?? 'failed', detail: explainReply(res) };
+      }
+      return { blob: blobFromBase64(res.data.data, res.data.mediaType || 'application/octet-stream'), kind: res.data.kind };
+    }));
+  }
+  return shownReads.get(key);
+}
+
+/** A turn's shown files: one strip before its reply, after its pictures and downloads. */
+function addShownFiles(wrap, shown) {
+  if (!wrap || !shown?.files?.length) return;
+  let strip = wrap.querySelector(':scope > .shown-files');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'shown-files';
+    wrap.querySelector(':scope > .bubble').before(strip);
+  }
+  const id = session?.id ?? null;
+  if (shown.note && ![...strip.children].some((c) => c.className === 'shown-note' && c.textContent === shown.note)) {
+    const note = document.createElement('div');
+    note.className = 'shown-note';
+    note.textContent = shown.note;
+    strip.append(note);
+  }
+  for (const file of shown.files) {
+    if (!file?.path || [...strip.children].some((c) => c.dataset?.path === file.path)) continue;
+    strip.append(shownCard(file, id));
+  }
+}
+
+/** "image · 2.0 KB", "text · 14 KB". */
+function shownFacts(file) {
+  return [file.kind && file.kind !== 'file' ? file.kind : (extOf(file.name) ? `.${extOf(file.name)}` : 'file'), formatBytes(file.bytes)].filter(Boolean).join(' · ');
+}
+
+function extOf(name) {
+  const m = /\.([A-Za-z0-9]{1,10})$/.exec(String(name ?? ''));
+  return m ? m[1].toLowerCase() : '';
+}
+
+/**
+ * One shown file: its name and facts, the tick that sends it with the next
+ * message, what can be done with it, and its view — read from where it is.
+ * A file that cannot be read as it was is an empty, unloaded card.
+ */
+function shownCard(file, id) {
+  const card = document.createElement('div');
+  card.className = 'shown-file';
+  card.dataset.path = file.path;
+  card.dataset.kind = file.kind ?? 'file';
+  card.dataset.tick = `shown:${file.path}`;
+  const line = file.kind === 'image' ? '' : fileReference({ path: file.path, name: file.name, bytes: file.bytes, ext: extOf(file.name) || null });
+  if (line) card.dataset.line = line;
+
+  const head = document.createElement('div');
+  head.className = 'shown-head';
+  const name = document.createElement('strong');
+  name.className = 'shown-name';
+  name.textContent = file.name ?? file.path;
+  name.title = file.path;
+  const facts = document.createElement('span');
+  facts.className = 'shown-facts';
+  facts.textContent = shownFacts(file);
+  head.append(name, facts);
+
+  const body = document.createElement('div');
+  body.className = 'shown-body';
+
+  const foot = document.createElement('div');
+  foot.className = 'shown-foot';
+  const tick = document.createElement('label');
+  tick.className = 'shown-tick';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = file.kind === 'image'
+    ? attachedTabsContext.some((item) => item.madeFrom === card.dataset.tick)
+    : input.value.includes(line);
+  tick.title = file.kind === 'image'
+    ? 'Attach this picture to your next message, so the model sees it. It is not sent otherwise.'
+    : 'Put this file’s path in your next message, so the model reads it. Its contents are not sent otherwise.';
+  tick.append(box, document.createTextNode('Show the model next message'));
+  const acts = document.createElement('span');
+  acts.className = 'shown-acts';
+  const act = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky shown-act';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  };
+  const copy = act('Copy path', 'Copy its full path on this machine', async (b) => {
+    flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');
+  });
+  acts.append(copy);
+  foot.append(tick, acts);
+  card.append(head, body, foot);
+
+  box.addEventListener('change', async () => {
+    if (file.kind === 'image') {
+      const ok = await setImageForNext(file, box.checked, () => shownBlob(id, file), card.dataset.tick);
+      if (!ok) box.checked = false;
+      return;
+    }
+    if (box.checked && !input.value.includes(line)) input.value = `${line}\n\n${input.value.replace(/^\s+/, '')}`;
+    if (!box.checked) input.value = input.value.replace(`${line}\n\n`, '').replace(line, '');
+    input.dispatchEvent(new Event('input'));
+  });
+
+  const download = () => act('Download', 'Save a copy of it, from where it is', async () => {
+    const res = await send(MSG.SHOWN_LINK, { id, path: file.path });
+    if (!res.ok) return notice(`Could not download ${file.name}: ${explainReply(res)}`);
+    const a = document.createElement('a');
+    a.href = res.data.url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.download = file.name ?? 'file';
+    a.click();
+    return undefined;
+  });
+
+  const unloaded = (why) => {
+    card.classList.add('is-unloaded');
+    box.disabled = true;
+    body.textContent = `Not available — ${why}`;
+  };
+  if (!id) {
+    unloaded('this conversation is not open.');
+    return card;
+  }
+  shownBlob(id, file).then(async ({ blob, kind, error, detail }) => {
+    if (!blob) {
+      if (error === 'too_large' || error === 'not_previewable') {
+        body.textContent = error === 'too_large' ? 'Too large to show here.' : 'No view for this kind of file.';
+        acts.prepend(download());
+        return;
+      }
+      unloaded(detail || 'it could not be read.');
+      return;
+    }
+    card.dataset.kind = kind;
+    if (kind === 'image') {
+      const frame = act('', 'Open the picture', () => openBlob(blob));
+      frame.className = 'shown-frame';
+      const img = document.createElement('img');
+      img.alt = file.name ?? 'A shown picture';
+      img.src = URL.createObjectURL(blob);
+      frame.append(img);
+      body.append(frame);
+    } else if (kind === 'text') {
+      const text = await blob.text();
+      const lines = text.split('\n');
+      let shownText = lines.slice(0, SHOWN_TEXT_LINES).join('\n');
+      if (shownText.length > SHOWN_TEXT_CHARS) shownText = shownText.slice(0, SHOWN_TEXT_CHARS);
+      const pre = document.createElement('pre');
+      pre.className = 'shown-text';
+      pre.textContent = shownText;
+      body.append(pre);
+      if (shownText.length < text.length) {
+        const more = document.createElement('div');
+        more.className = 'shown-more';
+        more.textContent = `The first ${Math.min(lines.length, SHOWN_TEXT_LINES).toLocaleString('en-US')} of ${lines.length.toLocaleString('en-US')} lines — Open shows all of it`;
+        body.append(more);
+      }
+      acts.prepend(act('Open', 'Open all of it, as text, in a new tab', () => openBlob(new Blob([blob], { type: 'text/plain;charset=utf-8' }))));
+    } else if (kind === 'pdf') {
+      acts.prepend(act('Open', 'Open the PDF in a new tab', () => openBlob(blob)));
+    } else if (kind === 'audio' || kind === 'video') {
+      const player = document.createElement(kind);
+      player.className = 'shown-player';
+      player.controls = true;
+      player.preload = 'metadata';
+      player.src = URL.createObjectURL(blob);
+      body.append(player);
+    }
+    acts.prepend(download());
+  });
+  return card;
 }
 
 /**
@@ -8712,6 +8933,8 @@ function drawRuns(t, runs) {
   for (const run of runs) if (run.image?.stored) addMadeImage(t.wrap, run.image);
   // And its downloads (D390).
   for (const run of runs) if (run.pack?.stored) addPackCard(t.wrap, run.pack);
+  // And the files it showed (D392).
+  for (const run of runs) if (run.shown?.files?.length) addShownFiles(t.wrap, run.shown);
 
   const shown = blocks.slice(-RUNS_DRAWN);
   const hidden = blocks.length - shown.length;
@@ -13452,6 +13675,37 @@ function renderTools() {
   // Not a choice: offered whenever something can draw for this chat (D385).
   host.append(pictureToolRow());
   host.append(packToolRow());
+  host.append(showToolRow());
+}
+
+/**
+ * `show_files` in the Tools tab (D392): not a choice, behind the same gate as
+ * `pack_files`. Showing a file never hands its contents to the model.
+ */
+function showToolRow() {
+  const media = chatMedia?.id && chatMedia.id === session?.id ? chatMedia : null;
+  const row = document.createElement('div');
+  row.className = 'section-item tool-info';
+  row.dataset.info = 'show_files';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.disabled = true;
+  box.checked = media?.show?.offered === true;
+  box.setAttribute('aria-label', 'show_files: offered wherever this chat can run commands');
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const label = document.createElement('strong');
+  label.textContent = 'show_files';
+  const note = document.createElement('span');
+  note.className = 'section-item-note';
+  note.textContent = media && media.show?.offered !== true
+    ? (media.show?.reason === 'off'
+      ? 'Not offered: running commands is off, and this reads files from the disk.'
+      : 'Not offered: this chat’s model cannot call tools.')
+    : 'Shows files and pictures in the chat from where they are. The model is not given them unless you tick one for your next message.';
+  text.append(label, note);
+  row.append(box, text);
+  return row;
 }
 
 /**

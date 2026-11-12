@@ -102,6 +102,9 @@ export const MSG = {
   DOWNLOADS: 'aida/downloads',
   DOWNLOAD_LINK: 'aida/downloadLink',
   DOWNLOAD_DELETE: 'aida/downloadDelete',
+  // A file `show_files` put in a chat (D392), read from where it is.
+  SHOWN_PREVIEW: 'aida/shownPreview',
+  SHOWN_LINK: 'aida/shownLink',
   // How far a conversation's transcript has got, polled by an idle panel so a
   // message sent from another device shows up (D216).
   SESSION_SYNC: 'aida/sessionSync',

@@ -1116,6 +1116,24 @@ whether it's offered and who draws, or why not.
   on a click. They are saved in `.aida/uploads/`, listed in Manage → Files,
   and kept on the reply, so a reopened conversation shows them again.
 
+### Files shown in a chat
+
+Ask a chat to show you something — "show me the chart", "let me see that
+config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
+
+- Each file gets a card before the reply: a picture drawn, text and code in a
+  fold (the first 200 lines; **Open** has all of it, always as text), a PDF to
+  open, audio and video to play, anything else with **Download**.
+- **Read from where it is.** Nothing is copied into `.aida`. A file moved,
+  deleted or replaced by a link is an empty card saying "Not available"; put
+  back, it shows again.
+- **The model doesn't read it.** It's told the name, kind and size only. Tick
+  **Show the model next message** to send a picture with your next message, or
+  to put a file's path line in it; or just ask.
+- Over 10 MB, a card offers Download instead of a view.
+- Offered where the chat can run commands, as `pack_files` is, and never for
+  the agent's own folder.
+
 ### Downloads from a chat
 
 Ask a chat for files — "zip up the report folder", "give me that log" — and it

@@ -93,6 +93,15 @@ function packRecord(pack) {
   return Object.fromEntries(keep.filter((k) => pack[k] !== undefined && pack[k] !== null).map((k) => [k, pack[k]]));
 }
 
+/** Shown files as the transcript keeps them (D392): where each is and what it was, never its bytes. */
+function shownRecordOf(shown) {
+  const keep = ['path', 'real', 'name', 'kind', 'mediaType', 'bytes', 'at'];
+  const files = (Array.isArray(shown?.files) ? shown.files : [])
+    .filter((f) => f && typeof f.path === 'string' && f.path)
+    .map((f) => Object.fromEntries(keep.filter((k) => f[k] !== undefined && f[k] !== null).map((k) => [k, f[k]])));
+  return { ...(typeof shown?.note === 'string' && shown.note ? { note: shown.note } : {}), files };
+}
+
 export function runRecord(run, output) {
   const denied = run.state === 'denied';
   // `failed`: it never got as far as an exit code — a window that would not
@@ -121,6 +130,8 @@ export function runRecord(run, output) {
     ...(run.image ? { image: imageRecord(run.image) } : {}),
     // Files it made into a download (D390), so a reopened transcript offers it again.
     ...(run.pack ? { pack: packRecord(run.pack) } : {}),
+    // Files it showed in the chat (D392), so a reopened transcript shows them again.
+    ...(run.shown?.files?.length ? { shown: shownRecordOf(run.shown) } : {}),
     // Where the whole of its output is, past the 256 KB kept here (D389).
     ...(run.log?.path ? { log: { path: run.log.path, parts: run.log.parts ?? 1, bytes: run.log.bytes ?? null } } : {}),
     ...(run.agent && run.state === 'finished'

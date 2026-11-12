@@ -1,0 +1,295 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import { createHandlers } from '../../extension/lib/worker-handlers.js';
+import { MSG } from '../../extension/lib/messages.js';
+
+/**
+ * The panel's side of `show_files` (D392): a card per file before the reply,
+ * read from where the file is; an unloaded card when it cannot be; and the
+ * tick that sends a picture, or a file's path line, with the next message.
+ * The panel's own functions, lifted and run (D139) over a small DOM.
+ */
+
+const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelCss = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+const source = (name) => {
+  let at = panelJs.indexOf(`\nfunction ${name}(`);
+  if (at < 0) at = panelJs.indexOf(`\nasync function ${name}(`);
+  assert.ok(at >= 0, `${name} is in panel.js`);
+  return panelJs.slice(at + 1, panelJs.indexOf('\n}\n', at) + 2);
+};
+const constLine = (name) => {
+  const line = panelJs.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0];
+  assert.ok(line, `${name} is a one-line const`);
+  return line;
+};
+
+class Node {
+  constructor(tag) {
+    Object.assign(this, {
+      tag, className: '', title: '', type: '', checked: false, disabled: false, alt: '', src: '', controls: false, preload: '',
+      children: [], parent: null, own: '', attrs: {}, handlers: {}, dataset: {},
+    });
+  }
+  get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this.own; }
+  set textContent(v) { this.children = []; this.own = String(v); }
+  get classList() {
+    return {
+      add: (c) => { if (!this.className.split(' ').includes(c)) this.className = `${this.className} ${c}`.trim(); },
+      contains: (c) => this.className.split(' ').includes(c),
+    };
+  }
+  append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } }
+  prepend(...kids) { for (const k of kids.reverse()) { k.parent = this; this.children.unshift(k); } }
+  before(node) {
+    const list = this.parent.children;
+    node.parent = this.parent;
+    list.splice(list.indexOf(this), 0, node);
+  }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener(type, fn) { this.handlers[type] = fn; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  is(sel) {
+    const classes = this.className.split(/\s+/);
+    if (sel === ':scope > .shown-files') return classes.includes('shown-files');
+    if (sel === ':scope > .bubble') return classes.includes('bubble');
+    throw new Error(`no stand-in for ${sel}`);
+  }
+  querySelector(sel) {
+    if (sel.startsWith(':scope > ')) return this.children.find((c) => c.is(sel)) ?? null;
+    return [...this.walk()].find((n) => n.is(sel)) ?? null;
+  }
+  find(fn) { return [...this.walk()].find(fn) ?? null; }
+  all(fn) { return [...this.walk()].filter(fn); }
+}
+
+const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); };
+const b64 = (s) => Buffer.from(s).toString('base64');
+
+/** Replies by path: `{ ok, data }` or `{ ok: false, error, detail }`. */
+function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
+  const sent = [];
+  const opened = [];
+  const clicked = [];
+  const copied = [];
+  const nextImage = [];
+  const input = { value: draft, dispatchEvent() {} };
+  const scope = {
+    document: {
+      createElement: (tag) => { const n = new Node(tag); if (tag === 'a') n.click = () => clicked.push({ href: n.href, download: n.download }); return n; },
+      createTextNode: (text) => Object.assign(new Node('#text'), { own: String(text) }),
+    },
+    input,
+    send: async (kind, payload) => {
+      sent.push([kind, payload]);
+      if (kind === 'link') return { ok: true, data: { url: `http://agent/uploads/download/t-${sent.length}` } };
+      return replies[payload.path] ?? { ok: false, error: 'unloaded', detail: 'It is no longer there: moved or deleted.' };
+    },
+    MSG: { SHOWN_PREVIEW: 'preview', SHOWN_LINK: 'link' },
+    explainReply: (res) => res.detail ?? res.error ?? 'failed',
+    blobFromBase64: (data, type) => new Blob([Buffer.from(data, 'base64')], { type }),
+    URL: { createObjectURL: (blob) => `blob:${blob.type}` },
+    openBlob: (blob) => opened.push(blob),
+    notice: () => {},
+    flash: (b, text) => { b.textContent = text; },
+    copyText: async (text) => { copied.push(text); return true; },
+    formatBytes: (n) => `${n} B`,
+    setImageForNext: async (file, on, read, key) => { nextImage.push({ name: file.name, on, key, read: await read() }); return true; },
+    Event: class { constructor(type) { this.type = type; } },
+    Blob,
+  };
+  const code = [
+    'let attachedTabsContext = [];',
+    `let session = { id: ${JSON.stringify(sessionId)} };`,
+    constLine('SHOWN_TEXT_LINES'),
+    constLine('SHOWN_TEXT_CHARS'),
+    'const shownReads = new Map();',
+    ...['fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard'].map(source),
+    'return { addShownFiles, shownCard, shownFacts };',
+  ].join('\n');
+  const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
+  const wrap = new Node('div');
+  const group = Object.assign(new Node('details'), { className: 'tool-group' });
+  const bubble = Object.assign(new Node('div'), { className: 'bubble' });
+  wrap.append(group, bubble);
+  return { ...api, wrap, input, sent, opened, clicked, copied, nextImage };
+}
+
+const file = (over = {}) => ({ path: '/work/notes.md', real: '/work/notes.md', name: 'notes.md', kind: 'text', mediaType: 'text/plain', bytes: 40, at: 1, ...over });
+const ok = (kind, mediaType, text) => ({ ok: true, data: { kind, mediaType, data: b64(text), bytes: text.length } });
+const button = (card, label) => card.find((n) => n.tag === 'button' && n.textContent === label);
+const bodyOf = (card) => card.find((n) => n.className === 'shown-body');
+
+test('shown files sit before the reply, once each however often drawn, under their note', async () => {
+  const h = lift({ replies: { '/work/notes.md': ok('text', 'text/plain', 'hi') } });
+  const shown = { note: 'Your notes', files: [file(), file({ path: '/work/b.md', name: 'b.md' })] };
+  h.addShownFiles(h.wrap, shown);
+  h.addShownFiles(h.wrap, shown);
+  assert.deepEqual(h.wrap.children.map((c) => c.className), ['tool-group', 'shown-files', 'bubble']);
+  const strip = h.wrap.children[1];
+  assert.deepEqual(strip.children.map((c) => c.className.split(' ')[0]), ['shown-note', 'shown-file', 'shown-file']);
+  assert.equal(strip.children[0].textContent, 'Your notes');
+  await settle();
+  assert.deepEqual(h.sent.map(([kind, p]) => [kind, p.id, p.path]), [['preview', 's1', '/work/notes.md'], ['preview', 's1', '/work/b.md']],
+    'read from the agent by conversation and path, once each');
+});
+
+test('a picture is drawn and opens whole; text shows its first 200 lines, Open has the rest; never as markup', async () => {
+  const many = Array.from({ length: 250 }, (_, i) => `line ${i + 1}`).join('\n');
+  const h = lift({
+    replies: {
+      '/work/chart.png': ok('image', 'image/png', 'PNGBYTES'),
+      '/work/log.txt': ok('text', 'text/plain', many),
+      '/work/page.html': ok('text', 'text/plain', '<script>alert(1)</script>'),
+    },
+  });
+  const pic = h.shownCard(file({ path: '/work/chart.png', name: 'chart.png', kind: 'image' }), 's1');
+  const log = h.shownCard(file({ path: '/work/log.txt', name: 'log.txt' }), 's1');
+  const page = h.shownCard(file({ path: '/work/page.html', name: 'page.html' }), 's1');
+  await settle();
+
+  const img = pic.find((n) => n.tag === 'img');
+  assert.equal(img.src, 'blob:image/png');
+  await pic.find((n) => n.className === 'shown-frame').handlers.click();
+  assert.equal(h.opened[0].type, 'image/png');
+
+  const pre = log.find((n) => n.tag === 'pre');
+  assert.equal(pre.textContent.split('\n').length, 200);
+  assert.equal(pre.textContent.split('\n').at(-1), 'line 200');
+  assert.match(log.find((n) => n.className === 'shown-more').textContent, /^The first 200 of 250 lines/);
+  await button(log, 'Open').handlers.click();
+  assert.equal(h.opened.at(-1).type, 'text/plain;charset=utf-8');
+  assert.equal(await h.opened.at(-1).text(), many, 'Open has all of it');
+
+  assert.equal(page.find((n) => n.tag === 'pre').textContent, '<script>alert(1)</script>', 'set as text');
+  assert.equal(page.find((n) => n.className === 'shown-more'), null, 'all of it fits');
+  assert.deepEqual(log.find((n) => n.className === 'shown-acts').children.map((b) => b.textContent), ['Download', 'Open', 'Copy path']);
+});
+
+test('a PDF has Open; audio and video play; each can be downloaded from where it is', async () => {
+  const h = lift({
+    replies: {
+      '/w/r.pdf': ok('pdf', 'application/pdf', '%PDF-1.7'),
+      '/w/s.mp3': ok('audio', 'audio/mpeg', 'ID3'),
+      '/w/v.mp4': ok('video', 'video/mp4', 'ftyp'),
+    },
+  });
+  const pdf = h.shownCard(file({ path: '/w/r.pdf', name: 'r.pdf', kind: 'pdf' }), 's1');
+  const song = h.shownCard(file({ path: '/w/s.mp3', name: 's.mp3', kind: 'audio' }), 's1');
+  const film = h.shownCard(file({ path: '/w/v.mp4', name: 'v.mp4', kind: 'video' }), 's1');
+  await settle();
+  await button(pdf, 'Open').handlers.click();
+  assert.equal(h.opened[0].type, 'application/pdf');
+  const audio = song.find((n) => n.tag === 'audio');
+  assert.deepEqual([audio.controls, audio.src], [true, 'blob:audio/mpeg']);
+  assert.equal(film.find((n) => n.tag === 'video').src, 'blob:video/mp4');
+  await button(film, 'Download').handlers.click();
+  assert.deepEqual(h.sent.at(-1), ['link', { id: 's1', path: '/w/v.mp4' }]);
+  assert.deepEqual(h.clicked, [{ href: 'http://agent/uploads/download/t-4', download: 'v.mp4' }]);
+});
+
+test('too large, or no view: said, with Download; moved or deleted: an empty, unloaded card', async () => {
+  const h = lift({
+    replies: {
+      '/w/big.log': { ok: false, error: 'too_large', detail: 'over 10 MB' },
+      '/w/blob.bin': { ok: false, error: 'not_previewable', detail: 'no view' },
+    },
+  });
+  const big = h.shownCard(file({ path: '/w/big.log', name: 'big.log' }), 's1');
+  const bin = h.shownCard(file({ path: '/w/blob.bin', name: 'blob.bin', kind: 'file' }), 's1');
+  const gone = h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1');
+  await settle();
+  assert.equal(bodyOf(big).textContent, 'Too large to show here.');
+  assert.ok(button(big, 'Download'));
+  assert.equal(bodyOf(bin).textContent, 'No view for this kind of file.');
+  assert.ok(button(bin, 'Download'));
+
+  assert.ok(gone.classList.contains('is-unloaded'));
+  assert.equal(bodyOf(gone).textContent, 'Not available — It is no longer there: moved or deleted.');
+  assert.equal(gone.find((n) => n.tag === 'input').disabled, true, 'nothing to send');
+  assert.equal(gone.find((n) => n.tag === 'img'), null);
+  assert.deepEqual(gone.find((n) => n.className === 'shown-acts').children.map((b) => b.textContent), ['Copy path']);
+  assert.equal(gone.find((n) => n.className === 'shown-name').textContent, 'gone.png', 'still named');
+
+  // Asked again on the next draw: a file put back shows again.
+  h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1');
+  await settle();
+  assert.equal(h.sent.filter(([, p]) => p.path === '/w/gone.png').length, 2);
+});
+
+test('the tick: a picture goes with the next message as a picture; any other file as its path line', async () => {
+  const h = lift({ replies: { '/w/chart.png': ok('image', 'image/png', 'PNG'), '/w/notes.md': ok('text', 'text/plain', 'x') }, draft: 'my question' });
+  const pic = h.shownCard(file({ path: '/w/chart.png', name: 'chart.png', kind: 'image', bytes: 3 }), 's1');
+  const notes = h.shownCard(file({ path: '/w/notes.md', name: 'notes.md', bytes: 40 }), 's1');
+  await settle();
+  assert.match(pic.find((n) => n.className === 'shown-tick').textContent, /Show the model next message/);
+
+  const picBox = pic.find((n) => n.tag === 'input');
+  picBox.checked = true;
+  await picBox.handlers.change();
+  assert.equal(h.nextImage[0].key, 'shown:/w/chart.png');
+  assert.equal(h.nextImage[0].read.blob.type, 'image/png', 'read from where it is');
+
+  const box = notes.find((n) => n.tag === 'input');
+  assert.equal(box.checked, false, 'not sent unless ticked');
+  box.checked = true;
+  await box.handlers.change();
+  assert.match(h.input.value, /^File on this machine: \/w\/notes\.md \(notes\.md\) · 40 B · \.md — read it with a shell command/);
+  assert.match(h.input.value, /\n\nmy question$/);
+  assert.equal(notes.dataset.line, h.input.value.split('\n\n')[0]);
+  box.checked = false;
+  await box.handlers.change();
+  assert.equal(h.input.value, 'my question', 'unticked, the line goes');
+});
+
+test('after sending, a shown file\'s tick follows the draft and the attachments', () => {
+  const card = (kind, path, line) => {
+    const c = Object.assign(new Node('div'), { className: 'shown-file' });
+    c.dataset = { kind, tick: `shown:${path}`, ...(line ? { line } : {}) };
+    const label = Object.assign(new Node('label'), { className: 'shown-tick' });
+    const box = Object.assign(new Node('input'), { checked: true });
+    label.append(box);
+    c.append(label);
+    return { c, box };
+  };
+  const pic = card('image', '/w/a.png');
+  const doc = card('text', '/w/n.md', 'File on this machine: /w/n.md');
+  const all = [pic.c, doc.c];
+  const input = { value: 'a question' };
+  const sync = new Function('document', 'input', 'attachedTabsContext', `${source('syncMadeImageTicks')}\nreturn syncMadeImageTicks;`)(
+    { querySelectorAll: (sel) => (sel === '.shown-file' ? all : []) }, input, [],
+  );
+  for (const c of all) c.querySelector = (sel) => (sel === '.shown-tick input' ? c.find((n) => n.tag === 'input') : null);
+  sync();
+  assert.deepEqual([pic.box.checked, doc.box.checked], [false, false], 'sent: neither is waiting any more');
+  input.value = 'File on this machine: /w/n.md\n\nagain';
+  sync();
+  assert.equal(doc.box.checked, true);
+});
+
+test('with no conversation open there is nothing to read: unloaded', () => {
+  const h = lift();
+  const card = h.shownCard(file(), null);
+  assert.ok(card.classList.contains('is-unloaded'));
+  assert.equal(h.sent.length, 0);
+});
+
+test('wired: drawn live, on joining a turn, on a reread; kept with its run; handlers, Tools row and styles', () => {
+  const condenseRun = new Function('condense', `${source('condenseRun')}\nreturn condenseRun;`)((t) => ({ text: t }));
+  const shown = { files: [file()] };
+  assert.deepEqual(condenseRun({ jobId: 'h-1', command: 'show_files {}', shown }).shown, shown);
+  assert.equal(condenseRun({ jobId: 'h-1', command: 'x', shown: { files: [] } }).shown, undefined);
+  const live = panelJs.slice(panelJs.indexOf("      case 'tool_finished': {"), panelJs.indexOf("      case 'tool_finished': {") + 6000);
+  assert.match(live, /if \(event\.shown\?\.files\?\.length\) \{\s+run\.shown = event\.shown;\s+addShownFiles\(first\.wrap, event\.shown\);/);
+  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.shown\?\.files\?\.length\) addShownFiles\(t\.wrap, run\.shown\);/);
+  assert.match(panelJs, /const shownFiles = run\.shown \?\? kept\?\.shown;\s+if \(shownFiles\?\.files\?\.length\) \{\s+runFor\(run\.jobId\)\.shown = shownFiles;\s+addShownFiles\(first\.wrap, shownFiles\);/);
+  assert.match(source('syncMadeImageTicks'), /for \(const card of document\.querySelectorAll\('\.shown-file'\)\)/);
+  assert.match(source('setImageForNext'), /^async function setImageForNext\(image, on, read = madeImageBlob, key = image\.stored\)/);
+  for (const kind of [MSG.SHOWN_PREVIEW, MSG.SHOWN_LINK]) assert.equal(typeof createHandlers()[kind], 'function', kind);
+  assert.match(panelJs, /host\.append\(packToolRow\(\)\);\n  host\.append\(showToolRow\(\)\);/);
+  assert.match(source('showToolRow'), /box\.disabled = true;\s+box\.checked = media\?\.show\?\.offered === true;/);
+  assert.match(panelCss, /\.shown-file\.is-unloaded \{[^}]*border-style: dashed/);
+  assert.match(panelCss, /\.shown-text \{[^}]*white-space: pre/);
+});
