@@ -7,6 +7,7 @@ import { log } from '../logger.js';
 import { IMAGE_TOOL, imageTool, makeImage, pictureRoute } from './images.js';
 import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
 import { SHOW_TOOL, showTool, showFiles, rememberShown } from './show.js';
+import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -27,6 +28,10 @@ import { SHOW_TOOL, showTool, showFiles, rememberShown } from './show.js';
  *     write one, never run one — only the user's tick in the Scheduler tab
  *     turns it on, and a change the model makes to its command, shell or time
  *     turns it off again.
+ *   - **`list_memory`**, **`add_memory`**, **`update_memory`** and
+ *     **`remove_memory`** (Memory tab, `session.autoMemory`, on unless turned
+ *     off): read and change long-term and short-term memory (D399,
+ *     chat/memory-tools.js).
  *
  * The rules `ask_agent` keeps, kept here too: never offered to a turn running
  * as another conversation's subagent, never offered to a model that cannot
@@ -43,6 +48,7 @@ export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
+  ...MEMORY_TOOLS,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -424,6 +430,8 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
       if (tool) out.push(tool);
     }
   }
+  // Memory (D399): on unless the Memory tab turned it off.
+  out.push(...memoryTools(ctx, session));
   // Wherever something can draw for this chat (D378, D385): its own provider,
   // or the key its Settings chose. No tick: asking for a picture is asking
   // for this, and the Tools tab only says whether it is offered.
@@ -896,9 +904,13 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
+  const memory = createMemoryCalls(ctx, { sessionId, call, refresh });
+
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
+      const remembered = memory.run(name, input);
+      if (remembered) return remembered;
       if (name === SHOW_TOOL) return show(input);
       if (name === IMAGE_TOOL) return generateImage(input);
       if (name === PACK_TOOL) return pack(input);

@@ -1578,6 +1578,8 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
   await ctx.sessions.flush(sessionId);
   ctx.live?.announce?.(sessionId, saved.at, null);
+  // Short-term memory's first line is the summary (D399).
+  ctx.live?.announceActivity?.(sessionId, 'memory');
   log.info('session_compacted', { id: sessionId, covers: group.covers.length });
   return { ok: true, compaction: group, replaced: group.covers.length };
 }

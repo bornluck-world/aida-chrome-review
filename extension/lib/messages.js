@@ -126,8 +126,17 @@ export const MSG = {
    */
   LIVE_POKE: 'aida/livePoke',
   SESSION_DELETE: 'aida/sessionDelete',
-  // The long-term store, shared by every session.
-  SAVE_MEMORY: 'aida/saveMemory',
+  // Memory as lists (D399): long-term, shared by every session, and each
+  // session's short-term; MEMORY_ALL is Manage → Memory.
+  MEMORY_ALL: 'aida/memoryAll',
+  MEMORY_LONG_ADD: 'aida/memoryLongAdd',
+  MEMORY_LONG_PATCH: 'aida/memoryLongPatch',
+  MEMORY_LONG_DELETE: 'aida/memoryLongDelete',
+  SESSION_MEMORY: 'aida/sessionMemory',
+  SESSION_MEMORY_ADD: 'aida/sessionMemoryAdd',
+  SESSION_MEMORY_PATCH: 'aida/sessionMemoryPatch',
+  SESSION_MEMORY_DELETE: 'aida/sessionMemoryDelete',
+  SESSION_MEMORY_TO_LONG: 'aida/sessionMemoryToLong',
   // Every skill on disk, so the panel can draw a box per skill. Which ones are
   // in play for a turn is a different question, and `/chat/preview` answers it.
   SKILLS: 'aida/skills',

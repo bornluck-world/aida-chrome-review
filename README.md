@@ -1165,6 +1165,29 @@ calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
   running commands isn't off for it. The Tools tab shows it, under
   `generate_image`, with a tick that can't be clicked.
 
+### Memory
+
+A conversation's **Memory** tab holds two lists of short lines
+([D399](SUMMARIZE.md#d399)). Every ticked line goes into the system prompt of
+every turn, long-term first:
+
+- **Long-term** is shared by every conversation. Its first line is always sent
+  and only you write it; it holds what the single long-term text held before.
+  Every other line has a tick **per chat**: unticking one leaves it out of this
+  conversation only. A new line is on in every chat until someone unticks it
+  there. Stored in `.aida/memory.json`.
+- **Short-term** is this conversation's own. Its first line is the summary
+  **Compact** writes, always sent; the other lines have ticks. Stored in the
+  conversation's file.
+- **Edit** changes a line in place; **Delete** takes two presses. A first line
+  can be edited but never unticked or deleted. **Add** under each list adds a
+  line, ticked.
+- **The model keeps memory too**, with `list_memory`, `add_memory`,
+  `update_memory` and `remove_memory`, while the tab's tick **Let the model
+  keep memory** is on (it is by default). It adds short-term lines unless you
+  say the memory is for every chat. It can't change either first line. A line
+  it wrote says "by model". What it adds is sent from the next message on.
+
 ### Chat Settings
 
 The last of a conversation's tabs, **Settings**, holds the models that serve it
@@ -1369,10 +1392,14 @@ to plan something and remind you, or to move a reminder to Friday.
 
 ### Manage
 
-**Manage**, beside Chat, lists everything at once in three tabs: **Chat List**
-(every conversation), **Scheduler List** (every task) and **Files**, with
+**Manage**, beside Chat, lists everything at once in four tabs: **Chat List**
+(every conversation), **Scheduler List** (every task), **Files**, with
 **Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
-or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)). Each list redraws when something changes on any device, and
+or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)),
+and **Memory** ([D399](SUMMARIZE.md#d399)): **Long-term**, every shared line
+with how many chats leave it out and the chat a line came from; or
+**Short-term**, every chat's lines **By chat** or **All** together, newest
+first, where **Make long-term** moves a line to the shared list. Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right

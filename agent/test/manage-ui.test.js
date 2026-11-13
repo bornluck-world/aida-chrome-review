@@ -381,7 +381,7 @@ test('a live frame redraws Manage only while it is showing, once for a burst', (
   t.context.__view = 'chat';
   t.api.refreshManageSoon();
   assert.equal(t.timers.length, 2, 'not while another tab is showing');
-  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);[^\n]*\n(?:[^\n]*\n){0,8}?\s*return;/);
+  assert.match(panelJs, /if \(event\?\.type === 'activity'\) \{[\s\S]{0,300}?refreshManageSoon\(\);[^\n]*\n(?:[^\n]*\n){0,12}?\s*return;/);
 });
 
 test('#tN follows the order dragged in the Scheduler tab, as that tab numbers it', async () => {
@@ -441,7 +441,7 @@ test('both lists are searchable: every word typed, any case, any order; the coun
 
   assert.match(panelHtml, /id="manageChatSearch"/);
   assert.match(panelHtml, /id="manageTaskSearch"/);
-  assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,200}?renderManage\(\)/, 'typing filters at once, without a read');
+  assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,320}?renderManage\(\)/, 'typing filters at once, without a read');
 });
 
 test('a dot on each task, in Queue and By chat, green while it runs and grey otherwise', async () => {
@@ -531,9 +531,9 @@ const button = (row, label) => {
   return walk(row);
 };
 
-test('Files is the third Manage tab; it is read when opened, and with every Manage read while it shows', async () => {
+test('Files is the third Manage tab, before Memory (D399); it is read when opened, and with every Manage read while it shows', async () => {
   const nav = panelHtml.slice(panelHtml.indexOf('aria-label="Manage sections"'), panelHtml.indexOf('</nav>', panelHtml.indexOf('aria-label="Manage sections"')));
-  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles']);
+  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageTabMemory']);
   assert.match(panelHtml, /id="manageFilesPanel" hidden/);
 
   const t = tab({ uploads: { files: [upload()], totalBytes: 2048 } });

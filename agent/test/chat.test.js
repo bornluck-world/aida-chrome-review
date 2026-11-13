@@ -376,7 +376,7 @@ test('a model that only thinks is told apart from one that says nothing', async 
   assert.match(body.detail, /Lower its reasoning effort/);
 });
 
-test("a session's memory reaches the prompt, and its toggle takes it away", async (t) => {
+test("a session's memory reaches the prompt, and a long-term line it unticks does not (D399)", async (t) => {
   const agent = await startTestAgent({ shellMode: 'off', skills: {} });
   t.after(() => agent.close());
   withProvider(agent, stubProvider([]));
@@ -390,13 +390,17 @@ test("a session's memory reaches the prompt, and its toggle takes it away", asyn
   assert.match(on.body.system, /What AIDA remembers[\s\S]*PowerShell 7/);
   assert.match(on.body.system, /Conversation so far[\s\S]*C: earlier/);
 
-  // The toggle is off, so the shared store does not apply here — and nothing
-  // was deleted to achieve that, which is the whole point of it being a switch.
-  agent.ctx.sessions.update(s.id, { useLongMemory: false });
+  // A long-term line unticked here is not sent here, and nothing was deleted
+  // to achieve that. Long-term's first line is always sent (D399).
+  const tea = agent.ctx.sessions.addLong({ text: 'the user drinks tea' }).fragment;
+  const both = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
+  assert.match(both.body.system, /What AIDA remembers\n\nthe user prefers PowerShell 7\n- the user drinks tea/);
+  agent.ctx.sessions.update(s.id, { longOff: [tea.id] });
   const off = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
-  assert.doesNotMatch(off.body.system, /PowerShell 7/);
+  assert.doesNotMatch(off.body.system, /drinks tea/);
+  assert.match(off.body.system, /PowerShell 7/, 'the first line is always sent');
   assert.match(off.body.system, /C: earlier/, "the session's own memory is unaffected");
-  assert.equal(agent.ctx.sessions.longMemory, 'the user prefers PowerShell 7');
+  assert.equal(agent.ctx.sessions.longList().length, 2);
 
   // And a turn with no session named behaves exactly as it did before sessions
   // existed: the caller's text and nothing else.
@@ -430,7 +434,7 @@ test('a session may narrow skills and tools, and may not widen them', async (t) 
 
   const s = agent.ctx.sessions.create();
   // Tasks off (on in a new conversation, D394): their tools are not what this lists.
-  agent.ctx.sessions.update(s.id, { autoTasks: false });
+  agent.ctx.sessions.update(s.id, { autoTasks: false, autoMemory: false });
   const before = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(before.body.skills.sort(), ['alpha', 'beta'], 'no opinion means both auto-load');
 
@@ -640,7 +644,7 @@ test('ticking a tool cannot raise the shell ceiling', async (t) => {
   withProvider(agent, { ...stubProvider([]), supportsTools: true });
 
   const s = agent.ctx.sessions.create();
-  agent.ctx.sessions.update(s.id, { tools: ['run_powershell'], autoTasks: false });
+  agent.ctx.sessions.update(s.id, { tools: ['run_powershell'], autoTasks: false, autoMemory: false });
   const { body } = await postJson(agent, '/chat/preview', { provider: 'stub', sessionId: s.id });
   assert.deepEqual(body.tools, []);
 });

@@ -939,10 +939,31 @@ body.panel { min-width: 360px; }
 .tag-reselect { cursor: pointer; }
 .tag-reselect:hover, .tag-reselect:focus-visible { text-decoration: underline; }
 
-.memory-label { font-size: 10.5px; color: var(--muted); margin-top: 4px; }
-.memory-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.memory-actions button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 10px; margin-left: auto; }
-.memory-state { font-size: 10px; color: var(--muted); }
+.memory-label { font-size: 10.5px; color: var(--muted); margin-top: 8px; }
+/* Memory as lists (D399): one row per line, in the chat's Memory tab and Manage → Memory. */
+.memory-auto { font-size: 11px; color: var(--fg); margin: 2px 0 0; }
+.memory-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+.memory-row {
+  display: flex; flex-direction: column; gap: 2px; padding: 5px 8px; min-width: 0;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--field);
+}
+.memory-row.is-first { border-style: dashed; }
+.memory-row.is-off .memory-text { color: var(--muted); }
+.memory-row-head { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+/* ui.css makes every input full width and padded. */
+.memory-tick { width: auto; margin: 2px 0 0; padding: 0; flex: 0 0 auto; }
+.memory-text { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.8em; overflow: auto; }
+.memory-text.is-empty { color: var(--muted); font-style: italic; }
+.memory-edit { width: 100%; font-size: 11.5px; }
+.memory-edit-bar { display: flex; align-items: center; gap: 8px; }
+.memory-edit-bar .secondary { font-size: 10.5px; padding: 3px 10px; }
+.memory-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 10.5px; color: var(--muted); line-height: 1.3; }
+.memory-acts { display: flex; flex-wrap: wrap; gap: 0 8px; margin-left: auto; }
+.memory-act { font-size: 10.5px; padding: 1px 0; white-space: nowrap; }
+.memory-act.is-armed { color: var(--bad); font-weight: 650; }
+.memory-add { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; }
+.memory-add textarea { flex: 1 1 auto; min-width: 0; resize: vertical; }
+.memory-add button { flex: 0 0 auto; font-size: 10.5px; padding: 4px 10px; }
 .chat-section textarea {
   width: 100%;
   font-family: var(--mono);

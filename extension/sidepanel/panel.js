@@ -7732,7 +7732,6 @@ let session = null;
 let sessionList = [];
 /** A rename is being typed: set by a keystroke in the name box, cleared when it loses focus. */
 let renamingSession = false;
-let longMemory = '';
 let transcriptTimer = null;
 
 /** Sessions are the panel's own furniture: never let one failure blank the tab. */
@@ -7754,7 +7753,6 @@ async function loadSessions({ prefer = null } = {}) {
   showError(el('sessionState') ?? el('notice'), null, { toggleHidden: true });
 
   sessionList = res.data.sessions ?? [];
-  longMemory = res.data.longMemory ?? '';
 
   const stored = (await getSettings()).sessionId;
   const wanted = [prefer, session?.id, stored].find((id) => id && sessionList.some((s) => s.id === id));
@@ -7893,7 +7891,8 @@ async function refreshSessionSettings() {
       ttsModel: next.ttsModel ?? null,
       fallback: next.fallback ?? null,
       shortMemory: next.shortMemory ?? '',
-      useLongMemory: next.useLongMemory !== false,
+      autoMemory: next.autoMemory !== false,
+      longOff: Array.isArray(next.longOff) ? next.longOff : null,
     };
     renderAutoTicks();
     conversationSummary = session.shortMemory;
@@ -10145,6 +10144,9 @@ function startLive() {
       // And the picker's working dots, for every conversation (D310): a turn
       // starting in one that is not on screen used to show nothing here.
       if (event.change === 'turn') refreshTurnDotsSoon();
+      // Memory changed somewhere (D399): long-term is every chat's, so the
+      // Memory tab reads again whichever conversation it was.
+      if (event.change === 'memory' && activeView === 'chat' && chatSection === 'memory') loadMemory();
       return;
     }
     if (event?.type === 'scheduler_changed') {
@@ -12517,14 +12519,19 @@ async function saveAgents(next) {
 // A function rather than a constant, so a render during start-up — before
 // this line has run — still finds it.
 function autoTicks() {
-  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks']];
+  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks'], ['memoryAuto', 'autoMemory']];
+}
+
+/** Whether a tick is on: memory's is on unless turned off (D399); the others are off unless turned on. */
+function autoTickOn(field, record) {
+  return field === 'autoMemory' ? record?.[field] !== false : record?.[field] === true;
 }
 
 function renderAutoTicks() {
   for (const [id, field] of autoTicks()) {
     const box = el(id);
     if (!box) continue;
-    box.checked = session?.[field] === true;
+    box.checked = autoTickOn(field, session);
     box.disabled = !session;
   }
 }
@@ -14149,60 +14156,281 @@ el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageMod
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
 
-/* ---------- Chat: memory ---------- */
+/* ---------- Chat: memory, as two lists (D399) ---------- */
 
-function renderMemory() {
-  const long = el('memoryLong');
-  const short = el('memoryShort');
-  if (!long || !short) return;
-  long.value = longMemory;
-  short.value = session?.shortMemory ?? '';
-  el('memoryUseLong').checked = session?.useLongMemory !== false;
-  renderMemorySize();
+/** This chat's memory as the agent last said it: `{ id, long, short }`, each line with `on` and `first`. */
+let memoryLists = null;
+/** A redraw that waited for a line being edited to be saved or put down. */
+let memoryRedrawWaiting = false;
+
+/** What an empty first line says instead of nothing. */
+const MEMORY_FIRST_EMPTY = {
+  long: 'Empty — Edit to write what every conversation should know.',
+  short: 'Empty until Compact writes the summary here.',
+};
+
+/** Ticked lines' characters, which every turn carries. */
+function memoryChars(lists) {
+  return [...(lists?.long ?? []), ...(lists?.short ?? [])]
+    .filter((f) => f.on !== false)
+    .reduce((sum, f) => sum + String(f.text ?? '').trim().length, 0);
 }
 
-function renderMemorySize() {
-  const used = (el('memoryUseLong')?.checked ? el('memoryLong').value.length : 0)
-    + el('memoryShort').value.length;
-  // Stated, because both go into every request: memory is a standing cost per
-  // turn rather than a one-off, and on a 32k local window it is a real bite.
-  el('memoryCount').textContent = `${used.toLocaleString()} chars in every turn`;
-}
+/**
+ * One memory line (D399): its tick, its text, who wrote it, and what can be
+ * done with it. Shared by the chat's Memory tab and Manage → Memory.
+ *
+ * `opts`: `scope` (`long`|`short`); `onTick(f, on)` draws a tick, which a
+ * first line has disabled; `onSave(f, text)`, `onDelete(f)` and
+ * `onToLong(f)` draw Edit, Delete and Make long-term, never Delete or Make
+ * long-term on a first line; `facts` and `chips` add to its line of facts.
+ */
+function memoryRow(f, opts = {}) {
+  const row = document.createElement('div');
+  row.className = 'memory-row';
+  row.dataset.id = f.id;
+  row.classList.toggle('is-first', f.first === true);
+  row.classList.toggle('is-off', f.on === false);
 
-el('memoryLong')?.addEventListener('input', renderMemorySize);
-el('memoryShort')?.addEventListener('input', renderMemorySize);
-el('memoryUseLong')?.addEventListener('change', async () => {
-  renderMemorySize();
-  if (!session) return;
-  const useLongMemory = el('memoryUseLong').checked;
-  session = { ...session, useLongMemory };
-  const res = await send(MSG.SESSION_PATCH, { id: session.id, useLongMemory });
-  if (res.ok) session = { ...session, ...res.data };
-  if (overviewOpen()) refreshSentBody();
-});
-
-el('memorySave')?.addEventListener('click', async () => {
-  const state = el('memoryState');
-  const long = el('memoryLong').value;
-  const short = el('memoryShort').value;
-
-  const saved = await send(MSG.SAVE_MEMORY, { long });
-  if (!saved.ok) return void showError(state, `Could not save: ${explainReply(saved)}`);
-  longMemory = saved.data.long;
-
-  if (session) {
-    const res = await send(MSG.SESSION_PATCH, { id: session.id, shortMemory: short });
-    if (!res.ok) return void showError(state, `Could not save this conversation's memory: ${explainReply(res)}`);
-    session = { ...session, ...res.data };
-    // The compaction summary and short-term memory are the same text, so an
-    // edit here is an edit to what the next turn is told about the past.
-    conversationSummary = session.shortMemory ?? '';
+  const head = document.createElement('div');
+  head.className = 'memory-row-head';
+  if (opts.onTick) {
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = 'memory-tick';
+    box.checked = f.first === true || f.on !== false;
+    box.disabled = f.first === true;
+    box.title = f.first
+      ? 'The first line is always sent.'
+      : (opts.scope === 'long' ? 'Send this line in this conversation.' : 'Send this line with every message here.');
+    box.addEventListener('change', () => opts.onTick(f, box.checked));
+    head.append(box);
   }
+  const text = document.createElement('div');
+  text.className = 'memory-text';
+  const said = String(f.text ?? '').trim();
+  text.textContent = said || (f.first ? MEMORY_FIRST_EMPTY[opts.scope] ?? '' : '');
+  text.classList.toggle('is-empty', !said);
+  head.append(text);
 
-  state.textContent = 'Saved.';
-  renderMemorySize();
+  const meta = document.createElement('div');
+  meta.className = 'memory-meta';
+  const facts = document.createElement('span');
+  facts.className = 'memory-facts';
+  facts.textContent = [
+    f.first ? (opts.scope === 'short' ? 'Summary · always sent' : 'First line · always sent') : null,
+    f.by === 'model' ? 'by model' : null,
+    ...(opts.facts ?? []),
+  ].filter(Boolean).join(' · ');
+  meta.append(facts, ...(opts.chips ?? []));
+
+  const acts = document.createElement('span');
+  acts.className = 'memory-acts';
+  const act = (label, title, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky memory-act';
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener('click', () => onClick(b));
+    return b;
+  };
+  if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, text, f, opts)));
+  if (opts.onToLong && !f.first) {
+    acts.append(act('Make long-term', 'Move this line to long-term memory, sent to every conversation', () => opts.onToLong(f)));
+  }
+  if (opts.onDelete && !f.first) {
+    // Twice, as a download's: the first press says the line goes.
+    let armed = false;
+    const del = act('Delete', 'Forget this line', async (b) => {
+      if (!armed) {
+        armed = true;
+        b.textContent = 'Confirm delete';
+        b.classList.add('is-armed');
+        return;
+      }
+      b.disabled = true;
+      await opts.onDelete(f);
+    });
+    del.addEventListener('blur', () => {
+      armed = false;
+      del.textContent = 'Delete';
+      del.classList.remove('is-armed');
+    });
+    acts.append(del);
+  }
+  meta.append(acts);
+  row.append(head, meta);
+  return row;
+}
+
+/** Edit in place: the text becomes a box, with Save and Cancel. */
+function editMemoryRow(row, text, f, opts) {
+  if (row.querySelector('.memory-edit')) return;
+  const box = document.createElement('textarea');
+  box.className = 'memory-edit';
+  box.rows = Math.min(8, Math.max(2, String(f.text ?? '').split('\n').length));
+  box.spellcheck = false;
+  box.value = f.text ?? '';
+  const bar = document.createElement('div');
+  bar.className = 'memory-edit-bar';
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'secondary';
+  save.textContent = 'Save';
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.className = 'linky';
+  cancel.textContent = 'Cancel';
+  bar.append(save, cancel);
+  text.hidden = true;
+  text.after(box, bar);
+  box.focus();
+  const close = () => {
+    box.remove();
+    bar.remove();
+    text.hidden = false;
+    redrawHeldMemory();
+  };
+  cancel.addEventListener('click', close);
+  save.addEventListener('click', async () => {
+    save.disabled = true;
+    const ok = await opts.onSave(f, box.value);
+    if (ok === false) {
+      save.disabled = false;
+      return;
+    }
+    close();
+  });
+}
+
+/** Whether a line is being edited in this host: a redraw would throw the typing away. */
+function memoryEditing(host) {
+  return Boolean(host?.querySelector('.memory-edit'));
+}
+
+/** After an edit is saved or put down, the redraws it held back. */
+function redrawHeldMemory() {
+  if (memoryRedrawWaiting && !memoryEditing(el('chatMemoryPanel'))) {
+    memoryRedrawWaiting = false;
+    drawMemory();
+  }
+  if (manageMemoryWaiting && !memoryEditing(el('manageMemoryList'))) {
+    manageMemoryWaiting = false;
+    renderManageMemory();
+  }
+}
+
+/** Read this chat's memory again and draw it. */
+function renderMemory() {
+  renderAutoTicks();
+  return loadMemory();
+}
+
+async function loadMemory() {
+  if (!session) {
+    memoryLists = null;
+    drawMemory();
+    return;
+  }
+  const id = session.id;
+  const res = await send(MSG.SESSION_MEMORY, { id });
+  if (session?.id !== id) return;
+  if (!res.ok) {
+    showError(el('memoryState'), `Could not read memory: ${explainReply(res)}`, { toggleHidden: true });
+    return;
+  }
+  showError(el('memoryState'), '', { toggleHidden: true });
+  memoryLists = { id, long: res.data?.long ?? [], short: res.data?.short ?? [] };
+  // The summary is short-term's first line: kept in step with what a turn compacts on.
+  const summary = memoryLists.short.find((f) => f.first)?.text;
+  if (typeof summary === 'string') {
+    session = { ...session, shortMemory: summary };
+    conversationSummary = summary;
+  }
+  drawMemory();
+}
+
+/** Something about memory was saved: say so if it failed, read it again, and refresh Overview. */
+async function memorySaved(res, what) {
+  showError(el('memoryState'), res.ok ? '' : `Could not ${what}: ${explainReply(res)}`, { toggleHidden: true });
+  await loadMemory();
   if (overviewOpen()) refreshSentBody();
-});
+  return res.ok;
+}
+
+/** A long-term tick, for this chat only: the lines it leaves out, sent whole. */
+async function tickLongMemory(f, on) {
+  if (!session || !memoryLists) return;
+  const id = session.id;
+  const longOff = memoryLists.long
+    .filter((x) => !x.first && (x.id === f.id ? !on : x.on === false))
+    .map((x) => x.id);
+  const res = await send(MSG.SESSION_PATCH, { id, longOff });
+  if (res.ok && session?.id === id) session = { ...session, longOff };
+  await memorySaved(res, 'save that tick');
+}
+
+function memoryHandlers(scope) {
+  const id = () => session?.id;
+  return scope === 'long'
+    ? {
+      scope,
+      onTick: tickLongMemory,
+      onSave: async (f, text) => memorySaved(await send(MSG.MEMORY_LONG_PATCH, { fid: f.id, text }), 'save the line'),
+      onDelete: async (f) => memorySaved(await send(MSG.MEMORY_LONG_DELETE, { fid: f.id }), 'delete the line'),
+    }
+    : {
+      scope,
+      onTick: async (f, on) => memorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id: id(), fid: f.id, on }), 'save that tick'),
+      onSave: async (f, text) => memorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id: id(), fid: f.id, text }), 'save the line'),
+      onDelete: async (f) => memorySaved(await send(MSG.SESSION_MEMORY_DELETE, { id: id(), fid: f.id }), 'delete the line'),
+    };
+}
+
+function drawMemory() {
+  const longHost = el('memoryLongList');
+  const shortHost = el('memoryShortList');
+  if (!longHost || !shortHost) return;
+  if (memoryEditing(el('chatMemoryPanel'))) {
+    memoryRedrawWaiting = true;
+    return;
+  }
+  const lists = memoryLists?.id && memoryLists.id === session?.id ? memoryLists : null;
+  longHost.replaceChildren(...(lists?.long ?? []).map((f) => memoryRow(f, memoryHandlers('long'))));
+  shortHost.replaceChildren(...(lists?.short ?? []).map((f) => memoryRow(f, memoryHandlers('short'))));
+  for (const id of ['memoryLongNew', 'memoryLongAdd', 'memoryShortNew', 'memoryShortAdd']) {
+    if (el(id)) el(id).disabled = !session;
+  }
+  // Stated, because every ticked line goes into every request: memory is a
+  // standing cost per turn rather than a one-off, and on a 32k local window it
+  // is a real bite.
+  el('memoryCount').textContent = lists ? `${memoryChars(lists).toLocaleString()} chars in every turn` : '';
+}
+
+async function addMemoryLine(scope) {
+  if (!session) return;
+  const box = el(scope === 'long' ? 'memoryLongNew' : 'memoryShortNew');
+  const text = box.value.trim();
+  if (!text) return;
+  const res = scope === 'long'
+    ? await send(MSG.MEMORY_LONG_ADD, { text })
+    : await send(MSG.SESSION_MEMORY_ADD, { id: session.id, text });
+  if (res.ok) box.value = '';
+  await memorySaved(res, 'add the line');
+}
+
+el('memoryLongAdd')?.addEventListener('click', () => addMemoryLine('long'));
+el('memoryShortAdd')?.addEventListener('click', () => addMemoryLine('short'));
+for (const [box, scope] of [['memoryLongNew', 'long'], ['memoryShortNew', 'short']]) {
+  // Enter adds; Shift+Enter is a new line inside it.
+  el(box)?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      addMemoryLine(scope);
+    }
+  });
+}
 
 
 /**
@@ -15950,7 +16178,7 @@ let manageTimer = null;
 let managePoll = null;
 const MANAGE_POLL_MS = 30_000;
 /** What is typed in each list's search box; filtered here, so a read keeps it. */
-let manageSearch = { chats: '', tasks: '', files: '' };
+let manageSearch = { chats: '', tasks: '', files: '', memory: '' };
 /** Which Manage tab is showing; Files is read only while it is. */
 let manageSection = 'chats';
 /** `.aida/uploads/`, as `/uploads` last said. */
@@ -16462,6 +16690,8 @@ async function loadManage() {
       // Which conversations a file is in changes as they are written, so the
       // Files list is read on the same occasions — but only while it shows.
       if (manageSection === 'files') await loadManageFileView();
+      // Memory is read on the same occasions, while it shows (D399).
+      if (manageSection === 'memory') await loadManageMemory();
       renderManage();
     } while (manageAgain);
   })();
@@ -16485,13 +16715,16 @@ function setManageSection(name) {
     ['chats', 'manageTabChats', 'manageChatsPanel'],
     ['tasks', 'manageTabTasks', 'manageTasksPanel'],
     ['files', 'manageTabFiles', 'manageFilesPanel'],
+    ['memory', 'manageTabMemory', 'manageMemoryPanel'],
   ]) {
     const selected = id === name;
+    if (!el(panel)) continue;
     el(panel).hidden = !selected;
     el(tab).classList.toggle('active', selected);
     el(tab).setAttribute('aria-selected', String(selected));
   }
   if (name === 'files') loadManageFileView();
+  if (name === 'memory') loadManageMemory();
 }
 
 function setManageTaskView(view) {
@@ -16856,10 +17089,162 @@ async function showPackInFiles(pack) {
 el('manageTabChats')?.addEventListener('click', () => setManageSection('chats'));
 el('manageTabTasks')?.addEventListener('click', () => setManageSection('tasks'));
 el('manageTabFiles')?.addEventListener('click', () => setManageSection('files'));
+el('manageTabMemory')?.addEventListener('click', () => setManageSection('memory'));
 el('manageFilesUploads')?.addEventListener('click', () => setManageFileView('uploads'));
 el('manageFilesDownloads')?.addEventListener('click', () => setManageFileView('downloads'));
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
+
+/* ---------- Manage → Memory (D399) ---------- */
+
+/** What `/memory` last said: the long-term lines, and every chat's short-term list. */
+let manageMemory = { long: [], chats: [] };
+/** `long`, or `short`; and short-term `bychat` or `all`. */
+let manageMemoryView = 'long';
+let manageMemoryShortView = 'bychat';
+/** A redraw held back while a line here is being edited. */
+let manageMemoryWaiting = false;
+
+const MEMORY_VIEW_WORDS = {
+  long: { title: 'Long-term memory', caption: 'Shared by every conversation. The first line is always sent; each other line is ticked per chat, in its Memory tab.' },
+  short: { title: 'Short-term memory', caption: 'Each conversation\'s own lines; its first is the summary Compact writes. Make long-term moves a line to the shared list.' },
+};
+
+async function loadManageMemory() {
+  const res = await send(MSG.MEMORY_ALL);
+  if (!res.ok) {
+    showError(el('manageMemoryList'), `Could not read memory: ${explainReply(res)}`);
+    return;
+  }
+  manageMemory = { long: res.data?.long ?? [], chats: res.data?.chats ?? [] };
+  renderManageMemory();
+}
+
+function setManageMemoryView(view) {
+  manageMemoryView = view;
+  for (const [id, btn] of [['long', 'manageMemoryLong'], ['short', 'manageMemoryShort']]) {
+    el(btn)?.classList.toggle('active', id === view);
+    el(btn)?.setAttribute('aria-selected', String(id === view));
+  }
+  if (el('manageMemoryShortViews')) el('manageMemoryShortViews').hidden = view !== 'short';
+  renderManageMemory();
+}
+
+function setManageMemoryShortView(view) {
+  manageMemoryShortView = view;
+  for (const [id, btn] of [['bychat', 'manageMemoryByChat'], ['all', 'manageMemoryAll']]) {
+    el(btn)?.classList.toggle('active', id === view);
+    el(btn)?.setAttribute('aria-selected', String(id === view));
+  }
+  renderManageMemory();
+}
+
+/** Something was saved from Manage → Memory: say so if it failed, and read it again. */
+async function manageMemorySaved(res, what) {
+  showError(el('manageMemoryNote'), res.ok ? '' : `Could not ${what}: ${explainReply(res)}`, { toggleHidden: true });
+  await loadManageMemory();
+  return res.ok;
+}
+
+/** Every short-term line, each with its conversation. A summary is dated by its chat's last message. */
+function manageShortLines() {
+  return (manageMemory.chats ?? []).flatMap((chat) => (chat.short ?? [])
+    .filter((f) => !f.first || String(f.text ?? '').trim())
+    .map((f) => ({ ...f, chat: { id: chat.id, title: chat.title, chattedAt: chat.chattedAt ?? 0 }, at: f.first ? (chat.chattedAt ?? 0) : (f.at ?? 0) })));
+}
+
+/** What a memory line is found by: its words, its conversation, and who wrote it. */
+function manageMemoryFields(f) {
+  return [f.text, f.chat?.title || (f.chat ? 'Untitled conversation' : null), f.fromTitle, f.by === 'model' ? 'by model' : null, f.first ? 'summary first line' : null];
+}
+
+function manageLongRow(f) {
+  const facts = [];
+  if (!f.first && f.offIn) facts.push(`off in ${manageCount(f.offIn, 'chat')}`);
+  const chips = f.from
+    ? [manageChip(f.fromTitle || 'Untitled conversation', 'Open the conversation it came from', () => openFromManage(f.from, 'memory'))]
+    : [];
+  return memoryRow(f, {
+    scope: 'long',
+    facts,
+    chips,
+    onSave: async (line, text) => manageMemorySaved(await send(MSG.MEMORY_LONG_PATCH, { fid: line.id, text }), 'save the line'),
+    onDelete: async (line) => manageMemorySaved(await send(MSG.MEMORY_LONG_DELETE, { fid: line.id }), 'delete the line'),
+  });
+}
+
+function manageShortRow(f, { chip = true } = {}) {
+  const id = f.chat.id;
+  return memoryRow(f, {
+    scope: 'short',
+    chips: chip ? [manageChip(f.chat.title || 'Untitled conversation', 'Open this conversation\'s Memory tab', () => openFromManage(id, 'memory'))] : [],
+    onTick: async (line, on) => manageMemorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id, fid: line.id, on }), 'save that tick'),
+    onSave: async (line, text) => manageMemorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id, fid: line.id, text }), 'save the line'),
+    onDelete: async (line) => manageMemorySaved(await send(MSG.SESSION_MEMORY_DELETE, { id, fid: line.id }), 'delete the line'),
+    onToLong: async (line) => manageMemorySaved(await send(MSG.SESSION_MEMORY_TO_LONG, { id, fid: line.id }), 'make it long-term'),
+  });
+}
+
+/** By chat's separator: the conversation, how many lines, and a way to its Memory tab. */
+function manageMemoryGroupHead(chat, count) {
+  const head = document.createElement('div');
+  head.className = 'manage-group';
+  head.dataset.session = chat.id;
+  const title = document.createElement('button');
+  title.type = 'button';
+  title.className = 'linky manage-group-title';
+  title.textContent = chat.title || 'Untitled conversation';
+  title.title = 'Open this conversation\'s Memory tab';
+  title.addEventListener('click', () => openFromManage(chat.id, 'memory'));
+  const n = document.createElement('span');
+  n.className = 'manage-group-count';
+  n.textContent = manageCount(count, 'line');
+  head.append(title, n);
+  return head;
+}
+
+function renderManageMemory() {
+  const list = el('manageMemoryList');
+  if (!list) return;
+  const words = MEMORY_VIEW_WORDS[manageMemoryView];
+  if (el('manageMemoryTitle')) el('manageMemoryTitle').textContent = words.title;
+  if (el('manageMemoryCaption')) el('manageMemoryCaption').textContent = words.caption;
+  if (memoryEditing(list)) {
+    manageMemoryWaiting = true;
+    return;
+  }
+  if (list.classList.contains('has-error')) showError(list, '');
+  const query = manageSearch.memory ?? '';
+  if (manageMemoryView === 'long') {
+    const all = manageMemory.long ?? [];
+    const shown = all.filter((f) => manageMatches(query, manageMemoryFields(f)));
+    list.replaceChildren(...shown.map(manageLongRow));
+    if (!shown.length) list.textContent = `No line matches “${query.trim()}”.`;
+    if (el('manageMemoryCount')) el('manageMemoryCount').textContent = manageShown(shown.length, all.length, query);
+    return;
+  }
+  const all = manageShortLines();
+  const shown = all.filter((f) => manageMatches(query, manageMemoryFields(f)));
+  if (manageMemoryShortView === 'all') {
+    list.replaceChildren(...[...shown].sort((a, b) => (b.at - a.at) || a.id.localeCompare(b.id)).map((f) => manageShortRow(f)));
+  } else {
+    const groups = new Map();
+    for (const f of shown) groups.set(f.chat.id, [...(groups.get(f.chat.id) ?? []), f]);
+    const ordered = [...groups.values()].sort((a, b) => (b[0].chat.chattedAt - a[0].chat.chattedAt));
+    list.replaceChildren(...ordered.flatMap((group) => [
+      manageMemoryGroupHead(group[0].chat, group.length),
+      ...group.map((f) => manageShortRow(f, { chip: false })),
+    ]));
+  }
+  if (!all.length) list.textContent = 'No conversation has short-term memory yet.';
+  else if (!shown.length) list.textContent = `No line matches “${query.trim()}”.`;
+  if (el('manageMemoryCount')) el('manageMemoryCount').textContent = manageShown(shown.length, all.length, query);
+}
+
+el('manageMemoryLong')?.addEventListener('click', () => setManageMemoryView('long'));
+el('manageMemoryShort')?.addEventListener('click', () => setManageMemoryView('short'));
+el('manageMemoryByChat')?.addEventListener('click', () => setManageMemoryShortView('bychat'));
+el('manageMemoryAll')?.addEventListener('click', () => setManageMemoryShortView('all'));
 
 /**
  * Refresh, on each Manage list (D371): read it again now. The lists already
@@ -16879,13 +17264,14 @@ async function refreshManageList(button, load) {
   }
 }
 
-for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()]]) {
+for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()], ['manageMemoryRefresh', () => loadManageMemory()]]) {
   el(id)?.addEventListener('click', (e) => refreshManageList(e.currentTarget, load));
 }
-for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files']]) {
+for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files'], ['manageMemorySearch', 'memory']]) {
   el(id)?.addEventListener('input', (e) => {
     manageSearch = { ...manageSearch, [list]: e.target.value };
-    renderManage();
+    if (list === 'memory') renderManageMemory();
+    else renderManage();
   });
 }
 

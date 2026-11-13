@@ -883,9 +883,48 @@ export async function deleteSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
-/** The shared long-term store, which belongs to no single session. */
-export async function saveLongMemory(long) {
-  return request('/memory', { method: 'PUT', body: { long } });
+/** Manage → Memory (D399): the long-term lines, and every chat's short-term lines. */
+export async function allMemory() {
+  return request('/memory');
+}
+
+/** A new long-term line, shared by every conversation. */
+export async function addLongMemory(text) {
+  return request('/memory/long', { method: 'POST', body: { text } });
+}
+
+export async function patchLongMemory(fid, text) {
+  return request(`/memory/long/${encodeURIComponent(fid)}`, { method: 'PATCH', body: { text } });
+}
+
+export async function deleteLongMemory(fid) {
+  return request(`/memory/long/${encodeURIComponent(fid)}`, { method: 'DELETE' });
+}
+
+/** Both lists as one conversation sees them, each line with its tick. */
+export async function sessionMemory(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/memory`);
+}
+
+export async function addSessionMemory(id, text) {
+  return request(`/sessions/${encodeURIComponent(id)}/memory`, { method: 'POST', body: { text } });
+}
+
+/** A short-term line's text, its tick, or both; `undefined` leaves one as it is. */
+export async function patchSessionMemory(id, fid, { text, on } = {}) {
+  const body = {};
+  if (text !== undefined) body.text = text;
+  if (on !== undefined) body.on = on;
+  return request(`/sessions/${encodeURIComponent(id)}/memory/${encodeURIComponent(fid)}`, { method: 'PATCH', body });
+}
+
+export async function deleteSessionMemory(id, fid) {
+  return request(`/sessions/${encodeURIComponent(id)}/memory/${encodeURIComponent(fid)}`, { method: 'DELETE' });
+}
+
+/** Make a short-term line long-term: it moves to the shared list (D399). */
+export async function sessionMemoryToLong(id, fid) {
+  return request(`/sessions/${encodeURIComponent(id)}/memory/${encodeURIComponent(fid)}/to-long`, { method: 'POST' });
 }
 
 /** Every skill on disk, including the ones that failed to load. */

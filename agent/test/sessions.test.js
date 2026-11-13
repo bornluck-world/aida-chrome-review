@@ -202,27 +202,31 @@ test('the transcript has no cap: every line and every compaction is kept (D389)'
   });
 });
 
-test('long-term memory is shared, and a session can opt out of it', async () => {
+test('long-term memory is shared; a chat that had it off before D399 keeps only its first line', async () => {
   await withHome(async (home) => {
     const store = createSessionStore({ home });
     const a = store.create();
     const b = store.create();
     store.setLongMemory('the user prefers PowerShell 7');
+    const tea = store.addLong({ text: 'the user drinks tea' }).fragment;
     store.update(a.id, { shortMemory: 'looked at C: earlier' });
     store.update(b.id, { useLongMemory: false, shortMemory: 'clean room' });
+    // As a session written before D399 is: a switch, and no ticks.
+    delete store.get(b.id).longOff;
 
     assert.deepEqual(store.memoryFor(a.id), {
-      long: 'the user prefers PowerShell 7',
+      long: 'the user prefers PowerShell 7\n- the user drinks tea',
       short: 'looked at C: earlier',
     });
-    assert.deepEqual(store.memoryFor(b.id), { long: '', short: 'clean room' },
-      'the toggle is off, so the shared store does not apply — and nothing was deleted to achieve that');
+    assert.deepEqual(store.memoryFor(b.id), { long: 'the user prefers PowerShell 7', short: 'clean room' },
+      'switched off before: every line but the first left out, and nothing deleted');
+    assert.equal(store.memoryLists(b.id).long.find((f) => f.id === tea.id).on, false);
 
     // And it survives a restart, because it is the one thing meant to.
     await store.flushAll();
     const reopened = createSessionStore({ home });
     assert.equal(reopened.longMemory, 'the user prefers PowerShell 7');
-    assert.equal(reopened.memoryFor(b.id).long, '');
+    assert.deepEqual(reopened.longList().map((f) => f.text), ['the user prefers PowerShell 7', 'the user drinks tea']);
   });
 });
 
@@ -323,7 +327,7 @@ test('long memory over the old limit is stored without truncation or a limit fie
   const saved = await agent.fetch('/memory', { method: 'PUT', headers, body: JSON.stringify({ long }) });
   assert.equal(saved.status, 200);
   assert.deepEqual(await saved.json(), { long });
-  assert.deepEqual(await (await agent.fetch('/memory', { headers })).json(), { long });
+  assert.equal((await (await agent.fetch('/memory', { headers })).json()).long[0].text, long, 'the first line (D399)');
   assert.equal(createSessionStore({ home: agent.ctx.config.home }).longMemory, long);
 });
 

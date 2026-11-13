@@ -1201,33 +1201,41 @@
         </div>
       </section>
 
+      <!--
+        Memory as two lists (D399). Long-term is shared by every conversation;
+        each of its lines but the first is ticked per chat. Short-term is this
+        conversation's; its first line is the summary Compact writes. A first
+        line is always sent and never deleted.
+      -->
       <section class="chat-section" id="chatMemoryPanel" hidden>
         <div class="section-head">
           <span>Memory</span>
           <span class="section-count" id="memoryCount"></span>
         </div>
         <p class="section-note">
-          Both go into the system prompt of every turn, so both cost context. AIDA writes
-          them; you correct them.
+          Ticked lines go into the system prompt of every turn, so they cost
+          context. The first line of each list is always sent. Long-term is
+          shared by every conversation, ticked here for this one.
         </p>
-
-        <label class="memory-label" for="memoryLong">
-          Long-term — shared by every conversation
+        <label class="option-label memory-auto">
+          <input type="checkbox" id="memoryAuto" />
+          Let the model keep memory (list_memory, add_memory, update_memory, remove_memory)
         </label>
-        <textarea id="memoryLong" rows="6" spellcheck="false"></textarea>
-        <div class="memory-actions">
-          <label class="option-label">
-            <input type="checkbox" id="memoryUseLong" />
-            Use it in this conversation
-          </label>
-          <span class="memory-state" id="memoryState"></span>
-          <button type="button" class="secondary" id="memorySave">Save</button>
+
+        <div class="memory-label">Long-term — shared by every conversation</div>
+        <div class="memory-list" id="memoryLongList"></div>
+        <div class="memory-add">
+          <textarea id="memoryLongNew" rows="1" spellcheck="false" placeholder="A new long-term line, for every conversation"></textarea>
+          <button type="button" class="secondary" id="memoryLongAdd">Add</button>
         </div>
 
-        <label class="memory-label" for="memoryShort">
-          Short-term — this conversation only
-        </label>
-        <textarea id="memoryShort" rows="6" spellcheck="false"></textarea>
+        <div class="memory-label">Short-term — this conversation only</div>
+        <div class="memory-list" id="memoryShortList"></div>
+        <div class="memory-add">
+          <textarea id="memoryShortNew" rows="1" spellcheck="false" placeholder="A new short-term line, for this conversation"></textarea>
+          <button type="button" class="secondary" id="memoryShortAdd">Add</button>
+        </div>
+        <p class="task-error" id="memoryState" hidden></p>
       </section>
 
       <!--
@@ -1344,6 +1352,7 @@
         <button class="chat-tab active" id="manageTabChats" type="button" aria-selected="true">Chat List</button>
         <button class="chat-tab" id="manageTabTasks" type="button" aria-selected="false">Scheduler List</button>
         <button class="chat-tab" id="manageTabFiles" type="button" aria-selected="false">Files</button>
+        <button class="chat-tab" id="manageTabMemory" type="button" aria-selected="false">Memory</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1397,6 +1406,35 @@
         <input type="search" class="manage-search" id="manageFileSearch" placeholder="Search name or conversation" aria-label="Search files" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageFileNote" hidden></p>
         <div class="section-list" id="manageFileList"></div>
+      </section>
+
+      <!--
+        Memory (D399): the long-term lines every conversation shares, and every
+        conversation's short-term lines, by chat or all together. A short-term
+        line can be made long-term here.
+      -->
+      <section class="chat-section" id="manageMemoryPanel" hidden>
+        <div class="models-head">
+          <strong><span id="manageMemoryTitle">Long-term memory</span> <span class="section-count" id="manageMemoryCount"></span></strong>
+          <button type="button" class="icon-button manage-refresh" id="manageMemoryRefresh" title="Read memory again">Refresh</button>
+        </div>
+        <div class="manage-caption-row">
+          <span class="models-caption" id="manageMemoryCaption"></span>
+          <nav class="manage-views" aria-label="Which memory is listed">
+            <button class="models-tab active" id="manageMemoryLong" type="button" aria-selected="true">Long-term</button>
+            <button class="models-tab" id="manageMemoryShort" type="button" aria-selected="false">Short-term</button>
+          </nav>
+        </div>
+        <div class="manage-caption-row" id="manageMemoryShortViews" hidden>
+          <span class="models-caption">List short-term lines</span>
+          <nav class="manage-views" aria-label="How short-term memory is listed">
+            <button class="models-tab active" id="manageMemoryByChat" type="button" aria-selected="true">By chat</button>
+            <button class="models-tab" id="manageMemoryAll" type="button" aria-selected="false">All</button>
+          </nav>
+        </div>
+        <input type="search" class="manage-search" id="manageMemorySearch" placeholder="Search memory or conversation" aria-label="Search memory" spellcheck="false" autocomplete="off" />
+        <p class="task-error" id="manageMemoryNote" hidden></p>
+        <div class="section-list" id="manageMemoryList"></div>
       </section>
     </section>
 

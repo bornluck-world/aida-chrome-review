@@ -6,6 +6,9 @@ import { log } from '../logger.js';
 import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, isUuid } from './keys.js';
+import {
+  CORE_ID, SUMMARY_ID, FRAGMENTS_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId,
+} from './memory.js';
 
 /**
  * Sessions — a conversation and everything chosen for it.
@@ -173,6 +176,13 @@ function emptySession(id, now) {
     autoAgents: false,
     autoTasks: true,
     /**
+     * Whether the model may read and change memory with `list_memory`,
+     * `add_memory`, `update_memory` and `remove_memory` (D399). On unless the
+     * Memory tab's tick turns it off; absent is on, so a conversation made
+     * before has it too.
+     */
+    autoMemory: true,
+    /**
      * A chat's Settings (D385). `imageModel`: null (Default — the chat's own
      * provider draws), `'off'`, or `{ provider, model }`, a key's ticked
      * picture model. `ttsModel`: null, or `{ provider, model }`, a key's ticked
@@ -210,8 +220,16 @@ function emptySession(id, now) {
      * the five minutes the wire defaults to, `'1h'` for an hour.
      */
     cacheTtl: null,
-    /** This session's own running summary. Long-term memory is shared and lives elsewhere. */
+    /**
+     * Short-term memory's first line (D399): the summary Compact writes, the
+     * same text as the latest compaction's. Long-term memory is shared and
+     * lives elsewhere.
+     */
     shortMemory: '',
+    /** Short-term memory's other lines, each ticked on or off: `[{ id, text, at, by, on }]` (sessions/memory.js). */
+    shortFragments: [],
+    /** The long-term lines this chat leaves out, by id (D399). A new line is on until unticked here. */
+    longOff: [],
     /**
      * Whether this conversation has been put away.
      *
@@ -221,8 +239,6 @@ function emptySession(id, now) {
      * a hand edit that deletes the line works as well as one that clears it.
      */
     hide: false,
-    /** Whether the shared long-term store applies here. A throwaway session can start clean. */
-    useLongMemory: true,
     /**
      * The archive: every line ever said, in order, and never shortened by
      * compaction. What a turn actually *sends* is derived from this and from
@@ -264,6 +280,7 @@ const metaOf = (s) => JSON.stringify([
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
+  s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false,
   s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null,
 ]);
 
@@ -302,7 +319,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
   const dir = join(home, DIR);
   const sessions = new Map();
   const writer = createWriter();
-  let longMemory = '';
+  /** Long-term memory (D399): `core` first, then the shared lines. */
+  let longList = readLong(null);
 
   const file = (id) => join(dir, `${id}.json`);
 
@@ -349,7 +367,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
   function persistMemory() {
     mkdirSync(home, { recursive: true });
-    return writer.write(join(home, MEMORY_FILE), () => JSON.stringify({ long: longMemory }, null, 2));
+    return writer.write(join(home, MEMORY_FILE), () => JSON.stringify({ version: 2, long: longList }, null, 2));
   }
 
   // Read at startup and again when a conversation is opened. A session that
@@ -375,8 +393,16 @@ export function createSessionStore({ home = aidaHome() } = {}) {
   } catch { /* no directory yet is the ordinary first run */ }
 
   try {
-    longMemory = JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8'))?.long ?? '';
+    // Version 2's list, or the one text a file written before held (D399).
+    longList = readLong(JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8')));
   } catch { /* no memory yet */ }
+
+  /** A change to one conversation's memory, written as a settings change: it moves `metaAt`, never `at`. */
+  function touchMeta(session, metaBefore) {
+    if (metaOf(session) !== metaBefore) session.metaAt = nextStamp();
+    session.updatedAt = Date.now();
+    persist(session);
+  }
 
   /**
    * A conversation this API will answer for, or null.
@@ -580,6 +606,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       }
       if (typeof patch.shortMemory === 'string') session.shortMemory = patch.shortMemory;
       if (typeof patch.useLongMemory === 'boolean') session.useLongMemory = patch.useLongMemory;
+      // Checked by the route: ids, and never `core`, which is always sent (D399).
+      if (Array.isArray(patch.longOff)) session.longOff = [...new Set(patch.longOff.filter((id) => typeof id === 'string' && id !== CORE_ID))];
+      if (typeof patch.autoMemory === 'boolean') session.autoMemory = patch.autoMemory;
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
       if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;
@@ -688,31 +717,192 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return true;
     },
 
-    /** The shared long-term store — one for every session, by design. */
+    /** Long-term memory's first line, `core` — what the single long-term text was before D399. */
     get longMemory() {
-      return longMemory;
+      return longList[0].text;
     },
 
+    /** Set `core`'s text (`PUT /memory`, kept from before D399). */
     setLongMemory(text) {
-      longMemory = String(text ?? '');
+      longList[0] = { ...longList[0], text: String(text ?? ''), at: Date.now() };
       persistMemory();
-      return longMemory;
+      return longList[0].text;
+    },
+
+    /** The shared long-term list, `core` first (D399). Copies: change it through the calls below. */
+    longList() {
+      return longList.map((f) => ({ ...f }));
+    },
+
+    /**
+     * Add a long-term line. `{ fragment }`, or `{ error, code }` with code
+     * `invalid` or `full`. It is on in every chat that has not ticked it off.
+     */
+    addLong({ text, by = 'you', from = null } = {}) {
+      const checked = fragmentText(text);
+      if (checked.error) return { error: checked.error, code: 'invalid' };
+      if (longList.length >= FRAGMENTS_MAX) return { error: `Long-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
+      const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', ...(from ? { from } : {}) };
+      longList.push(fragment);
+      persistMemory();
+      return { fragment: { ...fragment } };
+    },
+
+    /**
+     * Change a long-term line's text. `core` may be changed here, by the
+     * person; the model's tool refuses it before it gets this far. Codes:
+     * `missing`, `invalid`.
+     */
+    updateLong(id, { text } = {}) {
+      const at = longList.findIndex((f) => f.id === id);
+      if (at < 0) return { error: `No long-term memory line ${id}.`, code: 'missing' };
+      const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text);
+      if (checked.error) return { error: checked.error, code: 'invalid' };
+      longList[at] = { ...longList[at], text: checked.text, at: Date.now() };
+      persistMemory();
+      return { fragment: { ...longList[at] } };
+    },
+
+    /** Remove a long-term line, never `core`. Codes: `missing`, `first_line`. */
+    removeLong(id) {
+      if (id === CORE_ID) return { error: 'The first line of long-term memory cannot be removed.', code: 'first_line' };
+      const at = longList.findIndex((f) => f.id === id);
+      if (at < 0) return { error: `No long-term memory line ${id}.`, code: 'missing' };
+      const [gone] = longList.splice(at, 1);
+      persistMemory();
+      // Taken off every chat's ticks too, so no list keeps a name for nothing.
+      for (const session of sessions.values()) {
+        if (Array.isArray(session.longOff) && session.longOff.includes(id)) {
+          const metaBefore = metaOf(session);
+          session.longOff = session.longOff.filter((x) => x !== id);
+          touchMeta(session, metaBefore);
+        }
+      }
+      return { fragment: gone };
+    },
+
+    /** Both lists as one chat sees them, with each line's tick; null for no such chat. */
+    memoryLists(id) {
+      const session = visible(id);
+      return session ? memoryLists(session, longList) : null;
+    },
+
+    /** Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`, `full`. */
+    addShort(id, { text, by = 'you', on = true } = {}) {
+      const session = visible(id);
+      if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
+      const checked = fragmentText(text);
+      if (checked.error) return { error: checked.error, code: 'invalid' };
+      const list = readShort(session);
+      if (list.length + 1 >= FRAGMENTS_MAX) return { error: `Short-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
+      const metaBefore = metaOf(session);
+      const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', on: on !== false };
+      session.shortFragments = [...list, fragment];
+      touchMeta(session, metaBefore);
+      return { fragment: { ...fragment } };
+    },
+
+    /**
+     * Change a short-term line: its text, its tick, or both. `summary` takes
+     * text only — it is always sent. Codes: `missing`, `invalid`, `first_line`.
+     */
+    updateShort(id, fid, { text, on } = {}) {
+      const session = visible(id);
+      if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
+      if (text === undefined && on === undefined) return { error: 'Nothing to change.', code: 'invalid' };
+      if (on !== undefined && typeof on !== 'boolean') return { error: '`on` must be true or false.', code: 'invalid' };
+      const metaBefore = metaOf(session);
+      if (fid === SUMMARY_ID) {
+        if (on === false) return { error: 'The first line of short-term memory is always sent.', code: 'first_line' };
+        if (text !== undefined) {
+          if (typeof text !== 'string') return { error: 'The text must be text.', code: 'invalid' };
+          if (text.length > 200_000) return { error: 'The summary is too long.', code: 'invalid' };
+          session.shortMemory = text;
+        }
+        touchMeta(session, metaBefore);
+        return { fragment: { id: SUMMARY_ID, text: session.shortMemory, first: true, on: true } };
+      }
+      const list = readShort(session);
+      const at = list.findIndex((f) => f.id === fid);
+      if (at < 0) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
+      const next = { ...list[at] };
+      if (text !== undefined) {
+        const checked = fragmentText(text);
+        if (checked.error) return { error: checked.error, code: 'invalid' };
+        next.text = checked.text;
+        next.at = Date.now();
+      }
+      if (on !== undefined) next.on = on;
+      list[at] = next;
+      session.shortFragments = list;
+      touchMeta(session, metaBefore);
+      return { fragment: { ...next } };
+    },
+
+    /** Remove a short-term line, never `summary`. Codes: `missing`, `first_line`. */
+    removeShort(id, fid) {
+      const session = visible(id);
+      if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
+      if (fid === SUMMARY_ID) return { error: 'The first line of short-term memory cannot be removed; Compact writes it.', code: 'first_line' };
+      const list = readShort(session);
+      const at = list.findIndex((f) => f.id === fid);
+      if (at < 0) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
+      const metaBefore = metaOf(session);
+      const [gone] = list.splice(at, 1);
+      session.shortFragments = list;
+      touchMeta(session, metaBefore);
+      return { fragment: gone };
+    },
+
+    /**
+     * Make a chat's short-term line long-term (Manage, D399): added to the
+     * shared list, on everywhere, and taken off the chat. Not the summary.
+     * Codes: `missing`, `first_line`, `full`.
+     */
+    shortToLong(id, fid) {
+      const session = visible(id);
+      if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
+      if (fid === SUMMARY_ID) return { error: 'The summary stays with its conversation; copy what matters into a new long-term line instead.', code: 'first_line' };
+      const fragment = readShort(session).find((f) => f.id === fid);
+      if (!fragment) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
+      const added = this.addLong({ text: fragment.text, by: fragment.by, from: id });
+      if (added.error) return added;
+      this.removeShort(id, fid);
+      return added;
+    },
+
+    /**
+     * Every conversation's short-term lists, for Manage (D399): the visible
+     * ones that hold anything, their summary first.
+     */
+    allShort() {
+      return [...sessions.values()]
+        .filter((s) => s.hide !== true)
+        .map((s) => ({ id: s.id, title: s.title, chattedAt: chattedAt(s), short: memoryLists(s, longList).short }))
+        .filter((s) => s.short.some((f) => f.text.trim()));
+    },
+
+    /** How many chats leave each long-term line out, for Manage. */
+    longOffCounts() {
+      const counts = new Map();
+      for (const s of sessions.values()) {
+        if (s.hide === true) continue;
+        for (const fid of longOffOf(s, longList)) counts.set(fid, (counts.get(fid) ?? 0) + 1);
+      }
+      return counts;
     },
 
     /**
      * The memory that applies to one session, in the order it reaches a model.
      *
      * Long-term first because it is the standing context, short-term second
-     * because it is what just happened. A session with the toggle off gets its
-     * own memory and none of the shared store.
+     * because it is what just happened. Each is its first line, always, then
+     * the lines this chat has ticked on (D399).
      */
     memoryFor(id) {
       const session = visible(id);
       if (!session) return { long: '', short: '' };
-      return {
-        long: session.useLongMemory ? longMemory : '',
-        short: session.shortMemory ?? '',
-      };
+      return memoryText(session, longList);
     },
 
     /**

@@ -395,6 +395,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D396](#d396) | A picture `generate_image` makes is saved in `.aida/downloads/` with its conversation, not `uploads/`; drawn, saved and previewed from there, while an older one is still drawn from `uploads/` | 2026-11-13 |
 | [D397](#d397) | A shown file's card stays inside the chat (a long line scrolls sideways in it), its tick sits beside its label, and its foot's lines are one line tall | 2026-11-13 |
 | [D398](#d398) | The tick on a shown file and on a made picture is labelled "Let model see" (was "Show the model next message"), so a card's foot is one line at side-panel width | 2026-11-13 |
+| [D399](#d399) | Memory as lists: long-term lines shared by every chat and ticked per chat, short-term lines per chat with the summary as the first line; the model keeps them with four tools; Manage → Memory lists both and makes a short-term line long-term | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -21996,3 +21997,103 @@ Checked:
   (`file-pick.test.js`), timing out at 45 s under the full suite's load; it
   passed alone, and it touches nothing changed here. Put on the CHECKLIST's
   `watch` list.
+
+## D399
+
+**Memory as lists: long-term shared and ticked per chat, short-term per chat; four tools for the model; Manage → Memory.** 2026-11-13.
+
+Asked for memory fragments: a tool to list and change both memories; each
+memory as a list, its first line unticked-able and the others ticked; Compact
+writing short-term's first line; and Manage listing long-term and short-term
+lines, by chat and all. Settled with the person on the plan:
+- long-term ticks are **per chat**;
+- long-term's first line is **always sent in every chat**;
+- the model **never changes either first line**;
+- **four tools**, as the task tools are.
+
+Added after the plan: Manage can **make a short-term line long-term**, and
+`add_memory` is **short-term unless the user says the memory is for every
+chat**.
+
+**Before.** Long-term memory was one text in `.aida/memory.json`, shared, with
+a per-chat switch (`useLongMemory`); short-term was one text per chat
+(`shortMemory`), the compaction summary. Only the panel's Save wrote
+long-term; nothing let the model write either.
+
+**Storage** (`agent/src/sessions/memory.js`, new):
+- **Long-term:** `memory.json` becomes `{ version: 2, long: [{ id, text, at,
+  by, from }] }`. The first line, `core`, holds the old text as it was, read
+  from a version-1 file without a rewrite. Ids are `f-` and 12 hex digits.
+- **Long-term ticks per chat:** a session's `longOff` names the lines it leaves
+  out, so a new line is on everywhere until unticked. A session written before,
+  with `useLongMemory: false`, leaves out every line but `core` until a tick is
+  saved.
+- **Short-term:** the first line stays `shortMemory`, where Compact already
+  writes it, so compaction, the wire and the cache order are untouched. The
+  other lines are `shortFragments: [{ id, text, at, by, on }]`.
+- **Limits:** at most 2,000 characters a line and 100 lines a list, first line
+  included.
+- **The prompt:** each list is its first line as it is, then each ticked line
+  as `- text`. An empty first line is left out, and so is a list with nothing
+  in it. `memoryFor` still returns `{ long, short }`, so the system prompt's
+  two parts and their place in the cache order are unchanged.
+
+**Routes:**
+- `GET /memory` (Manage: every long-term line with `offIn` and the title of
+  the chat it came from, and every chat's short-term list).
+- `POST /memory/long`, `PATCH` and `DELETE /memory/long/:fid`.
+- `GET` and `POST /sessions/:id/memory`, `PATCH` and `DELETE
+  /sessions/:id/memory/:fid`, and `POST …/:fid/to-long`.
+- Long-term ticks go through `PATCH /sessions/:id { longOff }`, which never
+  takes `core`. `PUT /memory` still sets `core`.
+- A first line answers 409 `first_line` to delete, to untick and to
+  Make long-term. Removing a long-term line takes it off every chat's ticks.
+- Every change is told as `activity` with change `memory`, and so is a
+  compaction.
+
+**Tools** (`agent/src/chat/memory-tools.js`, new):
+- `list_memory`, `add_memory { text, scope: short|long }`, `update_memory { id,
+  text }` and `remove_memory { id }`. Update and remove are offered only while
+  there is a line besides the first ones, with those ids as their enum.
+- `add_memory` defaults to short-term, and its description says to use
+  long-term only when the user says it is for all chats. A long-term line
+  records the chat it came from.
+- The first lines are refused by id. A turn may add at most 10 lines.
+- Gated by `session.autoMemory`, on unless the Memory tab's tick turns it off
+  (absent is on, so older chats have it too), and asked again at each call.
+  Never offered to a chat running as another's agent.
+- A change reaches the prompt from the next message; the turn's prompt stands.
+
+**Panel:**
+- The Memory tab's two textareas, its Save and its "Use it in this
+  conversation" switch are gone. Each list draws one row per line, built by
+  the shared `memoryRow`:
+  - its tick, disabled on a first line;
+  - its text, or what an empty first line means;
+  - "First line · always sent", "Summary · always sent" or "by model";
+  - Edit in place, with Save and Cancel;
+  - Delete, two presses, never on a first line.
+- An Add box under each list: Enter adds, Shift+Enter is a new line.
+- The count is of ticked lines only.
+- A redraw waits while a line is being edited. Any `memory` frame reads the
+  tab again while it shows.
+- **Manage → Memory**, a fourth tab:
+  - **Long-term:** no ticks, since those are per chat. "off in N chats", and a
+    chip to the chat it came from.
+  - **Short-term:** **By chat**, the chat talked in last first and its summary
+    first; or **All**, newest line first, with a summary dated by its chat's
+    last message. Each line has a chip to its chat, its tick, Edit, Delete and
+    **Make long-term**.
+  - Search, Refresh and live redraw, as the other tabs have.
+
+**Checked:**
+- **Screenshot** of the Memory tab at side-panel width in headless Chrome.
+- **Tests:** `memory-fragments.test.js` (15) and `memory-ui.test.js` (8). The
+  old memory tests were rewritten to the new rules: core always sent; an
+  unticked line, not a switch. Tool-list tests turn memory off as they turn
+  tasks off.
+- **Mutation-checked:** 33; 33 caught. The route's fragment-id guard was a
+  mutant nothing could catch, because the store looks lines up by exact id and
+  never builds a path from one, so it was removed. One mutant, `core` forced
+  on, was caught only once a test had a hand-edited `longOff`.
+- **Full suite:** 2,400 total, 2,386 passing, 0 failing, 14 skipped.

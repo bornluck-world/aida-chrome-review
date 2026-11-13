@@ -490,7 +490,7 @@ test('the panes read the settings again: on the signal, and when you open one', 
   // here, and taking it from this answer would race the turn stream.
   const refresh = panelJs.slice(panelJs.indexOf('async function refreshSessionSettings('));
   const read = refresh.slice(0, refresh.indexOf('\n}\n'));
-  for (const field of ['instruction', 'skills', 'tools', 'shortMemory', 'useLongMemory']) {
+  for (const field of ['instruction', 'skills', 'tools', 'shortMemory', 'autoMemory', 'longOff']) {
     assert.ok(read.includes(`${field}:`), `${field} is read back`);
   }
   assert.doesNotMatch(read, /messages/, 'the transcript is not taken from this answer');

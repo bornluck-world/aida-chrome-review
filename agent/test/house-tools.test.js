@@ -828,6 +828,7 @@ test('each tab has its tick, drawn from the conversation and saved on change', a
   const make = new Function('el', 'send', 'MSG', 'notice', 'explainReply', 'overviewOpen', 'refreshSentBody', 'getSession', 'setSession', `
     let session = getSession();
     ${liftSource('autoTicks')}
+    ${liftSource('autoTickOn')}
     ${liftSource('renderAutoTicks')}
     ${liftSource('saveAutoTick')}
     return { renderAutoTicks, saveAutoTick, session: () => session, set: (s) => { session = s; } };

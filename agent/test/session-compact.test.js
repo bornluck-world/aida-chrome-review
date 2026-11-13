@@ -100,7 +100,8 @@ test('a stored conversation is compacted where it is: the record gains the summa
   assert.ok(Number.isFinite(group.at));
   assert.equal(record.shortMemory, 'summary 1', 'the summary is its short-term memory, as when the panel compacts');
   assert.deepEqual(told, [{ id: s.id, at: record.at, writer: null }], 'every panel with it open reads it again');
-  assert.deepEqual(activity, [[s.id, 'compact'], [s.id, 'compact']], 'the Chat List dot, on and off');
+  assert.deepEqual(activity.sort(), [[s.id, 'compact'], [s.id, 'compact'], [s.id, 'memory']],
+    'the Chat List dot, on and off; and the Memory views, whose first short-term line is the summary (D399)');
 
   // Nothing new: refused, with no model call.
   const again = await compact(agent, s.id);

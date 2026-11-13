@@ -12,6 +12,7 @@ import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
 import { isTaskId } from '../chat/scheduler.js';
+import { FRAGMENTS_MAX } from '../sessions/memory.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
@@ -47,7 +48,7 @@ function invalidPatch(body) {
     }
   }
   if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
-  for (const field of ['autoAgents', 'autoTasks']) {
+  for (const field of ['autoAgents', 'autoTasks', 'autoMemory']) {
     if (body[field] !== undefined && typeof body[field] !== 'boolean') return `${field} must be true or false`;
   }
   if (body.cacheTtl !== undefined && body.cacheTtl !== null && body.cacheTtl !== '5m' && body.cacheTtl !== '1h') {
@@ -101,6 +102,13 @@ function invalidPatch(body) {
   }
   if (body.shortMemory !== undefined) {
     if (typeof body.shortMemory !== 'string') return 'shortMemory must be a string';
+  }
+  // The long-term lines this chat leaves out (D399).
+  if (body.longOff !== undefined) {
+    if (!Array.isArray(body.longOff) || body.longOff.length > FRAGMENTS_MAX
+      || body.longOff.some((id) => typeof id !== 'string' || id.length > ID_LIMIT)) {
+      return `longOff must be a list of at most ${FRAGMENTS_MAX} line ids`;
+    }
   }
   if (body.messages !== undefined) {
     if (!Array.isArray(body.messages)) return 'messages must be an array';
@@ -692,6 +700,8 @@ export function sessionRoutes(ctx) {
     // Which conversations it may ask is not a setting `session_meta` carries,
     // and Manage counts them on each row.
     if (Object.hasOwn(req.body ?? {}, 'agents')) ctx.live?.announceActivity?.(req.params.id, 'agents');
+    // A long-term tick or the summary changed: the Memory tab and Manage → Memory redraw (D399).
+    if (['longOff', 'shortMemory', 'autoMemory'].some((k) => Object.hasOwn(req.body ?? {}, k))) ctx.live?.announceActivity?.(req.params.id, 'memory');
     res.json(withWorkdir(ctx, session));
   });
 
@@ -770,16 +780,41 @@ export function sessionRoutes(ctx) {
   });
 
   /**
-   * The shared long-term store.
-   *
-   * Its own endpoint rather than a field on a session, because it belongs to
-   * none of them: one store, every chat, and a per-session switch deciding
-   * whether it applies.
+   * Memory as lists (D399): long-term, shared by every chat, and each chat's
+   * short-term. Every change is told to every device as `activity` with
+   * change `memory`, so a Memory tab and Manage → Memory redraw.
+   */
+  const memoryChanged = (id) => ctx.live?.announceActivity?.(id ?? 'memory', 'memory');
+  const STATUS = { missing: 404, invalid: 400, full: 409, first_line: 409 };
+  const answer = (res, result, okStatus = 200) => (result.error
+    ? res.status(STATUS[result.code] ?? 400).json({ error: result.code ?? 'invalid_request', detail: result.error })
+    : res.status(okStatus).json(result));
+  const chatId = (req, res) => {
+    if (isSessionId(req.params.id) && ctx.sessions.get(req.params.id)) return req.params.id;
+    res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    return null;
+  };
+
+  /**
+   * Manage → Memory: the shared list, with how many chats leave each line
+   * out and the title of the chat a line came from; and every chat's
+   * short-term list that holds anything.
    */
   router.get('/memory', (_req, res) => {
-    res.json({ long: ctx.sessions.longMemory });
+    const counts = ctx.sessions.longOffCounts();
+    const title = (id) => (id ? ctx.sessions.get(id)?.title ?? null : null);
+    res.json({
+      long: ctx.sessions.longList().map((f) => ({
+        ...f,
+        first: f.id === 'core',
+        offIn: counts.get(f.id) ?? 0,
+        ...(f.from ? { fromTitle: title(f.from) } : {}),
+      })),
+      chats: ctx.sessions.allShort(),
+    });
   });
 
+  /** Long-term's first line as one text: what this route was before D399. */
   router.put('/memory', async (req, res) => {
     const { long } = req.body ?? {};
     if (typeof long !== 'string') {
@@ -788,7 +823,97 @@ export function sessionRoutes(ctx) {
     ctx.sessions.setLongMemory(long);
     await ctx.sessions.flushMemory();
     log.info('memory_saved', { chars: long.length });
+    memoryChanged(null);
     res.json({ long: ctx.sessions.longMemory });
+  });
+
+  router.post('/memory/long', async (req, res) => {
+    const result = ctx.sessions.addLong({ text: req.body?.text, by: 'you' });
+    if (!result.error) {
+      await ctx.sessions.flushMemory();
+      log.info('memory_added', { scope: 'long', by: 'you' });
+      memoryChanged(null);
+    }
+    return answer(res, result, 201);
+  });
+
+  router.patch('/memory/long/:fid', async (req, res) => {
+    const { fid } = req.params;
+    const result = ctx.sessions.updateLong(fid, { text: req.body?.text });
+    if (!result.error) {
+      await ctx.sessions.flushMemory();
+      memoryChanged(null);
+    }
+    return answer(res, result);
+  });
+
+  router.delete('/memory/long/:fid', async (req, res) => {
+    const { fid } = req.params;
+    const result = ctx.sessions.removeLong(fid);
+    if (!result.error) {
+      await ctx.sessions.flushMemory();
+      log.info('memory_removed', { scope: 'long' });
+      memoryChanged(null);
+    }
+    return answer(res, result);
+  });
+
+  /** Both lists as this chat sees them, each line with its tick. */
+  router.get('/sessions/:id/memory', (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    return res.json(ctx.sessions.memoryLists(id));
+  });
+
+  router.post('/sessions/:id/memory', async (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    const result = ctx.sessions.addShort(id, { text: req.body?.text, by: 'you' });
+    if (!result.error) {
+      await ctx.sessions.flush(id);
+      log.info('memory_added', { scope: 'short', by: 'you' });
+      memoryChanged(id);
+    }
+    return answer(res, result, 201);
+  });
+
+  router.patch('/sessions/:id/memory/:fid', async (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    const { fid } = req.params;
+    const result = ctx.sessions.updateShort(id, fid, { text: req.body?.text, on: req.body?.on });
+    if (!result.error) {
+      await ctx.sessions.flush(id);
+      memoryChanged(id);
+    }
+    return answer(res, result);
+  });
+
+  router.delete('/sessions/:id/memory/:fid', async (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    const { fid } = req.params;
+    const result = ctx.sessions.removeShort(id, fid);
+    if (!result.error) {
+      await ctx.sessions.flush(id);
+      log.info('memory_removed', { scope: 'short' });
+      memoryChanged(id);
+    }
+    return answer(res, result);
+  });
+
+  /** Manage's "Make long-term": the line moves to the shared list, on in every chat. */
+  router.post('/sessions/:id/memory/:fid/to-long', async (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    const { fid } = req.params;
+    const result = ctx.sessions.shortToLong(id, fid);
+    if (!result.error) {
+      await Promise.all([ctx.sessions.flush(id), ctx.sessions.flushMemory()]);
+      log.info('memory_moved', { to: 'long' });
+      memoryChanged(id);
+    }
+    return answer(res, result);
   });
 
   return router;
