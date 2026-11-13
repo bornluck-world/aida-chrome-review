@@ -7,7 +7,7 @@ import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, isUuid } from './keys.js';
 import {
-  CORE_ID, SUMMARY_ID, FRAGMENT_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
+  CORE_ID, SUMMARY_ID, FRAGMENT_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
 
 /**
@@ -321,6 +321,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
   const writer = createWriter();
   /** Long-term memory (D399): `core` first, then the shared lines. */
   let longList = readLong(null);
+  /** The number long-term's next line gets (D403): kept, so a removed line's is never given again. */
+  let longNext = 2;
 
   const file = (id) => join(dir, `${id}.json`);
 
@@ -367,7 +369,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
   function persistMemory() {
     mkdirSync(home, { recursive: true });
-    return writer.write(join(home, MEMORY_FILE), () => JSON.stringify({ version: 2, long: longList }, null, 2));
+    return writer.write(join(home, MEMORY_FILE), () => JSON.stringify({ version: 2, next: longNext, long: longList }, null, 2));
   }
 
   // Read at startup and again when a conversation is opened. A session that
@@ -394,7 +396,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
   try {
     // Version 2's list, or the one text a file written before held (D399).
-    longList = readLong(JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8')));
+    const parsed = JSON.parse(readFileSync(join(home, MEMORY_FILE), 'utf8'));
+    longList = readLong(parsed);
+    longNext = nextNumber(longList.slice(1), parsed?.next);
   } catch { /* no memory yet */ }
 
   /** A change to one conversation's memory, written as a settings change: it moves `metaAt`, never `at`. */
@@ -741,7 +745,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     addLong({ text, by = 'you', from = null, max = FRAGMENT_MAX } = {}) {
       const checked = fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
-      const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', ...(from ? { from } : {}) };
+      const n = nextNumber(longList.slice(1), longNext);
+      longNext = n + 1;
+      const fragment = { id: newFragmentId(), n, text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', ...(from ? { from } : {}) };
       longList.push(fragment);
       persistMemory();
       return { fragment: { ...fragment } };
@@ -794,7 +800,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (checked.error) return { error: checked.error, code: 'invalid' };
       const list = readShort(session);
       const metaBefore = metaOf(session);
-      const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', on: on !== false };
+      const n = nextNumber(list, session.shortNext);
+      // Kept beside the lines (D403): removing the newest does not free its number.
+      session.shortNext = n + 1;
+      const fragment = { id: newFragmentId(), n, text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', on: on !== false };
       session.shortFragments = [...list, fragment];
       touchMeta(session, metaBefore);
       return { fragment: { ...fragment } };

@@ -17,6 +17,14 @@ import { randomBytes } from 'node:crypto';
  *
  * A first line is never unticked or deleted, and the model never changes one:
  * Compact owns the summary, the person owns `core`.
+ *
+ * **Numbers** (D403): each line has `n`, shown as `#lmfN` (long-term) or
+ * `#smfN` (short-term). A first line is 1; the others are numbered from 2 as
+ * they are added and keep their number through edits, ticks and reordering,
+ * so a `#smf3` said in the chat still names the same line later. A number is
+ * never given twice in one list: the list keeps the next one to give (`next`
+ * in memory.json, `shortNext` on a session), so removing the newest line does
+ * not hand its number to the line after.
  */
 
 /**
@@ -32,6 +40,41 @@ export const CORE_ID = 'core';
 export const SUMMARY_ID = 'summary';
 
 const FRAGMENT_ID = /^f-[0-9a-f]{12}$/;
+const TAG = { long: 'lmf', short: 'smf' };
+const LABEL = /^#?(lmf|smf)([1-9][0-9]{0,8})$/i;
+
+/** A line's name as it is shown and as the model uses it: `#lmf3`, `#smf1`. */
+export const memoryLabel = (scope, n) => `#${TAG[scope]}${n}`;
+
+/** `{ scope, n }` for a label (`#smf3`, `smf3`, any case), or null. */
+export function parseLabel(value) {
+  const m = typeof value === 'string' ? LABEL.exec(value.trim()) : null;
+  return m ? { scope: m[1].toLowerCase() === 'lmf' ? 'long' : 'short', n: Number(m[2]) } : null;
+}
+
+const isNumber = (n) => Number.isInteger(n) && n >= 2;
+
+/**
+ * A list's lines after its first, each with its number: a line that has a
+ * number of its own keeps it, one that has none (written before D403) or one
+ * already taken is given the next free one, in list order.
+ */
+function numbered(list, next) {
+  const taken = new Set();
+  const own = list.map((f) => {
+    if (!isNumber(f.n) || taken.has(f.n)) return null;
+    taken.add(f.n);
+    return f.n;
+  });
+  let give = nextNumber(list.filter((f, i) => own[i] !== null), next);
+  return list.map((f, i) => (own[i] !== null ? f : { ...f, n: give++ }));
+}
+
+/** The number the next line added gets: past every one the list has, and never below what it kept. */
+export function nextNumber(list, kept) {
+  const top = list.reduce((max, f) => (isNumber(f.n) && f.n > max ? f.n : max), 1);
+  return Math.max(top + 1, isNumber(kept) ? kept : 2);
+}
 
 export const newFragmentId = () => `f-${randomBytes(6).toString('hex')}`;
 export const isFragmentId = (id) => typeof id === 'string' && FRAGMENT_ID.test(id);
@@ -45,6 +88,7 @@ function kept(raw, { long }) {
   if (!raw || typeof raw !== 'object' || !isFragmentId(raw.id) || typeof raw.text !== 'string') return null;
   return {
     id: raw.id,
+    ...(isNumber(raw.n) ? { n: raw.n } : {}),
     text: raw.text.slice(0, FRAGMENT_MAX),
     at: stamp(raw.at),
     by: by(raw.by),
@@ -64,6 +108,7 @@ export function readLong(parsed) {
   const coreRaw = list?.find((f) => f?.id === CORE_ID);
   const core = {
     id: CORE_ID,
+    n: 1,
     text: typeof parsed?.long === 'string' ? parsed.long : (typeof coreRaw?.text === 'string' ? coreRaw.text : ''),
     at: stamp(coreRaw?.at),
     by: 'you',
@@ -75,19 +120,19 @@ export function readLong(parsed) {
     return true;
   });
   // No cap on how many lines a list holds (D402): only ticked lines are sent.
-  return [core, ...rest];
+  return [core, ...numbered(rest, parsed?.next)];
 }
 
 /** A session's other short-term lines, read as `readLong` reads the shared ones. */
 export function readShort(session) {
   const seen = new Set();
-  return (Array.isArray(session?.shortFragments) ? session.shortFragments : [])
+  return numbered((Array.isArray(session?.shortFragments) ? session.shortFragments : [])
     .map((f) => kept(f, { long: false }))
     .filter((f) => {
       if (!f || seen.has(f.id)) return false;
       seen.add(f.id);
       return true;
-    });
+    }), session?.shortNext);
 }
 
 /**
@@ -108,22 +153,26 @@ export function longOffOf(session, long) {
 export function memoryLists(session, long) {
   const off = longOffOf(session, long);
   return {
-    long: long.map((f) => ({ ...f, first: f.id === CORE_ID, on: f.id === CORE_ID || !off.has(f.id) })),
+    long: long.map((f) => ({ ...f, label: memoryLabel('long', f.n), first: f.id === CORE_ID, on: f.id === CORE_ID || !off.has(f.id) })),
     short: [
-      { id: SUMMARY_ID, text: typeof session?.shortMemory === 'string' ? session.shortMemory : '', at: 0, by: 'you', first: true, on: true },
-      ...readShort(session).map((f) => ({ ...f, first: false })),
+      { id: SUMMARY_ID, n: 1, label: memoryLabel('short', 1), text: typeof session?.shortMemory === 'string' ? session.shortMemory : '', at: 0, by: 'you', first: true, on: true },
+      ...readShort(session).map((f) => ({ ...f, label: memoryLabel('short', f.n), first: false })),
     ],
   };
 }
 
-/** One list as the system prompt carries it: the first line as it is, every other line ticked on as a bullet. */
+/**
+ * One list as the system prompt carries it: the first line as it is, every
+ * other line ticked on as a bullet led by its name (D403), so "refine #smf3"
+ * names a line the model can see.
+ */
 export function listText(list) {
   const lines = [];
   for (const f of list) {
     if (!f.on) continue;
     const text = f.text.trim();
     if (!text) continue;
-    lines.push(f.first ? text : `- ${text.replace(/\n+/g, ' ')}`);
+    lines.push(f.first ? text : `- ${f.label ? `${f.label} ` : ''}${text.replace(/\n+/g, ' ')}`);
   }
   return lines.join('\n');
 }

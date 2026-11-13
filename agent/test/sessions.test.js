@@ -215,7 +215,7 @@ test('long-term memory is shared; a chat that had it off before D399 keeps only 
     delete store.get(b.id).longOff;
 
     assert.deepEqual(store.memoryFor(a.id), {
-      long: 'the user prefers PowerShell 7\n- the user drinks tea',
+      long: 'the user prefers PowerShell 7\n- #lmf2 the user drinks tea',
       short: 'looked at C: earlier',
     });
     assert.deepEqual(store.memoryFor(b.id), { long: 'the user prefers PowerShell 7', short: 'clean room' },

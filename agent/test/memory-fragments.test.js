@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { createSessionStore } from '../src/sessions/store.js';
-import { readLong, listText, FRAGMENT_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
+import { readLong, listText, parseLabel, memoryLabel, FRAGMENT_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
 import { houseTools, createHouseCalls } from '../src/chat/house-tools.js';
 import {
   LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, MEMORY_ADDS_PER_TURN,
@@ -41,7 +41,7 @@ test('memory.json: the text from before becomes the first line; version 2 is rea
     ],
   });
   assert.deepEqual(read.map((f) => f.id), [CORE_ID, 'f-aaaaaaaaaaaa', 'f-cccccccccccc'], 'bad ids, bad text and repeats dropped');
-  assert.deepEqual(read[1], { id: 'f-aaaaaaaaaaaa', text: 'one', at: 7, by: 'model', from: 'c-x' });
+  assert.deepEqual(read[1], { id: 'f-aaaaaaaaaaaa', n: 2, text: 'one', at: 7, by: 'model', from: 'c-x' }, 'a line from before D403 is numbered in order');
   assert.equal(read[2].text.length, FRAGMENT_MAX);
   assert.equal(read[2].by, 'you');
 });
@@ -115,10 +115,10 @@ test('short-term: lines added ticked on, ticked off, changed and removed; the su
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => [f.id, f.first, f.on, f.by]), [
     [SUMMARY_ID, true, true, 'you'], [a.id, false, true, 'you'], [b.id, false, true, 'model'],
   ]);
-  assert.deepEqual(store.memoryFor(chat.id).short, 'we looked at C:\n- use metric\n- answer briefly');
+  assert.deepEqual(store.memoryFor(chat.id).short, 'we looked at C:\n- #smf2 use metric\n- #smf3 answer briefly');
 
   assert.equal(store.updateShort(chat.id, a.id, { on: false }).fragment.on, false);
-  assert.deepEqual(store.memoryFor(chat.id).short, 'we looked at C:\n- answer briefly', 'an unticked line is not sent');
+  assert.deepEqual(store.memoryFor(chat.id).short, 'we looked at C:\n- #smf3 answer briefly', 'an unticked line is not sent');
   assert.equal(store.updateShort(chat.id, b.id, { text: 'answer in full' }).fragment.text, 'answer in full');
   assert.equal(store.updateShort(chat.id, b.id, {}).code, 'invalid');
   assert.equal(store.updateShort(chat.id, b.id, { on: 'yes' }).code, 'invalid');
@@ -133,7 +133,7 @@ test('short-term: lines added ticked on, ticked off, changed and removed; the su
 
   // Compact rewrites the first line and leaves the others.
   store.update(chat.id, { shortMemory: 'a new summary' });
-  assert.deepEqual(store.memoryFor(chat.id).short, 'a new summary\n- answer in full');
+  assert.deepEqual(store.memoryFor(chat.id).short, 'a new summary\n- #smf3 answer in full');
 });
 
 test('a short-term line made long-term moves to the shared list, on everywhere, naming its chat; the summary is copied', async (t) => {
@@ -154,7 +154,7 @@ test('a short-term line made long-term moves to the shared list, on everywhere, 
   assert.equal(moved.by, 'model');
   assert.equal(moved.from, chat.id);
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => f.id), [SUMMARY_ID], 'gone from the chat');
-  assert.match(store.memoryFor(other.id).long, /- the user is in Lisbon/, 'and sent to every chat');
+  assert.match(store.memoryFor(other.id).long, /- #lmf\d+ the user is in Lisbon/, 'and sent to every chat');
   assert.equal(store.shortToLong(chat.id, line.id).code, 'missing');
 });
 
@@ -166,14 +166,14 @@ test('ticks per chat: a long-term line unticked in one chat is still sent in ano
   const tea = store.addLong({ text: 'tea' }).fragment;
   store.update(a.id, { longOff: [tea.id] });
   assert.equal(store.memoryFor(a.id).long, 'always');
-  assert.equal(store.memoryFor(b.id).long, 'always\n- tea');
+  assert.equal(store.memoryFor(b.id).long, 'always\n- #lmf2 tea');
   store.addLong({ text: 'later' });
-  assert.equal(store.memoryFor(a.id).long, 'always\n- later', 'a new line is on until unticked');
+  assert.equal(store.memoryFor(a.id).long, 'always\n- #lmf3 later', 'a new line is on until unticked');
   assert.deepEqual(store.longOffCounts(), new Map([[tea.id, 1]]));
   assert.deepEqual(store.memoryLists(a.id).long.map((f) => [f.first, f.on]), [[true, true], [false, false], [false, true]]);
   // A file edited by hand to tick the first line off still sends it.
   store.get(a.id).longOff = [CORE_ID, tea.id];
-  assert.equal(store.memoryFor(a.id).long, 'always\n- later');
+  assert.equal(store.memoryFor(a.id).long, 'always\n- #lmf3 later');
   assert.equal(store.memoryLists(a.id).long[0].on, true);
 });
 
@@ -201,7 +201,7 @@ test('a session written before D399: no ticks, and long-term switched off, keeps
     .some((tool) => tool.name === ADD_MEMORY_TOOL), 'absent is on');
   // Ticking one on writes the ticks out in full, and from then on they are what counts.
   again.update(old.id, { longOff: [] });
-  assert.equal(again.memoryFor(old.id).long, 'from before\n- new shared line');
+  assert.equal(again.memoryFor(old.id).long, 'from before\n- #lmf2 new shared line');
 });
 
 test('reorder: every line after the first, each once; a list that changed since is stale (D400)', async (t) => {
@@ -219,10 +219,54 @@ test('reorder: every line after the first, each once; a list that changed since 
   store.update(chat.id, { shortMemory: 'sum' });
   const [x, y] = ['x', 'y'].map((text) => store.addShort(chat.id, { text }).fragment);
   assert.deepEqual(store.reorderShort(chat.id, [y.id, x.id]).ids, [y.id, x.id]);
-  assert.equal(store.memoryFor(chat.id).short, 'sum\n- y\n- x', 'sent in the new order');
-  assert.equal(store.memoryFor(chat.id).long, 'first\n- c\n- a\n- b');
+  assert.equal(store.memoryFor(chat.id).short, 'sum\n- #smf3 y\n- #smf2 x', 'sent in the new order, each keeping its number');
+  assert.equal(store.memoryFor(chat.id).long, 'first\n- #lmf4 c\n- #lmf2 a\n- #lmf3 b');
   assert.equal(store.reorderShort(chat.id, [x.id]).code, 'stale');
   assert.equal(store.reorderShort('c-nothere-0000', []).code, 'missing');
+});
+
+test('numbers (D403): #lmfN and #smfN, first lines 1, kept through edits and reordering, never given twice', async (t) => {
+  assert.deepEqual([parseLabel('#lmf12'), parseLabel(' SMF3 '), parseLabel('#smf0'), parseLabel('#lmf'), parseLabel('f-aaaaaaaaaaaa')],
+    [{ scope: 'long', n: 12 }, { scope: 'short', n: 3 }, null, null, null]);
+  assert.equal(memoryLabel('short', 4), '#smf4');
+
+  const home = await withHome(t);
+  const store = createSessionStore({ home });
+  const chat = store.create();
+  const [a, b, c] = ['a', 'b', 'c'].map((text) => store.addShort(chat.id, { text }).fragment);
+  const labels = () => store.memoryLists(chat.id).short.map((f) => f.label);
+  assert.deepEqual(labels(), ['#smf1', '#smf2', '#smf3', '#smf4']);
+  store.removeShort(chat.id, c.id);
+  store.updateShort(chat.id, a.id, { text: 'a, changed', on: false });
+  store.reorderShort(chat.id, [b.id, a.id]);
+  assert.deepEqual(labels(), ['#smf1', '#smf3', '#smf2'], 'each keeps its number');
+  assert.equal(store.addShort(chat.id, { text: 'd' }).fragment.n, 5, 'the newest removed: its number is not given again');
+  const x = store.addLong({ text: 'x' }).fragment;
+  store.removeLong(x.id);
+  assert.equal(store.addLong({ text: 'y' }).fragment.n, 3);
+  const madeLong = store.shortToLong(chat.id, b.id).fragment;
+  assert.equal(madeLong.n, 4, 'made long-term: the next long-term number');
+  assert.equal(store.memoryLists(store.create().id).short[0].label, '#smf1', 'each chat numbers its own');
+  // The newest of each removed before a restart: the numbers to give next are written down.
+  store.removeLong(madeLong.id);
+  const e = store.addShort(chat.id, { text: 'e' }).fragment;
+  store.removeShort(chat.id, e.id);
+
+  await store.flushAll();
+  await store.flushMemory();
+  const again = createSessionStore({ home });
+  assert.deepEqual(again.memoryLists(chat.id).short.map((f) => f.label), ['#smf1', '#smf2', '#smf5']);
+  assert.deepEqual(again.longList().map((f) => f.n), [1, 3]);
+  assert.equal(again.addLong({ text: 'z' }).fragment.n, 5, 'the next long-term number is kept in memory.json');
+  assert.equal(again.addShort(chat.id, { text: 'f' }).fragment.n, 7, 'and the next short-term one in the session');
+
+  // Lines from before D403, and a number written twice by hand.
+  const raw = again.get(chat.id);
+  raw.shortFragments = [{ id: 'f-aaaaaaaaaaaa', text: 'p' }, { id: 'f-bbbbbbbbbbbb', n: 7, text: 'q' }, { id: 'f-cccccccccccc', n: 7, text: 'r' }];
+  delete raw.shortNext;
+  assert.deepEqual(again.memoryLists(chat.id).short.map((f) => f.label), ['#smf1', '#smf8', '#smf7', '#smf9']);
+  assert.equal(again.addShort(chat.id, { text: 's' }).fragment.n, 10);
+  assert.deepEqual(again.memoryLists(chat.id).short.map((f) => f.n), [1, 8, 7, 9, 10], 'and written down as they were read');
 });
 
 test('a line the person writes may be 8,000 characters; one the model writes, 2,000 (D400)', async (t) => {
@@ -301,12 +345,13 @@ test('routes: a chat\'s lists, its short-term lines, its long-term ticks, and Ma
   assert.deepEqual(activity, [], 'a rename is not a memory change');
   await call(`/sessions/${chat.id}`, { method: 'PATCH', body: { title: 'Trip' } });
   const lists = (await call(`/sessions/${chat.id}/memory`)).body;
-  assert.deepEqual(lists.long.map((f) => [f.id, f.first, f.on]), [[CORE_ID, true, true], [shared.id, false, false]]);
-  assert.deepEqual(lists.short.map((f) => [f.id, f.text, f.on]), [[SUMMARY_ID, 'planned Lisbon', true], [line.id, 'flight on Friday', false]]);
+  assert.deepEqual(lists.long.map((f) => [f.id, f.label, f.first, f.on]), [[CORE_ID, '#lmf1', true, true], [shared.id, '#lmf2', false, false]]);
+  assert.deepEqual(lists.short.map((f) => [f.id, f.label, f.text, f.on]), [[SUMMARY_ID, '#smf1', 'planned Lisbon', true], [line.id, '#smf2', 'flight on Friday', false]]);
 
   const all = (await call('/memory')).body;
   assert.equal(all.long.find((f) => f.id === shared.id).offIn, 1);
-  assert.deepEqual(all.chats.map((c) => [c.id, c.title, c.short.length]), [[chat.id, 'Trip', 2]]);
+  assert.deepEqual(all.long.map((f) => f.label), ['#lmf1', '#lmf2'], 'Manage names each line too (D403)');
+  assert.deepEqual(all.chats.map((c) => [c.id, c.title, c.short.map((f) => f.label)]), [[chat.id, 'Trip', ['#smf1', '#smf2']]]);
 
   const later = (await call(`/sessions/${chat.id}/memory`, { method: 'POST', body: { text: 'hotel booked' } })).body.fragment;
   assert.deepEqual((await call(`/sessions/${chat.id}/memory/order`, { method: 'PUT', body: { ids: [later.id, line.id] } })).body.ids, [later.id, line.id]);
@@ -344,8 +389,7 @@ test('the tools: offered by default, change and remove only once there is a line
   store.addShort(chat.id, { text: 'something' });
   assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL]);
   const update = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === UPDATE_MEMORY_TOOL);
-  assert.ok(!update.input_schema.properties.id.enum.includes(SUMMARY_ID) && !update.input_schema.properties.id.enum.includes(CORE_ID),
-    'a first line is never offered to change');
+  assert.deepEqual(update.input_schema.properties.id.enum, ['#smf2'], 'by number, and a first line is never offered to change');
   assert.deepEqual(memory(houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true }, delegated: true }).map((x) => x.name)), []);
   store.update(chat.id, { autoMemory: false });
   assert.deepEqual(memory(names()), []);
@@ -361,14 +405,14 @@ test('add_memory: short-term unless asked for long; long-term names its chat; re
   const { run, events } = toolKit(t, store, chat);
 
   const short = await run(ADD_MEMORY_TOOL, { text: 'prefers bullet points' });
-  assert.deepEqual([short.status, short.scope], ['added', 'short']);
+  assert.deepEqual([short.status, short.scope, short.id], ['added', 'short', '#smf2']);
   assert.equal(store.memoryLists(chat.id).short.at(-1).by, 'model');
   assert.doesNotMatch(store.memoryFor(other.id).short, /bullet/, 'only this chat');
-  assert.match(events.find((e) => e.type === 'tool_finished').note, /^Remembered in this chat · prefers bullet points/);
+  assert.match(events.find((e) => e.type === 'tool_finished').note, /^Remembered #smf2 in this chat · prefers bullet points/);
 
   const long = await run(ADD_MEMORY_TOOL, { text: 'the user is a nurse', scope: 'long' });
-  assert.equal(long.scope, 'long');
-  assert.match(store.memoryFor(other.id).long, /- the user is a nurse/, 'every chat');
+  assert.deepEqual([long.scope, long.id], ['long', '#lmf2']);
+  assert.match(store.memoryFor(other.id).long, /- #lmf2 the user is a nurse/, 'every chat');
   assert.equal(store.longList().at(-1).from, chat.id);
 
   assert.equal((await run(ADD_MEMORY_TOOL, { text: 'x', scope: 'everywhere' })).status, 'refused');
@@ -388,7 +432,7 @@ test('add_memory: at most 1,000 lines a turn, across both lists (D401)', async (
   assert.match((await run(ADD_MEMORY_TOOL, { text: 'one more' })).detail, /At most 1000 memory lines in one turn/);
 });
 
-test('list, update and remove: either list, by id; the first lines are read, never changed', async (t) => {
+test('list, update and remove: either list, by its #lmfN or #smfN; the first lines are read, never changed', async (t) => {
   const store = createSessionStore({ home: await withHome(t) });
   const chat = store.create();
   store.setLongMemory('the person wrote this');
@@ -401,25 +445,29 @@ test('list, update and remove: either list, by id; the first lines are read, nev
   const listed = await run(LIST_MEMORY_TOOL);
   assert.equal(listed.status, 'listed');
   assert.deepEqual(listed.long, [
-    { id: CORE_ID, text: 'the person wrote this', first: true, on: true, by: 'you' },
-    { id: long.id, text: 'shared', on: false, by: 'you' },
+    { id: '#lmf1', text: 'the person wrote this', first: true, on: true, by: 'you' },
+    { id: '#lmf2', text: 'shared', on: false, by: 'you' },
   ]);
-  assert.deepEqual(listed.short.map((f) => [f.id, f.text, f.first ?? false]), [[SUMMARY_ID, 'the summary', true], [short.id, 'mine', false]]);
+  assert.deepEqual(listed.short.map((f) => [f.id, f.text, f.first ?? false]), [['#smf1', 'the summary', true], ['#smf2', 'mine', false]]);
 
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: long.id, text: 'shared, changed' })).scope, 'long');
+  const changed = await run(UPDATE_MEMORY_TOOL, { id: '#lmf2', text: 'shared, changed' });
+  assert.deepEqual([changed.scope, changed.id], ['long', '#lmf2']);
   assert.equal(store.longList()[1].text, 'shared, changed');
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: short.id, text: 'mine, changed' })).scope, 'short');
-  for (const id of [CORE_ID, SUMMARY_ID]) {
-    assert.equal((await run(UPDATE_MEMORY_TOOL, { id, text: 'x' })).status, 'refused', id);
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: ' SMF2 ', text: 'mine, changed' })).scope, 'short', 'without the # and in any case');
+  assert.equal(store.memoryLists(chat.id).short[1].text, 'mine, changed');
+  for (const id of ['#lmf1', '#smf1']) {
+    assert.match((await run(UPDATE_MEMORY_TOOL, { id, text: 'x' })).detail, new RegExp(`^${id}, the first line`), id);
     assert.equal((await run(REMOVE_MEMORY_TOOL, { id })).status, 'refused', id);
   }
   assert.equal(store.longMemory, 'the person wrote this');
   assert.equal(store.get(chat.id).shortMemory, 'the summary');
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: 'f-000000000000', text: 'x' })).status, 'missing');
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: short.id, text: '' })).status, 'refused');
+  for (const id of ['#smf9', '#lmf3', short.id, CORE_ID, SUMMARY_ID, '#xmf2']) {
+    assert.equal((await run(UPDATE_MEMORY_TOOL, { id, text: 'x' })).status, 'missing', `${id}: lines are named by number only`);
+  }
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf2', text: '' })).status, 'refused');
 
-  assert.equal((await run(REMOVE_MEMORY_TOOL, { id: short.id })).status, 'removed');
-  assert.equal((await run(REMOVE_MEMORY_TOOL, { id: long.id })).status, 'removed');
+  assert.equal((await run(REMOVE_MEMORY_TOOL, { id: '#smf2' })).status, 'removed');
+  assert.equal((await run(REMOVE_MEMORY_TOOL, { id: '#lmf2' })).status, 'removed');
   assert.deepEqual(store.longList().map((f) => f.id), [CORE_ID]);
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => f.id), [SUMMARY_ID]);
 });
@@ -441,6 +489,6 @@ test('the prompt: long-term first line and ticked lines, then the summary and ti
   });
   assert.equal(res.status, 200);
   const { system } = await res.json();
-  assert.match(system, /## What AIDA remembers\n\nthe user is Sam\n- likes tea\n\n## Conversation so far\n\nwe planned a trip\n- flight on Friday/);
+  assert.match(system, /## What AIDA remembers\n\nthe user is Sam\n- #lmf3 likes tea\n\n## Conversation so far\n\nwe planned a trip\n- #smf2 flight on Friday/);
   assert.doesNotMatch(system, /not here/);
 });

@@ -1196,6 +1196,16 @@ every turn, long-term first:
   model". What it adds is sent from the next message on. It may add up to
   1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds as many lines
   as are added ([D402](SUMMARIZE.md#d402)).
+- **Each line has a name**, `#lmf1`, `#lmf2` … for long-term and `#smf1`,
+  `#smf2` … for short-term; the first line of each is 1. A line keeps its
+  name when it is edited, ticked or moved, and a removed line's name is not
+  given again, so a list can have gaps. The model sees the names and uses
+  them ([D403](SUMMARIZE.md#d403)).
+- **Refine**, in a chat's Memory tab, puts a line at the top of your message
+  as `Refine memory #smf3:` with its text quoted, and switches to
+  Conversation. Write how it should change and send; the model rewrites that
+  line. It is shown on every line but the first, while **Let the model keep
+  memory** is ticked.
 
 ### Chat Settings
 

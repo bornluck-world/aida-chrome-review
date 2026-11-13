@@ -399,6 +399,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D400](#d400) | Memory: Save and Cancel on the row of facts; Copy to long-term for the summary; lines dragged into order; your own lines up to 8,000 characters; a live try on Antigravity, which found and fixed a call with no arguments that Claude's backend refused | 2026-11-13 |
 | [D401](#d401) | Memory: the model may add 1,000 lines a turn (was 10), and a list holds 1,000 lines (was 100); saving facts unasked stays | 2026-11-13 |
 | [D402](#d402) | Memory: no cap on how many lines a list holds (was 1,000); the model's 1,000 lines a turn stays | 2026-11-13 |
+| [D403](#d403) | Memory: every line has a number, `#lmfN` long-term and `#smfN` short-term, that it keeps; the model names lines by it; Refine in a chat's Memory tab puts a line in your message to say how to rewrite it | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22222,3 +22223,77 @@ Checked:
   long-term lines ticked off in one chat, and everything read back after a
   restart.
 - **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.
+
+## D403
+
+**Memory lines are numbered, and a chat's Memory tab can ask the model to refine one.** 2026-11-13.
+
+Asked: "memory id; long term memory -> #lmfN … short term memory -> #smfN …
+each memory when click refine will send to chatbox; this operation under chat
+tab only".
+
+**Numbers.**
+- Every line has a number `n`, shown as `#lmfN` (long-term) or `#smfN`
+  (short-term). Each list's first line is 1: `#lmf1` is the line you write
+  for every chat, `#smf1` is the summary.
+- **The number stays with the line.** Edits, ticks, reordering and moves
+  don't change it, and no list gives a number twice. A `#smf3` said earlier
+  in a chat therefore still means the same line later, which positional
+  numbers would not guarantee once lines are dragged or removed.
+  - The cost is gaps: after `#smf3` is removed, the list reads `#smf2`,
+    `#smf4`.
+  - Each chat numbers its own short-term list.
+- **The next number is kept with each list:** `next` in `memory.json` and
+  `shortNext` on a session. Removing the newest line does not hand its number
+  to the line after it, even across a restart.
+- **Lines from before D403** are numbered in list order the first time
+  they're read, and saved with their numbers at the next write. A number
+  written twice by hand is given a new one.
+- **The internal ids (`f-…`) stay.** The routes and the panel still use them,
+  so nothing about storage or the wire changes except the added `n`.
+
+**What the model sees.**
+- The system prompt leads each ticked line with its name, for example
+  `- #smf3 use metric`, so the model can see which line "#smf3" is.
+- `list_memory` gives each line's id as its name. `update_memory` and
+  `remove_memory` take a name (`#smf3`, and also `smf3` in any case); their
+  lists of allowed ids are names. `add_memory` answers with the new line's
+  name.
+- An internal `f-…` id or `core`/`summary` is now "no such line". Trying to
+  change `#lmf1` or `#smf1` is refused by name.
+- `update_memory` now says to rewrite a line, rather than add another, when
+  asked to refine it.
+
+**Refine** (the chat's Memory tab only, not Manage).
+- Shown on every line except the first, and only while **Let the model keep
+  memory** is ticked: with it off the model has no tool to rewrite with.
+  Unticking the box redraws the tab.
+- Pressing it switches to Conversation and puts this at the top of your
+  message, with the caret below it to say how:
+  ```
+  Refine memory #smf3:
+  > the line's text
+  ```
+- Nothing is sent until you send. Pressing it again for the same line does
+  not add it twice.
+- Manage rows show the name too, but have no Refine, since there is no
+  conversation there to ask.
+
+Checked:
+- **Tests:**
+  - **Numbers:** labels parsed; numbers kept through remove, edit, tick and
+    reorder; the newest removed isn't reused, in memory or after a restart,
+    for both lists; lines from before numbered in order; a duplicate number
+    renumbered.
+  - **Tools:** take names, in any case and without the `#`; refuse first
+    lines by name; treat internal ids as missing; their allowed ids are the
+    names.
+  - **Prompt:** carries the names.
+  - **Routes:** both answer with labels.
+  - **UI:** each row shows its name; Refine only on non-first lines in the
+    chat tab, and not when the tick is off; Refine's text, caret, tab switch
+    and no-duplicate rule; Manage shows names without Refine.
+- **Mutation check:** 12 mutants, all killed. Two survived at first: the
+  saved long-term counter, and Manage's long-term labels. The tests were
+  sharpened to catch both.
+- **Full suite:** 2,410 total, 2,396 passing, 0 failing, 14 skipped.

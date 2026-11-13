@@ -1,4 +1,4 @@
-import { CORE_ID, SUMMARY_ID, MODEL_FRAGMENT_MAX } from '../sessions/memory.js';
+import { MODEL_FRAGMENT_MAX, memoryLabel, parseLabel } from '../sessions/memory.js';
 
 /**
  * Memory the model keeps itself (D399): `list_memory`, `add_memory`,
@@ -8,6 +8,10 @@ import { CORE_ID, SUMMARY_ID, MODEL_FRAGMENT_MAX } from '../sessions/memory.js';
  * shared by every conversation. A new line is short-term unless the user says
  * it is for every chat. Each list's first line is read-only here: Compact
  * writes short-term's (the summary), the person writes long-term's.
+ *
+ * A line is named by its number (D403): `#lmf3` long-term, `#smf3`
+ * short-term, as the Memory tab shows it and as the system prompt leads each
+ * line with it. The first lines are `#lmf1` and `#smf1`.
  *
  * Offered while the Memory tab's tick is on (`session.autoMemory`, on unless
  * turned off), never to a conversation running as another's agent — the
@@ -27,12 +31,14 @@ export const MEMORY_ADDS_PER_TURN = 1_000;
 /** Whether this chat's model may keep memory: on unless the Memory tab turned it off. */
 export const memoryOffered = (session) => Boolean(session) && session.autoMemory !== false;
 
-/** The lines the model may change or remove: every line but each list's first. */
+/** The lines the model may change or remove, by name: every line but each list's first. */
 function changeable(ctx, session) {
   const lists = ctx.sessions.memoryLists?.(session.id);
   if (!lists) return [];
-  return [...lists.long, ...lists.short].filter((f) => !f.first).map((f) => f.id);
+  return [...lists.long, ...lists.short].filter((f) => !f.first).map((f) => f.label);
 }
+
+const FIRST_LINES = [memoryLabel('long', 1), memoryLabel('short', 1)].join(' and ');
 
 const SCOPE_WORDS = 'Short-term (the default) is this conversation only. Long-term is shared by every conversation: use it only '
   + 'when the user says the memory is for all chats, every conversation, always or globally.';
@@ -46,8 +52,8 @@ export function memoryTools(ctx, session) {
       name: LIST_MEMORY_TOOL,
       description:
         'Read your memory in full: the long-term lines shared by every conversation, and this conversation\'s '
-        + 'short-term lines, each with its id and whether it is ticked on (sent to you with every message). '
-        + 'The first line of each is fixed: the user writes long-term\'s, and short-term\'s is the summary Compact writes.',
+        + 'short-term lines, each with its id (#lmfN long-term, #smfN short-term) and whether it is ticked on (sent to you with every message). '
+        + `The first line of each (${FIRST_LINES}) is fixed: the user writes long-term's, and short-term's is the summary Compact writes.`,
       input_schema: { type: 'object', properties: {} },
     },
     {
@@ -69,21 +75,24 @@ export function memoryTools(ctx, session) {
   if (ids.length) {
     out.push({
       name: UPDATE_MEMORY_TOOL,
-      description: 'Rewrite one memory line, by its id (list_memory has them). The first line of each list cannot be changed.',
+      description: 'Rewrite one memory line, by its id: #lmfN or #smfN, as list_memory and your memory show it. '
+        + 'When the user asks you to refine one, rewrite it here rather than adding another. '
+        + `The first line of each list (${FIRST_LINES}) cannot be changed.`,
       input_schema: {
         type: 'object',
         properties: {
-          id: { type: 'string', enum: ids, description: 'The line to rewrite.' },
+          id: { type: 'string', enum: ids, description: 'The line to rewrite, e.g. #smf3.' },
           text: { type: 'string', description: 'Its new text.' },
         },
         required: ['id', 'text'],
       },
     }, {
       name: REMOVE_MEMORY_TOOL,
-      description: 'Forget one memory line, by its id: when it is wrong, done with, or the user asks. The first line of each list cannot be removed.',
+      description: 'Forget one memory line, by its id (#lmfN or #smfN): when it is wrong, done with, or the user asks. '
+        + `The first line of each list (${FIRST_LINES}) cannot be removed.`,
       input_schema: {
         type: 'object',
-        properties: { id: { type: 'string', enum: ids, description: 'The line to remove.' } },
+        properties: { id: { type: 'string', enum: ids, description: 'The line to remove, e.g. #smf3.' } },
         required: ['id'],
       },
     });
@@ -96,8 +105,8 @@ const oneLine = (text, max = 60) => {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
-/** A line as the model reads it back. */
-const said = (f) => ({ id: f.id, text: f.text, ...(f.first ? { first: true } : {}), on: f.on !== false, by: f.by });
+/** A line as the model reads it back, named as it is shown (D403). */
+const said = (f) => ({ id: f.label, text: f.text, ...(f.first ? { first: true } : {}), on: f.on !== false, by: f.by });
 
 /**
  * One turn's runner for the memory tools, on the house tools' `call`.
@@ -112,13 +121,12 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
   /** Asked again at the call: the tick may have been turned off since the turn began. */
   const isOff = () => !memoryOffered(ctx.sessions.get(sessionId));
   const refuseOff = (done, what) => done({ status: 'refused', detail: 'Memory is switched off for this conversation in its Memory tab.' }, `Not ${what}`);
-  /** Which list a line is in, and whether it is a first line. */
-  const find = (id) => {
-    const lists = ctx.sessions.memoryLists(sessionId);
-    const long = lists?.long.find((f) => f.id === id);
-    if (long) return { scope: 'long', fragment: long };
-    const short = lists?.short.find((f) => f.id === id);
-    return short ? { scope: 'short', fragment: short } : null;
+  /** The line a name (`#smf3`, `smf3`) is, and its list; null for none. */
+  const find = (name) => {
+    const wanted = parseLabel(name);
+    if (!wanted) return null;
+    const fragment = ctx.sessions.memoryLists(sessionId)?.[wanted.scope].find((f) => f.n === wanted.n);
+    return fragment ? { scope: wanted.scope, fragment } : null;
   };
   const flushed = (scope) => (scope === 'long' ? ctx.sessions.flushMemory?.() : ctx.sessions.flush?.(sessionId));
 
@@ -146,48 +154,51 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
       added += 1;
       await flushed(scope);
       changed();
+      const label = memoryLabel(scope, result.fragment.n);
       return done({
         status: 'added',
-        id: result.fragment.id,
+        id: label,
         scope,
         detail: `${scope === 'long' ? 'Long-term: sent to every conversation' : 'Short-term: sent in this conversation'}, from the next message on.`,
-      }, `Remembered ${scope === 'long' ? 'for every chat' : 'in this chat'} · ${oneLine(result.fragment.text)}`);
+      }, `Remembered ${label} ${scope === 'long' ? 'for every chat' : 'in this chat'} · ${oneLine(result.fragment.text)}`);
     });
   }
 
   function update(input) {
     return call(UPDATE_MEMORY_TOOL, input, async (done) => {
       if (isOff()) return refuseOff(done, 'changed');
-      const id = typeof input?.id === 'string' ? input.id.trim() : '';
-      if (id === CORE_ID || id === SUMMARY_ID) {
-        return done({ status: 'refused', detail: 'The first line of each memory list is not yours to change.' }, 'Not changed');
+      const name = typeof input?.id === 'string' ? input.id.trim() : '';
+      const found = find(name);
+      if (!found) return done({ status: 'missing', detail: `No memory line ${name || '(none given)'}.` }, 'Not changed');
+      const { fragment, scope } = found;
+      if (fragment.first) {
+        return done({ status: 'refused', detail: `${fragment.label}, the first line of each memory list, is not yours to change.` }, 'Not changed');
       }
-      const found = find(id);
-      if (!found) return done({ status: 'missing', detail: `No memory line ${id || '(none given)'}.` }, 'Not changed');
-      const result = found.scope === 'long'
-        ? ctx.sessions.updateLong(id, { text: input?.text, max: MODEL_FRAGMENT_MAX })
-        : ctx.sessions.updateShort(sessionId, id, { text: input?.text, max: MODEL_FRAGMENT_MAX });
+      const result = scope === 'long'
+        ? ctx.sessions.updateLong(fragment.id, { text: input?.text, max: MODEL_FRAGMENT_MAX })
+        : ctx.sessions.updateShort(sessionId, fragment.id, { text: input?.text, max: MODEL_FRAGMENT_MAX });
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not changed');
-      await flushed(found.scope);
+      await flushed(scope);
       changed();
-      return done({ status: 'updated', id, scope: found.scope }, `Changed a ${found.scope}-term memory · ${oneLine(result.fragment.text)}`);
+      return done({ status: 'updated', id: fragment.label, scope }, `Changed ${fragment.label} · ${oneLine(result.fragment.text)}`);
     });
   }
 
   function remove(input) {
     return call(REMOVE_MEMORY_TOOL, input, async (done) => {
       if (isOff()) return refuseOff(done, 'removed');
-      const id = typeof input?.id === 'string' ? input.id.trim() : '';
-      if (id === CORE_ID || id === SUMMARY_ID) {
-        return done({ status: 'refused', detail: 'The first line of each memory list cannot be removed.' }, 'Not removed');
+      const name = typeof input?.id === 'string' ? input.id.trim() : '';
+      const found = find(name);
+      if (!found) return done({ status: 'missing', detail: `No memory line ${name || '(none given)'}.` }, 'Not removed');
+      const { fragment, scope } = found;
+      if (fragment.first) {
+        return done({ status: 'refused', detail: `${fragment.label}, the first line of each memory list, cannot be removed.` }, 'Not removed');
       }
-      const found = find(id);
-      if (!found) return done({ status: 'missing', detail: `No memory line ${id || '(none given)'}.` }, 'Not removed');
-      const result = found.scope === 'long' ? ctx.sessions.removeLong(id) : ctx.sessions.removeShort(sessionId, id);
+      const result = scope === 'long' ? ctx.sessions.removeLong(fragment.id) : ctx.sessions.removeShort(sessionId, fragment.id);
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not removed');
-      await flushed(found.scope);
+      await flushed(scope);
       changed();
-      return done({ status: 'removed', id, scope: found.scope }, `Forgot a ${found.scope}-term memory · ${oneLine(found.fragment.text)}`);
+      return done({ status: 'removed', id: fragment.label, scope }, `Forgot ${fragment.label} · ${oneLine(fragment.text)}`);
     });
   }
 

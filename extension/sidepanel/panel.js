@@ -12547,6 +12547,8 @@ async function saveAutoTick(field, on) {
   }
   if (session?.id !== id) return;
   renderAutoTicks();
+  // Refine is drawn only while the model may change memory (D403).
+  if (field === 'autoMemory') drawMemory();
   // The tools the next turn is offered changed; Overview lists them.
   if (overviewOpen()) refreshSentBody();
 }
@@ -14185,8 +14187,10 @@ function memoryChars(lists) {
  * Delete, never Delete on a first line; `onToLong(f)` draws Make long-term on
  * a line (unless `moveLines` is false) and Copy to long-term on a summary
  * (D400); `onReorder(ids)` draws a grip on every line but the first;
- * `group` names the lines a drag moves among; `facts` and `chips` add to its
- * line of facts.
+ * `onRefine(f)` draws Refine on every line but the first (D403, the chat's
+ * Memory tab only); `group` names the lines a drag moves among; `facts` and
+ * `chips` add to its line of facts. Each line leads its facts with its name,
+ * `#lmfN` or `#smfN` (D403).
  */
 function memoryRow(f, opts = {}) {
   const row = document.createElement('div');
@@ -14235,6 +14239,13 @@ function memoryRow(f, opts = {}) {
 
   const meta = document.createElement('div');
   meta.className = 'memory-meta';
+  // Its name (D403): what the model calls it, and what "refine #smf3" means.
+  if (f.label) {
+    const label = document.createElement('span');
+    label.className = 'memory-name';
+    label.textContent = f.label;
+    meta.append(label);
+  }
   const facts = document.createElement('span');
   facts.className = 'memory-facts';
   facts.textContent = [
@@ -14255,6 +14266,9 @@ function memoryRow(f, opts = {}) {
     b.addEventListener('click', () => onClick(b));
     return b;
   };
+  if (opts.onRefine && !f.first && f.label) {
+    acts.append(act('Refine', `Ask the model to rewrite ${f.label}: put it in your message, then say how`, () => opts.onRefine(f)));
+  }
   if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, f, opts)));
   if (opts.onToLong && f.first && opts.scope === 'short' && said) {
     acts.append(act('Copy to long-term', 'Add a copy of the summary to long-term memory, sent to every conversation; it stays here too', () => opts.onToLong(f)));
@@ -14464,11 +14478,40 @@ async function tickLongMemory(f, on) {
   await memorySaved(res, 'save that tick');
 }
 
+/**
+ * Refine (D403): a line, named and quoted, at the top of your message on the
+ * Conversation tab, with the caret below it to say how. Not sent: what to
+ * change is yours to write, and the model rewrites it with `update_memory`.
+ * Pressed again for the same line, it is not put in twice.
+ */
+function refineMemoryLine(f) {
+  const input = el('input');
+  if (!input || !f?.label) return;
+  const head = `Refine memory ${f.label}:\n${String(f.text ?? '').trim().split('\n').map((line) => `> ${line}`).join('\n')}\n\n`;
+  setChatSection('conversation');
+  if (!input.value.includes(`Refine memory ${f.label}:\n`)) {
+    input.value = head + input.value.replace(/^\s+/, '');
+    input.dispatchEvent(new Event('input'));
+  }
+  input.focus();
+  const at = input.value.indexOf(head);
+  const caret = at < 0 ? input.value.length : at + head.length;
+  input.setSelectionRange(caret, caret);
+}
+
+/** Whether Refine is offered: only while the model may change memory here (the Memory tab's tick). */
+function memoryRefinable() {
+  return Boolean(session) && session.autoMemory !== false;
+}
+
 function memoryHandlers(scope) {
   const id = () => session?.id;
+  // The chat's Memory tab only (D403); Manage has no conversation to ask.
+  const refine = memoryRefinable() ? { onRefine: refineMemoryLine } : {};
   return scope === 'long'
     ? {
       scope,
+      ...refine,
       group: 'long',
       onReorder: async (ids) => memorySaved(await send(MSG.MEMORY_LONG_ORDER, { ids }), 'save the order'),
       onTick: tickLongMemory,
@@ -14477,6 +14520,7 @@ function memoryHandlers(scope) {
     }
     : {
       scope,
+      ...refine,
       group: 'short',
       onReorder: async (ids) => memorySaved(await send(MSG.SESSION_MEMORY_ORDER, { id: id(), ids }), 'save the order'),
       // Here only the summary's copy (D400); moving a line is Manage's.

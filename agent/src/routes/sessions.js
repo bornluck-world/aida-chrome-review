@@ -4,6 +4,7 @@ import { isSessionId, isModelRef } from '../sessions/store.js';
 import { pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { isStamp } from '../sessions/stamp.js';
+import { memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
@@ -805,6 +806,7 @@ export function sessionRoutes(ctx) {
     res.json({
       long: ctx.sessions.longList().map((f) => ({
         ...f,
+        label: memoryLabel('long', f.n),
         first: f.id === 'core',
         offIn: counts.get(f.id) ?? 0,
         ...(f.from ? { fromTitle: title(f.from) } : {}),

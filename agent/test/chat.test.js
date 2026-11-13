@@ -394,7 +394,7 @@ test("a session's memory reaches the prompt, and a long-term line it unticks doe
   // to achieve that. Long-term's first line is always sent (D399).
   const tea = agent.ctx.sessions.addLong({ text: 'the user drinks tea' }).fragment;
   const both = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
-  assert.match(both.body.system, /What AIDA remembers\n\nthe user prefers PowerShell 7\n- the user drinks tea/);
+  assert.match(both.body.system, /What AIDA remembers\n\nthe user prefers PowerShell 7\n- #lmf2 the user drinks tea/);
   agent.ctx.sessions.update(s.id, { longOff: [tea.id] });
   const off = await postJson(agent, '/chat/preview', { provider: 'stub', system: 'Mine.', sessionId: s.id });
   assert.doesNotMatch(off.body.system, /drinks tea/);
