@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { createSessionStore } from '../src/sessions/store.js';
-import { readLong, listText, FRAGMENT_MAX, FRAGMENTS_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
+import { readLong, listText, FRAGMENT_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
 import { houseTools, createHouseCalls } from '../src/chat/house-tools.js';
 import {
   LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, MEMORY_ADDS_PER_TURN,
@@ -88,10 +88,21 @@ test('long-term: add, change and remove, never the first line; saved as version 
   assert.deepEqual(createSessionStore({ home }).longList().map((f) => f.text), ['', 'kept'], 'read back after a restart');
 });
 
-test('long-term holds at most 1,000 lines, the first included (D401)', async (t) => {
-  const store = createSessionStore({ home: await withHome(t) });
-  for (let i = 1; i < FRAGMENTS_MAX; i += 1) assert.ok(store.addLong({ text: `line ${i}` }).fragment);
-  assert.equal(store.addLong({ text: 'one more' }).code, 'full');
+test('a list holds as many lines as are added: no cap, and every one is read back (D402)', async (t) => {
+  const home = await withHome(t);
+  const store = createSessionStore({ home });
+  const chat = store.create();
+  for (let i = 0; i < 2_500; i += 1) {
+    assert.ok(store.addLong({ text: `long ${i}` }).fragment, `long ${i}`);
+    assert.ok(store.addShort(chat.id, { text: `short ${i}` }).fragment, `short ${i}`);
+  }
+  store.update(chat.id, { longOff: store.longList().slice(1, 2_001).map((f) => f.id) });
+  assert.equal(store.get(chat.id).longOff.length, 2_000, 'ticks as many as there are');
+  await store.flushAll();
+  const again = createSessionStore({ home });
+  assert.equal(again.longList().length, 2_501, 'the first line and every other, after a restart');
+  assert.equal(again.memoryLists(chat.id).short.length, 2_501);
+  assert.equal(again.memoryLists(chat.id).long.filter((f) => f.on).length, 501);
 });
 
 test('short-term: lines added ticked on, ticked off, changed and removed; the summary is its first line and stays', async (t) => {
@@ -371,7 +382,6 @@ test('add_memory: at most 1,000 lines a turn, across both lists (D401)', async (
   const chat = store.create();
   const { run } = toolKit(t, store, chat);
   assert.equal(MEMORY_ADDS_PER_TURN, 1_000);
-  // Half to each list: either alone is full one line short of 1,000, its first line counted.
   for (let i = 0; i < MEMORY_ADDS_PER_TURN; i += 1) {
     assert.equal((await run(ADD_MEMORY_TOOL, { text: `line ${i}`, scope: i % 2 ? 'long' : 'short' })).status, 'added', `line ${i}`);
   }

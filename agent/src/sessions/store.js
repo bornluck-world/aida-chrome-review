@@ -7,7 +7,7 @@ import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, isUuid } from './keys.js';
 import {
-  CORE_ID, SUMMARY_ID, FRAGMENTS_MAX, FRAGMENT_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
+  CORE_ID, SUMMARY_ID, FRAGMENT_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
 
 /**
@@ -736,12 +736,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
     /**
      * Add a long-term line. `{ fragment }`, or `{ error, code }` with code
-     * `invalid` or `full`. It is on in every chat that has not ticked it off.
+     * `invalid`. It is on in every chat that has not ticked it off. No cap on how many (D402).
      */
     addLong({ text, by = 'you', from = null, max = FRAGMENT_MAX } = {}) {
       const checked = fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
-      if (longList.length >= FRAGMENTS_MAX) return { error: `Long-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
       const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', ...(from ? { from } : {}) };
       longList.push(fragment);
       persistMemory();
@@ -787,14 +786,13 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return session ? memoryLists(session, longList) : null;
     },
 
-    /** Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`, `full`. */
+    /** Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`. No cap on how many (D402). */
     addShort(id, { text, by = 'you', on = true, max = FRAGMENT_MAX } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
       const checked = fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       const list = readShort(session);
-      if (list.length + 1 >= FRAGMENTS_MAX) return { error: `Short-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
       const metaBefore = metaOf(session);
       const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', on: on !== false };
       session.shortFragments = [...list, fragment];
@@ -858,7 +856,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * Make a chat's short-term line long-term (Manage, D399): added to the
      * shared list, on everywhere, and taken off the chat. The summary is
      * copied instead (D400): it stays the chat's first line. Codes: `missing`,
-     * `invalid` (an empty or over-long summary), `full`.
+     * `invalid` (an empty or over-long summary).
      */
     shortToLong(id, fid) {
       const session = visible(id);

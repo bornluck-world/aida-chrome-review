@@ -398,6 +398,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D399](#d399) | Memory as lists: long-term lines shared by every chat and ticked per chat, short-term lines per chat with the summary as the first line; the model keeps them with four tools; Manage → Memory lists both and makes a short-term line long-term | 2026-11-13 |
 | [D400](#d400) | Memory: Save and Cancel on the row of facts; Copy to long-term for the summary; lines dragged into order; your own lines up to 8,000 characters; a live try on Antigravity, which found and fixed a call with no arguments that Claude's backend refused | 2026-11-13 |
 | [D401](#d401) | Memory: the model may add 1,000 lines a turn (was 10), and a list holds 1,000 lines (was 100); saving facts unasked stays | 2026-11-13 |
+| [D402](#d402) | Memory: no cap on how many lines a list holds (was 1,000); the model's 1,000 lines a turn stays | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22198,4 +22199,26 @@ Checked:
 - **Tests:** the per-turn test adds 1,000 lines across both lists (either
   alone is full one line short), and the 1,001st is refused. The list-limit
   test fills long-term to 1,000.
+- **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.
+
+## D402
+
+**No cap on how many lines a memory list holds.** 2026-11-13.
+
+Asked of D401's 1,000-line lists: "suppose i need as much as possible".
+
+- **Removed:** `FRAGMENTS_MAX`, the `full` refusal it gave, and the slice
+  that cut a list to it when `memory.json` or a session was read.
+- **`longOff` has no length cap**, since a chat can tick off as many
+  long-term lines as there are. Each id is still at most 64 characters, and
+  the body is bounded only by the server's own limit.
+- **Kept:** the model's 1,000 lines a turn (D401), and the line caps of 8,000
+  characters for yours and 2,000 for the model's.
+- Only ticked lines are sent, so a long list costs context only as far as its
+  lines are ticked; the Memory tab's count says how much.
+
+Checked:
+- **Tests:** the list-cap test is now 2,500 lines in each list, 2,000
+  long-term lines ticked off in one chat, and everything read back after a
+  restart.
 - **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.

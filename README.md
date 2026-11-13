@@ -1194,7 +1194,8 @@ every turn, long-term first:
   say the memory is for every chat, and may save a fact you mention without
   being asked. It can't change either first line. A line it wrote says "by
   model". What it adds is sent from the next message on. It may add up to
-  1,000 lines a turn, and a list holds up to 1,000 ([D401](SUMMARIZE.md#d401)).
+  1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds as many lines
+  as are added ([D402](SUMMARIZE.md#d402)).
 
 ### Chat Settings
 

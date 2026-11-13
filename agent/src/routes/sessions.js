@@ -12,7 +12,6 @@ import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
 import { isTaskId } from '../chat/scheduler.js';
-import { FRAGMENTS_MAX } from '../sessions/memory.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
@@ -105,9 +104,9 @@ function invalidPatch(body) {
   }
   // The long-term lines this chat leaves out (D399).
   if (body.longOff !== undefined) {
-    if (!Array.isArray(body.longOff) || body.longOff.length > FRAGMENTS_MAX
-      || body.longOff.some((id) => typeof id !== 'string' || id.length > ID_LIMIT)) {
-      return `longOff must be a list of at most ${FRAGMENTS_MAX} line ids`;
+    // As long as long-term is (D402): no cap but the body's own.
+    if (!Array.isArray(body.longOff) || body.longOff.some((id) => typeof id !== 'string' || id.length > ID_LIMIT)) {
+      return 'longOff must be a list of line ids';
     }
   }
   if (body.messages !== undefined) {
@@ -785,7 +784,7 @@ export function sessionRoutes(ctx) {
    * change `memory`, so a Memory tab and Manage → Memory redraw.
    */
   const memoryChanged = (id) => ctx.live?.announceActivity?.(id ?? 'memory', 'memory');
-  const STATUS = { missing: 404, invalid: 400, full: 409, first_line: 409, stale: 409 };
+  const STATUS = { missing: 404, invalid: 400, first_line: 409, stale: 409 };
   const answer = (res, result, okStatus = 200) => (result.error
     ? res.status(STATUS[result.code] ?? 400).json({ error: result.code ?? 'invalid_request', detail: result.error })
     : res.status(okStatus).json(result));
