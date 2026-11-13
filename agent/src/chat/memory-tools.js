@@ -21,8 +21,8 @@ export const UPDATE_MEMORY_TOOL = 'update_memory';
 export const REMOVE_MEMORY_TOOL = 'remove_memory';
 export const MEMORY_TOOLS = [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL];
 
-/** How many lines one turn may add: a scheduled prompt must not fill memory. */
-export const MEMORY_ADDS_PER_TURN = 10;
+/** How many lines one turn may add (D401: 1,000, was 10), as many as a list holds. */
+export const MEMORY_ADDS_PER_TURN = 1_000;
 
 /** Whether this chat's model may keep memory: on unless the Memory tab turned it off. */
 export const memoryOffered = (session) => Boolean(session) && session.autoMemory !== false;

@@ -26,8 +26,8 @@ import { randomBytes } from 'node:crypto';
  */
 export const FRAGMENT_MAX = 8_000;
 export const MODEL_FRAGMENT_MAX = 2_000;
-/** The most lines one list may hold, its first line included. */
-export const FRAGMENTS_MAX = 100;
+/** The most lines one list may hold, its first line included (D401: 1,000, was 100). */
+export const FRAGMENTS_MAX = 1_000;
 /** Long-term's first line. */
 export const CORE_ID = 'core';
 /** Short-term's first line: the conversation's `shortMemory`. */

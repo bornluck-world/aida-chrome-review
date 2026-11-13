@@ -397,6 +397,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D398](#d398) | The tick on a shown file and on a made picture is labelled "Let model see" (was "Show the model next message"), so a card's foot is one line at side-panel width | 2026-11-13 |
 | [D399](#d399) | Memory as lists: long-term lines shared by every chat and ticked per chat, short-term lines per chat with the summary as the first line; the model keeps them with four tools; Manage → Memory lists both and makes a short-term line long-term | 2026-11-13 |
 | [D400](#d400) | Memory: Save and Cancel on the row of facts; Copy to long-term for the summary; lines dragged into order; your own lines up to 8,000 characters; a live try on Antigravity, which found and fixed a call with no arguments that Claude's backend refused | 2026-11-13 |
+| [D401](#d401) | Memory: the model may add 1,000 lines a turn (was 10), and a list holds 1,000 lines (was 100); saving facts unasked stays | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22175,4 +22176,26 @@ Checked:
 - **Mutation-checked:** 23; 23 caught, after two tests were sharpened (the
   empty summary's words, and the model's cap on long-term). The `withArgs`
   mutant was caught too.
+- **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.
+
+## D401
+
+**The model may add 1,000 memory lines a turn, and a list holds 1,000.** 2026-11-13.
+
+Answered on the D400 `decide` item: the model saving facts nobody asked it to
+remember (Gemini's "vegetarian", "Lisbon, nurse") **stays**. And "not limit to
+10 only, change to 1000".
+
+- **`MEMORY_ADDS_PER_TURN` is 1,000**, from 10.
+- **`FRAGMENTS_MAX` is 1,000**, from 100, so the new per-turn limit can be
+  reached. It counts each list's first line, and it also bounds a chat's
+  `longOff`. This was not asked for; it was said when made.
+- What the limits cost: only ticked lines are sent, so a long list costs
+  context only as far as its lines are ticked. The Memory tab's count says how
+  much.
+
+Checked:
+- **Tests:** the per-turn test adds 1,000 lines across both lists (either
+  alone is full one line short), and the 1,001st is refused. The list-limit
+  test fills long-term to 1,000.
 - **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.

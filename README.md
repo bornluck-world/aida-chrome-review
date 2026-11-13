@@ -1191,8 +1191,10 @@ every turn, long-term first:
 - **The model keeps memory too**, with `list_memory`, `add_memory`,
   `update_memory` and `remove_memory`, while the tab's tick **Let the model
   keep memory** is on (it is by default). It adds short-term lines unless you
-  say the memory is for every chat. It can't change either first line. A line
-  it wrote says "by model". What it adds is sent from the next message on.
+  say the memory is for every chat, and may save a fact you mention without
+  being asked. It can't change either first line. A line it wrote says "by
+  model". What it adds is sent from the next message on. It may add up to
+  1,000 lines a turn, and a list holds up to 1,000 ([D401](SUMMARIZE.md#d401)).
 
 ### Chat Settings
 
