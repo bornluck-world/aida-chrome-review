@@ -62,7 +62,9 @@ test('past it, all of the output — the shown part too — goes to the log, in 
   assert.deepEqual(passed, { type: 'truncated', limit: 8, log: logPath });
   assert.deepEqual(events.filter((e) => e.type === 'output_size').map((e) => e.bytes), [16], 'at most once a second');
   assert.deepEqual(capture.summary(), { truncated: true, bytes: 16, log: { path: logPath, parts: 1, bytes: 16 } });
-  assert.equal(statSync(logPath).mode & 0o777, 0o600, 'the owner\'s alone');
+  // Windows reports only 0o666 or 0o444 here; privacy there is the folder's
+  // ACL, which private-files.test.js checks.
+  if (posix) assert.equal(statSync(logPath).mode & 0o777, 0o600, 'the owner\'s alone');
 });
 
 test('a log past a part\'s size goes on in .2.log, .3.log, with no ceiling', (t) => {

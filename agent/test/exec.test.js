@@ -124,14 +124,18 @@ test('allowlist match runs without asking', noShell, async (t) => {
   assert.match(done.output, /allowed/);
 });
 
-test('output beyond the cap is truncated and the process stopped', noShell, async (t) => {
+// Since D389 the command is not stopped at the cap: it runs to its end and the
+// rest goes to the log. So 5,000 lines (~55 KB, far past 2 KB) rather than
+// 100,000, which made PowerShell print for 5-8 s and pushed this file past the
+// suite's 15 s per-file timeout under load.
+test('output beyond the cap is truncated, and the command still runs to its end', noShell, async (t) => {
   const agent = await startTestAgent(
     { shellMode: 'allowlist', allowlist: ['1..'], maxOutputBytes: 2048 },
     { powershell: ps },
   );
   t.after(() => agent.close());
 
-  const { body } = await exec(agent, '1..100000 | ForEach-Object { "line $_" }');
+  const { body } = await exec(agent, '1..5000 | ForEach-Object { "line $_" }');
   const done = await waitFor(agent, body.id, (j) => j.state === 'done', 20_000);
 
   assert.equal(done.truncated, true);

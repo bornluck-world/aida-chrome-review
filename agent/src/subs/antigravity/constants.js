@@ -108,10 +108,14 @@ export function goArch(arch = process.arch) {
 /**
  * Where an Antigravity install keeps its version, per platform.
  *
- * The IDE is a VS Code fork, so on every platform the truth is the Electron
- * app's `resources/app/package.json`. macOS additionally has the bundle's
- * `Info.plist`, which is read first there because it is the one this build has
- * always read and is known to work.
+ * The IDE is a VS Code fork. Its own version is `ideVersion` in the Electron
+ * app's `resources/app/product.json` — the one its updater compares — and that
+ * is read first on every platform. Builds before 2.6 had no such key and kept
+ * the IDE's version in `package.json`; 2.6.0 keeps VS Code's there (`1.107.0`),
+ * which sits below the floor and would have claimed 2.5.5 for a 2.6.0 install.
+ * So `package.json` is still read, but only after `product.json` has not
+ * answered. macOS additionally has the bundle's `Info.plist`, read before its
+ * `package.json` because it is the one this build has always read there.
  *
  * Several candidates per platform rather than one, because the install root has
  * moved: Windows renamed `…\Programs\Antigravity\` to `…\Programs\Antigravity
@@ -126,6 +130,7 @@ export function idePaths({ platform = process.platform, env = process.env, home 
   if (platform === 'darwin') {
     const apps = ['Antigravity IDE.app', 'Antigravity.app'];
     return [
+      ...apps.map((a) => join('/Applications', a, 'Contents', 'Resources', 'app', 'product.json')),
       ...apps.map((a) => join('/Applications', a, 'Contents', 'Info.plist')),
       ...(at ? apps.map((a) => join(at, 'Applications', a, 'Contents', 'Info.plist')) : []),
       ...apps.map((a) => join('/Applications', a, 'Contents', 'Resources', 'app', 'package.json')),
@@ -139,13 +144,18 @@ export function idePaths({ platform = process.platform, env = process.env, home 
       env['ProgramFiles(x86)'] ?? null,
     ].filter(Boolean);
     return roots.flatMap((root) => ['Antigravity IDE', 'Antigravity']
-      .map((name) => join(root, name, 'resources', 'app', 'package.json')));
+      .flatMap((name) => appFiles(join(root, name))));
   }
 
   // Linux and every other unix: the packaged app, then a per-user install.
   const roots = ['/usr/share', '/opt', ...(at ? [join(at, '.local', 'share')] : [])];
   return roots.flatMap((root) => ['antigravity-ide', 'antigravity', 'Antigravity IDE', 'Antigravity']
-    .map((name) => join(root, name, 'resources', 'app', 'package.json')));
+    .flatMap((name) => appFiles(join(root, name))));
+}
+
+/** One install's two answers, the IDE's own version first. */
+function appFiles(install) {
+  return ['product.json', 'package.json'].map((file) => join(install, 'resources', 'app', file));
 }
 
 /**
@@ -161,8 +171,8 @@ function versionFromPlist(xml) {
   return m ? m[1].trim() : null;
 }
 
-function versionFromPackage(text) {
-  const v = JSON.parse(text)?.version;
+function versionFromPackage(text, key = 'version') {
+  const v = JSON.parse(text)?.[key];
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
@@ -177,7 +187,8 @@ function versionFromPackage(text) {
 function versionAt(path) {
   try {
     const text = readFileSync(path, 'utf8');
-    return path.endsWith('.plist') ? versionFromPlist(text) : versionFromPackage(text);
+    if (path.endsWith('.plist')) return versionFromPlist(text);
+    return versionFromPackage(text, path.endsWith('product.json') ? 'ideVersion' : 'version');
   } catch {
     return null;
   }

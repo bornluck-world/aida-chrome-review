@@ -20,7 +20,9 @@ import {
 
 async function withHome(t) {
   const home = mkdtempSync(join(tmpdir(), 'aida-memory-'));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  // Retried: the store saves in the background, and on Windows a save still
+  // holding a file makes the removal EPERM for a moment.
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   return home;
 }
 
@@ -92,17 +94,19 @@ test('a list holds as many lines as are added: no cap, and every one is read bac
   const home = await withHome(t);
   const store = createSessionStore({ home });
   const chat = store.create();
-  for (let i = 0; i < 2_500; i += 1) {
+  // Past the old cap of 1,000 (D401) is what is being shown; 1,200 does that
+  // without pushing this file past the suite's 15 s per-file timeout.
+  for (let i = 0; i < 1_200; i += 1) {
     assert.ok(store.addLong({ text: `long ${i}` }).fragment, `long ${i}`);
     assert.ok(store.addShort(chat.id, { text: `short ${i}` }).fragment, `short ${i}`);
   }
-  store.update(chat.id, { longOff: store.longList().slice(1, 2_001).map((f) => f.id) });
-  assert.equal(store.get(chat.id).longOff.length, 2_000, 'ticks as many as there are');
+  store.update(chat.id, { longOff: store.longList().slice(1, 1_101).map((f) => f.id) });
+  assert.equal(store.get(chat.id).longOff.length, 1_100, 'ticks as many as there are');
   await store.flushAll();
   const again = createSessionStore({ home });
-  assert.equal(again.longList().length, 2_501, 'the first line and every other, after a restart');
-  assert.equal(again.memoryLists(chat.id).short.length, 2_501);
-  assert.equal(again.memoryLists(chat.id).long.filter((f) => f.on).length, 501);
+  assert.equal(again.longList().length, 1_201, 'the first line and every other, after a restart');
+  assert.equal(again.memoryLists(chat.id).short.length, 1_201);
+  assert.equal(again.memoryLists(chat.id).long.filter((f) => f.on).length, 101);
 });
 
 test('short-term: lines added ticked on, ticked off, changed and removed; the summary is its first line and stays', async (t) => {

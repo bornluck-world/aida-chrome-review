@@ -92,6 +92,8 @@ export async function schedulerAgent({ providers = [stubProvider()], home, confi
   });
   ctx.scheduler.stop();
   ctx.scheduler = make();
+  /** Schedulers `restart()` replaced, flushed by `close()`. */
+  const replaced = [];
 
   const conversation = (title = 'Scheduled', provider = providers[0]) => {
     const session = ctx.sessions.create({ title });
@@ -111,6 +113,11 @@ export async function schedulerAgent({ providers = [stubProvider()], home, confi
     conversation,
     get scheduler() { return ctx.scheduler; },
     restart() {
+      // The one replaced may still have a save of scheduler.json under way. It
+      // is kept, so close() waits for it too: otherwise that save holds the file
+      // open while close() removes the home, and Windows refuses with EPERM.
+      ctx.scheduler.stop();
+      replaced.push(ctx.scheduler);
       ctx.scheduler = make();
       return ctx.scheduler;
     },
@@ -149,6 +156,9 @@ export async function schedulerAgent({ providers = [stubProvider()], home, confi
     replies(id = sessionId) {
       return (ctx.sessions.get(id)?.messages ?? []).filter((m) => m.role === 'assistant');
     },
-    close: () => agent.close(),
+    async close() {
+      await Promise.all(replaced.map((s) => s.flush().catch(() => {})));
+      return agent.close();
+    },
   };
 }

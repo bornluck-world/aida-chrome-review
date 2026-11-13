@@ -335,6 +335,28 @@ test('the version is read from a plist on macOS and a package.json everywhere el
   assert.equal(ideVersion({ paths: ['/nope/Info.plist', pkg, plist] }), '1.15.8');
 });
 
+test('a 2.6 install is claimed as 2.6: its own version is product.json ideVersion, not package.json (D404)', () => {
+  // 2.6.0 keeps VS Code's version in package.json, below the floor, so reading
+  // that alone claimed 2.5.5 for it.
+  const dir = mkdtempSync(join(tmpdir(), 'aida-ag-ide-'));
+  const product = join(dir, 'product.json');
+  const pkg = join(dir, 'package.json');
+  writeFileSync(product, JSON.stringify({ nameShort: 'Antigravity IDE', version: '1.107.0', ideVersion: '2.6.0' }));
+  writeFileSync(pkg, JSON.stringify({ name: 'antigravity-ide', version: '1.107.0' }));
+  assert.equal(ideVersion({ paths: [product, pkg] }), '2.6.0');
+  resetUserAgentCache();
+  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [product, pkg] }), ag('2.6.0', 'windows', 'amd64'));
+  resetUserAgentCache();
+
+  // An older build's product.json has no ideVersion and does not answer, so
+  // its package.json still does — with product.json's `version` never read.
+  const olderProduct = installAt('product.json', JSON.stringify({ nameShort: 'Antigravity', version: '1.99.0' }));
+  const olderPkg = installAt('package.json', JSON.stringify({ name: 'Antigravity', version: '2.5.7' }));
+  assert.equal(ideVersion({ paths: [olderProduct, olderPkg] }), '2.5.7');
+  // And no install's product.json at all is no answer, not a throw.
+  assert.equal(ideVersion({ paths: [join(dir, 'missing', 'product.json'), olderPkg] }), '2.5.7');
+});
+
 test('a version lookup that fails cannot fail the request', () => {
   resetUserAgentCache();
   // No install at all.
@@ -408,16 +430,24 @@ test('the candidate paths follow each platform\u2019s real install root', () => 
   // machine that upgraded through the rename can have either.
   assert.ok(win.some((p) => p.includes('Antigravity IDE') && p.includes('AppData')), 'the per-user install');
   assert.ok(win.some((p) => p.includes('Program Files')), 'the machine-wide install');
-  assert.ok(win.every((p) => p.endsWith('package.json')), 'there is no plist on Windows');
+  assert.ok(win.every((p) => /(product|package)\.json$/.test(p)), 'there is no plist on Windows');
+  // Each install's product.json is asked before its package.json (D404).
+  for (let i = 0; i < win.length; i += 2) {
+    assert.ok(win[i].endsWith('product.json') && win[i + 1].endsWith('package.json'));
+    assert.equal(win[i].replace('product.json', ''), win[i + 1].replace('package.json', ''));
+  }
 
   const mac = idePaths({ platform: 'darwin', env: {}, home: '/Users/a' });
-  assert.ok(mac[0].endsWith('Info.plist'), 'the bundle is asked first, as it always was');
+  assert.ok(mac[0].endsWith('product.json'), 'the IDE’s own version first');
+  assert.ok(mac.indexOf(mac.find((p) => p.endsWith('Info.plist'))) < mac.indexOf(mac.find((p) => p.endsWith('package.json'))),
+    'then the bundle, as it always was, before VS Code’s version');
   assert.ok(mac.some((p) => p.includes('Antigravity IDE.app')));
 
   const lin = idePaths({ platform: 'linux', env: {}, home: '/home/a' });
   assert.ok(lin.some((p) => p.includes('usr') && p.includes('share')));
   assert.ok(lin.some((p) => p.includes('opt')));
-  assert.ok(lin.every((p) => p.endsWith('package.json')));
+  assert.ok(lin.every((p) => /(product|package)\.json$/.test(p)));
+  assert.ok(lin[0].endsWith('product.json'));
 
   // An environment with nothing set yields no candidates rather than paths
   // built out of `undefined`.

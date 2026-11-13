@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 // is also the `client_version` the models list is asked with, and the backend
 // picks its catalog by it: an old floor here is an old catalog on every
 // machine without the extension installed (D316).
-const FALLBACK = { codex: '0.160.0', claude: '2.1.289' };
+const FALLBACK = { codex: '0.160.0', claude: '2.1.323' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);
@@ -142,7 +142,7 @@ export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
     const stated = config.subs?.claude?.[field];
     if (typeof stated === 'string' && /^[\x20-\x7E]+$/.test(stated.trim())) return stated.trim();
     return auth ? 'axios/1.15.2'
-      : 'claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)';
+      : 'claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)';
   }
   const version = installs[0].version;
   // The profile request goes out through the bundle's axios, whose own default

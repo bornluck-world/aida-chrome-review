@@ -400,6 +400,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D401](#d401) | Memory: the model may add 1,000 lines a turn (was 10), and a list holds 1,000 lines (was 100); saving facts unasked stays | 2026-11-13 |
 | [D402](#d402) | Memory: no cap on how many lines a list holds (was 1,000); the model's 1,000 lines a turn stays | 2026-11-13 |
 | [D403](#d403) | Memory: every line has a number, `#lmfN` long-term and `#smfN` short-term, that it keeps; the model names lines by it; Refine in a chat's Memory tab puts a line in your message to say how to rewrite it | 2026-11-13 |
+| [D404](#d404) | Subscription headers updated to the installed clients (Antigravity IDE 2.6.0, CLI 1.5.8, Codex 0.169.0-alpha.11.1, Claude 2.1.323); the IDE version is read from `product.json` `ideVersion`, since 2.6 keeps VS Code's in `package.json` | 2026-11-14 |
+| [D405](#d405) | The agent's test suite passes on Windows: POSIX-only path and mode checks fixed, a junction for the link case, 60 s per-file timeout (Node 23 times whole files), two slow tests cut, the scheduler kit waits for a replaced scheduler's save | 2026-11-14 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22297,3 +22299,114 @@ Checked:
   saved long-term counter, and Manage's long-term labels. The tests were
   sharpened to catch both.
 - **Full suite:** 2,410 total, 2,396 passing, 0 failing, 14 skipped.
+
+## D404
+
+**The subscription headers are the installed clients' again, and Antigravity IDE 2.6 is read as 2.6.** 2026-11-14.
+
+Asked: "check ua on antigravity-cli, antigravity ide, codex from vscode,
+claude from vscode and update on config.json".
+
+**What is installed, and what `config.json` now states:**
+
+| Client | Read from | `subs.<id>.userAgent` |
+| --- | --- | --- |
+| Antigravity IDE | `product.json` `ideVersion` 2.6.0 | `antigravity/ide/2.6.0 (aidev_client; os_type=windows; arch=amd64)` |
+| Antigravity CLI | `agy --version` 1.5.8 | `antigravity/cli/1.5.8 (aidev_client; os_type=windows; arch=amd64; auth_method=consumer)`, a new entry |
+| Codex (VS Code) | extension 26.1111.21308, bundled `codex --version` 0.169.0-alpha.11.1 | `codex_vscode/0.169.0-alpha.11.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1111.21308)` |
+| Claude (VS Code) | extension 2.1.323, agent SDK 0.3.323, bundled axios 1.15.2 | `claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)`; `authUserAgent` unchanged |
+
+- **These are read off the installs, not captured on the wire.** The shapes
+  are the captured ones with the versions swapped.
+- **Claude's billing line** is now `cc_version=2.1.323.81d`. Only the version
+  moved: the three characters after it come from the first user message, not
+  from the version.
+- **The CLI's `cl=` build number** is known only for 1.4.7, so 1.5.8 sends none.
+  The binary formats its header at run time, so the number can't be read off it.
+- **Claude's compiled fallbacks** (`FALLBACK.claude`, the no-extension header,
+  `CLAUDE_BILLING_HEADER`) now match `config.json`, which the tests require.
+  Codex's compiled floor stays at 0.160.0, a released version.
+
+**Antigravity IDE 2.6 was claimed as 2.5.5.**
+- The deriver read the IDE's version from `resources/app/package.json`. 2.6.0
+  keeps VS Code's version there (1.107.0), which is below the 2.5.5 floor, so
+  the floor was claimed. Refresh wrote that 2.5.5 back into the record.
+- The IDE's own version is `ideVersion` in `product.json`, which is what its
+  updater compares. Each install's `product.json` is now read before its
+  `package.json`, on every platform. A `product.json` without that key, as in
+  earlier builds, falls through to the paths read before.
+
+**Stored records still win over `config.json`.**
+- `antigravity`, `antigravity-2` say 2.5.5;
+- `codex-2`, `codex-3` say 0.164.0-alpha.11.1.
+
+Press Refresh on each of them, after restarting the agent, to re-record them.
+
+Checked:
+- **Tests:**
+  - a 2.6-style install (`product.json` `ideVersion` 2.6.0, `package.json`
+    1.107.0) is claimed as 2.6.0;
+  - a `product.json` without `ideVersion`, or a missing one, falls through to
+    `package.json`;
+  - each install's `product.json` comes before its `package.json` on every
+    platform.
+- **Mutation check:** 2 mutants (read `version` from `product.json`;
+  `package.json` first), both killed.
+- **Full suite:** 2,411 total, 2,377 passing, 0 failing, 34 skipped, on
+  Windows, after [D405](#d405). Before it, the Windows-only failures D405
+  fixes were all that failed, and they failed the same way without D404.
+
+## D405
+
+**The agent's test suite passes on Windows again, every run.** 2026-11-14.
+
+Asked: "retest and fix".
+
+The suite had last been run in full on macOS (D403). On Windows, runs
+failed differently each time. Each cause:
+
+**Tests that assumed POSIX.**
+- `image-generation`: a made picture's path was checked against
+  `downloads/`; Windows writes `downloads\`. It now uses `path.sep`.
+- `image-generation`: a file symlink is `EPERM` on Windows without Developer
+  Mode or admin. The "links are followed out of uploads" case now uses a folder
+  junction, which Windows makes for anyone and POSIX makes as a plain folder
+  link. So the case still runs on both rather than being skipped. Checked: with
+  `readReferences` no longer following links, the test fails.
+- `run-logs`: a log's mode was checked to be `0o600`. Windows reports only
+  `0o666` or `0o444`, so this is checked on POSIX only, as
+  `private-files.test.js` already does. That file checks the Windows ACL.
+
+**Files over the time limit.**
+- Node 23 applies `--test-timeout` to each test file as a whole, not only to
+  each test. This machine has 32 cores, so about 31 files run at once, and
+  files that start PowerShell or an agent (`chat`, `exec`,
+  `launcher-pairing`, `runner`, `memory-fragments`) went past 15 s. Alone
+  they take 6–9 s. Which file timed out changed from run to run.
+- `--test-timeout` is now 60 s (`agent/package.json`). A hung test still
+  fails, and the full suite still takes about 25 s.
+- Two tests that cost seconds for nothing were cut down:
+  - **`exec`, "output beyond the cap":** it printed 100,000 lines, now
+    5,000. Its title said the command is stopped at the cap; since D389 it
+    runs to its end, and the title now says so.
+  - **`memory-fragments`, "no cap" (D402):** it added 2,500 lines to each
+    list, now 1,200. That is still past the old cap of 1,000, and a
+    1,000-line cap put back still fails it.
+
+**Removing a test's folder while a save is under way.**
+- `scheduler-kit` `restart()` replaced the scheduler without stopping it.
+  The old one's save of `scheduler.json` could still be running when
+  `close()` removed the home, and Windows refused with `EPERM`. Under 24
+  parallel runs, 2 failed.
+  - `restart()` now stops the old scheduler, and `close()` waits for its save.
+  - After the fix: 0 of 48 failed.
+- The shared `startTestAgent` close and `memory-fragments`' `withHome` now
+  remove with `maxRetries: 10, retryDelay: 50`. Node retries `EPERM` and
+  `EBUSY` for a moment, which covers a background save or a virus scanner
+  letting go of a file just late.
+
+Checked:
+- **Full suite on Windows,** four runs in a row: 2,411 total, 2,377 passing,
+  0 failing, 34 skipped each time.
+- This includes D373's "upload leaves a guard too", the CHECKLIST's
+  `test(windows)` item, which passed.

@@ -80,15 +80,18 @@
   "hostedShellMode": "auto",
   "subs": {
     "antigravity": {
-      "userAgent": "antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64)"
+      "userAgent": "antigravity/ide/2.6.0 (aidev_client; os_type=windows; arch=amd64)"
+    },
+    "antigravity-cli": {
+      "userAgent": "antigravity/cli/1.5.8 (aidev_client; os_type=windows; arch=amd64; auth_method=consumer)"
     },
     "codex": {
-      "userAgent": "codex_vscode/0.160.0 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.930.51102)"
+      "userAgent": "codex_vscode/0.169.0-alpha.11.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1111.21308)"
     },
     "claude": {
-      "userAgent": "claude-cli/2.1.289 (external, claude-vscode, agent-sdk/0.3.289)",
+      "userAgent": "claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)",
       "authUserAgent": "axios/1.15.2",
-      "billingHeader": "x-anthropic-billing-header: cc_version=2.1.289.81d; cc_entrypoint=claude-vscode;"
+      "billingHeader": "x-anthropic-billing-header: cc_version=2.1.323.81d; cc_entrypoint=claude-vscode;"
     }
   }
 }

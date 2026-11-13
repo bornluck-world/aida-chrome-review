@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, existsSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { startTestAgent } from './helpers.js';
 import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
@@ -125,7 +125,13 @@ test('reference pictures come only from the uploads or downloads folder, links f
   writeFileSync(join(uploads, 'notes.txt'), 'not a picture');
   const outside = join(home, 'secret.png');
   writeFileSync(outside, PNG);
-  symlinkSync(outside, join(uploads, 'link.png'));
+  // A folder link rather than a file one: Windows makes a junction without
+  // Developer Mode or admin, where a file symlink is EPERM; POSIX ignores the
+  // type. Either way realpath follows it out of uploads.
+  const away = join(home, 'away');
+  mkdirSync(away);
+  writeFileSync(join(away, 'secret.png'), PNG);
+  symlinkSync(away, join(uploads, 'linked'), 'junction');
 
   const ok = await readReferences([join(uploads, 'ok.png')], home);
   assert.equal(ok.references.length, 1);
@@ -133,7 +139,7 @@ test('reference pictures come only from the uploads or downloads folder, links f
   assert.equal(Buffer.from(ok.references[0].data, 'base64').equals(PNG), true);
 
   assert.match((await readReferences([outside], home)).refused, /not in the agent's uploads or downloads folder/);
-  assert.match((await readReferences([join(uploads, 'link.png')], home)).refused, /not in the agent's uploads or downloads folder/,
+  assert.match((await readReferences([join(uploads, 'linked', 'secret.png')], home)).refused, /not in the agent's uploads or downloads folder/,
     'a link inside pointing out is out');
   assert.match((await readReferences([join(uploads, 'notes.txt')], home)).refused, /not a PNG, JPEG, WebP or GIF/);
   assert.match((await readReferences([join(uploads, 'gone.png')], home)).refused, /not on this machine/);
@@ -162,7 +168,7 @@ test('a made picture is saved to the downloads folder with its conversation, and
   const provider = fakeMaker();
   const made = await makeImage({ provider, input: { prompt: 'A blue robot', aspect_ratio: '16:9' }, home, sessionId: 's-9' });
   assert.equal(made.payload.status, 'created');
-  assert.ok(made.payload.path.startsWith(join(home, 'downloads') + '/'), 'downloads, not uploads (D396)');
+  assert.ok(made.payload.path.startsWith(join(home, 'downloads') + sep), 'downloads, not uploads (D396)');
   assert.equal(existsSync(join(home, 'uploads')), false);
   assert.equal(made.image.folder, 'downloads');
   const line = readDownloads(home)[made.image.stored];

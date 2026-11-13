@@ -119,7 +119,9 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       // And the scheduler's file, for the same reason.
       ctx.scheduler?.stop?.();
       await ctx.scheduler?.flush?.().catch(() => {});
-      if (ownHome) rmSync(ownHome, { recursive: true, force: true });
+      // Retried: on Windows a file another handle has only just let go of
+      // (a save, a log, the virus scanner) makes the removal EPERM briefly.
+      if (ownHome) rmSync(ownHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     },
   };
 }

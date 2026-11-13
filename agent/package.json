@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node src/supervisor.js",
     "dev": "node --watch src/index.js",
-    "test": "node --test --test-timeout=15000 \"test/**/*.test.js\"",
+    "test": "node --test --test-timeout=60000 \"test/**/*.test.js\"",
     "mcp": "node src/mcp/stdio.js",
     "start:direct": "node src/index.js"
   },
