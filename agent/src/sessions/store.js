@@ -7,7 +7,7 @@ import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, isUuid } from './keys.js';
 import {
-  CORE_ID, SUMMARY_ID, FRAGMENTS_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId,
+  CORE_ID, SUMMARY_ID, FRAGMENTS_MAX, FRAGMENT_MAX, readLong, readShort, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
 
 /**
@@ -738,8 +738,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * Add a long-term line. `{ fragment }`, or `{ error, code }` with code
      * `invalid` or `full`. It is on in every chat that has not ticked it off.
      */
-    addLong({ text, by = 'you', from = null } = {}) {
-      const checked = fragmentText(text);
+    addLong({ text, by = 'you', from = null, max = FRAGMENT_MAX } = {}) {
+      const checked = fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       if (longList.length >= FRAGMENTS_MAX) return { error: `Long-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
       const fragment = { id: newFragmentId(), text: checked.text, at: Date.now(), by: by === 'model' ? 'model' : 'you', ...(from ? { from } : {}) };
@@ -753,10 +753,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * person; the model's tool refuses it before it gets this far. Codes:
      * `missing`, `invalid`.
      */
-    updateLong(id, { text } = {}) {
+    updateLong(id, { text, max = FRAGMENT_MAX } = {}) {
       const at = longList.findIndex((f) => f.id === id);
       if (at < 0) return { error: `No long-term memory line ${id}.`, code: 'missing' };
-      const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text);
+      const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       longList[at] = { ...longList[at], text: checked.text, at: Date.now() };
       persistMemory();
@@ -788,10 +788,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     },
 
     /** Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`, `full`. */
-    addShort(id, { text, by = 'you', on = true } = {}) {
+    addShort(id, { text, by = 'you', on = true, max = FRAGMENT_MAX } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
-      const checked = fragmentText(text);
+      const checked = fragmentText(text, max);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       const list = readShort(session);
       if (list.length + 1 >= FRAGMENTS_MAX) return { error: `Short-term memory holds at most ${FRAGMENTS_MAX} lines; remove one first.`, code: 'full' };
@@ -806,7 +806,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * Change a short-term line: its text, its tick, or both. `summary` takes
      * text only — it is always sent. Codes: `missing`, `invalid`, `first_line`.
      */
-    updateShort(id, fid, { text, on } = {}) {
+    updateShort(id, fid, { text, on, max = FRAGMENT_MAX } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
       if (text === undefined && on === undefined) return { error: 'Nothing to change.', code: 'invalid' };
@@ -827,7 +827,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (at < 0) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
       const next = { ...list[at] };
       if (text !== undefined) {
-        const checked = fragmentText(text);
+        const checked = fragmentText(text, max);
         if (checked.error) return { error: checked.error, code: 'invalid' };
         next.text = checked.text;
         next.at = Date.now();
@@ -856,19 +856,44 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
     /**
      * Make a chat's short-term line long-term (Manage, D399): added to the
-     * shared list, on everywhere, and taken off the chat. Not the summary.
-     * Codes: `missing`, `first_line`, `full`.
+     * shared list, on everywhere, and taken off the chat. The summary is
+     * copied instead (D400): it stays the chat's first line. Codes: `missing`,
+     * `invalid` (an empty or over-long summary), `full`.
      */
     shortToLong(id, fid) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
-      if (fid === SUMMARY_ID) return { error: 'The summary stays with its conversation; copy what matters into a new long-term line instead.', code: 'first_line' };
+      if (fid === SUMMARY_ID) {
+        if (!String(session.shortMemory ?? '').trim()) return { error: 'The summary is empty; Compact writes it.', code: 'invalid' };
+        return this.addLong({ text: session.shortMemory, by: 'you', from: id });
+      }
       const fragment = readShort(session).find((f) => f.id === fid);
       if (!fragment) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
       const added = this.addLong({ text: fragment.text, by: fragment.by, from: id });
       if (added.error) return added;
       this.removeShort(id, fid);
       return added;
+    },
+
+    /** Put long-term's lines after `core` in this order (D400): every one named once. Codes: `invalid`, `stale`. */
+    reorderLong(ids) {
+      const result = reordered(longList.slice(1), ids);
+      if (result.error) return result;
+      longList = [longList[0], ...result.order];
+      persistMemory();
+      return { ids: result.order.map((f) => f.id) };
+    },
+
+    /** Put a chat's short-term lines after the summary in this order (D400). Codes: `missing`, `invalid`, `stale`. */
+    reorderShort(id, ids) {
+      const session = visible(id);
+      if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
+      const result = reordered(readShort(session), ids);
+      if (result.error) return result;
+      const metaBefore = metaOf(session);
+      session.shortFragments = result.order;
+      touchMeta(session, metaBefore);
+      return { ids: result.order.map((f) => f.id) };
     },
 
     /**

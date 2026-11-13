@@ -1,4 +1,4 @@
-import { CORE_ID, SUMMARY_ID, FRAGMENT_MAX } from '../sessions/memory.js';
+import { CORE_ID, SUMMARY_ID, MODEL_FRAGMENT_MAX } from '../sessions/memory.js';
 
 /**
  * Memory the model keeps itself (D399): `list_memory`, `add_memory`,
@@ -59,7 +59,7 @@ export function memoryTools(ctx, session) {
       input_schema: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: `What to remember, at most ${FRAGMENT_MAX} characters.` },
+          text: { type: 'string', description: `What to remember, at most ${MODEL_FRAGMENT_MAX} characters.` },
           scope: { type: 'string', enum: ['short', 'long'], description: 'short (this conversation, the default) or long (every conversation).' },
         },
         required: ['text'],
@@ -140,8 +140,8 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
         return done({ status: 'refused', detail: `At most ${MEMORY_ADDS_PER_TURN} memory lines in one turn.` }, 'Not remembered');
       }
       const result = scope === 'long'
-        ? ctx.sessions.addLong({ text: input?.text, by: 'model', from: sessionId })
-        : ctx.sessions.addShort(sessionId, { text: input?.text, by: 'model' });
+        ? ctx.sessions.addLong({ text: input?.text, by: 'model', from: sessionId, max: MODEL_FRAGMENT_MAX })
+        : ctx.sessions.addShort(sessionId, { text: input?.text, by: 'model', max: MODEL_FRAGMENT_MAX });
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not remembered');
       added += 1;
       await flushed(scope);
@@ -165,8 +165,8 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
       const found = find(id);
       if (!found) return done({ status: 'missing', detail: `No memory line ${id || '(none given)'}.` }, 'Not changed');
       const result = found.scope === 'long'
-        ? ctx.sessions.updateLong(id, { text: input?.text })
-        : ctx.sessions.updateShort(sessionId, id, { text: input?.text });
+        ? ctx.sessions.updateLong(id, { text: input?.text, max: MODEL_FRAGMENT_MAX })
+        : ctx.sessions.updateShort(sessionId, id, { text: input?.text, max: MODEL_FRAGMENT_MAX });
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not changed');
       await flushed(found.scope);
       changed();

@@ -1232,6 +1232,42 @@ test('Claude\'s streamed reasoning is replayed as one signed thought, the way th
   });
 });
 
+test('a call with no arguments is replayed with args {}: Claude behind Antigravity sent none, and its tool_use needs input (D400)', async () => {
+  forgetAccess();
+  await withHome(async (home) => {
+    // Recorded live: `list_memory {}` from Claude through Antigravity, with no `args`.
+    const streamed = [
+      { thought: true, thoughtSignature: 'SIG-B', text: 'Check memory first.' },
+      { functionCall: { name: 'list_memory', id: 'toolu_9' } },
+    ];
+    let round = 0;
+    await withProvider(home, () => {
+      round += 1;
+      return round === 1
+        ? sse([frame(streamed, { finishReason: 'STOP' })])
+        : sse([frame([{ text: 'done' }], { finishReason: 'STOP' })]);
+    }, async (p, sent) => {
+      const first = await drain(p.stream({ messages: [{ role: 'user', content: 'call me Sam' }], tools: [SHELL_TOOL] }));
+      const done = first.find((e) => e.type === 'done');
+      const call = first.find((e) => e.type === 'tool_use');
+      assert.deepEqual(call.input, {}, 'the model is told it was called with nothing');
+      await drain(p.stream({
+        messages: [
+          { role: 'user', content: 'call me Sam' },
+          { role: 'assistant', content: done.content },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: '{}' }] },
+        ],
+        tools: [SHELL_TOOL],
+      }));
+      assert.deepEqual(sent[1].request.contents[1].parts, [
+        { thought: true, thoughtSignature: 'SIG-B', text: 'Check memory first.' },
+        { functionCall: { name: 'list_memory', id: 'toolu_9', args: {} } },
+      ]);
+      assert.deepEqual(done.content, streamed, 'kept as it arrived; shaped at replay, so a saved conversation works again too');
+    });
+  });
+});
+
 test('two signed thoughts are never folded into one, and a turn of nothing is not sent', async () => {
   forgetAccess();
   await withHome(async (home) => {

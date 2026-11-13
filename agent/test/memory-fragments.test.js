@@ -125,12 +125,19 @@ test('short-term: lines added ticked on, ticked off, changed and removed; the su
   assert.deepEqual(store.memoryFor(chat.id).short, 'a new summary\n- answer in full');
 });
 
-test('a short-term line made long-term moves to the shared list, on everywhere, naming its chat; never the summary', async (t) => {
+test('a short-term line made long-term moves to the shared list, on everywhere, naming its chat; the summary is copied', async (t) => {
   const store = createSessionStore({ home: await withHome(t) });
   const chat = store.create();
   const other = store.create();
   const line = store.addShort(chat.id, { text: 'the user is in Lisbon', by: 'model' }).fragment;
-  assert.equal(store.shortToLong(chat.id, SUMMARY_ID).code, 'first_line');
+  assert.deepEqual([store.shortToLong(chat.id, SUMMARY_ID).code, store.shortToLong(chat.id, SUMMARY_ID).error], ['invalid', 'The summary is empty; Compact writes it.'], 'no summary yet');
+  // A summary longer than a model's line, as compaction summaries are (D400).
+  const summary = `We planned the trip. ${'Details. '.repeat(400)}`.trim();
+  store.update(chat.id, { shortMemory: summary });
+  const copied = store.shortToLong(chat.id, SUMMARY_ID).fragment;
+  assert.deepEqual([copied.text, copied.by, copied.from], [summary, 'you', chat.id]);
+  assert.equal(store.get(chat.id).shortMemory, summary, 'the summary stays its chat\'s first line');
+  store.removeLong(copied.id);
   const moved = store.shortToLong(chat.id, line.id).fragment;
   assert.equal(moved.text, 'the user is in Lisbon');
   assert.equal(moved.by, 'model');
@@ -186,6 +193,40 @@ test('a session written before D399: no ticks, and long-term switched off, keeps
   assert.equal(again.memoryFor(old.id).long, 'from before\n- new shared line');
 });
 
+test('reorder: every line after the first, each once; a list that changed since is stale (D400)', async (t) => {
+  const store = createSessionStore({ home: await withHome(t) });
+  const chat = store.create();
+  const [a, b, c] = ['a', 'b', 'c'].map((text) => store.addLong({ text }).fragment);
+  assert.deepEqual(store.reorderLong([c.id, a.id, b.id]).ids, [c.id, a.id, b.id]);
+  assert.deepEqual(store.longList().map((f) => f.text), ['', 'c', 'a', 'b'], 'the first line stays first');
+  assert.equal(store.reorderLong([c.id, a.id]).code, 'stale', 'one left out');
+  assert.equal(store.reorderLong([c.id, a.id, b.id, CORE_ID]).code, 'stale', 'the first line is not one to move');
+  assert.equal(store.reorderLong([c.id, c.id, a.id]).code, 'stale');
+  assert.equal(store.reorderLong('c,a,b').code, 'invalid');
+
+  store.setLongMemory('first');
+  store.update(chat.id, { shortMemory: 'sum' });
+  const [x, y] = ['x', 'y'].map((text) => store.addShort(chat.id, { text }).fragment);
+  assert.deepEqual(store.reorderShort(chat.id, [y.id, x.id]).ids, [y.id, x.id]);
+  assert.equal(store.memoryFor(chat.id).short, 'sum\n- y\n- x', 'sent in the new order');
+  assert.equal(store.memoryFor(chat.id).long, 'first\n- c\n- a\n- b');
+  assert.equal(store.reorderShort(chat.id, [x.id]).code, 'stale');
+  assert.equal(store.reorderShort('c-nothere-0000', []).code, 'missing');
+});
+
+test('a line the person writes may be 8,000 characters; one the model writes, 2,000 (D400)', async (t) => {
+  const store = createSessionStore({ home: await withHome(t) });
+  const chat = store.create();
+  assert.ok(store.addLong({ text: 'x'.repeat(8_000) }).fragment);
+  assert.equal(store.addLong({ text: 'x'.repeat(8_001) }).code, 'invalid');
+  const { run } = toolKit(t, store, chat);
+  assert.match((await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_001) })).detail, /at most 2,000 characters/);
+  assert.match((await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_001), scope: 'long' })).detail, /at most 2,000 characters/, 'long-term too');
+  const line = await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_000) });
+  assert.equal(line.status, 'added');
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: line.id, text: 'z'.repeat(2_001) })).detail, /at most 2,000/);
+});
+
 /* ---------- the routes ---------- */
 
 async function withAgent(t) {
@@ -216,6 +257,12 @@ test('routes: long-term lines added, changed and removed; the first line refused
   assert.equal((await call(`/memory/long/${CORE_ID}`, { method: 'DELETE' })).status, 409);
   assert.equal((await call('/memory/long/f-000000000000', { method: 'DELETE' })).status, 404);
   assert.equal((await call('/memory/long/..%2Fx', { method: 'DELETE' })).status, 404);
+  const second = (await call('/memory/long', { method: 'POST', body: { text: 'second' } })).body.fragment.id;
+  const third = (await call('/memory/long', { method: 'POST', body: { text: 'third' } })).body.fragment.id;
+  activity.length = 0;
+  assert.deepEqual((await call('/memory/long/order', { method: 'PUT', body: { ids: [third, second, id] } })).body.ids, [third, second, id]);
+  assert.deepEqual(activity, [['memory', 'memory']]);
+  assert.equal((await call('/memory/long/order', { method: 'PUT', body: { ids: [third] } })).status, 409, 'stale');
   assert.equal((await call(`/memory/long/${id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await call('/memory/long', { method: 'POST', body: { text: 'x' }, auth: false })).status, 401);
 });
@@ -250,13 +297,19 @@ test('routes: a chat\'s lists, its short-term lines, its long-term ticks, and Ma
   assert.equal(all.long.find((f) => f.id === shared.id).offIn, 1);
   assert.deepEqual(all.chats.map((c) => [c.id, c.title, c.short.length]), [[chat.id, 'Trip', 2]]);
 
+  const later = (await call(`/sessions/${chat.id}/memory`, { method: 'POST', body: { text: 'hotel booked' } })).body.fragment;
+  assert.deepEqual((await call(`/sessions/${chat.id}/memory/order`, { method: 'PUT', body: { ids: [later.id, line.id] } })).body.ids, [later.id, line.id]);
+  assert.equal((await call(`/sessions/${chat.id}/memory/order`, { method: 'PUT', body: { ids: [line.id] } })).status, 409);
+  await call(`/sessions/${chat.id}/memory/${later.id}`, { method: 'DELETE' });
   const moved = await call(`/sessions/${chat.id}/memory/${line.id}/to-long`, { method: 'POST' });
   assert.equal(moved.status, 200);
   const after = (await call('/memory')).body;
   const longLine = after.long.find((f) => f.id === moved.body.fragment.id);
   assert.deepEqual([longLine.text, longLine.from, longLine.fromTitle], ['flight on Friday', chat.id, 'Trip']);
   assert.equal(after.chats[0].short.length, 1, 'gone from the chat');
-  assert.equal((await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}/to-long`, { method: 'POST' })).status, 409);
+  const copied = await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}/to-long`, { method: 'POST' });
+  assert.deepEqual([copied.status, copied.body.fragment.text], [200, 'planned Lisbon'], 'the summary is copied (D400)');
+  assert.equal(agent.ctx.sessions.get(chat.id).shortMemory, 'planned Lisbon');
 });
 
 /* ---------- the tools ---------- */

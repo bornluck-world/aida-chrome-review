@@ -44,6 +44,19 @@ class Node {
     };
   }
   append(...kids) { for (const k of kids) { k.parent = this; this.children.push(k); } }
+  get parentNode() { return this.parent; }
+  get nextSibling() { const list = this.parent?.children ?? []; return list[list.indexOf(this) + 1] ?? null; }
+  insertBefore(node, before) {
+    if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
+    node.parent = this;
+    const at = before ? this.children.indexOf(before) : -1;
+    if (at < 0) this.children.push(node);
+    else this.children.splice(at, 0, node);
+  }
+  // Each row 40px tall, in its place in its parent: enough for a drag to measure.
+  getBoundingClientRect() { const at = this.parent.children.indexOf(this); return { top: at * 40, height: 40 }; }
+  setPointerCapture() {}
+  removeEventListener(type) { delete this.handlers[type]; }
   replaceChildren(...kids) { this.children = []; this.own = ''; this.append(...kids); }
   after(...nodes) {
     const list = this.parent.children;
@@ -65,7 +78,10 @@ class Node {
 
 const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r)); };
 const button = (host, label) => host.find((n) => n.tag === 'button' && n.textContent === label);
-const buttons = (row) => row.all((n) => n.tag === 'button').map((b) => b.textContent);
+/** A row's buttons by label, the drag grip left out; and the grip, if it has one. */
+const buttons = (row) => row.all((n) => n.tag === 'button' && n.className !== 'memory-grip').map((b) => b.textContent);
+const grip = (row) => row.find((n) => n.className === 'memory-grip');
+const ids = (host) => host.children.map((n) => n.dataset.id);
 
 function lift({ replies = {}, sessionId = 's1' } = {}) {
   const ids = {};
@@ -101,7 +117,8 @@ function lift({ replies = {}, sessionId = 's1' } = {}) {
     'let manageMemory = { long: [], chats: [] }; let manageMemoryView = "long"; let manageMemoryShortView = "bychat"; let manageMemoryWaiting = false;',
     panelJs.match(/^const MEMORY_FIRST_EMPTY = \{[\s\S]*?\n\};$/m)[0],
     panelJs.match(/^const MEMORY_VIEW_WORDS = \{[\s\S]*?\n\};$/m)[0],
-    ...['manageCount', 'manageChip', 'memoryChars', 'memoryRow', 'editMemoryRow', 'memoryEditing', 'redrawHeldMemory', 'renderMemory', 'loadMemory',
+    ...['manageCount', 'manageChip', 'memoryChars', 'memoryRow', 'editMemoryRow', 'memoryDragPeers', 'placeMemoryRow', 'memoryOrderOf',
+      'startMemoryDrag', 'moveMemoryRow', 'memoryEditing', 'redrawHeldMemory', 'renderMemory', 'loadMemory',
       'memorySaved', 'tickLongMemory', 'memoryHandlers', 'drawMemory', 'addMemoryLine', 'autoTickOn',
       'loadManageMemory', 'setManageMemoryView', 'setManageMemoryShortView', 'manageMemorySaved', 'manageShortLines', 'manageMemoryFields',
       'manageLongRow', 'manageShortRow', 'manageMemoryGroupHead', 'renderManageMemory'].map(source),
@@ -138,11 +155,15 @@ test('the Memory tab: two lists; a first line ticked and fixed, with no Delete; 
   assert.deepEqual([tick(tea).checked, tick(tea).disabled, tick(off).checked], [true, false, false]);
   assert.deepEqual(buttons(core), ['Edit'], 'a first line is never deleted');
   assert.deepEqual(buttons(tea), ['Edit', 'Delete']);
+  assert.equal(grip(core), null, 'a first line is never dragged');
+  assert.ok(grip(tea) && grip(off));
   assert.match(core.textContent, /First line · always sent/);
   assert.match(tea.textContent, /by model/);
   assert.ok(off.className.includes('is-off'));
-  const [summary] = h.ids.memoryShortList.children;
+  const [summary, flight] = h.ids.memoryShortList.children;
   assert.match(summary.textContent, /Empty until Compact writes the summary here\.Summary · always sent/);
+  assert.deepEqual(buttons(summary), ['Edit'], 'an empty summary has nothing to copy');
+  assert.deepEqual(buttons(flight), ['Edit', 'Delete'], 'moving a line is Manage\'s; here only the summary is copied');
   assert.equal(h.ids.memoryCount.textContent, `${('the user is Sam' + 'likes tea' + 'flight on Friday').length} chars in every turn`, 'ticked lines only');
 });
 
@@ -168,11 +189,17 @@ test('Edit opens a box in place; Save sends the text and reads the lists again; 
   button(tea, 'Edit').handlers.click();
   const box = tea.find((n) => n.className === 'memory-edit');
   assert.equal(box.value, 'likes tea');
+  // Save and Cancel take Edit's and Delete's place, on the row of facts (D400).
+  const [head, meta] = tea.children;
+  assert.ok(head.children.includes(box), 'the box is where the text was');
+  assert.deepEqual(meta.children.filter((n) => !n.hidden).map((n) => n.textContent), ['by model', 'SaveCancel']);
   // A redraw while it is open waits, so the typing is not thrown away.
   h.drawMemory();
   assert.equal(h.ids.memoryLongList.children[1], tea);
   box.value = 'likes green tea';
   await button(tea, 'Save').handlers.click();
+  assert.equal(tea.find((n) => n.className === 'memory-edit'), null, 'closed once saved');
+  assert.deepEqual(tea.children[1].children.filter((n) => !n.hidden).map((n) => n.textContent), ['by model', 'EditDelete']);
   assert.deepEqual(h.sent.find(([k]) => k === MSG.MEMORY_LONG_PATCH), [MSG.MEMORY_LONG_PATCH, { fid: 'f-aaaaaaaaaaaa', text: 'likes green tea' }]);
   assert.equal(h.sent.at(-1)[0], MSG.SESSION_MEMORY, 'read again');
 
@@ -198,6 +225,69 @@ test('Add: a long-term line for every chat, a short-term one for this; an empty 
   h.ids.memoryShortNew.value = '   ';
   await h.addMemoryLine('short');
   assert.equal(h.sent.length, before);
+});
+
+test('Cancel puts the line back as it was, with its buttons, and nothing is sent', async () => {
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: LISTS } } });
+  await h.renderMemory();
+  const tea = h.ids.memoryLongList.children[1];
+  button(tea, 'Edit').handlers.click();
+  tea.find((n) => n.className === 'memory-edit').value = 'changed my mind';
+  const before = h.sent.length;
+  button(tea, 'Cancel').handlers.click();
+  assert.equal(h.sent.length, before);
+  assert.equal(tea.find((n) => n.className === 'memory-text').hidden, false);
+  assert.deepEqual(buttons(tea), ['Edit', 'Delete']);
+});
+
+test('the summary, once written, has Copy to long-term in the Memory tab; the copy is asked of the agent (D400)', async () => {
+  const lists = { ...LISTS, short: [{ ...LISTS.short[0], text: 'we planned the trip' }, LISTS.short[1]] };
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
+  await h.renderMemory();
+  const summary = h.ids.memoryShortList.children[0];
+  assert.deepEqual(buttons(summary), ['Edit', 'Copy to long-term']);
+  await button(summary, 'Copy to long-term').handlers.click();
+  assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_TO_LONG), [MSG.SESSION_MEMORY_TO_LONG, { id: 's1', fid: 'summary' }]);
+  assert.equal(h.sent.at(-1)[0], MSG.SESSION_MEMORY, 'read again');
+});
+
+test('drag by the grip: the line moves live, never above the first line, and the new order is saved once it is let go (D400)', async () => {
+  const three = { ...LISTS, long: [...LISTS.long, { id: 'f-eeeeeeeeeeee', text: 'third', first: false, on: true, by: 'you' }] };
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: three } } });
+  await h.renderMemory();
+  const host = h.ids.memoryLongList;
+  const last = host.children[3];
+  const g = grip(last);
+  g.handlers.pointerdown({ button: 0, pointerId: 1 });
+  assert.ok(last.className.includes('is-dragging'));
+  g.handlers.pointermove({ clientY: 0 });
+  assert.deepEqual(ids(host), ['core', 'f-eeeeeeeeeeee', 'f-aaaaaaaaaaaa', 'f-bbbbbbbbbbbb'], 'dragged to the top: just under the first line');
+  const before = h.sent.length;
+  g.handlers.pointerup();
+  assert.deepEqual(h.sent[before], [MSG.MEMORY_LONG_ORDER, { ids: ['f-eeeeeeeeeeee', 'f-aaaaaaaaaaaa', 'f-bbbbbbbbbbbb'] }]);
+  assert.ok(!last.className.includes('is-dragging'));
+
+  // Let go where it started: nothing is sent.
+  const after = h.sent.length;
+  const tea = h.ids.memoryLongList.children[2];
+  grip(tea).handlers.pointerdown({ button: 0, pointerId: 1 });
+  grip(tea).handlers.pointerup();
+  assert.equal(h.sent.length, after);
+});
+
+test('the keyboard drags too: up and down one line, not past either end; short-term lines save to their chat', async () => {
+  const lists = { ...LISTS, short: [...LISTS.short, { id: 'f-ffffffffffff', text: 'hotel', first: false, on: true, by: 'you' }] };
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
+  await h.renderMemory();
+  const host = h.ids.memoryShortList;
+  const hotel = host.children[2];
+  grip(hotel).handlers.keydown({ key: 'ArrowUp' });
+  assert.deepEqual(ids(host), ['summary', 'f-ffffffffffff', 'f-cccccccccccc']);
+  assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_ORDER), [MSG.SESSION_MEMORY_ORDER, { id: 's1', ids: ['f-ffffffffffff', 'f-cccccccccccc'] }]);
+  const count = h.sent.length;
+  grip(hotel).handlers.keydown({ key: 'ArrowUp' });
+  assert.deepEqual(ids(host), ['summary', 'f-ffffffffffff', 'f-cccccccccccc'], 'never above the summary');
+  assert.equal(h.sent.length, count);
 });
 
 test('the memory tick is on unless turned off; the others are off unless turned on', () => {
@@ -250,23 +340,49 @@ test('Manage → Memory, short-term: by chat (newest chat first, its summary fir
   assert.deepEqual(byChat.map((n) => n.className.split(' ')[0]), ['manage-group', 'memory-row', 'manage-group', 'memory-row', 'memory-row']);
   assert.equal(byChat[0].dataset.session, 'c-b', 'the chat talked in last comes first');
   assert.equal(byChat[1].dataset.id, 'f-dddddddddddd', 'an empty summary is left out');
-  assert.deepEqual(buttons(byChat[3]), ['Edit'], 'the summary: no Delete, no Make long-term');
+  assert.deepEqual(buttons(byChat[3]), ['Edit', 'Copy to long-term'], 'the summary: copied, never moved or deleted (D400)');
   assert.deepEqual(buttons(byChat[4]), ['Edit', 'Make long-term', 'Delete']);
+  assert.ok(grip(byChat[4]) && !grip(byChat[3]), 'By chat drags a chat\'s lines');
+  assert.equal(byChat[4].dataset.group, 'c-a', 'among its own chat\'s only');
   assert.equal(h.ids.manageMemoryCount.textContent, '3');
 
   h.setManageMemoryShortView('all');
   const all = h.ids.manageMemoryList.children;
   assert.deepEqual(all.map((n) => n.dataset.id), ['f-dddddddddddd', 'summary', 'f-cccccccccccc'], 'newest first; a summary dated by its chat\'s last message');
   assert.deepEqual(buttons(all[2]), ['Trip', 'Edit', 'Make long-term', 'Delete'], 'with its chat');
+  assert.ok(all.every((row) => !grip(row)), 'All mixes chats: no drag');
 
   await button(all[2], 'Make long-term').handlers.click();
   assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_TO_LONG), [MSG.SESSION_MEMORY_TO_LONG, { id: 'c-a', fid: 'f-cccccccccccc' }]);
   assert.equal(h.sent.at(-1)[0], MSG.MEMORY_ALL, 'read again');
 
+  h.setManageMemoryShortView('bychat');
   h.search('rent');
   h.renderManageMemory();
-  assert.deepEqual(h.ids.manageMemoryList.children.map((n) => n.dataset.id), ['f-dddddddddddd']);
+  assert.deepEqual(h.ids.manageMemoryList.children.filter((n) => n.dataset.id).map((n) => n.dataset.id), ['f-dddddddddddd']);
+  assert.equal(grip(h.ids.manageMemoryList.children[1]), null, 'a search shows part of a chat: no drag');
   assert.equal(h.ids.manageMemoryCount.textContent, '1 of 3');
+});
+
+test('Manage By chat: a drag saves that chat\'s order and never crosses into another chat\'s lines', async () => {
+  const chats = [{ id: 'c-z', title: 'Ideas', chattedAt: 300, short: [
+    { id: 'summary', text: '', first: true, on: true, by: 'you' },
+    { id: 'f-111111111111', text: 'one', first: false, on: true, by: 'you', at: 1 },
+    { id: 'f-222222222222', text: 'two', first: false, on: true, by: 'you', at: 2 },
+  ] }, ...ALL.chats];
+  const h = lift({ replies: { [MSG.MEMORY_ALL]: { ok: true, data: { ...ALL, chats } } } });
+  await h.loadManageMemory();
+  h.setManageMemoryView('short');
+  const host = h.ids.manageMemoryList;
+  const two = host.children.find((n) => n.dataset.id === 'f-222222222222');
+  grip(two).handlers.pointerdown({ button: 0, pointerId: 1 });
+  grip(two).handlers.pointermove({ clientY: 10_000 });
+  grip(two).handlers.pointerup();
+  assert.equal(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_ORDER), undefined, 'dragged past its chat\'s end: it stays last of its own');
+  grip(two).handlers.pointerdown({ button: 0, pointerId: 1 });
+  grip(two).handlers.pointermove({ clientY: 0 });
+  grip(two).handlers.pointerup();
+  assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_ORDER), [MSG.SESSION_MEMORY_ORDER, { id: 'c-z', ids: ['f-222222222222', 'f-111111111111'] }]);
 });
 
 test('the wiring: Manage has a Memory tab and views; the worker has every memory message; rows are styled for the panel', () => {
@@ -277,7 +393,7 @@ test('the wiring: Manage has a Memory tab and views; the worker has every memory
   assert.doesNotMatch(panelHtml, /id="memorySave"|id="memoryUseLong"/, 'the old Save and switch are gone');
   const handlers = createHandlers();
   for (const kind of [MSG.MEMORY_ALL, MSG.MEMORY_LONG_ADD, MSG.MEMORY_LONG_PATCH, MSG.MEMORY_LONG_DELETE, MSG.SESSION_MEMORY, MSG.SESSION_MEMORY_ADD,
-    MSG.SESSION_MEMORY_PATCH, MSG.SESSION_MEMORY_DELETE, MSG.SESSION_MEMORY_TO_LONG]) assert.equal(typeof handlers[kind], 'function', kind);
+    MSG.SESSION_MEMORY_PATCH, MSG.SESSION_MEMORY_DELETE, MSG.SESSION_MEMORY_TO_LONG, MSG.MEMORY_LONG_ORDER, MSG.SESSION_MEMORY_ORDER]) assert.equal(typeof handlers[kind], 'function', kind);
   assert.match(panelJs, /if \(event\.change === 'memory' && activeView === 'chat' && chatSection === 'memory'\) loadMemory\(\);/);
   assert.match(panelJs, /if \(name === 'memory'\) loadManageMemory\(\);/);
   assert.match(panelCss, /\.memory-tick \{ width: auto; margin: 2px 0 0; padding: 0;/);

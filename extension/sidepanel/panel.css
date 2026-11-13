@@ -954,9 +954,16 @@ body.panel { min-width: 360px; }
 .memory-tick { width: auto; margin: 2px 0 0; padding: 0; flex: 0 0 auto; }
 .memory-text { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.8em; overflow: auto; }
 .memory-text.is-empty { color: var(--muted); font-style: italic; }
-.memory-edit { width: 100%; font-size: 11.5px; }
-.memory-edit-bar { display: flex; align-items: center; gap: 8px; }
-.memory-edit-bar .secondary { font-size: 10.5px; padding: 3px 10px; }
+.memory-edit { flex: 1 1 auto; min-width: 0; width: 100%; font-size: 11.5px; }
+/* Save and Cancel take Edit's and Delete's place, on the row of facts (D400). */
+.memory-save { color: var(--fg); font-weight: 650; }
+/* The grip a line is dragged by (D400), as a task's is (D290). */
+.memory-grip {
+  flex: none; padding: 0 3px; border: 0; background: transparent; color: var(--muted);
+  font-size: 11px; line-height: 1.4; letter-spacing: -2px; cursor: grab; touch-action: none; user-select: none;
+}
+.memory-row.is-dragging { opacity: 0.6; }
+.memory-row.is-dragging .memory-grip { cursor: grabbing; }
 .memory-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; font-size: 10.5px; color: var(--muted); line-height: 1.3; }
 .memory-acts { display: flex; flex-wrap: wrap; gap: 0 8px; margin-left: auto; }
 .memory-act { font-size: 10.5px; padding: 1px 0; white-space: nowrap; }

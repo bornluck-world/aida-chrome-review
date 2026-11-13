@@ -63,9 +63,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
-- **easy** · Memory (D399): try it live — the model adding short-term lines unasked, and whether the `add_memory` description keeps it from saying long-term when the user did not say so — D399
-- **easy** · Memory (D399): a short-term summary can't be made long-term from Manage; a "Copy to long-term" for it, if wanted — D399
-- **medium** · Memory (D399): reorder lines (drag) in the Memory tab and Manage; today a list is in the order lines were added — D399
+- **decide** · Memory (D400): Gemini saves facts to short-term unasked ("vegetarian", "Lisbon, nurse"); Claude less so. Keep, or tell the model in `add_memory`'s description to save only what the user asks it to remember — D400
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · Run logs (`.aida/run-logs/`) are never removed: a conversation deleted is only hidden, and so are its logs; a command run outside a conversation (Exec, a Flow) leaves one too. A clean-up, by age or with a conversation removed for good — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389

@@ -237,10 +237,25 @@ function forReplay(parts) {
       continue;
     }
     close();
-    out.push(part);
+    out.push(withArgs(part));
   }
   close();
   return out.filter((part) => !isEmptyPart(part));
+}
+
+/**
+ * A call with no arguments, given `args: {}` (D400).
+ *
+ * Claude behind Antigravity streams a call to a tool that takes nothing
+ * (`list_memory {}`) with no `args` at all. Replayed as it came, the backend
+ * turns it into a Claude `tool_use` with no `input`, and the next request is
+ * refused: "tool_use.input: Field required". `args: {}` says the same thing;
+ * the rest of the part, its id and thought signature included, is kept.
+ */
+function withArgs(part) {
+  const call = part?.functionCall;
+  if (!call || typeof call !== 'object' || (call.args !== undefined && call.args !== null)) return part;
+  return { ...part, functionCall: { ...call, args: {} } };
 }
 
 /** A part this adapter produced, as opposed to prose the panel stored. */

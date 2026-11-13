@@ -137,6 +137,9 @@ export const MSG = {
   SESSION_MEMORY_PATCH: 'aida/sessionMemoryPatch',
   SESSION_MEMORY_DELETE: 'aida/sessionMemoryDelete',
   SESSION_MEMORY_TO_LONG: 'aida/sessionMemoryToLong',
+  // A list's lines after its first, in a new order (D400).
+  MEMORY_LONG_ORDER: 'aida/memoryLongOrder',
+  SESSION_MEMORY_ORDER: 'aida/sessionMemoryOrder',
   // Every skill on disk, so the panel can draw a box per skill. Which ones are
   // in play for a turn is a different question, and `/chat/preview` answers it.
   SKILLS: 'aida/skills',

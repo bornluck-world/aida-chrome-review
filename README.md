@@ -1179,9 +1179,15 @@ every turn, long-term first:
 - **Short-term** is this conversation's own. Its first line is the summary
   **Compact** writes, always sent; the other lines have ticks. Stored in the
   conversation's file.
-- **Edit** changes a line in place; **Delete** takes two presses. A first line
-  can be edited but never unticked or deleted. **Add** under each list adds a
-  line, ticked.
+- **Edit** changes a line in place, with **Save** and **Cancel** where its
+  buttons were; **Delete** takes two presses. A first line can be edited but
+  never unticked or deleted. **Add** under each list adds a line, ticked. A
+  line you write may be 8,000 characters; one the model writes, 2,000.
+- **Drag** a line by its grip (⋮⋮), or move it with the arrow keys, to change
+  the order it is sent in; a first line stays on top
+  ([D400](SUMMARIZE.md#d400)).
+- **Copy to long-term** on a written summary adds it to long-term memory as a
+  new line; the summary stays.
 - **The model keeps memory too**, with `list_memory`, `add_memory`,
   `update_memory` and `remove_memory`, while the tab's tick **Let the model
   keep memory** is on (it is by default). It adds short-term lines unless you
@@ -1399,7 +1405,9 @@ or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d3
 and **Memory** ([D399](SUMMARIZE.md#d399)): **Long-term**, every shared line
 with how many chats leave it out and the chat a line came from; or
 **Short-term**, every chat's lines **By chat** or **All** together, newest
-first, where **Make long-term** moves a line to the shared list. Each list redraws when something changes on any device, and
+first, where **Make long-term** moves a line to the shared list and **Copy to
+long-term** copies a summary. In By chat a chat's lines can be dragged into
+order. Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right

@@ -97,6 +97,8 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_MEMORY_PATCH]: ({ id, fid, text, on }) => agent.patchSessionMemory(id, fid, { text, on }),
     [MSG.SESSION_MEMORY_DELETE]: ({ id, fid }) => agent.deleteSessionMemory(id, fid),
     [MSG.SESSION_MEMORY_TO_LONG]: ({ id, fid }) => agent.sessionMemoryToLong(id, fid),
+    [MSG.MEMORY_LONG_ORDER]: ({ ids }) => agent.orderLongMemory(ids),
+    [MSG.SESSION_MEMORY_ORDER]: ({ id, ids }) => agent.orderSessionMemory(id, ids),
     [MSG.SKILLS]: () => agent.listSkills(),
     [MSG.SKILL_GET]: ({ id }) => agent.getSkill(id),
     [MSG.SKILL_PREVIEW]: ({ url, path, zip, name } = {}) => agent.previewSkills({ url, path, zip, name }),

@@ -785,7 +785,7 @@ export function sessionRoutes(ctx) {
    * change `memory`, so a Memory tab and Manage → Memory redraw.
    */
   const memoryChanged = (id) => ctx.live?.announceActivity?.(id ?? 'memory', 'memory');
-  const STATUS = { missing: 404, invalid: 400, full: 409, first_line: 409 };
+  const STATUS = { missing: 404, invalid: 400, full: 409, first_line: 409, stale: 409 };
   const answer = (res, result, okStatus = 200) => (result.error
     ? res.status(STATUS[result.code] ?? 400).json({ error: result.code ?? 'invalid_request', detail: result.error })
     : res.status(okStatus).json(result));
@@ -837,6 +837,16 @@ export function sessionRoutes(ctx) {
     return answer(res, result, 201);
   });
 
+  /** A new order for long-term's lines after the first (D400): every one, once. */
+  router.put('/memory/long/order', async (req, res) => {
+    const result = ctx.sessions.reorderLong(req.body?.ids);
+    if (!result.error) {
+      await ctx.sessions.flushMemory();
+      memoryChanged(null);
+    }
+    return answer(res, result);
+  });
+
   router.patch('/memory/long/:fid', async (req, res) => {
     const { fid } = req.params;
     const result = ctx.sessions.updateLong(fid, { text: req.body?.text });
@@ -877,6 +887,17 @@ export function sessionRoutes(ctx) {
     return answer(res, result, 201);
   });
 
+  router.put('/sessions/:id/memory/order', async (req, res) => {
+    const id = chatId(req, res);
+    if (!id) return undefined;
+    const result = ctx.sessions.reorderShort(id, req.body?.ids);
+    if (!result.error) {
+      await ctx.sessions.flush(id);
+      memoryChanged(id);
+    }
+    return answer(res, result);
+  });
+
   router.patch('/sessions/:id/memory/:fid', async (req, res) => {
     const id = chatId(req, res);
     if (!id) return undefined;
@@ -902,7 +923,7 @@ export function sessionRoutes(ctx) {
     return answer(res, result);
   });
 
-  /** Manage's "Make long-term": the line moves to the shared list, on in every chat. */
+  /** Make long-term: a line moves to the shared list, on in every chat; the summary is copied (D400). */
   router.post('/sessions/:id/memory/:fid/to-long', async (req, res) => {
     const id = chatId(req, res);
     if (!id) return undefined;

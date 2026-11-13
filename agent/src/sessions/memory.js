@@ -19,8 +19,13 @@ import { randomBytes } from 'node:crypto';
  * Compact owns the summary, the person owns `core`.
  */
 
-/** The longest one fragment may be. */
-export const FRAGMENT_MAX = 2_000;
+/**
+ * The longest one line may be: 8,000 characters for a line the person writes
+ * or copies (a compaction summary is often 3,000–6,000), 2,000 for one the
+ * model writes (D400).
+ */
+export const FRAGMENT_MAX = 8_000;
+export const MODEL_FRAGMENT_MAX = 2_000;
 /** The most lines one list may hold, its first line included. */
 export const FRAGMENTS_MAX = 100;
 /** Long-term's first line. */
@@ -132,9 +137,24 @@ export function memoryText(session, long) {
 }
 
 /** A fragment's text, checked: `{ text }` or `{ error }` in words a model or a person can read. */
-export function fragmentText(value) {
+export function fragmentText(value, max = FRAGMENT_MAX) {
   if (typeof value !== 'string' || !value.trim()) return { error: 'The text is empty.' };
   const text = value.trim();
-  if (text.length > FRAGMENT_MAX) return { error: `A memory line is at most ${FRAGMENT_MAX.toLocaleString('en-US')} characters; this is ${text.length.toLocaleString('en-US')}.` };
+  if (text.length > max) return { error: `A memory line is at most ${max.toLocaleString('en-US')} characters; this is ${text.length.toLocaleString('en-US')}.` };
   return { text };
+}
+
+/**
+ * A new order for a list's lines after its first (D400): `{ order }` when
+ * `ids` names each of them exactly once, else `{ error, code: 'stale' }` — a
+ * line was added or removed since the list was drawn.
+ */
+export function reordered(list, ids) {
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) return { error: 'The order must be a list of line ids.', code: 'invalid' };
+  const byId = new Map(list.map((f) => [f.id, f]));
+  const unique = new Set(ids);
+  if (unique.size !== ids.length || ids.length !== list.length || ids.some((id) => !byId.has(id))) {
+    return { error: 'The list changed since it was drawn; read it again.', code: 'stale' };
+  }
+  return { order: ids.map((id) => byId.get(id)) };
 }

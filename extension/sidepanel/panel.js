@@ -14181,19 +14181,39 @@ function memoryChars(lists) {
  * done with it. Shared by the chat's Memory tab and Manage → Memory.
  *
  * `opts`: `scope` (`long`|`short`); `onTick(f, on)` draws a tick, which a
- * first line has disabled; `onSave(f, text)`, `onDelete(f)` and
- * `onToLong(f)` draw Edit, Delete and Make long-term, never Delete or Make
- * long-term on a first line; `facts` and `chips` add to its line of facts.
+ * first line has disabled; `onSave(f, text)` and `onDelete(f)` draw Edit and
+ * Delete, never Delete on a first line; `onToLong(f)` draws Make long-term on
+ * a line (unless `moveLines` is false) and Copy to long-term on a summary
+ * (D400); `onReorder(ids)` draws a grip on every line but the first;
+ * `group` names the lines a drag moves among; `facts` and `chips` add to its
+ * line of facts.
  */
 function memoryRow(f, opts = {}) {
   const row = document.createElement('div');
   row.className = 'memory-row';
   row.dataset.id = f.id;
+  if (opts.group) row.dataset.group = opts.group;
   row.classList.toggle('is-first', f.first === true);
   row.classList.toggle('is-off', f.on === false);
 
   const head = document.createElement('div');
   head.className = 'memory-row-head';
+  // The grip a line is dragged by (D400); a first line stays where it is.
+  if (opts.onReorder && !f.first) {
+    const grip = document.createElement('button');
+    grip.type = 'button';
+    grip.className = 'memory-grip';
+    grip.textContent = '⋮⋮';
+    grip.title = 'Drag to reorder; the order is the order it is sent in';
+    grip.setAttribute('aria-label', 'Drag to reorder, or use the up and down arrows');
+    grip.addEventListener('pointerdown', (event) => startMemoryDrag(row, grip, event, opts.onReorder));
+    grip.addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+      event.preventDefault?.();
+      moveMemoryRow(row, event.key === 'ArrowUp' ? -1 : 1, opts.onReorder);
+    });
+    head.append(grip);
+  }
   if (opts.onTick) {
     const box = document.createElement('input');
     box.type = 'checkbox';
@@ -14235,8 +14255,11 @@ function memoryRow(f, opts = {}) {
     b.addEventListener('click', () => onClick(b));
     return b;
   };
-  if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, text, f, opts)));
-  if (opts.onToLong && !f.first) {
+  if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, f, opts)));
+  if (opts.onToLong && f.first && opts.scope === 'short' && said) {
+    acts.append(act('Copy to long-term', 'Add a copy of the summary to long-term memory, sent to every conversation; it stays here too', () => opts.onToLong(f)));
+  }
+  if (opts.onToLong && !f.first && opts.moveLines !== false) {
     acts.append(act('Make long-term', 'Move this line to long-term memory, sent to every conversation', () => opts.onToLong(f)));
   }
   if (opts.onDelete && !f.first) {
@@ -14264,32 +14287,40 @@ function memoryRow(f, opts = {}) {
   return row;
 }
 
-/** Edit in place: the text becomes a box, with Save and Cancel. */
-function editMemoryRow(row, text, f, opts) {
+/**
+ * Edit in place: the text becomes a box, and Save and Cancel take the place
+ * of the line's other buttons, on the same row as its facts (D400).
+ */
+function editMemoryRow(row, f, opts) {
   if (row.querySelector('.memory-edit')) return;
+  const text = row.querySelector('.memory-text');
+  const acts = row.querySelector('.memory-acts');
   const box = document.createElement('textarea');
   box.className = 'memory-edit';
   box.rows = Math.min(8, Math.max(2, String(f.text ?? '').split('\n').length));
   box.spellcheck = false;
   box.value = f.text ?? '';
-  const bar = document.createElement('div');
-  bar.className = 'memory-edit-bar';
+  const bar = document.createElement('span');
+  bar.className = 'memory-acts memory-edit-bar';
   const save = document.createElement('button');
   save.type = 'button';
-  save.className = 'secondary';
+  save.className = 'linky memory-act memory-save';
   save.textContent = 'Save';
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.className = 'linky';
+  cancel.className = 'linky memory-act';
   cancel.textContent = 'Cancel';
   bar.append(save, cancel);
   text.hidden = true;
-  text.after(box, bar);
+  acts.hidden = true;
+  text.after(box);
+  acts.after(bar);
   box.focus();
   const close = () => {
     box.remove();
     bar.remove();
     text.hidden = false;
+    acts.hidden = false;
     redrawHeldMemory();
   };
   cancel.addEventListener('click', close);
@@ -14302,6 +14333,68 @@ function editMemoryRow(row, text, f, opts) {
     }
     close();
   });
+}
+
+/** The lines a row is dragged among: its own list, or its own chat's in Manage's By chat; never a first line. */
+function memoryDragPeers(row) {
+  const group = row.dataset.group;
+  return [...row.parentNode.children].filter((r) => r.classList?.contains('memory-row')
+    && !r.classList.contains('is-first') && r.dataset.group === group);
+}
+
+/** Put a row in front of `before`, or after the last of its peers; never above its list's first line. */
+function placeMemoryRow(row, before, peers) {
+  const host = row.parentNode;
+  const target = before ?? peers.filter((r) => r !== row).at(-1)?.nextSibling ?? null;
+  if (target !== row && target !== row.nextSibling) host.insertBefore(row, target);
+}
+
+/** The order the rows are now in, sent once the drag ends. */
+function memoryOrderOf(row) {
+  return memoryDragPeers(row).map((r) => r.dataset.id);
+}
+
+/**
+ * Drag a line by its grip (D400), as a task is dragged (D290): pointer events
+ * captured on the grip, the row moving live in front of the first peer whose
+ * middle is below the pointer, and the order saved when it is let go.
+ */
+function startMemoryDrag(row, grip, event, onReorder) {
+  if (event.button !== undefined && event.button !== 0) return;
+  event.preventDefault?.();
+  grip.setPointerCapture?.(event.pointerId);
+  row.classList.add('is-dragging');
+  const was = memoryOrderOf(row).join('\n');
+  const move = (e) => {
+    const peers = memoryDragPeers(row);
+    const before = peers.filter((r) => r !== row).find((r) => {
+      const box = r.getBoundingClientRect();
+      return e.clientY < box.top + box.height / 2;
+    }) ?? null;
+    placeMemoryRow(row, before, peers);
+  };
+  const end = () => {
+    grip.removeEventListener?.('pointermove', move);
+    grip.removeEventListener?.('pointerup', end);
+    grip.removeEventListener?.('pointercancel', end);
+    row.classList.remove('is-dragging');
+    const ids = memoryOrderOf(row);
+    if (ids.join('\n') !== was) onReorder(ids);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
+}
+
+/** The keyboard's drag: up or down one line from the focused grip. */
+function moveMemoryRow(row, step, onReorder) {
+  const peers = memoryDragPeers(row);
+  const at = peers.indexOf(row);
+  const to = at + step;
+  if (at < 0 || to < 0 || to >= peers.length) return;
+  placeMemoryRow(row, step < 0 ? peers[to] : (peers[to + 1] ?? null), peers);
+  onReorder(memoryOrderOf(row));
+  row.querySelector('.memory-grip')?.focus?.();
 }
 
 /** Whether a line is being edited in this host: a redraw would throw the typing away. */
@@ -14376,12 +14469,19 @@ function memoryHandlers(scope) {
   return scope === 'long'
     ? {
       scope,
+      group: 'long',
+      onReorder: async (ids) => memorySaved(await send(MSG.MEMORY_LONG_ORDER, { ids }), 'save the order'),
       onTick: tickLongMemory,
       onSave: async (f, text) => memorySaved(await send(MSG.MEMORY_LONG_PATCH, { fid: f.id, text }), 'save the line'),
       onDelete: async (f) => memorySaved(await send(MSG.MEMORY_LONG_DELETE, { fid: f.id }), 'delete the line'),
     }
     : {
       scope,
+      group: 'short',
+      onReorder: async (ids) => memorySaved(await send(MSG.SESSION_MEMORY_ORDER, { id: id(), ids }), 'save the order'),
+      // Here only the summary's copy (D400); moving a line is Manage's.
+      moveLines: false,
+      onToLong: async (f) => memorySaved(await send(MSG.SESSION_MEMORY_TO_LONG, { id: id(), fid: f.id }), 'copy it to long-term'),
       onTick: async (f, on) => memorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id: id(), fid: f.id, on }), 'save that tick'),
       onSave: async (f, text) => memorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id: id(), fid: f.id, text }), 'save the line'),
       onDelete: async (f) => memorySaved(await send(MSG.SESSION_MEMORY_DELETE, { id: id(), fid: f.id }), 'delete the line'),
@@ -17173,15 +17273,20 @@ function manageLongRow(f) {
   });
 }
 
-function manageShortRow(f, { chip = true } = {}) {
+function manageShortRow(f, { chip = true, reorder = false } = {}) {
   const id = f.chat.id;
   return memoryRow(f, {
     scope: 'short',
+    // By chat only (D400): All mixes chats, and a line's place is in its own.
+    ...(reorder ? {
+      group: id,
+      onReorder: async (ids) => manageMemorySaved(await send(MSG.SESSION_MEMORY_ORDER, { id, ids }), 'save the order'),
+    } : {}),
     chips: chip ? [manageChip(f.chat.title || 'Untitled conversation', 'Open this conversation\'s Memory tab', () => openFromManage(id, 'memory'))] : [],
     onTick: async (line, on) => manageMemorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id, fid: line.id, on }), 'save that tick'),
     onSave: async (line, text) => manageMemorySaved(await send(MSG.SESSION_MEMORY_PATCH, { id, fid: line.id, text }), 'save the line'),
     onDelete: async (line) => manageMemorySaved(await send(MSG.SESSION_MEMORY_DELETE, { id, fid: line.id }), 'delete the line'),
-    onToLong: async (line) => manageMemorySaved(await send(MSG.SESSION_MEMORY_TO_LONG, { id, fid: line.id }), 'make it long-term'),
+    onToLong: async (line) => manageMemorySaved(await send(MSG.SESSION_MEMORY_TO_LONG, { id, fid: line.id }), line.first ? 'copy it to long-term' : 'make it long-term'),
   });
 }
 
@@ -17233,7 +17338,7 @@ function renderManageMemory() {
     const ordered = [...groups.values()].sort((a, b) => (b[0].chat.chattedAt - a[0].chat.chattedAt));
     list.replaceChildren(...ordered.flatMap((group) => [
       manageMemoryGroupHead(group[0].chat, group.length),
-      ...group.map((f) => manageShortRow(f, { chip: false })),
+      ...group.map((f) => manageShortRow(f, { chip: false, reorder: !query.trim() })),
     ]));
   }
   if (!all.length) list.textContent = 'No conversation has short-term memory yet.';

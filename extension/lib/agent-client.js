@@ -922,7 +922,17 @@ export async function deleteSessionMemory(id, fid) {
   return request(`/sessions/${encodeURIComponent(id)}/memory/${encodeURIComponent(fid)}`, { method: 'DELETE' });
 }
 
-/** Make a short-term line long-term: it moves to the shared list (D399). */
+/** Long-term's lines after the first, in a new order (D400). */
+export async function orderLongMemory(ids) {
+  return request('/memory/long/order', { method: 'PUT', body: { ids } });
+}
+
+/** A conversation's short-term lines after the summary, in a new order (D400). */
+export async function orderSessionMemory(id, ids) {
+  return request(`/sessions/${encodeURIComponent(id)}/memory/order`, { method: 'PUT', body: { ids } });
+}
+
+/** Make a short-term line long-term: it moves to the shared list (D399); the summary is copied (D400). */
 export async function sessionMemoryToLong(id, fid) {
   return request(`/sessions/${encodeURIComponent(id)}/memory/${encodeURIComponent(fid)}/to-long`, { method: 'POST' });
 }

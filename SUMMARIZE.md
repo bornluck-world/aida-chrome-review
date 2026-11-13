@@ -396,6 +396,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D397](#d397) | A shown file's card stays inside the chat (a long line scrolls sideways in it), its tick sits beside its label, and its foot's lines are one line tall | 2026-11-13 |
 | [D398](#d398) | The tick on a shown file and on a made picture is labelled "Let model see" (was "Show the model next message"), so a card's foot is one line at side-panel width | 2026-11-13 |
 | [D399](#d399) | Memory as lists: long-term lines shared by every chat and ticked per chat, short-term lines per chat with the summary as the first line; the model keeps them with four tools; Manage → Memory lists both and makes a short-term line long-term | 2026-11-13 |
+| [D400](#d400) | Memory: Save and Cancel on the row of facts; Copy to long-term for the summary; lines dragged into order; your own lines up to 8,000 characters; a live try on Antigravity, which found and fixed a call with no arguments that Claude's backend refused | 2026-11-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22097,3 +22098,81 @@ long-term; nothing let the model write either.
   never builds a path from one, so it was removed. One mutant, `core` forced
   on, was caught only once a test had a hand-edited `longOff`.
 - **Full suite:** 2,400 total, 2,386 passing, 0 failing, 14 skipped.
+
+## D400
+
+**Memory: Save and Cancel on the row of facts, Copy to long-term for the summary, drag to reorder, and a live try that found an Antigravity bug.** 2026-11-13.
+
+The four CHECKLIST items from D399, settled with the person first:
+- **Edit:** Save and Cancel replace Edit and Delete.
+- **The live try:** on a separate test agent.
+- **Copy to long-term:** in both Manage and the Memory tab.
+- **Drag:** in the Memory tab and Manage → Short-term → By chat, with first
+  lines pinned.
+
+**1. Edit.** The text becomes a box where it was, and Save and Cancel take the
+place of the row's other buttons on its line of facts ("by model …"). Cancel
+puts the buttons back and sends nothing.
+
+**2. Copy to long-term**, for a short-term summary:
+- **The copy:** `shortToLong` on `summary` adds a long-term line with the
+  summary's text, by you and naming its chat; the summary stays the chat's
+  first line. An empty summary is refused in words.
+- **A higher cap:** real summaries on this machine run from 1,292 to 6,352
+  characters (median 3,320), past D399's 2,000-character line. So a line the
+  person writes or copies may now be 8,000 characters (`FRAGMENT_MAX`), and
+  one the model writes stays at 2,000 (`MODEL_FRAGMENT_MAX`, passed by the
+  four tools).
+- **Where it shows:** on a written summary in the Memory tab, which moves no
+  other line (`moveLines: false`), and in Manage → Short-term.
+
+**3. Drag.** A grip (⋮⋮) on every line but the first, in the Memory tab's two
+lists and in Manage → Short-term → By chat:
+- **How it moves:** with pointer events, as a task is dragged (D290); the
+  arrow keys move one line.
+- **Where it can go:** never above a list's first line, and in By chat never
+  among another chat's lines.
+- **When it saves:** on letting go, and only if the order changed. `PUT
+  /memory/long/order` and `PUT /sessions/:id/memory/order` take every line
+  after the first once; anything else is `stale` (409), so the list is read
+  again.
+- **Not offered** in All, which mixes chats, nor while a search shows part of
+  a chat. The order is the order the lines are sent in.
+
+**4. The live try**, a separate test agent (`startTestAgent`) on a random port:
+- **Setup:** a throwaway home holding a copy of the Antigravity sign-in only.
+  Google's refresh token is not spent by use, whereas a Codex or Claude
+  refresh would have signed the live agent out (D395). The live agent and
+  Chrome were not touched, and the throwaway home was deleted afterwards.
+- **Runs:** five prompts, each in a new chat, on Gemini 3.8 Flash and Claude
+  Sonnet 5.5.
+- **Scope:** long-term was chosen only for "For all our chats from now on,
+  call me Sam."; neither model chose it on its own. "Remember …" went to
+  short-term. Unasked, Gemini saved "vegetarian" and "Lisbon, nurse" to
+  short-term; Claude saved "vegetarian" only. Neither saved anything for
+  "17 × 23".
+- **A bug:** Claude called `list_memory {}`, and the next request was refused
+  with `tool_use.input: Field required`. Antigravity streams a call with no
+  arguments without `args`; the adapter replays the model's parts as they
+  came, so the backend made a `tool_use` with no `input`.
+- **The fix:** `withArgs` in `forReplay` gives such a call `args: {}`. It
+  works at replay, as the rest of that shaping does, so a conversation saved
+  with one works again. It covers every tool that takes no arguments
+  (`list_tasks` too).
+- **Rerun:** the failing prompt went through. Claude listed memory, found
+  Gemini's "Call the user Sam." there, and added no duplicate.
+
+Checked:
+- **Screenshot** of the edit row, the grips and the summary's copy at
+  side-panel width.
+- **Tests:**
+  - `memory-fragments.test.js`, 17: reorder, stale lists, the summary copy and
+    the two caps.
+  - `memory-ui.test.js`, 13: the edit row, Cancel, the summary copy, drag by
+    pointer and by key, By chat's bounds, and no grip in All or while
+    searching.
+  - `subs.test.js`, 1 new: a call with no arguments replayed with `args: {}`.
+- **Mutation-checked:** 23; 23 caught, after two tests were sharpened (the
+  empty summary's words, and the model's cap on long-term). The `withArgs`
+  mutant was caught too.
+- **Full suite:** 2,408 total, 2,394 passing, 0 failing, 14 skipped.
