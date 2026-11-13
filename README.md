@@ -1867,6 +1867,10 @@ its current model list, and save it to `.aida/subs/<id>.json`.
   is removed, and unticked if it was ticked. Each listed model's context,
   output size and Fast flag come from the backend, so a hand edit to a listed
   model is overwritten.
+- **A disabled model can't be ticked.** A model whose id contains `disabled`
+  (such as `gemini-4-carbon-disabled`) is listed, faded, with its tick switched
+  off, and isn't counted in "N of M ticked". It's never offered in Chat, even
+  if a file ticked it before.
 - **Your own models stay.** A model you added to the file by hand, which the
   backend never listed, is kept. The file's `catalog` remembers what the backend
   last listed, which is how the two are told apart.

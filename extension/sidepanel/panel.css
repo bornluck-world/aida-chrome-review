@@ -3681,6 +3681,9 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   cursor: pointer;
 }
 .sub-model input { width: auto; flex: none; margin: 0; }
+/* A model the backend lists as disabled (D407): shown, but its box is off. */
+.sub-model.is-disabled { cursor: not-allowed; opacity: 0.5; }
+.sub-model.is-disabled input { cursor: not-allowed; }
 /* The same box on a Local or API row. It leads the name for the reason the
    subscription list's does: the tick is the row's one decision, and a control
    that trails a model id sits at a different place on every line. */

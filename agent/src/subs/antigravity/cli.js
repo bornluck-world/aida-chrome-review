@@ -27,7 +27,7 @@ import { goPlatform, goArch, claimedVersion } from './constants.js';
 
 export const CLI_ID = 'antigravity-cli';
 
-/** The version the capture was taken from: the floor, as the IDE has one. */
+/** The version the capture was taken from: the CLI's floor. */
 export const CLI_MIN_VERSION = '1.4.7';
 
 /**

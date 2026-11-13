@@ -1062,7 +1062,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       const res = await fetch(`${c.apiBase}/v1internal:fetchAvailableModels`, {
         method: 'POST',
         headers: imageHeaders(token),
-        body: '{}',
+        // As the model list is asked (D406).
+        body: JSON.stringify({ project: c.project }),
         signal: signal ? AbortSignal.any([signal, limit]) : limit,
       });
       const named = res.ok ? (await res.json())?.imageGenerationModelIds?.[0] : null;

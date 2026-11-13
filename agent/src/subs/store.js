@@ -292,9 +292,19 @@ export function setSubEffort(id, effort, { home = aidaHome(), fallback = null } 
   return val;
 }
 
+/**
+ * A model the backend lists switched off: its id says so
+ * (`gemini-4-carbon-disabled`, D407). It is listed on the card but can never
+ * be ticked, so it is never offered in Chat.
+ */
+export function isDisabledModel(model) {
+  return typeof model === 'string' && /disabled/i.test(model);
+}
+
 export function subSelection(id, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
-  return Array.isArray(stored?.models) ? stored.models : [];
+  // A record ticked before D407 may name one; it is not offered.
+  return Array.isArray(stored?.models) ? stored.models.filter((m) => !isDisabledModel(m)) : [];
 }
 
 export function hasSubSelection(id, { home = aidaHome() } = {}) {
@@ -329,7 +339,7 @@ export function clearSubSelection(id, { home = aidaHome() } = {}) {
 export function setSubModels(id, models, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return [];
-  const clean = [...new Set((models ?? []).filter((m) => typeof m === 'string' && m))];
+  const clean = [...new Set((models ?? []).filter((m) => typeof m === 'string' && m && !isDisabledModel(m)))];
   write(id, { ...stored, models: clean }, home);
   return clean;
 }

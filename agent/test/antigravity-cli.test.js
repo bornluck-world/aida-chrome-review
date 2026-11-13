@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { readSub, saveSub, setSubModels, setSubLimits } from '../src/subs/store.js';
-import { antigravityConfig, ANTIGRAVITY } from '../src/subs/antigravity/constants.js';
+import { antigravityConfig } from '../src/subs/antigravity/constants.js';
 import { cliUserAgent, cliVersion, cliPaths, resetCliUserAgentCache, api as cliApi, CLI_BUILDS } from '../src/subs/antigravity/cli.js';
 import { fetchModels as ideFetchModels } from '../src/subs/antigravity/api.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
@@ -66,11 +66,13 @@ test('the version is asked of the installed agy, and the floor answers when ther
   assert.equal(cliPaths({ platform: 'win32', env: {}, cliPath: 'X:\\agy.exe' })[0], 'X:\\agy.exe', 'a stated path first');
 });
 
-test('the CLI is the IDE’s backend and client, without x-goog-api-client', () => {
+test('the CLI shares the IDE’s backend and sign-in client, and neither sends x-goog-api-client (D406)', () => {
   const ide = antigravityConfig({});
   const cli = antigravityConfig({}, 'antigravity-cli');
-  assert.equal(ide.apiClient, ANTIGRAVITY.apiClient, 'the IDE is unchanged');
+  assert.equal(ide.apiClient, null, 'IDE 2.6 sends none');
   assert.equal(cli.apiClient, null);
+  assert.equal(antigravityConfig({ subs: { antigravity: { apiClient: 'gl-go/1.28' } } }).apiClient, 'gl-go/1.28', 'config can still state one');
+  assert.equal(antigravityConfig({ subs: { antigravity: { apiClient: 'gl-go/1.28' } } }, 'antigravity-cli').apiClient, null, 'and the CLI does not take it');
   assert.equal(cli.apiBase, ide.apiBase);
   assert.equal(cli.clientId === ide.clientId, true, 'the same sign-in client, which agy.exe carries');
   assert.equal(antigravityConfig({ subs: { 'antigravity-cli': { project: 'p' } } }, 'antigravity-cli').project, 'p');
@@ -93,11 +95,11 @@ test('model and quota calls go out under the CLI’s header, and the IDE’s sti
   assert.ok(seen.some((c) => c.url.endsWith('v1internal:fetchAvailableModels')));
   assert.ok(seen.some((c) => c.url.endsWith('v1internal:retrieveUserQuotaSummary')));
 
-  saveSub('antigravity', { refreshToken: 'r', userAgent: 'antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64)' }, { home });
+  saveSub('antigravity', { refreshToken: 'r', userAgent: 'antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)' }, { home });
   seen.length = 0;
   await ideFetchModels('tok', { home, config: { home }, fetchImpl });
-  assert.match(seen[0].headers['user-agent'], /^antigravity\/ide\//);
-  assert.equal(seen[0].headers['x-goog-api-client'], ANTIGRAVITY.apiClient);
+  assert.match(seen[0].headers['user-agent'], /^antigravity\/hub\//);
+  assert.equal('x-goog-api-client' in seen[0].headers, false, 'IDE 2.6 sends none (D406)');
 });
 
 test('a CLI turn streams under the CLI’s header and its own record', async (t) => {

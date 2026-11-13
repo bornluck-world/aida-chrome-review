@@ -80,7 +80,7 @@
   "hostedShellMode": "auto",
   "subs": {
     "antigravity": {
-      "userAgent": "antigravity/ide/2.6.0 (aidev_client; os_type=windows; arch=amd64)"
+      "userAgent": "antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)"
     },
     "antigravity-cli": {
       "userAgent": "antigravity/cli/1.5.8 (aidev_client; os_type=windows; arch=amd64; auth_method=consumer)"

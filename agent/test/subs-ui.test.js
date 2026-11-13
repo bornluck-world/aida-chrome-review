@@ -208,6 +208,21 @@ function liftDetail(reply) {
   return { document, renderSubDetail };
 }
 
+test('a model whose id says disabled is listed with its tick switched off, and not counted (D407)', async () => {
+  const { document, renderSubDetail } = liftDetail({
+    // Even a selection naming it, as a record ticked before D407 might.
+    models: ['gemini-4-argon-medium', 'gemini-4-carbon-disabled'], selected: ['gemini-4-argon-medium', 'gemini-4-carbon-disabled'], limits: {}, source: 'backend',
+  });
+  const body = document.createElement('div');
+  await renderSubDetail(body, document.createElement('div'), 'antigravity');
+  const rows = flatten(body).filter((n) => n.tag === 'label');
+  const box = (row) => row.children.find((c) => c.type === 'checkbox');
+  assert.deepEqual(rows.map((r) => r.className), ['sub-model', 'sub-model is-disabled']);
+  assert.deepEqual(rows.map((r) => [box(r).checked, Boolean(box(r).disabled)]), [[true, false], [false, true]]);
+  assert.match(rows[1].title, /disabled/);
+  assert.equal(flatten(body).find((n) => n.className === 'sub-subhead').textContent, 'Show in Chat — 1 of 1 ticked');
+});
+
 test('a model the backend has just added is marked new and left unticked; a retired one is named (D314)', async () => {
   const { document, renderSubDetail } = liftDetail({
     models: ['gpt-7', 'gpt-6-luna'], selected: ['gpt-6-luna'], limits: {}, added: ['gpt-7'], retired: ['gpt-5.6-sol'], source: 'backend',

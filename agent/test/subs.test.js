@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection, subCatalog } from '../src/subs/store.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection, subCatalog, isDisabledModel } from '../src/subs/store.js';
 import { createSubs } from '../src/subs/index.js';
 import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
-import { normaliseModels, normaliseQuota, normaliseLimits } from '../src/subs/antigravity/api.js';
+import { normaliseModels, normaliseQuota, normaliseLimits, fetchModels } from '../src/subs/antigravity/api.js';
 import { authUrl, accessToken, exchangeCode, forgetAccess } from '../src/subs/antigravity/auth.js';
-import { ideVersion, userAgent, resetUserAgentCache, idePaths, goPlatform, goArch, claimedVersion, MIN_VERSION } from '../src/subs/antigravity/constants.js';
+import { userAgent, goPlatform, goArch, claimedVersion, HUB_VERSION, HUB_BUILD } from '../src/subs/antigravity/constants.js';
 import { createAntigravityProvider, vendorOf, sessionIdFor, thinkingLevelFor } from '../src/providers/antigravity.js';
 import { trajectoryIdFor } from '../src/sessions/keys.js';
-import { configUserAgent, shapeOf, withVersion } from './config-user-agents.js';
+import { configUserAgent, withVersion } from './config-user-agents.js';
 
 /** The captured Antigravity header from config.json, for another version and platform. */
 const ag = (version, os, arch) => withVersion(configUserAgent('antigravity'), version, { os_type: os, arch });
@@ -269,7 +269,7 @@ test('the two quota responses fold into one shape the panel draws', () => {
   assert.equal(asMap.models[0].remainingFraction, 0.9);
 });
 
-/* ---------- the User-Agent, derived from the install ---------- */
+/* ---------- the User-Agent: the IDE's captured client ---------- */
 
 /**
  * The header is Go's `GOOS/GOARCH`, not Node's `process.platform`/`process.arch`.
@@ -281,31 +281,16 @@ test('the two quota responses fold into one shape the panel draws', () => {
  * test that reads `process.platform` proves only the one row the CI box sits on.
  */
 
-const PLIST = (v) => `<plist><dict><key>CFBundleShortVersionString</key><string>${v}</string></dict></plist>`;
-
-/** A candidate file of either kind, written somewhere disposable. */
-function installAt(name, body) {
-  const file = join(mkdtempSync(join(tmpdir(), 'aida-ide-')), name);
-  writeFileSync(file, body);
-  return file;
-}
+const HUB = `antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)`;
 
 test('the User-Agent names the running platform, not the one it was written on', () => {
-  const plist = installAt('Info.plist', PLIST('9.9.9'));
-  // `paths` pins the lookup so no case can be answered by an IDE that happens
-  // to be installed on the machine running the suite.
-  const ua = (platform, arch) => {
-    resetUserAgentCache();
-    return userAgent({ platform, arch, paths: [plist] });
-  };
-
-  assert.equal(ua('win32', 'x64'), ag('9.9.9', 'windows', 'amd64'), 'win32 is Node\u2019s word; the wire says windows');
-  assert.equal(ua('win32', 'arm64'), ag('9.9.9', 'windows', 'arm64'));
-  assert.equal(ua('darwin', 'x64'), ag('9.9.9', 'darwin', 'amd64'), 'x64 is Node\u2019s word; the wire says amd64');
-  assert.equal(ua('darwin', 'arm64'), ag('9.9.9', 'darwin', 'arm64'), 'the one row the old table got right');
-  assert.equal(ua('linux', 'x64'), ag('9.9.9', 'linux', 'amd64'));
-  assert.equal(ua('linux', 'arm64'), ag('9.9.9', 'linux', 'arm64'));
-  resetUserAgentCache();
+  const ua = (platform, arch) => userAgent({ platform, arch });
+  assert.equal(ua('win32', 'x64'), ag('2.31.2', 'windows', 'amd64'), 'win32 is Node\u2019s word; the wire says windows');
+  assert.equal(ua('win32', 'arm64'), ag('2.31.2', 'windows', 'arm64'));
+  assert.equal(ua('darwin', 'x64'), ag('2.31.2', 'darwin', 'amd64'), 'x64 is Node\u2019s word; the wire says amd64');
+  assert.equal(ua('darwin', 'arm64'), ag('2.31.2', 'darwin', 'arm64'), 'the one row the old table got right');
+  assert.equal(ua('linux', 'x64'), ag('2.31.2', 'linux', 'amd64'));
+  assert.equal(ua('linux', 'arm64'), ag('2.31.2', 'linux', 'arm64'));
 });
 
 test('an unknown platform or architecture claims a build Antigravity actually ships', () => {
@@ -322,154 +307,48 @@ test('an unknown platform or architecture claims a build Antigravity actually sh
   assert.equal(goPlatform('linux'), 'linux');
 });
 
-test('the version is read from a plist on macOS and a package.json everywhere else', () => {
-  const plist = installAt('Info.plist', PLIST('2.9.1'));
-  assert.equal(ideVersion({ paths: [plist] }), '2.9.1');
-
-  // The IDE is a VS Code fork, so on Windows and Linux the truth is the
-  // Electron app's own package.json.
-  const pkg = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '1.15.8' }));
-  assert.equal(ideVersion({ paths: [pkg] }), '1.15.8');
-
-  // First readable candidate wins, so a stale install listed later is ignored.
-  assert.equal(ideVersion({ paths: ['/nope/Info.plist', pkg, plist] }), '1.15.8');
+test('the IDE says it is hub/2.31.2 with its build, as IDE 2.6 was captured saying, and nothing installed changes that (D406)', () => {
+  // As `hub` the backend lists the Gemini 4 models and the Orchestrator; as
+  // `ide/<version>` it does not, whatever the version (measured 2026-11-14).
+  assert.equal(userAgent({ platform: 'win32', arch: 'x64' }), HUB);
+  assert.equal(configUserAgent('antigravity'), HUB, 'config.json states the same capture');
+  assert.equal(HUB_VERSION, '2.31.2');
+  assert.equal(HUB_BUILD, 1020628950);
+  // The old pin of which install to read is gone with the reading.
+  assert.equal(userAgent({ platform: 'win32', arch: 'x64', ideVersion: '1.104.0' }), HUB);
+  assert.doesNotMatch(userAgent({ platform: 'linux', arch: 'arm64' }), /antigravity\/ide\/|host_path/);
 });
 
-test('a 2.6 install is claimed as 2.6: its own version is product.json ideVersion, not package.json (D404)', () => {
-  // 2.6.0 keeps VS Code's version in package.json, below the floor, so reading
-  // that alone claimed 2.5.5 for it.
-  const dir = mkdtempSync(join(tmpdir(), 'aida-ag-ide-'));
-  const product = join(dir, 'product.json');
-  const pkg = join(dir, 'package.json');
-  writeFileSync(product, JSON.stringify({ nameShort: 'Antigravity IDE', version: '1.107.0', ideVersion: '2.6.0' }));
-  writeFileSync(pkg, JSON.stringify({ name: 'antigravity-ide', version: '1.107.0' }));
-  assert.equal(ideVersion({ paths: [product, pkg] }), '2.6.0');
-  resetUserAgentCache();
-  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [product, pkg] }), ag('2.6.0', 'windows', 'amd64'));
-  resetUserAgentCache();
-
-  // An older build's product.json has no ideVersion and does not answer, so
-  // its package.json still does — with product.json's `version` never read.
-  const olderProduct = installAt('product.json', JSON.stringify({ nameShort: 'Antigravity', version: '1.99.0' }));
-  const olderPkg = installAt('package.json', JSON.stringify({ name: 'Antigravity', version: '2.5.7' }));
-  assert.equal(ideVersion({ paths: [olderProduct, olderPkg] }), '2.5.7');
-  // And no install's product.json at all is no answer, not a throw.
-  assert.equal(ideVersion({ paths: [join(dir, 'missing', 'product.json'), olderPkg] }), '2.5.7');
+test('config can state the whole header for the day the backend stops accepting it', () => {
+  assert.equal(userAgent({ userAgent: 'antigravity/hub/9.9.9 (x)' }), 'antigravity/hub/9.9.9 (x)');
 });
 
-test('a version lookup that fails cannot fail the request', () => {
-  resetUserAgentCache();
-  // No install at all.
-  assert.equal(ideVersion({ paths: [] }), null);
-  assert.equal(ideVersion({ paths: ['/nope/Info.plist', '/nope/package.json'] }), null);
-
-  // A file that exists and says nothing useful: a plist without the key, a
-  // package.json truncated mid-upgrade, one with no version. Each is "this
-  // candidate does not answer" rather than a throw - a header is never worth
-  // failing a sign-in over, let alone startup.
-  const empty = installAt('Info.plist', '<plist><dict></dict></plist>');
-  const torn = installAt('package.json', '{"name":"Antigravity IDE","vers');
-  const bare = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE' }));
-  assert.equal(ideVersion({ paths: [empty] }), null);
-  assert.equal(ideVersion({ paths: [torn] }), null);
-  assert.equal(ideVersion({ paths: [bare] }), null);
-
-  // And the header still comes out whole, on the known-good fallback, with the
-  // platform half still correct - the half this suite is about.
-  resetUserAgentCache();
-  assert.equal(
-    userAgent({ platform: 'win32', arch: 'x64', paths: [torn] }),
-    ag(MIN_VERSION, 'windows', 'amd64'),
-  );
-  resetUserAgentCache();
-  assert.match(userAgent({ platform: 'linux', arch: 'x64', paths: [] }), shapeOf(ag('0.0.0', 'linux', 'amd64')));
-  resetUserAgentCache();
+test('a detected version is claimed only at or above its floor, compared as numbers (the CLI\u2019s agy)', () => {
+  assert.equal(claimedVersion('1.4.5', '1.4.7'), '1.4.7');
+  assert.equal(claimedVersion(null, '1.4.7'), '1.4.7', 'nothing installed');
+  assert.equal(claimedVersion('1.5.8', '1.4.7'), '1.5.8');
+  assert.equal(claimedVersion('1.10.0', '1.4.7'), '1.10.0', 'segments compare as numbers, not as text');
+  assert.equal(claimedVersion('not-a-version', '1.4.7'), '1.4.7');
 });
 
-test('a detected version below the floor is not claimed, because it costs models', () => {
-  // Measured live: the version in this header decides which models the
-  // subscription is offered, and the cut is between 2.5.0 and 2.5.2 - below it
-  // 26 models come back, at or above it 32, the extra six being the newest
-  // tiers including this repo's own default (`gemini-3.8-flash-high`). So an
-  // older install is not the more honest claim, just the smaller dropdown.
-  assert.equal(claimedVersion('1.107.0'), MIN_VERSION, 'a real install below the cut still claims the floor');
-  assert.equal(claimedVersion('2.5.0'), MIN_VERSION);
-  assert.equal(claimedVersion(null), MIN_VERSION, 'no install at all');
-  assert.equal(claimedVersion(''), MIN_VERSION);
-
-  // At or above it, the install speaks for itself - so a machine that upgrades
-  // gets whatever the newer build unlocks, without a code change.
-  assert.equal(claimedVersion('2.5.5'), '2.5.5');
-  assert.equal(claimedVersion('2.6.0'), '2.6.0');
-  assert.equal(claimedVersion('10.0.0'), '10.0.0', 'segments compare as numbers, not as text');
-
-  // 1.107.0 vs 1.15.8 is the case string comparison gets backwards.
-  assert.equal(claimedVersion('1.107.0', '1.15.8'), '1.107.0');
-  assert.equal(claimedVersion('1.15.8', '1.107.0'), '1.107.0');
-
-  // A malformed version reads as below the cut on the wire, so it does here.
-  assert.equal(claimedVersion('not-a-version'), MIN_VERSION);
-  assert.equal(claimedVersion('2.5'), MIN_VERSION, 'a missing segment is zero, so 2.5 < 2.5.5');
-});
-
-test('the floor reaches the header a real install builds', () => {
-  const old = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '1.107.0' }));
-  resetUserAgentCache();
-  // The platform half is still detected; only the version is floored.
-  assert.equal(userAgent({ platform: 'win32', arch: 'x64', paths: [old] }), ag(MIN_VERSION, 'windows', 'amd64'));
-
-  const fresh = installAt('package.json', JSON.stringify({ name: 'Antigravity IDE', version: '2.9.0' }));
-  resetUserAgentCache();
-  assert.equal(userAgent({ platform: 'darwin', arch: 'arm64', paths: [fresh] }), ag('2.9.0', 'darwin', 'arm64'));
-  resetUserAgentCache();
-});
-
-test('the candidate paths follow each platform\u2019s real install root', () => {
-  const win = idePaths({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', ProgramFiles: 'C:\\Program Files' } });
-  // The install folder was renamed from `Antigravity` to `Antigravity IDE`, so a
-  // machine that upgraded through the rename can have either.
-  assert.ok(win.some((p) => p.includes('Antigravity IDE') && p.includes('AppData')), 'the per-user install');
-  assert.ok(win.some((p) => p.includes('Program Files')), 'the machine-wide install');
-  assert.ok(win.every((p) => /(product|package)\.json$/.test(p)), 'there is no plist on Windows');
-  // Each install's product.json is asked before its package.json (D404).
-  for (let i = 0; i < win.length; i += 2) {
-    assert.ok(win[i].endsWith('product.json') && win[i + 1].endsWith('package.json'));
-    assert.equal(win[i].replace('product.json', ''), win[i + 1].replace('package.json', ''));
+test('the model list is asked as IDE 2.6 asks it: hub, the project in the body, no x-goog-api-client (D406)', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-hub-'));
+  try {
+    const seen = [];
+    const fetchImpl = async (url, init) => {
+      seen.push({ url: String(url), headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ models: { 'gemini-4-argon-medium': { maxTokens: 1 } } }), { status: 200 });
+    };
+    // No record and no config: the derived header answers.
+    const { models } = await fetchModels('tok', { home, config: { home }, fetchImpl });
+    assert.deepEqual(models, ['gemini-4-argon-medium']);
+    assert.ok(seen[0].url.endsWith('/v1internal:fetchAvailableModels'));
+    assert.deepEqual(seen[0].body, { project: 'aicode-consumers' });
+    assert.match(seen[0].headers['user-agent'], /^antigravity\/hub\/2\.31\.2 \(aidev_client; os_type=\w+; arch=\w+; cl=1020628950\)$/);
+    assert.equal('x-goog-api-client' in seen[0].headers, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
-
-  const mac = idePaths({ platform: 'darwin', env: {}, home: '/Users/a' });
-  assert.ok(mac[0].endsWith('product.json'), 'the IDE’s own version first');
-  assert.ok(mac.indexOf(mac.find((p) => p.endsWith('Info.plist'))) < mac.indexOf(mac.find((p) => p.endsWith('package.json'))),
-    'then the bundle, as it always was, before VS Code’s version');
-  assert.ok(mac.some((p) => p.includes('Antigravity IDE.app')));
-
-  const lin = idePaths({ platform: 'linux', env: {}, home: '/home/a' });
-  assert.ok(lin.some((p) => p.includes('usr') && p.includes('share')));
-  assert.ok(lin.some((p) => p.includes('opt')));
-  assert.ok(lin.every((p) => /(product|package)\.json$/.test(p)));
-  assert.ok(lin[0].endsWith('product.json'));
-
-  // An environment with nothing set yields no candidates rather than paths
-  // built out of `undefined`.
-  assert.deepEqual(idePaths({ platform: 'win32', env: {} }), []);
-});
-
-test('config can pin the header for the day the backend stops accepting it', () => {
-  // The backend answers a too-old version with "this version of Antigravity is
-  // no longer supported", which reads like a broken credential. A full override
-  // is the escape hatch, and it bypasses the memo so a config reload is not
-  // shadowed by whatever was computed first.
-  resetUserAgentCache();
-  userAgent({ platform: 'linux', arch: 'x64', paths: [] });
-  assert.equal(userAgent({ userAgent: ag('3.0.0', 'windows', 'amd64') }), ag('3.0.0', 'windows', 'amd64'));
-
-  resetUserAgentCache();
-  assert.equal(
-    userAgent({ platform: 'win32', arch: 'arm64', ideVersion: '1.104.0', paths: [] }),
-    ag('1.104.0', 'windows', 'arm64'),
-    'a pinned version still gets a detected platform',
-  );
-  resetUserAgentCache();
 });
 
 /* ---------- the OAuth layer ---------- */
@@ -1787,6 +1666,19 @@ test('effort rungs come from the model, and a model with none disables the contr
 });
 
 /* ---------- a selection belongs to the account that made it ---------- */
+
+test('a model whose id says disabled cannot be ticked, and one ticked before is not offered (D407)', async () => {
+  await withHome((home) => {
+    saveSub('antigravity', { refreshToken: 'r' }, { home });
+    assert.deepEqual(setSubModels('antigravity', ['gemini-4-argon-medium', 'gemini-4-carbon-disabled', 'gemini-4-hydrogen-DISABLED'], { home }), ['gemini-4-argon-medium']);
+    assert.deepEqual(readSub('antigravity', { home }).models, ['gemini-4-argon-medium'], 'not written either');
+    // A record ticked before this rule.
+    saveSub('antigravity', { ...readSub('antigravity', { home }), models: ['gemini-4-carbon-disabled', 'gemini-3.8-flash-high'] }, { home });
+    assert.deepEqual(subSelection('antigravity', { home }), ['gemini-3.8-flash-high']);
+    assert.equal(isDisabledModel('gemini-4-carbon-disabled'), true);
+    assert.equal(isDisabledModel('gemini-4-argon-medium'), false);
+  });
+});
 
 test('clearing a selection puts a connection back to having never chosen', async () => {
   await withHome((home) => {

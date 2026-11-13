@@ -5,17 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codexUserAgent, vscodeVersion, claudeUserAgent } from '../src/subs/extension-version.js';
 import { fetchModels as fetchCodexModels } from '../src/subs/codex/api.js';
-import { userAgent, resetUserAgentCache } from '../src/subs/antigravity/constants.js';
+import { userAgent } from '../src/subs/antigravity/constants.js';
 test('Codex matches captured Windows response identity and model base identity', () => {
  const opts={platform:'win32',arch:'x64',osRelease:'10.0.19045',editorVersion:'1.136.2',extensionPackageVersion:'26.903.71938'};
  assert.equal(codexUserAgent('0.153.4',opts),'codex_vscode/0.153.4 (Windows 10.0.19045; x86_64) vscode/1.136.2 (VS Code; 26.903.71938)');
  assert.equal(codexUserAgent('0.153.4',{...opts,includeExtension:false}),'codex_vscode/0.153.4 (Windows 10.0.19045; x86_64) vscode/1.136.2');
  assert.equal(vscodeVersion({paths:[]}),null);
 });
-test('Antigravity matches captured IDE client identity', () => {
- resetUserAgentCache();
- assert.equal(userAgent({platform:'win32',arch:'x64',ideVersion:'2.5.5'}),'antigravity/ide/2.5.5 (aidev_client; os_type=windows; arch=amd64)');
- resetUserAgentCache();
+test('Antigravity matches the captured IDE 2.6 client identity: hub, not ide (D406)', () => {
+ assert.equal(userAgent({platform:'win32',arch:'x64'}),'antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)');
 });
 
 /* ---------- D275: the 2026-10-06 captures ---------- */

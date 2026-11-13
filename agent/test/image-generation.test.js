@@ -332,6 +332,9 @@ test('Antigravity: the image model the server names, and generateContent with th
   const made = await provider.generateImage({
     prompt: 'A landscape', aspectRatio: '16:9', references: [{ mediaType: 'image/png', data: PNG.toString('base64') }],
   });
+  const listed = calls.find((c) => c.url.endsWith(':fetchAvailableModels'));
+  assert.deepEqual(listed.body, { project: 'aicode-consumers' }, 'the model list asked as IDE 2.6 asks it (D406)');
+  assert.equal('x-goog-api-client' in listed.headers, false);
   const asked = calls.find((c) => c.url.endsWith(':generateContent'));
   assert.equal(asked.body.model, 'gemini-9-image');
   assert.equal(asked.body.userAgent, 'antigravity');

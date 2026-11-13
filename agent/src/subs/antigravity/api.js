@@ -8,8 +8,9 @@ import { log } from '../../logger.js';
  * Pure over an access token — nothing here reads the store or refreshes a
  * credential, so the auth layer and the API layer can be tested apart. Each
  * call is the same POST shape the IDE sends: the CloudCode host, a bearer
- * token, the derived `User-Agent`, and `x-goog-api-client`. `type` is
- * `antigravity-cli` for the CLI (D345): its header, and no `x-goog-api-client`.
+ * token and the `User-Agent` (`subUserAgent`); `x-goog-api-client` only when
+ * config states one, since neither IDE 2.6 nor the CLI sends it (D406). `type`
+ * is `antigravity-cli` for the CLI (D345), with its own header.
  */
 
 function headers(token, c, ua) {
@@ -145,7 +146,9 @@ export function normaliseLimits(data) {
  * trip for data already in hand.
  */
 export async function fetchModels(token, opts = {}) {
-  const data = await post('/v1internal:fetchAvailableModels', {}, token, opts);
+  // The project in the body, as IDE 2.6 asks (captured 2026-11-14, D406).
+  const { project } = antigravityConfig(opts.config ?? {}, opts.type);
+  const data = await post('/v1internal:fetchAvailableModels', { project }, token, opts);
   const models = normaliseModels(data);
   const limits = normaliseLimits(data);
   // A diagnostic that costs nothing until the shape is one we did not expect:

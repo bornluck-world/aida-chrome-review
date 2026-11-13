@@ -34,8 +34,8 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     if (available && Array.isArray(available.models) && available.models.length > 0) {
       const valid = existing.filter((m) => available.models.includes(m));
       if (valid.length !== existing.length) {
-        setSubModels(id, valid.length ? valid : available.models, { home });
-        return valid.length ? valid : available.models;
+        // What was saved, which leaves out a disabled model (D407).
+        return setSubModels(id, valid.length ? valid : available.models, { home });
       }
     }
     return existing;

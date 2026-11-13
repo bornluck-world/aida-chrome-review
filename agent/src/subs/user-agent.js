@@ -1,6 +1,6 @@
 import { readSub, saveSub } from './store.js';
 import { codexUserAgent, claudeUserAgent, extensionInstalls } from './extension-version.js';
-import { userAgent as antigravityUserAgent, resetUserAgentCache } from './antigravity/constants.js';
+import { userAgent as antigravityUserAgent } from './antigravity/constants.js';
 import { cliUserAgent as antigravityCliUserAgent, resetCliUserAgentCache } from './antigravity/cli.js';
 
 /**
@@ -44,8 +44,8 @@ const FIELDS = { userAgent: 'api', authUserAgent: 'auth' };
 
 const DERIVERS = {
   antigravity: {
-    // Handed the sub config so `ideVersion` — which install to read — still
-    // applies. `userAgent` has been stripped out of it by the caller; see
+    // The IDE's captured `hub` header with this machine's platform (D406).
+    // `userAgent` has been stripped out of the sub config by the caller; see
     // `deriveSubUserAgents` for why that key cannot be honoured here.
     api: (subConfig) => antigravityUserAgent(subConfig),
   },
@@ -100,8 +100,6 @@ function fieldsFor(id) {
  * unable to pick up an update. Antigravity's own `userAgent` key is stripped
  * for the same reason — that key predates this and meant "use this instead of
  * looking", and it is a fallback now like every other subscription's.
- * `ideVersion` is left in place, because pinning *which install* to read is
- * still a question about looking.
  */
 export function deriveSubUserAgents(id, config = {}) {
   const subConfig = { ...(config.subs?.[id] ?? {}), userAgent: undefined };
@@ -148,10 +146,10 @@ const FLOORS = {
  * of the contract: nothing else moves the value, so what the file says is what
  * has been sent since the last time somebody asked for it to change.
  *
- * Antigravity memoises its header for the life of the process — the lookup is
- * a dozen file opens on a header asked for on every call — so Refresh would
- * otherwise re-record the value it already had, which is the one case Refresh
- * exists for. Forgetting it first is what makes an IDE update reachable.
+ * The CLI memoises its header for the life of the process — the lookup runs
+ * `agy --version` — so Refresh would otherwise re-record the value it already
+ * had, which is the one case Refresh exists for. Forgetting it first is what
+ * makes a CLI update reachable.
  *
  * Returns what was written, or `null` when there is no record to write onto: a
  * subscription nobody has signed into has no place to keep this, and creating
@@ -159,7 +157,6 @@ const FLOORS = {
  */
 export function recordSubUserAgents(id, { config = {}, home = config.home, account = id } = {}) {
   if (!DERIVERS[id]) return null;
-  if (id === 'antigravity') resetUserAgentCache();
   if (id === 'antigravity-cli') resetCliUserAgentCache();
   const stored = readSub(account, home ? { home } : {});
   if (!stored) return null;

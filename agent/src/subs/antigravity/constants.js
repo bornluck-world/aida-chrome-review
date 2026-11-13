@@ -1,6 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 
 /**
  * The fixed facts about Antigravity's backend, in one place.
@@ -35,7 +32,9 @@ export const ANTIGRAVITY = {
     'https://www.googleapis.com/auth/userinfo.email',
     'openid',
   ],
-  apiClient: 'gl-go/1.28',
+  // `x-goog-api-client`. IDE 2.6 sends none on any call (captured 2026-11-14,
+  // D406); before it, `gl-go/1.28`. Kept as a key so config can state one.
+  apiClient: null,
 };
 
 /**
@@ -45,8 +44,8 @@ export const ANTIGRAVITY = {
  * without a code change. `config.subs?.antigravity` is merged over the
  * constants; anything it does not name keeps its default.
  *
- * The CLI (`type` `antigravity-cli`, D345) is the IDE's backend and client
- * without `x-goog-api-client`, which it does not send; `config.subs
+ * The CLI (`type` `antigravity-cli`, D345) talks to the same backend with
+ * the same sign-in, and sends no `x-goog-api-client` either; `config.subs
  * ['antigravity-cli']` is merged over that.
  */
 export function antigravityConfig(config = {}, type = 'antigravity') {
@@ -63,9 +62,9 @@ export function antigravityConfig(config = {}, type = 'antigravity') {
  * The platform half of the header is **Go's** `GOOS/GOARCH`, not Node's.
  *
  * That distinction is the whole bug this table exists to fix. The header is
- * written by the Antigravity language server, which is a Go binary — the
- * `x-goog-api-client: gl-go/1.28` sent beside it is Google's own "Go client"
- * token, and it is the tell. So the strings on the wire are
+ * written by a Go binary — before IDE 2.6 the `x-goog-api-client: gl-go/1.28`
+ * sent beside it was Google's own "Go client" token, and it was the tell. So
+ * the strings on the wire are
  * `antigravity/1.15.8 windows/amd64`, `antigravity/1.104.0 darwin/arm64`,
  * `antigravity/1.15.8 linux/amd64` — three spellings that Node's
  * `process.platform`/`process.arch` gets **twice** wrong:
@@ -106,130 +105,41 @@ export function goArch(arch = process.arch) {
 }
 
 /**
- * Where an Antigravity install keeps its version, per platform.
+ * The client the IDE says it is, as captured from Antigravity IDE 2.6.0 on
+ * 2026-11-14 (D406, docs/user-agent-findings.md).
  *
- * The IDE is a VS Code fork. Its own version is `ideVersion` in the Electron
- * app's `resources/app/product.json` — the one its updater compares — and that
- * is read first on every platform. Builds before 2.6 had no such key and kept
- * the IDE's version in `package.json`; 2.6.0 keeps VS Code's there (`1.107.0`),
- * which sits below the floor and would have claimed 2.5.5 for a 2.6.0 install.
- * So `package.json` is still read, but only after `product.json` has not
- * answered. macOS additionally has the bundle's `Info.plist`, read before its
- * `package.json` because it is the one this build has always read there.
+ * The IDE sends `antigravity/hub/2.31.2 (aidev_client; os_type=…; arch=…;
+ * cl=1020628950)` on every backend call, the model list included, and the
+ * backend picks the models by that client name: as `hub` the list has the
+ * Gemini 4 models and the Orchestrator, as `ide/<version>` it does not,
+ * whatever the version. So this is the IDE's identity, stated here as
+ * captured. The IDE's install holds neither number, so it is not read from
+ * there, and nothing here is taken from the CLI (`cli.js`), which is a client
+ * of its own.
  *
- * Several candidates per platform rather than one, because the install root has
- * moved: Windows renamed `…\Programs\Antigravity\` to `…\Programs\Antigravity
- * IDE\`, and a machine that upgraded through that rename can have either. The
- * list is ordered most-likely-first and the first readable version wins.
+ * Before 2.6 the header was `antigravity/ide/<the IDE's version>`, read from
+ * the install with a 2.5.5 floor; that went with D406.
  */
-export function idePaths({ platform = process.platform, env = process.env, home = null } = {}) {
-  const at = (() => {
-    try { return home ?? homedir(); } catch { return ''; }
-  })();
+export const HUB_VERSION = '2.31.2';
+export const HUB_BUILD = 1020628950;
 
-  if (platform === 'darwin') {
-    const apps = ['Antigravity IDE.app', 'Antigravity.app'];
-    return [
-      ...apps.map((a) => join('/Applications', a, 'Contents', 'Resources', 'app', 'product.json')),
-      ...apps.map((a) => join('/Applications', a, 'Contents', 'Info.plist')),
-      ...(at ? apps.map((a) => join(at, 'Applications', a, 'Contents', 'Info.plist')) : []),
-      ...apps.map((a) => join('/Applications', a, 'Contents', 'Resources', 'app', 'package.json')),
-    ];
-  }
-
-  if (platform === 'win32') {
-    const roots = [
-      env.LOCALAPPDATA ? join(env.LOCALAPPDATA, 'Programs') : null,
-      env.ProgramFiles ?? null,
-      env['ProgramFiles(x86)'] ?? null,
-    ].filter(Boolean);
-    return roots.flatMap((root) => ['Antigravity IDE', 'Antigravity']
-      .flatMap((name) => appFiles(join(root, name))));
-  }
-
-  // Linux and every other unix: the packaged app, then a per-user install.
-  const roots = ['/usr/share', '/opt', ...(at ? [join(at, '.local', 'share')] : [])];
-  return roots.flatMap((root) => ['antigravity-ide', 'antigravity', 'Antigravity IDE', 'Antigravity']
-    .flatMap((name) => appFiles(join(root, name))));
-}
-
-/** One install's two answers, the IDE's own version first. */
-function appFiles(install) {
-  return ['product.json', 'package.json'].map((file) => join(install, 'resources', 'app', file));
+/**
+ * The header. The platform half is worked out per machine; the rest is the
+ * capture. A `userAgent` stated in config is sent as it is.
+ */
+export function userAgent({
+  platform = process.platform,
+  arch = process.arch,
+  userAgent: override = null,
+} = {}) {
+  if (override) return override;
+  return `antigravity/hub/${HUB_VERSION} (aidev_client; os_type=${goPlatform(platform)}; arch=${goArch(arch)}; cl=${HUB_BUILD})`;
 }
 
 /**
- * `CFBundleShortVersionString` then the next `<string>`.
- *
- * A plist parser is the wrong dependency for one value read from a file that is
- * Apple's own format and does not vary in shape.
+ * The higher of a detected version and a floor, segment by segment as numbers.
+ * The CLI claims its installed `agy`'s version this way (`cli.js`).
  */
-function versionFromPlist(xml) {
-  const at = xml.indexOf('CFBundleShortVersionString');
-  if (at === -1) return null;
-  const m = xml.slice(at).match(/<string>([^<]+)<\/string>/);
-  return m ? m[1].trim() : null;
-}
-
-function versionFromPackage(text, key = 'version') {
-  const v = JSON.parse(text)?.[key];
-  return typeof v === 'string' && v.trim() ? v.trim() : null;
-}
-
-/**
- * One candidate, read defensively.
- *
- * A missing file, an unreadable one, a truncated `package.json` mid-upgrade —
- * all of them are "this candidate does not answer", never a throw. A header
- * that cannot be built is a request that cannot be made, and a version lookup
- * is not worth a failed sign-in, let alone a failed startup.
- */
-function versionAt(path) {
-  try {
-    const text = readFileSync(path, 'utf8');
-    if (path.endsWith('.plist')) return versionFromPlist(text);
-    return versionFromPackage(text, path.endsWith('product.json') ? 'ideVersion' : 'version');
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The installed IDE's version, or `null` when no install answers.
- *
- * `paths` is the test seam and the escape hatch: pass an explicit list and only
- * those are consulted.
- */
-export function ideVersion({ platform, env, home, paths } = {}) {
-  try {
-    for (const path of paths ?? idePaths({ platform, env, home })) {
-      const version = versionAt(path);
-      if (version) return version;
-    }
-  } catch {
-    // idePaths itself is defensive, but a header is never worth a throw.
-  }
-  return null;
-}
-
-/**
- * The lowest version worth claiming — a floor, not just a fallback.
- *
- * Measured against the live backend rather than reasoned about: the version in
- * this header decides **which models the subscription is offered**, and the cut
- * is between `2.5.0` and `2.5.2`. Below it `fetchAvailableModels` returns 26
- * models; at or above it, 32 — the extra six being the newest tiers
- * (`gemini-3.7-flash-*`, `gemini-3.8-flash-*`), which include the model this
- * repo ships as its default. A malformed version is treated as below the cut.
- *
- * So the claimed version is a **capability claim, not a description of the
- * machine**, and a detected install that sits below the floor is not more
- * honest — it is just a smaller dropdown. `2.5.5` clears the cut with room, and
- * that is why it was the constant here before any of this was measured.
- */
-export const MIN_VERSION = '2.5.5';
-
-/** Numeric segment compare. A non-numeric segment sorts below every number. */
 function compareVersions(a, b) {
   const seg = (v) => String(v).split('.').map((x) => (/^\d+$/.test(x) ? Number(x) : -1));
   const [A, B] = [seg(a), seg(b)];
@@ -240,48 +150,9 @@ function compareVersions(a, b) {
   return 0;
 }
 
-/**
- * The version to claim: whichever of the install and the floor is higher.
- *
- * A newer IDE than the floor is claimed as itself, so a machine that upgrades
- * gets whatever that unlocks. An older one — or none at all, which is the
- * normal case for AIDA, since what was signed into is the subscription and not
- * the editor — claims the floor instead of narrowing its own model list.
- */
-export function claimedVersion(detected, floor = MIN_VERSION) {
+export function claimedVersion(detected, floor) {
   if (!detected) return floor;
   return compareVersions(detected, floor) >= 0 ? detected : floor;
-}
-
-let cachedUserAgent = null;
-
-/**
- * The header, memoised — the lookup is up to a dozen file opens and this is
- * asked on every backend call.
- *
- * A config-supplied `userAgent` bypasses the cache entirely: it is already a
- * literal, and caching it would let a config reload be shadowed by whatever was
- * computed first.
- */
-export function userAgent({
-  platform = process.platform,
-  arch = process.arch,
-  env,
-  home,
-  paths,
-  userAgent: override = null,
-  ideVersion: pinned = null,
-} = {}) {
-  if (override) return override;
-  if (cachedUserAgent) return cachedUserAgent;
-  const version = pinned || claimedVersion(ideVersion({ platform, env, home, paths }));
-  cachedUserAgent = `antigravity/ide/${version} (aidev_client; os_type=${goPlatform(platform)}; arch=${goArch(arch)})`;
-  return cachedUserAgent;
-}
-
-/** Test seam: forget the memoised value so a different install can be simulated. */
-export function resetUserAgentCache() {
-  cachedUserAgent = null;
 }
 
 /**

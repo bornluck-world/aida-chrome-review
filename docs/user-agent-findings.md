@@ -1,5 +1,63 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## Latest capture: 2026-11-14 — Antigravity IDE 2.6.0 says it is `hub`
+
+Two redacted captures on Windows (`proxy/capture.mjs start --app agy.exe --app "Antigravity IDE.exe" --hosts 'cloudcode-pa\.googleapis\.com' --redact`):
+- **Credentials:** masked, and no raw flow file was written.
+- **Read:** only headers, request bodies without prompts, and the model list.
+- **Cleanup:** both were stopped afterwards, the CA confirmed out of the user trust store (0 left), and their folders deleted.
+
+### The install
+
+- **IDE 2.6.0:** `product.json` has `ideVersion: "2.6.0"`, while `package.json` and `product.json` `version` hold VS Code's `1.107.0`.
+- **Its own agent backend:** the IDE carries an extension, `extensions/agy` (`google-antigravity` 0.0.1), that starts `~/.gemini/bin/agy.exe` (1.5.8 here) as a local server.
+  - That binary is installed by the IDE, apart from a standalone CLI install (`%LOCALAPPDATA%\agy\bin\agy.exe`).
+  - It outlives the IDE: quitting and reopening the IDE left the old server running with its fetched model list, and the first capture saw no model-list request for that reason.
+- **Nothing to read the header from:** the IDE's install contains neither `2.31.2` nor `1020628950`.
+
+### Requests captured
+
+All to `daily-cloudcode-pa.googleapis.com`, and **no `x-goog-api-client` on any of them** (it was `gl-go/1.28` before).
+
+| Call | `User-Agent` |
+| --- | --- |
+| `fetchAvailableModels`, `streamGenerateContent`, `writeTrajectoryAcls`, `fetchUserInfo`, `listExperiments`, 3 of 4 `loadCodeAssist` | `antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)` |
+| `agentPlugins`, `cascadeNuxes`, `retrieveUserQuotaSummary`, 1 of 4 `loadCodeAssist` | the same, with `; host_path=vscode/0.0.1` before the `)` |
+
+Which process sent which call isn't in the log. The `host_path` calls look like the editor's own panels.
+
+### The model list
+
+- **Request body:** `fetchAvailableModels` was sent `{"project": "aicode-consumers"}`. AIDA sent `{}`.
+- **What the response holds:**
+  - **33 models.**
+  - **"Recommended" order:** `gemini-4-argon-{medium,high,low}`, `gemini-4-hydrogen-{high,xhigh,medium,low}`, `gemini-pro-orchestrator-g1-pro` ("Orchestrator (Argon)"), `gemini-3.8-flash-{high,medium,low}`, `claude-opus-5-5-{low,medium,high}`, `claude-sonnet-5-5-{low,medium,high}`, `gpt-oss-120b-medium`, `gemini-4-carbon-disabled` (marked disabled).
+  - **Also listed:** `gemini-flash-worker-agy`, new since the last list AIDA had kept.
+  - **Default:** `defaultAgentModelId` is `gemini-4-argon-medium`.
+- **Top-level keys:** `models`, `defaultAgentModelId`, `agentModelSorts`, `commandModelIds`, `tabModelIds`, `imageGenerationModelIds`, `mqueryModelIds`, `webSearchModelIds`, `commitMessageModelIds`, `audioTranscriptionModelIds`, `experimentIds`, `tieredModelIds`, `sharedModelExperiments`.
+
+### What decides the list
+
+`fetchAvailableModels` was asked live with each header, from two accounts:
+
+| `User-Agent` | Account A | Account B |
+| --- | --- | --- |
+| `antigravity/ide/2.6.0 (…)`, with or without `x-goog-api-client` | 23, no Gemini 4 | 19, no Gemini 4 |
+| `antigravity/ide/3.0.0 (…)` | 23, no Gemini 4 | — |
+| `antigravity/cli/1.5.8 (…; auth_method=consumer)` | 31, Gemini 4 Argon and Hydrogen | 22, Gemini 4 only as `-disabled` |
+| `antigravity/hub/2.31.2 (…; cl=1020628950)`, with or without `host_path` | 33, as the IDE's list above | 22, Gemini 4 only as `-disabled` |
+
+So the client name decides, not the version, and Account B's `-disabled` entries are the account's, not the header's.
+
+### What AIDA sends now (D406)
+
+The IDE subscription:
+- **Header:** sends `antigravity/hub/2.31.2 (aidev_client; os_type=…; arch=…; cl=1020628950)` on every call, without `host_path`.
+- **`x-goog-api-client`:** not sent.
+- **Model-list body:** `{"project": "aicode-consumers"}`, for the model list and the image call's model lookup.
+
+The CLI subscription is unchanged and still reads the standalone `agy`.
+
 ## `cascade_id` and `trajectory_id` — 2026-10-28 (local files, no capture)
 
 This is read from three sources:

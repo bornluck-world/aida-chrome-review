@@ -402,6 +402,8 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D403](#d403) | Memory: every line has a number, `#lmfN` long-term and `#smfN` short-term, that it keeps; the model names lines by it; Refine in a chat's Memory tab puts a line in your message to say how to rewrite it | 2026-11-13 |
 | [D404](#d404) | Subscription headers updated to the installed clients (Antigravity IDE 2.6.0, CLI 1.5.8, Codex 0.169.0-alpha.11.1, Claude 2.1.323); the IDE version is read from `product.json` `ideVersion`, since 2.6 keeps VS Code's in `package.json` | 2026-11-14 |
 | [D405](#d405) | The agent's test suite passes on Windows: POSIX-only path and mode checks fixed, a junction for the link case, 60 s per-file timeout (Node 23 times whole files), two slow tests cut, the scheduler kit waits for a replaced scheduler's save | 2026-11-14 |
+| [D406](#d406) | Antigravity IDE subscription speaks as IDE 2.6 does: `antigravity/hub/2.31.2 (…; cl=1020628950)`, no `x-goog-api-client`, `{"project"}` in the model-list body; the backend lists Gemini 4 and the Orchestrator for `hub` only. The CLI is unchanged | 2026-11-14 |
+| [D407](#d407) | A subscription model whose id contains `disabled` is listed faded with its tick off, not counted, never saved as ticked and never offered in Chat | 2026-11-14 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22410,3 +22412,107 @@ Checked:
   0 failing, 34 skipped each time.
 - This includes D373's "upload leaves a guard too", the CHECKLIST's
   `test(windows)` item, which passed.
+
+## D406
+
+**The Antigravity IDE subscription speaks as IDE 2.6 does: `hub`, and it gets the Gemini 4 models.** 2026-11-14.
+
+Asked: "now ide support more model, but not showing in aida, check", then "agy
+and ide is different, do not mix", "recapture model list first" and "update
+and fix, show plan".
+
+**Why the models were missing.**
+- The backend picks the model list by the client name in the `User-Agent`,
+  not the version.
+- On one account, `antigravity/ide/2.6.0` got 23 models and no Gemini 4.
+  `antigravity/ide/3.0.0` got the same.
+- IDE 2.6 sends `antigravity/hub/2.31.2 (aidev_client; os_type=windows;
+  arch=amd64; cl=1020628950)` and gets 33. Those include
+  `gemini-4-argon-{low,medium,high}`, `gemini-4-hydrogen-{low,medium,high,xhigh}`
+  and `gemini-pro-orchestrator-g1-pro`.
+- The other account gets Gemini 4 only as `-disabled` entries under every
+  header, so that is the account, not AIDA.
+
+**What was captured** (two redacted captures; `docs/user-agent-findings.md`,
+"Latest capture: 2026-11-14"):
+- **Header:** every call carries the `hub` header; editor-panel calls add
+  `; host_path=vscode/0.0.1`. No call sends `x-goog-api-client`.
+- **Model list:** `fetchAvailableModels` is sent
+  `{"project": "aicode-consumers"}`, and the IDE's default model is
+  `gemini-4-argon-medium`.
+- **The IDE's backend:** IDE 2.6 starts its own `~/.gemini/bin/agy.exe` as a
+  local server. The IDE and the CLI are kept apart, as asked:
+  - nothing for the IDE subscription comes from `agy`;
+  - the CLI subscription still reads the standalone `agy` and sends
+    `antigravity/cli/…`.
+
+**What AIDA sends now, as the IDE subscription:**
+- **Header:** `antigravity/hub/2.31.2 (aidev_client; os_type=…; arch=…;
+  cl=1020628950)` on every call, without `host_path`.
+  - `HUB_VERSION` and `HUB_BUILD` in `constants.js` are the capture; only
+    the platform half is this machine's.
+  - `config.json` states the same.
+  - The IDE's install holds neither number, so nothing is read from it.
+- **No `x-goog-api-client`:** `ANTIGRAVITY.apiClient` is now `null`. A
+  config value is still sent, but never by the CLI.
+- **`{"project": "aicode-consumers"}`** is sent for the model list and for
+  the image call's model lookup.
+- **Removed:** the `ide/<version>` header, the reading of the install
+  (`product.json`, `package.json`, `Info.plist`; D404's `product.json` change
+  with it), the 2.5.5 floor, the `ideVersion` pin and the header's cache.
+  - `claimedVersion` stays for the CLI and now always takes its floor.
+
+**To pick it up:** a record keeps the header it was signed in or refreshed
+with, and that comes first (D188). Restart the agent and press Refresh on
+each IDE card to write the `hub` header and fetch the new list.
+
+Checked:
+- **Tests:**
+  - the `hub` header on all six platforms, and nothing installed changes it;
+  - `config.json` states the same;
+  - the model list is asked with `hub`, `{"project": …}` and no
+    `x-goog-api-client`, from the subscription and from the image call;
+  - the CLI never takes a stated `apiClient`;
+  - `claimedVersion` still floors the CLI.
+- **Mutation check:** 6 mutants, all killed:
+  - `ide` for `hub`;
+  - no `cl=`;
+  - `gl-go/1.28` back;
+  - an empty model-list body;
+  - an empty image lookup body;
+  - a fixed platform.
+- **Full suite** on Windows, twice: 2,408 total, 2,374 passing, 0 failing,
+  34 skipped.
+
+## D407
+
+**A subscription model whose id says `disabled` can't be ticked.** 2026-11-14.
+
+Asked: "if contains disabled, then disable the tick".
+
+The Antigravity backend lists some models switched off, with it in the name:
+`gemini-4-carbon-disabled`, and on an account without Gemini 4
+`gemini-4-argon-disabled` and `gemini-4-hydrogen-disabled` (D406).
+
+- **The card** lists such a model faded, with its tick disabled and a tooltip
+  saying why. It is left out of "N of M ticked".
+- **The agent refuses it too,** so nothing else can tick it:
+  - `setSubModels` drops it, so it is never written;
+  - `subSelection` leaves it out, so a file ticked before this never offers it
+    in Chat.
+  - The rule is `isDisabledModel` in `store.js`: the id contains `disabled`,
+    in any case.
+- **First-read defaults:** the default selection on a first read now returns
+  what was saved, so the card is never told a disabled model is ticked.
+
+Checked:
+- **Tests:**
+  - the card's rows, boxes, tooltip and count;
+  - saving drops a disabled id in any case;
+  - an old file that ticks one isn't offered it.
+- **Mutation check:** 4 mutants, all killed:
+  - saving keeps it;
+  - reading keeps it;
+  - the box enabled;
+  - the count over every model.
+- **Full suite** on Windows: 2,410 total, 2,376 passing, 0 failing, 34 skipped.

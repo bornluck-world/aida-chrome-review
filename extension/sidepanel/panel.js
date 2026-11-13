@@ -17715,7 +17715,12 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
     showError(body, `Could not read models: ${explainReply(models)}`);
   } else {
     const available = models.data.models;
-    const chosen = new Set(models.data.selected ?? []);
+    // A model whose id says `disabled` (`gemini-4-carbon-disabled`) is listed
+    // but cannot be ticked: the backend offers it switched off (D407). The
+    // agent refuses it too, so it is never in `selected`.
+    const switchedOff = (m) => /disabled/i.test(m);
+    const tickable = available.filter((m) => !switchedOff(m)).length;
+    const chosen = new Set((models.data.selected ?? []).filter((m) => !switchedOff(m)));
     // The context window each model holds, as the backend last stated it —
     // shown as the same "Xk ctx" fact a hosted model like Luna carries.
     const limits = models.data.limits ?? {};
@@ -17733,7 +17738,7 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
     wrap.className = 'sub-models';
     const head = document.createElement('div');
     head.className = 'sub-subhead';
-    head.textContent = `Show in Chat — ${chosen.size} of ${available.length} ticked`;
+    head.textContent = `Show in Chat — ${chosen.size} of ${tickable} ticked`;
     wrap.append(head);
     const notes = [];
     if (added.size) notes.push(`${added.size} new — tick to show in Chat`);
@@ -17755,13 +17760,17 @@ async function renderSubDetail(body, quotaBox, id, { saved = false } = {}) {
       // dropdown. The whole row is the label, so the name — shown in full,
       // never truncated — is part of the hit target.
       const label = document.createElement('label');
-      label.className = 'sub-model';
+      const off = switchedOff(m);
+      label.className = off ? 'sub-model is-disabled' : 'sub-model';
       const box = document.createElement('input');
       box.type = 'checkbox';
-      box.checked = chosen.has(m);
+      box.checked = !off && chosen.has(m);
+      box.disabled = off;
+      if (off) label.title = 'Offered disabled by the backend, so it cannot be shown in Chat';
       box.addEventListener('change', () => {
+        if (off) return;
         if (box.checked) chosen.add(m); else chosen.delete(m);
-        head.textContent = `Show in Chat — ${chosen.size} of ${available.length} ticked`;
+        head.textContent = `Show in Chat — ${chosen.size} of ${tickable} ticked`;
         saveSubModels(id, [...chosen]);
       });
       const name = document.createElement('span');
