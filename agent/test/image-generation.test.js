@@ -8,6 +8,7 @@ import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
 import {
   IMAGE_TOOL, ASPECT_RATIOS, MAX_REFERENCES, imageTool, imageTypeOf, imageFileName, readReferences, makeImage, canMakeImages,
+  conversationPictures, takesMask, pngSize, pngHasAlpha,
 } from '../src/chat/images.js';
 import { houseTools, createHouseCalls, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { runRecord } from '../src/chat/scribe.js';
@@ -138,12 +139,12 @@ test('reference pictures come only from the uploads or downloads folder, links f
   assert.equal(ok.references[0].mediaType, 'image/png');
   assert.equal(Buffer.from(ok.references[0].data, 'base64').equals(PNG), true);
 
-  assert.match((await readReferences([outside], home)).refused, /not in the agent's uploads or downloads folder/);
-  assert.match((await readReferences([join(uploads, 'linked', 'secret.png')], home)).refused, /not in the agent's uploads or downloads folder/,
+  assert.match((await readReferences([outside], home)).refused, /not a picture attached in this chat, nor in the agent's uploads, downloads/);
+  assert.match((await readReferences([join(uploads, 'linked', 'secret.png')], home)).refused, /not a picture attached in this chat, nor in the agent's uploads, downloads/,
     'a link inside pointing out is out');
   assert.match((await readReferences([join(uploads, 'notes.txt')], home)).refused, /not a PNG, JPEG, WebP or GIF/);
   assert.match((await readReferences([join(uploads, 'gone.png')], home)).refused, /not on this machine/);
-  assert.match((await readReferences(Array(MAX_REFERENCES + 1).fill(join(uploads, 'ok.png')), home)).refused, /At most 5/);
+  assert.match((await readReferences(Array(MAX_REFERENCES + 1).fill(join(uploads, 'ok.png')), home)).refused, /At most 100 reference pictures/);
   assert.match((await readReferences('x.png', home)).refused, /is a list of paths/);
   assert.deepEqual(await readReferences(undefined, home), { references: [] });
 });
@@ -158,7 +159,7 @@ test('a picture made earlier, in downloads, can be changed; one beside the folde
   writeFileSync(join(home, 'downloads-old', 'x.png'), PNG);
   const ok = await readReferences([join(downloads, 'made.png')], home);
   assert.equal(ok.references.length, 1, 'only downloads exists, and it is enough');
-  assert.match((await readReferences([join(home, 'downloads-old', 'x.png')], home)).refused, /not in the agent's uploads or downloads folder/);
+  assert.match((await readReferences([join(home, 'downloads-old', 'x.png')], home)).refused, /not a picture attached in this chat, nor in the agent's uploads, downloads/);
 });
 
 /* ---------- making one ---------- */
@@ -251,6 +252,174 @@ test('the transcript keeps where the picture is, never its bytes', () => {
     image: { stored: 'a.png', folder: 'downloads', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm', data: 'AAAA', extra: 1 },
   }, '');
   assert.deepEqual(record.image, { stored: 'a.png', folder: 'downloads', path: '/x/a.png', name: 'a.png', mediaType: 'image/png', bytes: 9, model: 'm' });
+});
+
+/* ---------- a picture plus a prompt (D408) ---------- */
+
+test('D408: a conversation\'s pictures, newest first — attached by their line, made by their run — deduped and capped', () => {
+  const session = {
+    messages: [
+      { role: 'user', content: 'Image on this machine: /h/uploads/a.png (cat.png) · 12 KB — the same picture is attached to this message when the model can see.\n\ndraw it' },
+      { role: 'assistant', content: 'ok', tools: [{ command: 'generate_image {}', image: { path: '/h/downloads/m1.png', name: 'm1.png' } }] },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'File on this machine: /w/conv/photo 1.jpg (photo 1.jpg) · 3 MB · .jpg — read it with a shell command, in parts if it is large.' },
+          { type: 'text', text: 'File on this machine: /w/conv/notes.txt (notes.txt) · 1 KB · .txt — read it.' },
+          { type: 'image', mediaType: 'image/png', data: 'AAAA' },
+        ],
+      },
+      { role: 'user', content: 'Image on this machine: /h/uploads/a.png (cat.png) · 12 KB — again' },
+    ],
+  };
+  assert.deepEqual(conversationPictures(session), [
+    { path: '/h/uploads/a.png', name: 'cat.png', from: 'attached' },
+    { path: '/w/conv/photo 1.jpg', name: 'photo 1.jpg', from: 'attached' },
+    { path: '/h/downloads/m1.png', name: 'm1.png', from: 'made' },
+  ], 'a text file is not a picture; the same picture twice is listed once, where it was newest');
+  assert.equal(conversationPictures(session, 2).length, 2);
+  assert.deepEqual(conversationPictures(null), []);
+  assert.deepEqual(conversationPictures({ messages: [{ role: 'user', content: 'Image on this machine: is a phrase' }] }), []);
+});
+
+test('D408: the tool says it takes a picture plus a prompt, and lists the chat\'s pictures by path', () => {
+  const bare = imageTool({ type: 'antigravity' });
+  assert.match(bare.description, /from a prompt alone, or from pictures plus a prompt/);
+  assert.match(bare.description, /pass its path in `reference_images`/);
+  assert.doesNotMatch(bare.description, /Pictures in this conversation/, 'nothing listed when there is none');
+  const listed = imageTool({ type: 'antigravity' }, {
+    pictures: [{ path: '/h/uploads/a.png', name: 'cat.png', from: 'attached' }, { path: '/h/downloads/m.png', from: 'made' }],
+  });
+  assert.match(listed.description, /Pictures in this conversation, newest first/);
+  assert.match(listed.description, /\n- \/h\/uploads\/a\.png \(cat\.png\) — attached by the user/);
+  assert.match(listed.description, /\n- \/h\/downloads\/m\.png — made by generate_image/);
+
+  const session = { id: 's1', messages: [{ role: 'user', content: 'Image on this machine: /h/uploads/a.png (cat.png) · 1 KB' }] };
+  const offered = houseTools({ config: {} }, session, { provider: fakeMaker() }).find((tool) => tool.name === IMAGE_TOOL);
+  assert.match(offered.description, /\/h\/uploads\/a\.png \(cat\.png\) — attached by the user/, 'the turn\'s tool lists them');
+});
+
+test('D408: a reference by file name alone, from the chat\'s folder, or attached from anywhere; anything else still refused', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  writeFileSync(join(uploads, 'ok.png'), PNG);
+  const workdir = join(home, 'conv');
+  mkdirSync(workdir);
+  writeFileSync(join(workdir, 'here.jpg'), JPEG);
+  const elsewhere = join(home, 'elsewhere');
+  mkdirSync(elsewhere);
+  writeFileSync(join(elsewhere, 'picked.png'), PNG);
+  writeFileSync(join(elsewhere, 'other.png'), PNG);
+
+  const byName = await readReferences(['ok.png'], home);
+  assert.equal(byName.references?.length, 1, 'a bare name is looked for in the folders');
+  assert.match((await readReferences(['nope.png'], home)).refused, /not on this machine/);
+  assert.match((await readReferences([join('..', 'elsewhere', 'other.png')], home)).refused, /not on this machine/,
+    'a relative path is its name in the folders, never a way out');
+
+  assert.match((await readReferences([join(workdir, 'here.jpg')], home)).refused, /cannot be used/, 'no workdir, no folder');
+  const inFolder = await readReferences([join(workdir, 'here.jpg')], home, { workdir });
+  assert.equal(inFolder.references?.[0]?.mediaType, 'image/jpeg', 'the chat\'s own folder');
+  assert.equal((await readReferences(['here.jpg'], home, { workdir })).references?.length, 1, 'and by name there');
+
+  const attached = [join(elsewhere, 'picked.png')];
+  assert.equal((await readReferences([join(elsewhere, 'picked.png')], home, { attached })).references?.length, 1, 'attached in the chat');
+  assert.equal((await readReferences(['picked.png'], home, { attached })).references?.length, 1, 'by its name too');
+  assert.match((await readReferences([join(elsewhere, 'other.png')], home, { attached })).refused, /not a picture attached in this chat/,
+    'its neighbour was never attached');
+});
+
+test('D408: the house call hands an attached picture to the image model with the prompt', async (t) => {
+  const home = tempHome(t);
+  const elsewhere = join(home, 'desk');
+  mkdirSync(elsewhere);
+  const picked = join(elsewhere, 'photo.png');
+  writeFileSync(picked, PNG);
+  const provider = fakeMaker();
+  const session = { id: 's1', messages: [{ role: 'user', content: `File on this machine: ${picked} (photo.png) · 1 KB · .png — read it.` }] };
+  const turn = { id: 'n-2', emit: () => {}, signal: new AbortController().signal };
+  const house = createHouseCalls({ config: { home }, sessions: { get: () => session } }, { turn, sessionId: 's1', provider });
+  const said = await house.run(IMAGE_TOOL, { prompt: 'Make it a watercolour', reference_images: ['photo.png'] });
+  assert.equal(JSON.parse(said.content).status, 'created');
+  assert.equal(provider.asked[0].prompt, 'Make it a watercolour');
+  assert.equal(provider.asked[0].references.length, 1);
+  assert.equal(Buffer.from(provider.asked[0].references[0].data, 'base64').equals(PNG), true, 'the picture went with the words');
+});
+
+test('D409: up to 100 references, and no more than 100 MB of them together', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  writeFileSync(join(uploads, 'ok.png'), PNG);
+  assert.equal(MAX_REFERENCES, 100);
+  assert.equal(imageTool({ type: 'codex' }).input_schema.properties.reference_images.maxItems, 100);
+  const hundred = await readReferences(Array(100).fill(join(uploads, 'ok.png')), home);
+  assert.equal(hundred.references?.length, 100, 'a hundred are taken');
+  // 18 MB each, under the one-picture limit; six of them are over the total.
+  const big = join(uploads, 'big.png');
+  writeFileSync(big, Buffer.concat([PNG, Buffer.alloc(18 * 1024 * 1024 - PNG.length)]));
+  assert.equal((await readReferences(Array(5).fill(big), home)).references?.length, 5, '90 MB together is under');
+  assert.match((await readReferences(Array(6).fill(big), home)).refused, /over 100 MB together/);
+});
+
+/* ---------- a mask, through an OpenAI key (D410) ---------- */
+
+/** A PNG header of a size and colour type (6 is RGBA, 2 is RGB), and a body. */
+function pngOf(width, height, colourType = 6, extra = '') {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = colourType;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([0, 0, 0, 13]), Buffer.from('IHDR'), ihdr, Buffer.from(`body${extra}`)]);
+}
+
+test('D410: mask_image is offered only where an OpenAI key draws', () => {
+  assert.ok(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image);
+  for (const type of ['codex', 'antigravity', 'gemini-key']) {
+    assert.equal(imageTool({ type }).input_schema.properties.mask_image, undefined, type);
+  }
+  assert.equal(takesMask({ type: 'codex-key' }), true);
+  assert.deepEqual(pngSize(pngOf(640, 480)), { width: 640, height: 480 });
+  assert.equal(pngHasAlpha(pngOf(4, 4, 6)), true);
+  assert.equal(pngHasAlpha(pngOf(4, 4, 2)), false);
+  assert.equal(pngHasAlpha(pngOf(4, 4, 3, 'tRNS')), true, 'a palette with a transparency chunk');
+});
+
+test('D410: a mask goes with the edit; a wrong one is refused in words, and nothing is drawn', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  writeFileSync(join(uploads, 'photo.png'), pngOf(64, 32, 2));
+  writeFileSync(join(uploads, 'mask.png'), pngOf(64, 32, 6));
+  writeFileSync(join(uploads, 'small.png'), pngOf(32, 32, 6));
+  writeFileSync(join(uploads, 'flat.png'), pngOf(64, 32, 2));
+  writeFileSync(join(uploads, 'mask.jpg'), JPEG);
+  const key = () => ({ ...fakeMaker(), type: 'codex-key' });
+
+  const provider = key();
+  const made = await makeImage({ provider, input: { prompt: 'a hat', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(made.payload.status, 'created');
+  assert.equal(made.payload.masked, true);
+  assert.equal(provider.asked[0].mask.mediaType, 'image/png');
+  assert.equal(Buffer.from(provider.asked[0].mask.data, 'base64').equals(pngOf(64, 32, 6)), true);
+  const plain = key();
+  await makeImage({ provider: plain, input: { prompt: 'a hat', reference_images: ['photo.png'] }, home });
+  assert.equal('mask' in plain.asked[0], false, 'no mask asked, none sent');
+
+  const refused = async (input, p = key()) => {
+    const out = await makeImage({ provider: p, input: { prompt: 'a hat', ...input }, home });
+    assert.equal(p.asked.length, 0, 'nothing drawn');
+    return out.payload.detail;
+  };
+  assert.match(await refused({ mask_image: 'mask.png' }), /needs a picture to edit/);
+  assert.match(await refused({ reference_images: ['photo.png'], mask_image: 'small.png' }), /32×32 .* 64×32; they have to be the same size/);
+  assert.match(await refused({ reference_images: ['photo.png'], mask_image: 'flat.png' }), /no transparency/);
+  assert.match(await refused({ reference_images: ['photo.png'], mask_image: 'mask.jpg' }), /not a PNG/);
+  assert.match(await refused({ reference_images: ['photo.png'], mask_image: 'gone.png' }), /not on this machine/);
+  assert.match(await refused({ reference_images: ['photo.png'], mask_image: 'mask.png' }, fakeMaker()), /takes no mask/,
+    'Codex sign-in: not measured, so not sent');
 });
 
 /* ---------- Codex, as the Codex client asks ---------- */

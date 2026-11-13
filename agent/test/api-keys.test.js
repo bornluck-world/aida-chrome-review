@@ -419,6 +419,18 @@ test('a picture through a key: generations as JSON, edits as multipart, both bil
   assert.equal(seen[1].init.body.get('prompt'), 'make it blue');
   assert.equal(seen[1].init.body.getAll('image[]').length, 1);
   assert.equal(seen[1].init.body.get('image[]').type, 'image/png');
+  assert.equal(seen[1].init.body.get('mask'), null, 'no mask unless asked');
+
+  // D410: a mask rides the edit as its own part.
+  const mask = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9]).toString('base64');
+  await provider.generateImage({ prompt: 'a hat', references: [{ path: '/x.png', mediaType: 'image/png', data: png }], mask: { mediaType: 'image/png', data: mask } });
+  assert.equal(seen[2].url, 'https://api.openai.com/v1/images/edits');
+  const sent = seen[2].init.body.get('mask');
+  assert.equal(sent.type, 'image/png');
+  assert.equal(sent.name, 'mask.png');
+  assert.equal(Buffer.from(await sent.arrayBuffer()).toString('base64'), mask);
+  await assert.rejects(provider.generateImage({ prompt: 'a hat', mask: { mediaType: 'image/png', data: mask } }), /needs a picture to edit/);
+  assert.equal(seen.length, 3, 'a mask with nothing to edit is not sent');
 });
 
 test('a picture the organization cannot pay for is said as that, and not tried twice', async (t) => {

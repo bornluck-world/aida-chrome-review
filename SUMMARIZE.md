@@ -404,6 +404,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D405](#d405) | The agent's test suite passes on Windows: POSIX-only path and mode checks fixed, a junction for the link case, 60 s per-file timeout (Node 23 times whole files), two slow tests cut, the scheduler kit waits for a replaced scheduler's save | 2026-11-14 |
 | [D406](#d406) | Antigravity IDE subscription speaks as IDE 2.6 does: `antigravity/hub/2.31.2 (…; cl=1020628950)`, no `x-goog-api-client`, `{"project"}` in the model-list body; the backend lists Gemini 4 and the Orchestrator for `hub` only. The CLI is unchanged | 2026-11-14 |
 | [D407](#d407) | A subscription model whose id contains `disabled` is listed faded with its tick off, not counted, never saved as ticked and never offered in Chat | 2026-11-14 |
+| [D408](#d408) | `generate_image` takes a picture plus a prompt in practice: the tool lists the chat's pictures by path; a reference may be a bare file name, a picture attached in the chat from anywhere, or one in the chat's working folder | 2026-11-14 |
+| [D409](#d409) | `reference_images` takes up to 100 pictures (was 5), with a 100 MB cap on them together; the backends' own lower limits are theirs to refuse | 2026-11-14 |
+| [D410](#d410) | `generate_image` takes a mask where an OpenAI key draws: `mask_image`, a PNG with transparency the size of the first reference, sent as `mask` on `/v1/images/edits`; refused in words elsewhere | 2026-11-14 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22516,3 +22519,130 @@ Checked:
   - the box enabled;
   - the count over every model.
 - **Full suite** on Windows: 2,410 total, 2,376 passing, 0 failing, 34 skipped.
+
+## D408
+
+**`generate_image`: a picture plus a prompt, not just a prompt.** 2026-11-14.
+
+Asked: "tools generate image now is prompt to image; need to support image +
+prompt as input to image".
+
+The tool already had `reference_images`, and every backend sends them
+(Antigravity and Google keys as `inlineData` before the words, Codex and
+OpenAI keys through `/edits`). It wasn't used in practice. In the chat that
+prompted this, two pictures were attached and both `generate_image` calls,
+7 and 9 turns later, sent a prompt only: the pictures were spent after their
+message, the path lines were far back, and one picture was in the chat's
+working folder, which the tool would have refused anyway.
+
+- **The tool lists the chat's pictures** (`conversationPictures`): newest
+  first, up to 8, with their path, name, and whether they were attached or
+  made. Attached ones are read from the `Image on this machine:` line, or a
+  `File on this machine:` line naming a picture; made ones from the run record.
+- **Its description leads with both ways:** a prompt alone, or pictures plus
+  a prompt. It says that without the path the image model never sees the
+  picture.
+- **More pictures are usable:**
+  - any picture attached in this chat, wherever it is (attaching it was the
+    person choosing it);
+  - the chat's working folder;
+  - a bare file name, looked for in those places only. A relative path is
+    reduced to its name, so it can't climb out.
+  - Anything else is still refused.
+- **Cost:** a new picture changes the tool's text, so that one turn reads the
+  cached prefix again from the tools on.
+
+Checked:
+- **Tests:**
+  - the listing (string and part content, a text file skipped, dedupe, cap);
+  - the description with and without pictures;
+  - the turn's tool lists them;
+  - name, workdir, attached and refused references;
+  - the house call hands the picture to the image model with the prompt.
+- **On the real chat:** it lists the 2 attached and 2 made pictures, and all 4
+  exist.
+- **Mutation check:** 5 mutants, all killed:
+  - no listing;
+  - attached not allowed;
+  - no bare names;
+  - the house call passes no attached;
+  - workdir ignored.
+- **Full suite** on Windows: 2,414 total, 2,380 passing, 0 failing, 34 skipped.
+
+## D409
+
+**`reference_images`: up to 100 pictures.** 2026-11-14.
+
+Asked: "reference_images support 100".
+
+- **`MAX_REFERENCES` is 100** (was 5, the Codex client's own cap). The tool's
+  schema says `maxItems: 100`.
+- **A total cap of 100 MB** (`REFERENCES_MAX_TOTAL_BYTES`), on top of the
+  20 MB per picture. The pictures are held in memory and sent in one body, and
+  100 × 20 MB would be 2 GB.
+- **The backends' own limits are theirs.** AIDA sends what was asked. A call
+  past a backend's limit is refused by it, in words the model reads:
+  - the Codex client itself sends at most 5;
+  - OpenAI's `/images/edits` and the Gemini image models take more than 5,
+    though far fewer than 100.
+  - Neither number is measured here.
+- **No masking.** Asked whether a reference can carry a mask. Not added:
+  - only OpenAI's `/v1/images/edits` takes one (`mask`, a PNG whose
+    transparent pixels mark what to redraw, applied to the first picture);
+  - the Codex sign-in's edits endpoint is unmeasured;
+  - Gemini has no mask, only words ("change only the sky").
+
+Checked:
+- **Tests:**
+  - 100 taken, 101 refused;
+  - 5 × 18 MB taken, 6 × 18 MB refused;
+  - the schema says 100.
+- **Mutation check:** 2 mutants, both killed:
+  - no total check;
+  - the cap back at 5.
+- **Full suite** on Windows: 2,415 total, 2,381 passing, 0 failing, 34 skipped.
+
+## D410
+
+**A mask for an edit, where an OpenAI key draws.** 2026-11-14.
+
+Asked: "support mask for openai api key".
+
+Of AIDA's image backends, only OpenAI's `/v1/images/edits` documents a mask.
+The Codex sign-in's endpoint is unmeasured, and Gemini has none (D409).
+
+- **The tool** gets `mask_image` (a path or file name) only when an OpenAI key
+  draws (`takesMask`: type `codex-key`), as `transparent_background` is
+  offered only where it exists.
+- **Checked before anything is sent** (`readMask`). A failure is a refusal
+  the model reads, and nothing is drawn. The mask must:
+  - be found by the rules a reference is;
+  - be a PNG;
+  - be able to be transparent (colour type 4 or 6, or a `tRNS` chunk);
+  - have a picture to edit;
+  - match the first reference's size, when that picture is a PNG too (another
+    kind is left to OpenAI).
+- **Sent** as the multipart part `mask` (`mask.png`, `image/png`) beside
+  `image[]`. The provider refuses a mask with no picture to edit, as well.
+- **Elsewhere,** a `mask_image` the model sends anyway is refused: "This image
+  model takes no mask: say in the prompt what to change and what to keep."
+  It is never silently dropped.
+- The result says `masked: true`.
+
+Checked:
+- **Tests:**
+  - offered only for a key;
+  - the PNG size and transparency readers;
+  - a mask goes with the edit, and none when not asked;
+  - each refusal, with nothing drawn;
+  - the multipart part's name, type and bytes;
+  - the provider's own guard.
+- **Mutation check:** 7 mutants, all killed:
+  - no part;
+  - no edit guard;
+  - no size check;
+  - no transparency check;
+  - no gate;
+  - always offered;
+  - not passed on.
+- **Full suite** on Windows: 2,417 total, 2,383 passing, 0 failing, 34 skipped.

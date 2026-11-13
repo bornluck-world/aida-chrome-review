@@ -1,5 +1,5 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { basename, isAbsolute, join, sep } from 'node:path';
 
 import { UPLOADS_DIR } from '../uploads.js';
 import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
@@ -26,9 +26,15 @@ export const IMAGE_TOOL = 'generate_image';
 /** The shapes both backends take; Gemini takes more, Codex fewer (see `codexImageSize`). */
 export const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'];
 
-/** As many as the Codex client sends to an edit. */
-export const MAX_REFERENCES = 5;
+/**
+ * As many as a call may name (D409; was 5, the Codex client's own cap). The
+ * backends have their own limits and a call past one is refused by it, in
+ * words the model reads.
+ */
+export const MAX_REFERENCES = 100;
 export const REFERENCE_MAX_BYTES = 20 * 1024 * 1024;
+/** All of a call's pictures together: they are held in memory and sent in one body (D409). */
+export const REFERENCES_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 const PROMPT_MAX = 8_000;
 
 /** Whether this conversation's model can be offered the tool: its provider can make one. */
@@ -82,26 +88,91 @@ export function pictureStatus(route) {
   return said;
 }
 
+/** How many of a conversation's pictures the tool lists, newest first (D408). */
+export const LISTED_PICTURES = 8;
+
+const PICTURE_PATH = /\.(?:png|jpe?g|webp|gif)$/i;
+
+/** A message's words, whether its content is a string or parts. */
+function wordsOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map((part) => (typeof part?.text === 'string' ? part.text : '')).join('\n');
+}
+
+/**
+ * The pictures a conversation holds, newest first, for `reference_images` (D408).
+ *
+ * Attached ones from the line the panel writes beside a picture — `Image on
+ * this machine: <path> (<name>) · <size>` — or a file line naming a picture;
+ * made ones from the run record of `generate_image`. The picture itself is
+ * spent after the message it came with, so a model asked several turns later
+ * to "change it" has only that line, far back. Listing them in the tool puts
+ * the path in front of it at the moment it calls.
+ */
+export function conversationPictures(session, limit = LISTED_PICTURES) {
+  const out = [];
+  const seen = new Set();
+  const add = (path, name, from) => {
+    const p = String(path ?? '').trim();
+    if (!p || !PICTURE_PATH.test(p) || seen.has(p)) return;
+    seen.add(p);
+    out.push({ path: p, ...(name ? { name } : {}), from });
+  };
+  const messages = Array.isArray(session?.messages) ? session.messages : [];
+  for (let i = messages.length - 1; i >= 0 && out.length < limit; i -= 1) {
+    const m = messages[i];
+    if (m?.role === 'assistant') {
+      const tools = Array.isArray(m.tools) ? m.tools : [];
+      for (let j = tools.length - 1; j >= 0; j -= 1) {
+        const image = tools[j]?.image;
+        if (image?.path) add(image.path, image.name ?? null, 'made');
+      }
+    } else if (m?.role === 'user') {
+      const lines = wordsOf(m.content).split(/\r?\n/).reverse();
+      for (const line of lines) {
+        const said = /^(?:Image|File) on this machine: (.+?)(?: \(([^)]*)\))? · /.exec(line.trim());
+        if (said) add(said[1], said[2] ?? null, 'attached');
+      }
+    }
+  }
+  return out.slice(0, limit);
+}
+
 /**
  * The tool as the model is told it. `transparent_background` only where the
  * backend has one (Codex, and an OpenAI key); Gemini has no such switch.
+ *
+ * `pictures`, from `conversationPictures`, are listed at the end (D408): a
+ * picture plus a prompt is the tool's other half, and a model that has to dig
+ * a path out of an old message draws from the words alone instead.
  */
-export function imageTool(provider) {
+export function imageTool(provider, { pictures = [] } = {}) {
   // Both OpenAI paths take it: a Codex sign-in and a platform key (D379).
   const transparent = provider?.type === 'codex' || provider?.type === 'codex-key';
+  const listed = pictures.length
+    ? [
+      '\n\nPictures in this conversation, newest first. Pass a path in `reference_images` to use it:',
+      ...pictures.map((p) => `\n- ${p.path}${p.name ? ` (${p.name})` : ''} — ${p.from === 'made' ? 'made by generate_image' : 'attached by the user'}`),
+    ].join('')
+    : '';
   return {
     name: IMAGE_TOOL,
     description: [
-      'Make a picture from a description, or change existing pictures. Use it when the user asks for an image,',
-      'illustration, icon, logo, photo-like scene, poster, comic or any other picture, or to change one.',
+      'Make a picture. Two ways: from a prompt alone, or from pictures plus a prompt — change a picture, restyle it,',
+      'put its subject in a new scene, combine several, or take after one.',
+      'Use it when the user asks for an image, illustration, icon, logo, photo-like scene, poster, comic or any',
+      'other picture, or to change one.',
+      'When the user attached a picture, or speaks of one ("this", "it", "the photo", "the last one", "like that"),',
+      'pass its path in `reference_images`; without it the image model never sees the picture and draws from your words alone.',
+      'Pictures the user attached in this chat, made ones (downloads folder), uploads, and pictures in this chat\'s',
+      'working folder can be used; a path or just its file name both work.',
       'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
       'not the picture itself, so describe what you asked for rather than what you see.',
-      'To change a picture (one the user attached, or one made earlier), pass its path in `reference_images`:',
-      'only pictures in the agent\'s uploads folder (attached ones) or downloads folder (made ones) can be used.',
-      'Write the prompt in full: subject, style, composition, colours, any text to show.',
+      'Write the prompt in full: subject, style, composition, colours, any text to show; with a reference, say what to keep and what to change.',
       'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same',
       'picture unless the user asks for another try.',
-    ].join(' '),
+    ].join(' ') + listed,
     input_schema: {
       type: 'object',
       properties: {
@@ -115,15 +186,72 @@ export function imageTool(provider) {
           type: 'array',
           items: { type: 'string' },
           maxItems: MAX_REFERENCES,
-          description: `Up to ${MAX_REFERENCES} absolute paths of pictures to change or to take after.`,
+          description: `Up to ${MAX_REFERENCES} pictures to change or to take after, by path or file name.`,
         },
         ...(transparent
           ? { transparent_background: { type: 'boolean', description: 'A transparent background, for a cutout or an icon.' } }
+          : {}),
+        ...(takesMask(provider)
+          ? {
+            mask_image: {
+              type: 'string',
+              description: 'Optional: a PNG the size of the first reference picture, transparent where that picture is to be redrawn'
+                + ' and opaque where it is kept, by path or file name. Needs `reference_images`.',
+            },
+          }
           : {}),
       },
       required: ['prompt'],
     },
   };
+}
+
+/**
+ * Whether the drawing provider takes a mask (D410): an OpenAI key, whose
+ * `/v1/images/edits` documents one. The Codex sign-in's endpoint is
+ * unmeasured and Gemini has none.
+ */
+export function takesMask(provider) {
+  return provider?.type === 'codex-key';
+}
+
+/** A PNG's width and height from its header, or null. */
+export function pngSize(bytes) {
+  if (imageTypeOf(bytes) !== 'image/png' || bytes.length < 24) return null;
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+}
+
+/** Whether a PNG can be transparent: an alpha channel (colour types 4, 6) or a `tRNS` chunk. */
+export function pngHasAlpha(bytes) {
+  if (imageTypeOf(bytes) !== 'image/png' || bytes.length < 26) return false;
+  return bytes[25] === 4 || bytes[25] === 6 || bytes.includes(Buffer.from('tRNS', 'latin1'));
+}
+
+/**
+ * The mask a call names (D410), read by the rules a reference is, and checked
+ * against the first reference: a PNG that can be transparent, and the same
+ * size when that picture is a PNG too (another kind is left to OpenAI).
+ */
+export async function readMask(path, references, home, opts = {}) {
+  if (path === undefined || path === null) return { mask: null };
+  if (typeof path !== 'string' || !path.trim()) return { refused: '`mask_image` is a path.' };
+  if (!references.length) return { refused: 'A mask needs a picture to edit: pass one in `reference_images`.' };
+  const read = await readReferences([path], home, opts);
+  if (read.refused) return { refused: read.refused.replace('reference pictures', 'mask') };
+  const [mask] = read.references;
+  const bytes = Buffer.from(mask.data, 'base64');
+  if (mask.mediaType !== 'image/png') return { refused: `${mask.path} is not a PNG; a mask has to be one.` };
+  if (!pngHasAlpha(bytes)) {
+    return { refused: `${mask.path} has no transparency; a mask is transparent where the picture is to be redrawn.` };
+  }
+  const first = pngSize(Buffer.from(references[0].data, 'base64'));
+  const own = pngSize(bytes);
+  if (first && own && (first.width !== own.width || first.height !== own.height)) {
+    return {
+      refused: `The mask is ${own.width}×${own.height} and the first reference picture ${first.width}×${first.height}; they have to be the same size.`,
+    };
+  }
+  return { mask };
 }
 
 /** A picture's type from its first bytes, or null for anything that is not one the backends take. */
@@ -146,35 +274,62 @@ const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'web
  * kinds a person means: a picture they attached, and one made here (D396).
  * Returns `{ refused }` with the reason instead of throwing, since a refusal
  * is the model's to read.
+ *
+ * Since D408 also the conversation's own working folder (`workdir`), where
+ * its shell works, and any picture the person attached in it (`attached`,
+ * the paths `conversationPictures` read from their lines) wherever it is:
+ * attaching it was the person choosing it.
  */
-export async function readReferences(paths, home) {
+export async function readReferences(paths, home, { workdir = null, attached = [] } = {}) {
   if (paths === undefined || paths === null) return { references: [] };
   if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string' || !p.trim())) {
     return { refused: '`reference_images` is a list of paths.' };
   }
   if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
   const roots = [];
-  for (const dir of [UPLOADS_DIR, DOWNLOADS_DIR]) {
+  for (const dir of [join(home, UPLOADS_DIR), join(home, DOWNLOADS_DIR), ...(workdir ? [workdir] : [])]) {
     try {
-      roots.push(await realpath(join(home, dir)));
+      roots.push(await realpath(dir));
     } catch { /* not made yet */ }
   }
-  if (!roots.length) return { refused: 'There are no saved pictures to use yet.' };
+  const chosen = new Map();
+  for (const p of attached) {
+    try {
+      chosen.set(await realpath(p), p);
+    } catch { /* gone since */ }
+  }
+  if (!roots.length && !chosen.size) return { refused: 'There are no saved pictures to use yet.' };
   const references = [];
+  let total = 0;
   for (const raw of paths) {
     const asked = raw.trim();
-    let real;
-    try {
-      real = await realpath(asked);
-    } catch {
-      return { refused: `${asked} is not on this machine.` };
+    // A path as written, or a bare file name (D408), looked for in the
+    // folders and among the attached pictures, nowhere else: a model often
+    // gives the name it saw.
+    const tries = isAbsolute(asked)
+      ? [asked]
+      : [
+        ...roots.map((root) => join(root, basename(asked))),
+        ...[...chosen.keys()].filter((p) => basename(p) === basename(asked)),
+      ];
+    let real = null;
+    for (const at of tries) {
+      try {
+        real = await realpath(at);
+        break;
+      } catch { /* the next */ }
     }
-    if (!roots.some((root) => real.startsWith(`${root}${sep}`))) {
-      return { refused: `${asked} is not in the agent's uploads or downloads folder, so it cannot be used. Attach it in the chat first.` };
+    if (!real) return { refused: `${asked} is not on this machine.` };
+    if (!chosen.has(real) && !roots.some((root) => real.startsWith(`${root}${sep}`))) {
+      return { refused: `${asked} is not a picture attached in this chat, nor in the agent's uploads, downloads or this chat's working folder, so it cannot be used. Attach it in the chat first.` };
     }
     const info = await stat(real);
     if (!info.isFile()) return { refused: `${asked} is not a file.` };
     if (info.size > REFERENCE_MAX_BYTES) return { refused: `${asked} is over ${REFERENCE_MAX_BYTES / 1048576} MB.` };
+    total += info.size;
+    if (total > REFERENCES_MAX_TOTAL_BYTES) {
+      return { refused: `The reference pictures come to over ${REFERENCES_MAX_TOTAL_BYTES / 1048576} MB together; use fewer.` };
+    }
     const bytes = await readFile(real);
     const mediaType = imageTypeOf(bytes.subarray(0, 16));
     if (!mediaType) return { refused: `${asked} is not a PNG, JPEG, WebP or GIF picture.` };
@@ -197,7 +352,7 @@ export function imageFileName(prompt, mediaType) {
  * `image` what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home, model = null, sessionId = null }) {
+export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [] }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -210,8 +365,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (aspectRatio !== null && !ASPECT_RATIOS.includes(aspectRatio)) {
     return { payload: { status: 'refused', detail: `aspect_ratio is one of ${ASPECT_RATIOS.join(', ')}.` }, note: 'No picture' };
   }
-  const { references, refused } = await readReferences(input?.reference_images, home);
+  const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached });
   if (refused) return { payload: { status: 'refused', detail: refused }, note: 'No picture' };
+  // A mask only where the backend takes one (D410), said rather than dropped.
+  const askedMask = input?.mask_image ?? null;
+  if (askedMask !== null && !takesMask(provider)) {
+    return { payload: { status: 'refused', detail: 'This image model takes no mask: say in the prompt what to change and what to keep.' }, note: 'No picture' };
+  }
+  const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
+  if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
 
   const started = Date.now();
   let made;
@@ -221,6 +383,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       aspectRatio,
       transparent: input?.transparent_background === true,
       references,
+      ...(mask ? { mask } : {}),
       signal,
       // The picture model a chat's Settings chose, or the key's first ticked (D385).
       ...(model ? { model } : {}),
@@ -263,6 +426,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       bytes: saved.bytes,
       model: made.model ?? null,
       ...(made.size ? { size: made.size } : {}),
+      ...(mask ? { masked: true } : {}),
       seconds,
       detail: 'The user can see the picture in the chat, and finds it later in Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
     },

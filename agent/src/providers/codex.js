@@ -875,10 +875,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * to the key's organization, so one try and no more, except a dropped
    * connection or a 5xx before anything was made.
    */
-  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], signal, model = null } = {}) {
+  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], mask = null, signal, model = null } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
+    // A mask marks what to redraw in the first picture (D410), so it needs one.
+    if (mask && !edit) throw new ProviderError('image_failed', 'A mask needs a picture to edit: pass one in reference_images.');
     // The model a chat's Settings chose, else the first picture model ticked
     // on the key (D385).
     const imageModel = pictureModel(record, model);
@@ -899,6 +901,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         const ext = r.mediaType.split('/')[1] === 'jpeg' ? 'jpg' : r.mediaType.split('/')[1];
         form.append('image[]', new Blob([Buffer.from(r.data, 'base64')], { type: r.mediaType }), `reference-${i + 1}.${ext}`);
       }
+      // Transparent where the first picture is to be redrawn (D410).
+      if (mask) form.append('mask', new Blob([Buffer.from(mask.data, 'base64')], { type: 'image/png' }), 'mask.png');
       // No content-type: `fetch` writes the multipart boundary itself.
       return { headers: { authorization: `Bearer ${record.key}` }, body: form };
     };

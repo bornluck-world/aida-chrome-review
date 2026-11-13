@@ -4,7 +4,11 @@ import { agentLimits, attachedAgents, agentName, hintOf } from './delegate.js';
 import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
-import { IMAGE_TOOL, imageTool, makeImage, pictureRoute } from './images.js';
+import { IMAGE_TOOL, conversationPictures, imageTool, makeImage, pictureRoute } from './images.js';
+import { sessionWorkdir } from '../sessions/workdir.js';
+
+/** How far back an attached picture still counts as chosen for `reference_images` (D408). */
+const ATTACHED_ALLOWED = 100;
 import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
 import { SHOW_TOOL, showTool, showFiles, rememberShown } from './show.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
@@ -436,7 +440,8 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // or the key its Settings chose. No tick: asking for a picture is asking
   // for this, and the Tools tab only says whether it is offered.
   const pictures = pictureRoute(ctx, session, provider);
-  if (pictures.offered) out.push(imageTool(pictures.imageProvider));
+  // With this chat's pictures listed by path, for a picture plus a prompt (D408).
+  if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session) }));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
   // Files shown in the chat where they are, unread by the model (D392): the
@@ -857,12 +862,18 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     return call(IMAGE_TOOL, input, async (done) => {
       // Asked again at the call: a tick taken off since the turn began, or a
       // setting changed, is said rather than drawn through.
-      const route = pictureRoute(ctx, ctx.sessions?.get?.(sessionId), provider);
+      const current = ctx.sessions?.get?.(sessionId);
+      const route = pictureRoute(ctx, current, provider);
       if (!route.offered) {
         return done({ status: 'refused', detail: pictureRefusal(route) }, 'No picture');
       }
+      // A picture plus a prompt (D408): the chat's own folder and the
+      // pictures attached in it are usable references, as well as uploads
+      // and downloads.
       const { payload, image, note } = await makeImage({
         provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home, sessionId,
+        workdir: sessionWorkdir(ctx.config, sessionId),
+        attached: conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path),
       });
       if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited) });
       return done(payload, note, image ? { image } : {});

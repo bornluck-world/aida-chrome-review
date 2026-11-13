@@ -1103,10 +1103,25 @@ whether it's offered and who draws, or why not.
   (`gemini-3.1-flash-image` today) through `generateContent`. Its first try
   often never answers, so each try gets a minute and there are three; about
   1–1½ minutes in all.
-- **To change a picture**, ask for the change: the model passes the earlier
-  picture's path back as a reference. Only pictures in `.aida/uploads/` (ones
-  you attach) or `.aida/downloads/` (ones made here) can be used, so a path the
-  model writes can't send another file on the machine to the vendor.
+- **A picture plus a prompt.** Attach a picture and ask ("make this a
+  watercolour", "put her on a beach"), or ask to change one made earlier: the
+  model passes the picture as a reference with its prompt, and the image model
+  sees both. The tool lists the conversation's pictures by path, newest first
+  (attached and made, up to 8), so the model has them in front of it however
+  far back they were ([D408](SUMMARIZE.md#d408)). A reference may be a path or
+  just its file name. Up to 100 references a call, 20 MB each and 100 MB
+  together ([D409](SUMMARIZE.md#d409)); a backend with a lower limit refuses
+  the call and the model is told why. **A mask**, where an OpenAI key draws
+  ([D410](SUMMARIZE.md#d410)): `mask_image`, a PNG the size of the first
+  reference picture, transparent where that picture is redrawn and opaque
+  where it's kept. It's checked first: a PNG, with transparency, the same size,
+  and a picture to edit. On Codex and Gemini there is no mask, so say in the
+  prompt what to change and what to keep. Usable: a picture attached in this conversation, wherever
+  it is; anything in `.aida/uploads/` or `.aida/downloads/` (made here); and
+  pictures in the conversation's working folder. Any other path is refused, so
+  the model can't send another file on the machine to the vendor. A new picture
+  in the chat changes the tool's text, so that turn reads the cached prefix
+  again from the tools on.
 - **What the model sees.** It is told where the picture was saved, not shown
   it: a picture costs input tokens on every later request it stays in. Each
   picture in the chat has a tick, **Let model see**: ticked, it

@@ -57,6 +57,11 @@ Difficulty, on each point:
 - **medium** · Pictures for a conversation on another model (Claude, an endpoint): borrow a connected Codex or Antigravity subscription, chosen in a setting — D378
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
 - **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
+- **easy** · Measure how many references each backend takes (Codex sign-in `/codex/images/edits`, OpenAI `/v1/images/edits`, Antigravity and a Google key on `gemini-3.1-flash-image`), and say each limit in the tool so the model doesn't learn it from a refusal — D409
+- **easy** · Try D410 live on an OpenAI key: attach a photo and a mask PNG with a transparent hole, ask for something in the hole, and check only that part changed — D410
+- **medium** · A mask for the Codex sign-in: one test call to `/codex/images/edits` with a `mask` (`{ "image_url": "data:…" }`, as `images` takes), and offer `mask_image` there if it is honoured — D410
+- **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
+- **easy** · Try D408 live: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture" on Antigravity, a Google key and Codex. If a model still draws from words alone, consider passing the picture attached to the same message by default — D408
 
 ## feat(chat)
 
