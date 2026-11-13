@@ -14,6 +14,7 @@ import { promptCacheKeyFor } from '../sessions/keys.js';
 import { aidaHome } from '../config.js';
 import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
 import { selectedModels } from './selection.js';
+import { openaiImageSize } from '../chat/image-params.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -37,11 +38,19 @@ export const CODEX_IMAGE_TIMEOUT_MS = 180_000;
 const CODEX_IMAGES = 'https://chatgpt.com/backend-api/codex/images';
 
 /** A shape as one of the sizes the image model makes; `auto` lets it choose. */
-export function codexImageSize(aspectRatio) {
-  if (aspectRatio === '1:1') return '1024x1024';
-  if (aspectRatio === '3:2' || aspectRatio === '4:3' || aspectRatio === '16:9') return '1536x1024';
-  if (aspectRatio === '2:3' || aspectRatio === '3:4' || aspectRatio === '9:16') return '1024x1536';
-  return 'auto';
+export function codexImageSize(aspectRatio, resolution = null) {
+  // The Codex client's three sizes for its shapes, or an exact size for a
+  // resolution or a newer ratio (D411, chat/image-params.js).
+  return openaiImageSize(resolution, aspectRatio);
+}
+
+/** gpt-image's optional fields, from what the call asked (D411): only those asked are sent. */
+function imageExtras({ quality = null, outputFormat = null, compression = null } = {}) {
+  return {
+    quality: quality ?? 'auto',
+    ...(outputFormat ? { output_format: outputFormat } : {}),
+    ...(compression !== null && compression !== undefined ? { output_compression: compression } : {}),
+  };
 }
 
 /** A platform API key rather than a ChatGPT session token, which is a JWT. */
@@ -875,7 +884,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * to the key's organization, so one try and no more, except a dropped
    * connection or a 5xx before anything was made.
    */
-  async function generatePlatformImage({ prompt, aspectRatio = null, transparent = false, references = [], mask = null, signal, model = null } = {}) {
+  async function generatePlatformImage({ prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal, model = null } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
@@ -887,8 +896,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     const fields = {
       model: imageModel,
       prompt,
-      size: codexImageSize(aspectRatio),
-      quality: 'auto',
+      size: codexImageSize(aspectRatio, resolution),
+      ...imageExtras({ quality, outputFormat, compression }),
       background: transparent ? 'transparent' : 'opaque',
     };
     const request = () => {
@@ -943,7 +952,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     throw new ProviderError('image_failed', 'OpenAI made no picture.');
   }
 
-  async function generateSubImage({ prompt, aspectRatio = null, transparent = false, references = [], signal } = {}) {
+  async function generateSubImage({ prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], signal } = {}) {
     if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Codex — connect it on the Subs tab.');
     let token;
     try {
@@ -961,8 +970,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       prompt,
       model: CODEX_IMAGE_MODEL,
       background: transparent ? 'transparent' : 'opaque',
-      quality: 'auto',
-      size: codexImageSize(aspectRatio),
+      ...imageExtras({ quality, outputFormat, compression }),
+      size: codexImageSize(aspectRatio, resolution),
     };
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const headers = {

@@ -383,6 +383,9 @@ test('a picture through a Google key: generateContent on the model a chat chose,
   assert.equal(made.mediaType, 'image/png');
   assert.equal(made.model, 'gemini-2.5-flash-image');
   assert.deepEqual([...made.data], [0x89, 0x50, 0x4e, 0x47, 9]);
+  // D411: the size as imageSize.
+  await provider.generateImage({ prompt: 'big', aspectRatio: '8:1', resolution: '2K', model: 'gemini-2.5-flash-image' });
+  assert.deepEqual(JSON.parse(seen.at(-1).init.body).generationConfig.imageConfig, { aspectRatio: '8:1', imageSize: '2K' });
 });
 
 test('a picture Google declines says why; one the billing cannot pay for is not tried twice', async (t) => {

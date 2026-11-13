@@ -1075,6 +1075,12 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     return ANTIGRAVITY_IMAGE_MODEL;
   }
 
+  /** `generationConfig.imageConfig`, when the call asked for a shape or a size (D411). */
+  function imageConfigOf(aspectRatio, resolution) {
+    const config = { ...(aspectRatio ? { aspectRatio } : {}), ...(resolution ? { imageSize: resolution } : {}) };
+    return Object.keys(config).length ? { imageConfig: config } : {};
+  }
+
   /**
    * One picture (D378). Pictures to change go in the same message, ahead of
    * the words, as the IDE sends an attachment. Up to three tries of a minute
@@ -1090,7 +1096,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * envelope. Billed to the key, so one more try only on a dropped
    * connection or a 5xx.
    */
-  async function generateKeyImage({ prompt, aspectRatio = null, references = [], signal, model: asked = null } = {}) {
+  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, references = [], signal, model: asked = null } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     // The model a chat's Settings chose, which the key must list, else the
@@ -1106,7 +1112,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       }],
       generationConfig: {
         responseModalities: ['IMAGE'],
-        ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
+        // The shape and the size (D411): `imageSize` is 512, 1K, 2K or 4K.
+        ...imageConfigOf(aspectRatio, resolution),
       },
       // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).
       ...(record.projectLogs === true ? {} : { store: false }),
@@ -1163,7 +1170,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     throw new ProviderError('image_failed', 'Google made no picture.');
   }
 
-  async function generateSubImage({ prompt, aspectRatio = null, references = [], signal } = {}) {
+  async function generateSubImage({ prompt, aspectRatio = null, resolution = null, references = [], signal } = {}) {
     if (!connected()) throw new ProviderError('not_connected', 'Not signed in to Antigravity — connect it on the Subs tab.');
     let token = await accessToken({ home, account });
     const model = await imageModel(token, signal);
@@ -1179,7 +1186,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         }],
         generationConfig: {
           responseModalities: ['IMAGE'],
-          ...(aspectRatio ? { imageConfig: { aspectRatio } } : {}),
+          // The shape and the size (D411): `imageSize` is 512, 1K, 2K or 4K.
+        ...imageConfigOf(aspectRatio, resolution),
         },
       },
     };

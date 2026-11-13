@@ -67,6 +67,11 @@ const INSTRUCTION_CHARS = 20_000;
 /** How many models of each provider `update_agent` names in its description. */
 const MODELS_LISTED = 12;
 
+/** The most of a house call's input its card shows (D411). */
+export const COMMAND_MAX = 64 * 1024;
+
+const capped = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters)` : text);
+
 const oneLine = (text, max) => {
   const line = String(text ?? '').replace(/\s+/g, ' ').trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
@@ -484,7 +489,10 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
 
   const call = (name, input, fn) => {
     const jobId = `h-${randomUUID()}`;
-    const command = `${name} ${oneLine(JSON.stringify(input ?? {}), 300)}`;
+    // Whole (D411; was cut at 300 characters): the open card shows every
+    // field the model sent, the prompt and the paths included. The folded line
+    // still ends in an ellipsis, by its CSS. Capped only against a runaway.
+    const command = `${name} ${capped(JSON.stringify(input ?? {}), COMMAND_MAX)}`;
     turn.emit({ type: 'tool_started', jobId, command });
     // `extra` rides on the end event: a picture's record (D378).
     const done = (payload, note, extra = {}) => {

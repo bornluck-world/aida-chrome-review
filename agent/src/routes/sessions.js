@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef } from '../sessions/store.js';
-import { pictureRoute, pictureStatus } from '../chat/images.js';
+import { pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { isStamp } from '../sessions/stamp.js';
 import { memoryLabel } from '../sessions/memory.js';
@@ -588,8 +588,11 @@ export function sessionRoutes(ctx) {
     const choices = (list) => keys.flatMap((p) => list(p).map((model) => ({ provider: p.name, label: p.label ?? p.name, type: p.type, model })));
     const tts = session.ttsModel ?? null;
     const ttsKey = tts ? keys.find((p) => p.name === tts.provider) : null;
+    const route = pictureRoute(ctx, session, chatting);
     res.json({
-      image: { ...pictureStatus(pictureRoute(ctx, session, chatting)), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
+      image: { ...pictureStatus(route), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
+      // Both families' parameters and defaults, for Settings → Image (D411).
+      imageParams: pictureParams(route),
       tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
       choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
       pack: packOffered(ctx, chatting),

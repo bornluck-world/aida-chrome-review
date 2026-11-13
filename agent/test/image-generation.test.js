@@ -8,8 +8,14 @@ import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
 import {
   IMAGE_TOOL, ASPECT_RATIOS, MAX_REFERENCES, imageTool, imageTypeOf, imageFileName, readReferences, makeImage, canMakeImages,
-  conversationPictures, takesMask, pngSize, pngHasAlpha,
+  conversationPictures, takesMask, pngSize, pngHasAlpha, checkParams, pictureParams,
 } from '../src/chat/images.js';
+import {
+  GEMINI_RATIOS, OPENAI_RATIOS, GEMINI_RESOLUTIONS, OPENAI_RESOLUTIONS, CUTOUT_PROMPT,
+  OPENAI_MAX_EDGE, OPENAI_MAX_PIXELS, OPENAI_MIN_PIXELS, imageFamily, imageParamsTable, openaiImageSize,
+} from '../src/chat/image-params.js';
+import { cutOut, decodePng, encodePng, keyGreen } from '../src/chat/cutout.js';
+import { COMMAND_MAX } from '../src/chat/house-tools.js';
 import { houseTools, createHouseCalls, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { runRecord } from '../src/chat/scribe.js';
 import { createCodexProvider, codexImageSize, CODEX_IMAGE_MODEL } from '../src/providers/codex.js';
@@ -77,14 +83,17 @@ function fakeMaker({ data = PNG, mediaType = 'image/png', fail = null, model = '
 
 /* ---------- the tool ---------- */
 
-test('the tool: a prompt is required, the shapes are listed, and transparency only where Codex has it', () => {
+test('the tool: a prompt is required, the shapes are listed, and transparency for both families (D411)', () => {
   const codex = imageTool({ type: 'codex' });
   assert.equal(codex.name, IMAGE_TOOL);
   assert.deepEqual(codex.input_schema.required, ['prompt']);
-  assert.deepEqual(codex.input_schema.properties.aspect_ratio.enum, ASPECT_RATIOS);
+  assert.deepEqual(codex.input_schema.properties.aspect_ratio.enum, OPENAI_RATIOS);
   assert.equal(codex.input_schema.properties.reference_images.maxItems, MAX_REFERENCES);
   assert.ok(codex.input_schema.properties.transparent_background);
-  assert.equal(imageTool({ type: 'antigravity' }).input_schema.properties.transparent_background, undefined);
+  assert.match(imageTool({ type: 'antigravity' }).input_schema.properties.transparent_background.description, /cut out/,
+    'Gemini: emulated, and it says so');
+  assert.deepEqual(imageTool({ type: 'other' }).input_schema.properties.aspect_ratio.enum, ASPECT_RATIOS, 'no family: the old shapes');
+  assert.equal(imageTool({ type: 'other' }).input_schema.properties.transparent_background, undefined);
   assert.match(codex.description, /path/);
 });
 
@@ -422,6 +431,180 @@ test('D410: a mask goes with the edit; a wrong one is refused in words, and noth
     'Codex sign-in: not measured, so not sent');
 });
 
+/* ---------- parameters per family, the cutout, the whole command (D411) ---------- */
+
+/** 16×8: the left half pure green, the right half red. Made with jpeg-js's encoder at quality 95. */
+const GREEN_RED_JPEG = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wCEAAIBAQEBAQIBAQECAgICAgQDAgICAgUEBAMEBgUGBgYFBgYGBwkIBgcJBwYGCAsICQoKCgoKBggLDAsKDAkKCgoBAgICAgICBQMDBQoHBgcKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCv/AABEIAAgAEAMBEQACEQEDEQH/xAGiAAABBQEBAQEBAQAAAAAAAAAAAQIDBAUGBwgJCgsQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+gEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoLEQACAQIEBAMEBwUEBAABAncAAQIDEQQFITEGEkFRB2FxEyIygQgUQpGhscEJIzNS8BVictEKFiQ04SXxFxgZGiYnKCkqNTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqCg4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2dri4+Tl5ufo6ery8/T19vf4+fr/2gAMAwEAAhEDEQA/APWK/wArz/FM+A6/tA/7KD//2Q==', 'base64');
+
+/** RGBA pixels of w×h from a function of (x, y) → [r, g, b, a]. */
+function rgba(w, h, at) {
+  const data = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) data.set(at(x, y), (y * w + x) * 4);
+  return { width: w, height: h, data };
+}
+
+const alphaAt = (image, x, y) => image.data[(y * image.width + x) * 4 + 3];
+
+test('D411: the families, and every ratio and resolution each takes', () => {
+  for (const type of ['antigravity', 'antigravity-cli', 'gemini-key']) assert.equal(imageFamily({ type }), 'gemini', type);
+  for (const type of ['codex', 'codex-key']) assert.equal(imageFamily({ type }), 'openai', type);
+  assert.equal(imageFamily({ type: 'claude' }), null);
+  assert.deepEqual(GEMINI_RATIOS, ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9', '1:4', '4:1', '1:8', '8:1']);
+  assert.deepEqual(OPENAI_RATIOS, GEMINI_RATIOS.slice(0, 10), 'OpenAI: the ones no wider than 3:1');
+  assert.deepEqual(GEMINI_RESOLUTIONS, ['512', '1K', '2K', '4K']);
+  assert.deepEqual(OPENAI_RESOLUTIONS, ['1K', '2K', '4K']);
+
+  const gemini = imageTool({ type: 'antigravity' }).input_schema.properties;
+  assert.deepEqual(gemini.aspect_ratio.enum, GEMINI_RATIOS);
+  assert.deepEqual(gemini.resolution.enum, GEMINI_RESOLUTIONS);
+  for (const name of ['quality', 'output_format', 'output_compression', 'mask_image']) assert.equal(gemini[name], undefined, name);
+  const openai = imageTool({ type: 'codex-key' }).input_schema.properties;
+  assert.deepEqual(openai.resolution.enum, OPENAI_RESOLUTIONS);
+  assert.deepEqual(openai.quality.enum, ['low', 'medium', 'high', 'auto']);
+  assert.deepEqual(openai.output_format.enum, ['png', 'jpeg', 'webp']);
+  assert.deepEqual([openai.output_compression.minimum, openai.output_compression.maximum], [0, 100]);
+  assert.equal(imageTool({ type: 'other' }).input_schema.properties.resolution, undefined);
+});
+
+test('D411: an OpenAI size from a resolution and a ratio, inside gpt-image-2\'s limits', () => {
+  assert.equal(openaiImageSize(null, null), 'auto');
+  assert.equal(openaiImageSize(null, '16:9'), '1536x1024', 'no resolution: the Codex client\'s size');
+  assert.equal(openaiImageSize(null, '4:5'), '816x1024', 'a ratio it never had: exact, at 1K');
+  assert.equal(openaiImageSize('1K', null), '1024x1024');
+  assert.equal(openaiImageSize('2K', '16:9'), '2048x1152');
+  assert.equal(openaiImageSize('4K', '16:9'), '3840x2160');
+  assert.equal(openaiImageSize('4K', '9:16'), '2160x3840');
+  assert.equal(openaiImageSize('4K', '1:1'), '2880x2880', 'square 4K is past 8.3 MP, so it shrinks');
+  assert.equal(openaiImageSize('1K', '21:9'), '1248x528', 'under 655,360 pixels, so it grows');
+  for (const resolution of OPENAI_RESOLUTIONS) {
+    for (const ratio of OPENAI_RATIOS) {
+      const [w, h] = openaiImageSize(resolution, ratio).split('x').map(Number);
+      const where = `${resolution} ${ratio}: ${w}x${h}`;
+      assert.equal(w % 16, 0, where);
+      assert.equal(h % 16, 0, where);
+      assert.ok(Math.max(w, h) <= OPENAI_MAX_EDGE, where);
+      assert.ok(w * h <= OPENAI_MAX_PIXELS && w * h >= OPENAI_MIN_PIXELS, where);
+      assert.ok(Math.max(w, h) / Math.min(w, h) <= 3, where);
+    }
+  }
+});
+
+test('D411: a value the drawing backend doesn\'t take is refused in words', () => {
+  const gemini = { type: 'antigravity' };
+  const openai = { type: 'codex' };
+  assert.equal(checkParams(gemini, { aspect_ratio: '8:1', resolution: '4K' }).resolution, '4K');
+  assert.match(checkParams(openai, { aspect_ratio: '8:1' }).refused, /aspect_ratio is one of 1:1, .*21:9\./);
+  assert.match(checkParams(openai, { resolution: '512' }).refused, /resolution is one of 1K, 2K, 4K/);
+  assert.match(checkParams(gemini, { resolution: '1k' }).refused, /resolution is one of 512, 1K, 2K, 4K/, 'Gemini wants the K upper-case');
+  for (const [name, value] of [['quality', 'high'], ['output_format', 'png'], ['output_compression', 50]]) {
+    assert.match(checkParams(gemini, { [name]: value }).refused, new RegExp(`takes no ${name}; it is OpenAI's`), name);
+  }
+  assert.match(checkParams(openai, { quality: 'max' }).refused, /quality is one of low, medium, high, auto/);
+  assert.match(checkParams(openai, { output_format: 'gif' }).refused, /output_format is one of png, jpeg, webp/);
+  assert.match(checkParams(openai, { output_compression: 50 }).refused, /for jpeg or webp only/);
+  assert.match(checkParams(openai, { output_format: 'png', output_compression: 50 }).refused, /for jpeg or webp only/);
+  assert.match(checkParams(openai, { output_format: 'jpeg', output_compression: 101 }).refused, /0 to 100/);
+  assert.match(checkParams(openai, { output_format: 'jpeg', transparent_background: true }).refused, /JPEG has no transparency/);
+  assert.equal(checkParams(openai, { output_format: 'webp', output_compression: 0, transparent_background: true }).compression, 0);
+  assert.match(checkParams({ type: 'other' }, { transparent_background: true }).refused, /cannot make a transparent background/);
+});
+
+test('D411: the asked parameters reach the provider; a refused one draws nothing', async (t) => {
+  const home = tempHome(t);
+  const provider = fakeMaker();
+  await makeImage({ provider, home, input: { prompt: 'a fox', aspect_ratio: '21:9', resolution: '2K', quality: 'high', output_format: 'webp', output_compression: 80 } });
+  const asked = provider.asked[0];
+  assert.deepEqual(
+    [asked.aspectRatio, asked.resolution, asked.quality, asked.outputFormat, asked.compression],
+    ['21:9', '2K', 'high', 'webp', 80],
+  );
+  const plain = fakeMaker();
+  await makeImage({ provider: plain, home, input: { prompt: 'a fox' } });
+  for (const name of ['resolution', 'quality', 'outputFormat', 'compression']) assert.equal(name in plain.asked[0], false, name);
+  const refused = fakeMaker();
+  const out = await makeImage({ provider: refused, home, input: { prompt: 'a fox', quality: 'max' } });
+  assert.equal(out.payload.status, 'refused');
+  assert.equal(refused.asked.length, 0);
+});
+
+test('D411: the cutout — green keyed out of a JPEG and a PNG, the rest kept, written as RGBA PNG', () => {
+  const fromJpeg = cutOut(GREEN_RED_JPEG, 'image/jpeg');
+  assert.equal(fromJpeg.mediaType, 'image/png');
+  const back = decodePng(fromJpeg.data);
+  assert.deepEqual([back.width, back.height], [16, 8]);
+  assert.equal(alphaAt(back, 2, 4), 0, 'green is gone');
+  assert.equal(alphaAt(back, 13, 4), 255, 'red is kept');
+  assert.ok(fromJpeg.cleared > 0.3 && fromJpeg.cleared <= 0.5, `about half cleared (${fromJpeg.cleared})`);
+
+  // A PNG with an edge pixel half green: it fades, and its spill goes.
+  const png = encodePng(rgba(4, 1, (x) => [[0, 255, 0, 255], [120, 200, 120, 255], [200, 40, 40, 255], [30, 30, 200, 255]][x]));
+  const keyed = decodePng(cutOut(png, 'image/png').data);
+  assert.equal(alphaAt(keyed, 0, 0), 0);
+  const edge = alphaAt(keyed, 1, 0);
+  assert.ok(edge > 0 && edge < 255, `the edge fades (${edge})`);
+  assert.equal(keyed.data[4 + 1], 120, 'its green spill held to red/blue');
+  assert.deepEqual([alphaAt(keyed, 2, 0), alphaAt(keyed, 3, 0)], [255, 255], 'red and blue kept');
+
+  assert.match(cutOut(encodePng(rgba(2, 2, () => [200, 40, 40, 255])), 'image/png').failed, /no green background/);
+  assert.match(cutOut(Buffer.from('nope'), 'image/jpeg').failed, /could not be read/);
+  assert.match(cutOut(Buffer.from('GIF89a'), 'image/gif').failed, /not cut out/);
+  const grey = keyGreen(rgba(1, 1, () => [90, 90, 90, 255]));
+  assert.equal(grey.cleared, 0);
+});
+
+test('D411: transparency on Gemini — drawn on green, cut out, saved as PNG; on OpenAI, asked natively', async (t) => {
+  const home = tempHome(t);
+  const gemini = { ...fakeMaker({ data: GREEN_RED_JPEG, mediaType: 'image/jpeg' }), type: 'antigravity' };
+  const made = await makeImage({ provider: gemini, home, input: { prompt: 'a red block', transparent_background: true } });
+  assert.equal(gemini.asked[0].prompt, `a red block\n\n${CUTOUT_PROMPT}`, 'asked for green');
+  assert.equal(gemini.asked[0].transparent, false, 'not passed on: Gemini has no switch');
+  assert.equal(made.payload.transparent, 'emulated');
+  assert.equal(made.payload.mediaType, 'image/png');
+  assert.match(made.image.name, /\.png$/);
+  assert.match(made.note, /cut out/);
+  assert.equal(alphaAt(decodePng(readFileSync(made.payload.path)), 1, 1), 0);
+
+  const flat = { ...fakeMaker({ data: encodePng(rgba(2, 2, () => [200, 40, 40, 255])) }), type: 'gemini-key' };
+  const kept = await makeImage({ provider: flat, home, input: { prompt: 'x', transparent_background: true } });
+  assert.equal(kept.payload.status, 'created', 'a failed cutout still gives the picture');
+  assert.equal(kept.payload.transparent, 'not done');
+  assert.match(kept.payload.detail, /not made transparent: no green background/);
+
+  const openai = fakeMaker();
+  const native = await makeImage({ provider: openai, home, input: { prompt: 'x', transparent_background: true } });
+  assert.equal(openai.asked[0].prompt, 'x');
+  assert.equal(openai.asked[0].transparent, true);
+  assert.equal(native.payload.transparent, 'native');
+});
+
+test('D411: Settings → Image gets both families\' parameters, every value, and which one draws', () => {
+  const table = imageParamsTable();
+  const row = (name) => table.find((r) => r.name === name);
+  assert.deepEqual(row('resolution').gemini.values, GEMINI_RESOLUTIONS);
+  assert.deepEqual(row('resolution').openai.values, OPENAI_RESOLUTIONS);
+  assert.deepEqual(row('aspect_ratio').gemini.values, GEMINI_RATIOS, 'every ratio, none elided');
+  assert.deepEqual(row('aspect_ratio').openai.values, OPENAI_RATIOS);
+  assert.match(row('transparent_background').gemini.note, /emulated/);
+  assert.equal(row('quality').gemini, null, 'a parameter one family lacks');
+  assert.equal(pictureParams({ offered: true, imageProvider: { type: 'gemini-key' } }).family, 'gemini');
+  assert.equal(pictureParams({ offered: true, type: 'codex' }).family, 'openai');
+  assert.equal(pictureParams({ offered: false, type: 'codex' }).family, null, 'nothing draws, nothing highlighted');
+});
+
+test('D411: the card shows the whole command, capped only against a runaway', async (t) => {
+  const home = tempHome(t);
+  const events = [];
+  const turn = { id: 'n-3', emit: (e) => events.push(e), signal: new AbortController().signal };
+  const house = createHouseCalls({ config: { home }, sessions: { get: () => null } }, { turn, sessionId: 's1', provider: fakeMaker() });
+  const prompt = `A long prompt ${'with many words '.repeat(60)}end.`;
+  await house.run(IMAGE_TOOL, { prompt, aspect_ratio: '16:9' });
+  const command = events.find((e) => e.type === 'tool_started').command;
+  assert.equal(command, `generate_image ${JSON.stringify({ prompt, aspect_ratio: '16:9' })}`, 'every character, no ellipsis');
+  events.length = 0;
+  await house.run(IMAGE_TOOL, { prompt: 'x'.repeat(COMMAND_MAX + 10) });
+  assert.match(events.find((e) => e.type === 'tool_started').command, /… \(\d+ more characters\)$/);
+});
+
 /* ---------- Codex, as the Codex client asks ---------- */
 
 function codexProvider(t) {
@@ -520,6 +703,29 @@ test('Antigravity: the image model the server names, and generateContent with th
 
   await provider.generateImage({ prompt: 'again' });
   assert.equal(calls.filter((c) => c.url.endsWith(':fetchAvailableModels')).length, 1, 'the model is asked for once an hour, not every picture');
+  const again = calls.filter((c) => c.url.endsWith(':generateContent')).at(-1);
+  assert.deepEqual(again.body.request.generationConfig, { responseModalities: ['IMAGE'] }, 'nothing asked, no imageConfig');
+
+  // D411: a size goes in as imageSize, beside the shape or alone.
+  await provider.generateImage({ prompt: 'big', aspectRatio: '21:9', resolution: '4K' });
+  assert.deepEqual(calls.filter((c) => c.url.endsWith(':generateContent')).at(-1).body.request.generationConfig.imageConfig,
+    { aspectRatio: '21:9', imageSize: '4K' });
+  await provider.generateImage({ prompt: 'small', resolution: '512' });
+  assert.deepEqual(calls.filter((c) => c.url.endsWith(':generateContent')).at(-1).body.request.generationConfig.imageConfig,
+    { imageSize: '512' });
+});
+
+test('D411: Codex sign-in — resolution as a size, and quality, format and compression as asked', async (t) => {
+  const provider = codexProvider(t);
+  const calls = stubFetch(t, () => json({ output_format: 'webp', data: [{ b64_json: PNG.toString('base64') }] }));
+  await provider.generateImage({ prompt: 'x', aspectRatio: '16:9', resolution: '4K', quality: 'high', outputFormat: 'webp', compression: 70 });
+  assert.deepEqual(calls[0].body, {
+    prompt: 'x', model: CODEX_IMAGE_MODEL, background: 'opaque', quality: 'high', output_format: 'webp', output_compression: 70, size: '3840x2160',
+  });
+  await provider.generateImage({ prompt: 'y', references: [{ mediaType: 'image/png', data: PNG.toString('base64') }], resolution: '1K', aspectRatio: '1:1' });
+  assert.equal(calls[1].url.endsWith('/edits'), true);
+  assert.equal(calls[1].body.size, '1024x1024');
+  assert.equal('output_format' in calls[1].body, false, 'not asked, not sent');
 });
 
 test('Antigravity: with no model named it uses its own; an attempt that never answers is tried again', async (t) => {

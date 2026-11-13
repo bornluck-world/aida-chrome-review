@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { createHandlers } from '../../extension/lib/worker-handlers.js';
 import { MSG } from '../../extension/lib/messages.js';
+import { imageParamsTable, GEMINI_RATIOS, OPENAI_RATIOS } from '../src/chat/image-params.js';
 
 /**
  * A chat's Settings tab and `generate_image` in its Tools tab (D385): the
@@ -47,6 +48,7 @@ const MEDIA = {
     speech: [{ ...STUDIO, model: 'gemini-3.8-flash-tts' }],
   },
   pack: { offered: true },
+  imageParams: { family: 'gemini', params: imageParamsTable() },
 };
 
 const PICKER = [
@@ -57,7 +59,7 @@ const PICKER = [
 function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback: null }, media = MEDIA, reply = { ok: true, data: {} }, bound = ['codex', 'gpt-5.6-sol'] } = {}) {
   const nodes = {
     settingsImage: new Node('select'), settingsTts: new Node('select'), settingsFallback: new Node('select'),
-    settingsImageNote: new Node('div'), settingsTtsNote: new Node('div'), settingsFallbackNote: new Node('div'),
+    settingsImageNote: new Node('div'), settingsImageParams: new Node('div'), settingsTtsNote: new Node('div'), settingsFallbackNote: new Node('div'),
   };
   const sent = [];
   const scope = {
@@ -86,7 +88,7 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     'let chatMedia = null;',
     constLine('mediaKey'),
     constLine('choiceKey'),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
     'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
@@ -110,6 +112,44 @@ test('Settings lists Default, Off and the ticked image models; TTS lists None an
   assert.deepEqual(options(h.nodes.settingsTts), [['', 'None'], ['google-studio::gemini-3.8-flash-tts', 'gemini-3.8-flash-tts · Google key Studio']]);
   assert.equal(h.nodes.settingsTts.value, '');
   assert.equal(h.nodes.settingsTtsNote.textContent, 'Kept for reading replies aloud, which is not built yet.');
+});
+
+test('D411: Settings → Image shows both backends\' parameters, defaults and every value, the drawing one marked', async () => {
+  const h = lift();
+  await h.loadChatMedia();
+  const host = h.nodes.settingsImageParams;
+  const table = host.find((n) => n.tag === 'table');
+  assert.ok(table, 'a table');
+  const [head, ...rows] = table.children;
+  assert.deepEqual(head.children.map((c) => c.textContent), [
+    'Parameter', 'Gemini · draws hereAntigravity · Google key', 'CodexCodex sign-in · OpenAI key',
+  ]);
+  assert.deepEqual(head.children.map((c) => c.className), ['', 'is-drawing', '']);
+  const row = (name) => rows.find((r) => r.dataset.param === name);
+  const cell = (name, i) => row(name).children[i + 1];
+  const values = (name, i) => cell(name, i).find((n) => n.className === 'image-params-values')?.textContent;
+  assert.equal(values('resolution', 0), '512 · 1K · 2K · 4K');
+  assert.equal(values('resolution', 1), '1K · 2K · 4K');
+  assert.equal(values('aspect_ratio', 0), GEMINI_RATIOS.join(' · '), 'every ratio, none elided');
+  assert.equal(values('aspect_ratio', 1), OPENAI_RATIOS.join(' · '));
+  assert.equal(cell('resolution', 0).find((n) => n.className === 'image-params-default').textContent, 'Default: 1K');
+  assert.equal(cell('aspect_ratio', 0).find((n) => n.className === 'image-params-default').textContent, 'Default: model’s choice');
+  assert.match(cell('transparent_background', 0).textContent, /emulated/);
+  assert.match(cell('transparent_background', 1).textContent, /native/);
+  assert.equal(cell('quality', 0).textContent, '—', 'Gemini has no quality');
+  assert.equal(values('quality', 1), 'low · medium · high · auto');
+  assert.equal(cell('quality', 0).className, 'is-drawing');
+  assert.equal(cell('quality', 1).className, '');
+
+  const off = lift({ media: { ...MEDIA, imageParams: { family: null, params: imageParamsTable() } } });
+  await off.loadChatMedia();
+  const offTable = off.nodes.settingsImageParams.find((n) => n.tag === 'table');
+  assert.deepEqual(offTable.children[0].children.map((c) => c.className), ['', '', ''], 'nothing marked when nothing draws');
+  assert.match(off.nodes.settingsImageParams.textContent, /Nothing draws in this chat now/);
+
+  const none = lift({ media: { ...MEDIA, imageParams: undefined } });
+  await none.loadChatMedia();
+  assert.equal(none.nodes.settingsImageParams.children.length, 0, 'an older agent sends none: nothing shown');
 });
 
 test('a choice is saved on the conversation as Default (null), "off", or a provider and model', async () => {

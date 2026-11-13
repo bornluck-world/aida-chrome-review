@@ -4,6 +4,10 @@ import { basename, isAbsolute, join, sep } from 'node:path';
 import { UPLOADS_DIR } from '../uploads.js';
 import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES } from '../providers/api-keys.js';
+import {
+  BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, ratiosFor, resolutionsFor,
+} from './image-params.js';
+import { cutOut } from './cutout.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -23,8 +27,8 @@ import { KEY_TYPES } from '../providers/api-keys.js';
 
 export const IMAGE_TOOL = 'generate_image';
 
-/** The shapes both backends take; Gemini takes more, Codex fewer (see `codexImageSize`). */
-export const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'];
+/** The shapes a provider of no known family is offered; Gemini and OpenAI each have their own (D411, image-params.js). */
+export const ASPECT_RATIOS = BASIC_RATIOS;
 
 /**
  * As many as a call may name (D409; was 5, the Codex client's own cap). The
@@ -88,6 +92,14 @@ export function pictureStatus(route) {
   return said;
 }
 
+/**
+ * For Settings → Image (D411): both families' parameters with their defaults
+ * and every value, and `family`, the one that draws in this chat, or null.
+ */
+export function pictureParams(route) {
+  return { family: route.offered ? imageFamily(route.imageProvider ?? route.type) : null, params: imageParamsTable() };
+}
+
 /** How many of a conversation's pictures the tool lists, newest first (D408). */
 export const LISTED_PICTURES = 8;
 
@@ -140,16 +152,20 @@ export function conversationPictures(session, limit = LISTED_PICTURES) {
 }
 
 /**
- * The tool as the model is told it. `transparent_background` only where the
- * backend has one (Codex, and an OpenAI key); Gemini has no such switch.
+ * The tool as the model is told it, by the family that draws (D411):
+ * Gemini's 14 ratios and `512`–`4K`; OpenAI's 10 ratios, `1K`–`4K`, quality,
+ * format and compression. `transparent_background` for both — native on
+ * OpenAI, cut out here on Gemini — and a mask on an OpenAI key (D410).
  *
  * `pictures`, from `conversationPictures`, are listed at the end (D408): a
  * picture plus a prompt is the tool's other half, and a model that has to dig
  * a path out of an old message draws from the words alone instead.
  */
 export function imageTool(provider, { pictures = [] } = {}) {
-  // Both OpenAI paths take it: a Codex sign-in and a platform key (D379).
-  const transparent = provider?.type === 'codex' || provider?.type === 'codex-key';
+  const family = imageFamily(provider);
+  const openai = family === 'openai';
+  const transparent = family !== null;
+  const resolutions = resolutionsFor(family);
   const listed = pictures.length
     ? [
       '\n\nPictures in this conversation, newest first. Pass a path in `reference_images` to use it:',
@@ -179,9 +195,20 @@ export function imageTool(provider, { pictures = [] } = {}) {
         prompt: { type: 'string', description: 'What to draw, or what to change in the reference pictures.' },
         aspect_ratio: {
           type: 'string',
-          enum: ASPECT_RATIOS,
+          enum: ratiosFor(family),
           description: 'The shape. Leave it out to let the image model choose.',
         },
+        ...(resolutions.length
+          ? {
+            resolution: {
+              type: 'string',
+              enum: resolutions,
+              description: family === 'gemini'
+                ? 'How large: 1K (the default), 2K or 4K; 512 on Gemini 3.1 Flash Image only. Larger takes longer.'
+                : 'How large: the long edge 1024 (1K), 2048 (2K) or 3840 (4K) px. Leave it out for the standard size. Larger takes longer.',
+            },
+          }
+          : {}),
         reference_images: {
           type: 'array',
           items: { type: 'string' },
@@ -189,7 +216,24 @@ export function imageTool(provider, { pictures = [] } = {}) {
           description: `Up to ${MAX_REFERENCES} pictures to change or to take after, by path or file name.`,
         },
         ...(transparent
-          ? { transparent_background: { type: 'boolean', description: 'A transparent background, for a cutout or an icon.' } }
+          ? {
+            transparent_background: {
+              type: 'boolean',
+              description: openai
+                ? 'A transparent background, for a cutout or an icon. PNG or WebP only.'
+                : 'A transparent background, for a cutout or an icon: drawn on flat green and cut out, saved as PNG. Fine edges'
+                  + ' such as hair may keep a faint fringe, and a subject that is itself bright green should not ask for it.',
+            },
+          }
+          : {}),
+        ...(openai
+          ? {
+            quality: { type: 'string', enum: OPENAI_QUALITIES, description: 'Leave it out for auto. Higher takes longer.' },
+            output_format: { type: 'string', enum: OPENAI_FORMATS, description: 'The file type. Leave it out for PNG.' },
+            output_compression: {
+              type: 'integer', minimum: 0, maximum: 100, description: 'For jpeg or webp only: 0–100, 100 the least compressed (the default).',
+            },
+          }
           : {}),
         ...(takesMask(provider)
           ? {
@@ -346,6 +390,46 @@ export function imageFileName(prompt, mediaType) {
 }
 
 /**
+ * The call's parameters, checked against the family that draws (D411).
+ * Returns them normalised, or `{ refused }` with the reason for the model:
+ * a value the backend doesn't take is said, never quietly dropped.
+ */
+export function checkParams(provider, input) {
+  const family = imageFamily(provider);
+  const openai = family === 'openai';
+  const no = (refused) => ({ refused });
+  const aspectRatio = input?.aspect_ratio ?? null;
+  const ratios = ratiosFor(family);
+  if (aspectRatio !== null && !ratios.includes(aspectRatio)) return no(`aspect_ratio is one of ${ratios.join(', ')}.`);
+  const resolution = input?.resolution ?? null;
+  const resolutions = resolutionsFor(family);
+  if (resolution !== null && !resolutions.includes(resolution)) {
+    return no(resolutions.length ? `resolution is one of ${resolutions.join(', ')}.` : 'This image model takes no resolution.');
+  }
+  const transparent = input?.transparent_background === true;
+  if (transparent && family === null) return no('This image model cannot make a transparent background.');
+  const onlyOpenai = (name) => no(`This image model takes no ${name}; it is OpenAI's (Codex or an OpenAI key).`);
+  const quality = input?.quality ?? null;
+  if (quality !== null) {
+    if (!openai) return onlyOpenai('quality');
+    if (!OPENAI_QUALITIES.includes(quality)) return no(`quality is one of ${OPENAI_QUALITIES.join(', ')}.`);
+  }
+  const outputFormat = input?.output_format ?? null;
+  if (outputFormat !== null) {
+    if (!openai) return onlyOpenai('output_format');
+    if (!OPENAI_FORMATS.includes(outputFormat)) return no(`output_format is one of ${OPENAI_FORMATS.join(', ')}.`);
+  }
+  const compression = input?.output_compression ?? null;
+  if (compression !== null) {
+    if (!openai) return onlyOpenai('output_compression');
+    if (!Number.isInteger(compression) || compression < 0 || compression > 100) return no('output_compression is a whole number from 0 to 100.');
+    if (outputFormat !== 'jpeg' && outputFormat !== 'webp') return no('output_compression is for jpeg or webp only; set output_format.');
+  }
+  if (transparent && openai && outputFormat === 'jpeg') return no('JPEG has no transparency: use png or webp for a transparent background.');
+  return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent };
+}
+
+/**
  * Make one picture for a call, save it, and say what happened.
  *
  * Returns `{ payload, image, note }`: `payload` is what the model reads,
@@ -361,10 +445,9 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (prompt.length > PROMPT_MAX) {
     return { payload: { status: 'refused', detail: `The prompt is over ${PROMPT_MAX} characters.` }, note: 'No picture' };
   }
-  const aspectRatio = input?.aspect_ratio ?? null;
-  if (aspectRatio !== null && !ASPECT_RATIOS.includes(aspectRatio)) {
-    return { payload: { status: 'refused', detail: `aspect_ratio is one of ${ASPECT_RATIOS.join(', ')}.` }, note: 'No picture' };
-  }
+  const asked = checkParams(provider, input);
+  if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
+  const { aspectRatio, resolution, quality, outputFormat, compression, transparent, family } = asked;
   const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached });
   if (refused) return { payload: { status: 'refused', detail: refused }, note: 'No picture' };
   // A mask only where the backend takes one (D410), said rather than dropped.
@@ -375,13 +458,20 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
   if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
 
+  // Gemini cannot draw transparency, so it draws on green and the green is
+  // cut out below (D411).
+  const cutting = transparent && family === 'gemini';
   const started = Date.now();
   let made;
   try {
     made = await provider.generateImage({
-      prompt,
+      prompt: cutting ? `${prompt}\n\n${CUTOUT_PROMPT}` : prompt,
       aspectRatio,
-      transparent: input?.transparent_background === true,
+      transparent: transparent && !cutting,
+      ...(resolution ? { resolution } : {}),
+      ...(quality ? { quality } : {}),
+      ...(outputFormat ? { outputFormat } : {}),
+      ...(compression !== null ? { compression } : {}),
       references,
       ...(mask ? { mask } : {}),
       signal,
@@ -397,7 +487,17 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   }
 
   // What came back is checked, not trusted: a body that says image/png must be one.
-  const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
+  let mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
+  let cutoutNote = null;
+  if (cutting) {
+    const cut = cutOut(made.data, mediaType);
+    if (cut.failed) {
+      cutoutNote = `The background was not made transparent: ${cut.failed}. The picture is kept as it came.`;
+    } else {
+      made = { ...made, data: cut.data };
+      mediaType = cut.mediaType;
+    }
+  }
   // A download, not an upload (D396): the agent made it, and its line names the conversation.
   const saved = await saveDownload({
     home,
@@ -427,10 +527,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       model: made.model ?? null,
       ...(made.size ? { size: made.size } : {}),
       ...(mask ? { masked: true } : {}),
+      ...(resolution ? { resolution } : {}),
+      ...(transparent ? { transparent: cutting ? (cutoutNote ? 'not done' : 'emulated') : 'native' } : {}),
       seconds,
-      detail: 'The user can see the picture in the chat, and finds it later in Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+      detail: [
+        cutoutNote,
+        'The user can see the picture in the chat, and finds it later in Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+      ].filter(Boolean).join(' '),
     },
     image,
-    note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'} · ${seconds} s`,
+    note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'}${cutting && !cutoutNote ? ' · cut out' : ''} · ${seconds} s`,
   };
 }

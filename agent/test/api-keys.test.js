@@ -431,6 +431,15 @@ test('a picture through a key: generations as JSON, edits as multipart, both bil
   assert.equal(Buffer.from(await sent.arrayBuffer()).toString('base64'), mask);
   await assert.rejects(provider.generateImage({ prompt: 'a hat', mask: { mediaType: 'image/png', data: mask } }), /needs a picture to edit/);
   assert.equal(seen.length, 3, 'a mask with nothing to edit is not sent');
+
+  // D411: the size from a resolution, and the asked fields, in JSON and in the form.
+  await provider.generateImage({ prompt: 'wide', aspectRatio: '21:9', resolution: '2K', quality: 'low', outputFormat: 'jpeg', compression: 60 });
+  assert.deepEqual(JSON.parse(seen[3].init.body), {
+    model: 'gpt-image-2', prompt: 'wide', size: '2048x880', quality: 'low', output_format: 'jpeg', output_compression: 60, background: 'opaque', n: 1,
+  });
+  await provider.generateImage({ prompt: 'edit', references: [{ path: '/x.png', mediaType: 'image/png', data: png }], resolution: '4K', outputFormat: 'webp' });
+  assert.equal(seen[4].init.body.get('size'), '2880x2880');
+  assert.equal(seen[4].init.body.get('output_format'), 'webp');
 });
 
 test('a picture the organization cannot pay for is said as that, and not tried twice', async (t) => {

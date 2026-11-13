@@ -14066,6 +14066,83 @@ function pictureLine(image) {
   }[image.reason] ?? 'Not offered';
 }
 
+/**
+ * Settings → Image: what `generate_image` can be asked for on each backend,
+ * its default, and every value it takes (D411). Gemini and Codex side by
+ * side, the one that draws in this chat marked. Read-only: the model picks
+ * per picture; this says what it can pick from. From the agent's
+ * `imageParams`, the same table the tool's schema is built from.
+ */
+function renderImageParams(info) {
+  const host = el('settingsImageParams');
+  if (!host) return;
+  const rows = Array.isArray(info?.params) ? info.params : [];
+  if (!rows.length) {
+    host.replaceChildren();
+    return;
+  }
+  const families = [['gemini', 'Gemini', 'Antigravity · Google key'], ['openai', 'Codex', 'Codex sign-in · OpenAI key']];
+  const table = document.createElement('table');
+  table.className = 'image-params-table';
+  const head = document.createElement('tr');
+  const corner = document.createElement('th');
+  corner.textContent = 'Parameter';
+  head.append(corner);
+  for (const [key, name, who] of families) {
+    const th = document.createElement('th');
+    th.className = info.family === key ? 'is-drawing' : '';
+    const title = document.createElement('div');
+    title.textContent = info.family === key ? `${name} · draws here` : name;
+    const sub = document.createElement('div');
+    sub.className = 'image-params-who';
+    sub.textContent = who;
+    th.append(title, sub);
+    head.append(th);
+  }
+  table.append(head);
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    tr.dataset.param = row.name;
+    const name = document.createElement('th');
+    name.textContent = row.label;
+    tr.append(name);
+    for (const [key] of families) {
+      const cell = document.createElement('td');
+      cell.className = info.family === key ? 'is-drawing' : '';
+      const p = row[key];
+      if (!p) {
+        cell.textContent = '—';
+        cell.setAttribute('title', 'Not on this backend');
+      } else {
+        const def = document.createElement('div');
+        def.className = 'image-params-default';
+        def.textContent = `Default: ${p.default}`;
+        cell.append(def);
+        if (p.values?.length) {
+          const all = document.createElement('div');
+          all.className = 'image-params-values';
+          all.textContent = p.values.join(' · ');
+          cell.append(all);
+        }
+        if (p.note) {
+          const note = document.createElement('div');
+          note.className = 'image-params-note';
+          note.textContent = p.note;
+          cell.append(note);
+        }
+      }
+      tr.append(cell);
+    }
+    table.append(tr);
+  }
+  const caption = document.createElement('div');
+  caption.className = 'section-item-note';
+  caption.textContent = info.family
+    ? 'What generate_image can be asked for. The model chooses per picture; left out, the default applies.'
+    : 'What generate_image can be asked for on each backend. Nothing draws in this chat now.';
+  host.replaceChildren(caption, table);
+}
+
 /** The Settings tab: Image and TTS, each a select of what is ticked on Model → Keys (D385). */
 function renderChatSettings() {
   const imageSelect = el('settingsImage');
@@ -14098,6 +14175,7 @@ function renderChatSettings() {
     pictureLine(media?.image),
     choices.image.length ? null : 'Tick an image model on a key card in Model → Keys to choose it here.',
   ].filter(Boolean).join(' · ');
+  renderImageParams(media?.imageParams ?? null);
 
   const tts = session?.ttsModel ?? null;
   const ttsValue = tts ? mediaKey(tts) : '';

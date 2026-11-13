@@ -99,3 +99,84 @@ second attempt. So a short wait and a retry is the working pattern, not one
 long wait.
 
 Measured: 85 s in all for the confirming call, a 71 KB JPEG at 1024x1024.
+
+## Parameters (2026-11-14)
+
+What each family can be asked for, read from the vendors' documentation on
+2026-11-14 ([D411](../SUMMARIZE.md#d411)). **Documented** means the public API
+says so. **Measured** means a client was seen sending it (above). **Untried**
+means AIDA sends it, but no client of that subscription does, so it has never
+been seen answered there.
+
+AIDA's own list is `agent/src/chat/image-params.js`. The `generate_image`
+schema, the request each provider sends, and the table in a chat's
+Settings → Image are all read from it.
+
+### Gemini: Antigravity (IDE, CLI) and a Google key
+
+Sent in `generationConfig.imageConfig`.
+
+| Parameter | Values | Default | Status |
+|---|---|---|---|
+| `aspectRatio` | `1:1` `2:3` `3:2` `3:4` `4:3` `4:5` `5:4` `9:16` `16:9` `21:9` `1:4` `4:1` `1:8` `8:1` | the model's choice, from the reference pictures when there are some | documented; measured on Antigravity (`16:9`) |
+| `imageSize` | `512` (Gemini 3.1 Flash Image only), `1K`, `2K`, `4K`. Upper-case K: `1k` is refused | `1K` | documented; **untried on Antigravity**, whose IDE never sends it |
+| `responseModalities` | `["IMAGE"]`, `["TEXT","IMAGE"]` | — | measured (`["IMAGE"]`) |
+| reference pictures | `inlineData` parts before the text | none | documented; measured on Antigravity |
+| transparency | none | — | documented: no such setting |
+| mask | none; the area is said in words | — | documented: no such setting |
+
+Pixel sizes at 16:9:
+
+| Tier | Pixels | Tokens per picture |
+|---|---|---|
+| 1K | 1376×768 | 1,120 |
+| 2K | 2752×1536 | 1,680 |
+| 4K | 5504×3072 | 2,520 |
+
+Antigravity has answered in JPEG so far, and a Google key in PNG.
+
+**Transparency, emulated by AIDA:**
+- The prompt gets `CUTOUT_PROMPT` added: the subject on flat pure green
+  (#00FF00), no shadow, no green in the subject.
+- The agent keys the green out (`agent/src/chat/cutout.js`) and saves an RGBA
+  PNG.
+- A JPEG is decoded with the vendored jpeg-js decoder
+  (`agent/src/vendor/jpeg-js/`).
+- It's a chroma key, not a matte: hair and glass keep a faint fringe, and
+  green parts of the subject go.
+
+### OpenAI gpt-image-2: a Codex sign-in and an OpenAI key
+
+| Parameter | Values | Default | Status |
+|---|---|---|---|
+| `size` | `auto`, or any `WxH` within all of the limits below | `auto` | documented; measured on Codex (`1536x1024`, `auto`) |
+| `quality` | `low` `medium` `high` `auto`; newer gpt-image-2.5 models add `xhigh` `max` | `auto` | documented; measured on Codex (`auto`) |
+| `background` | `transparent` `opaque` `auto`; transparent needs PNG or WebP | `auto` (AIDA sends `opaque`) | documented; measured on Codex |
+| `output_format` | `png` `jpeg` `webp`; the generations reference also lists `gif` and `svg` | `png` | documented; Codex sends `gif` for animations; **untried on Codex** for the others |
+| `output_compression` | 0–100, for JPEG and WebP only | 100 | documented; **untried on Codex** |
+| `moderation` | `auto` `low` | `auto` | documented; not sent by AIDA |
+| `n` | how many | 1 | documented; the Codex client leaves it out |
+| `image[]` / `images` | reference pictures, for edits | — | documented (key, multipart); measured (Codex, JSON data URLs, at most 5 from its client) |
+| `mask` | a PNG with transparency, the first picture's size | — | documented (key, D410); **unmeasured on Codex** |
+| `input_fidelity` | must be left out: gpt-image-2 always uses high fidelity | — | documented |
+
+The `WxH` limits are:
+- each side at most 3840 px;
+- both sides multiples of 16;
+- no wider than 3:1;
+- 655,360 to 8,294,400 pixels.
+
+**AIDA's size from a resolution** (`openaiImageSize`):
+- The long edge is 1024, 2048 or 3840.
+- The short edge comes from the ratio, rounded to a multiple of 16.
+- The long edge then moves in steps of 16 until the size is within the limits.
+  So 4K square is 2880×2880, and 1K 21:9 is 1248×528.
+- With no resolution, the Codex client's sizes stay: 1024×1024, 1536×1024,
+  1024×1536 or `auto`. A ratio it never had is made exactly, at 1K.
+
+**Sources:**
+- [Gemini API: image generation](https://ai.google.dev/gemini-api/docs/image-generation)
+- [Gemini API: generateContent](https://ai.google.dev/api/generate-content)
+- [OpenAI: image generation guide](https://developers.openai.com/api/docs/guides/image-generation)
+- [OpenAI: Create image](https://developers.openai.com/api/reference/resources/images/methods/generate)
+- [OpenAI: Create image edit](https://developers.openai.com/api/reference/resources/images/methods/edit)

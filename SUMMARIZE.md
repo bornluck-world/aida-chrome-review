@@ -407,6 +407,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D408](#d408) | `generate_image` takes a picture plus a prompt in practice: the tool lists the chat's pictures by path; a reference may be a bare file name, a picture attached in the chat from anywhere, or one in the chat's working folder | 2026-11-14 |
 | [D409](#d409) | `reference_images` takes up to 100 pictures (was 5), with a 100 MB cap on them together; the backends' own lower limits are theirs to refuse | 2026-11-14 |
 | [D410](#d410) | `generate_image` takes a mask where an OpenAI key draws: `mask_image`, a PNG with transparency the size of the first reference, sent as `mask` on `/v1/images/edits`; refused in words elsewhere | 2026-11-14 |
+| [D411](#d411) | `generate_image` parameters per backend: Gemini's 14 ratios and `512`–`4K`; OpenAI's 10 ratios, `1K`–`4K` as a fitted size, quality, format, compression; transparency on both (emulated on Gemini by a green key); Settings → Image shows both read-only; the card shows the whole call | 2026-11-14 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22646,3 +22647,104 @@ Checked:
   - always offered;
   - not passed on.
 - **Full suite** on Windows: 2,417 total, 2,383 passing, 0 failing, 34 skipped.
+
+## D411
+
+**Image parameters per backend, transparency on Gemini, and the whole call on
+the card.** 2026-11-14.
+
+Asked:
+- "antigravity and openai have certain parameters to support when generating
+  image; like 1k, 2k, 4k, ratio and etc";
+- then "need to support 1,2,3" (resolution, the other ratios, OpenAI's
+  quality, format and compression);
+- "show parameter info under settings -> image";
+- "it show both parameter; gemini and codex; so need to support transparent
+  too";
+- "the command card need to show full command instead of ellipse";
+- "show all possible parameter for resolution and ratio".
+
+**One list, `chat/image-params.js`.** The tool schema, the provider requests
+and the Settings table are read from it.
+- **Families:**
+  - Gemini: `antigravity`, `antigravity-cli`, `gemini-key`;
+  - OpenAI: `codex`, `codex-key`;
+  - neither: keeps the old 7 ratios and nothing else.
+- **Gemini:**
+  - `aspect_ratio`: all 14;
+  - `resolution`: `512`, `1K`, `2K`, `4K`, sent as `imageConfig.imageSize`.
+- **OpenAI:**
+  - `aspect_ratio`: the 10 up to 3:1;
+  - `resolution`: `1K`, `2K`, `4K`, made into a `size` by `openaiImageSize`:
+    - the long edge is 1024, 2048 or 3840;
+    - the short edge comes from the ratio, in 16s;
+    - it is fitted to at most 3840 px a side, and 655,360–8,294,400 pixels;
+  - `quality`, `output_format`, `output_compression`.
+  - With no resolution, the Codex client's three sizes stay.
+- **`checkParams`** refuses, in words, before anything is sent:
+  - a value the drawing backend doesn't take;
+  - an OpenAI-only parameter sent to Gemini;
+  - compression without JPEG or WebP;
+  - transparency with JPEG;
+  - transparency with no family.
+
+**Transparency on Gemini, emulated** (`chat/cutout.js`):
+- **Drawing:** the prompt gets `CUTOUT_PROMPT` added (flat pure green, no
+  shadow, no green in the subject).
+- **Keying:** a pixel whose green leads red and blue by 110 is cleared;
+  between 40 and 110 it fades; kept pixels have their green held to the larger
+  of red and blue, which takes the fringe off.
+- **Output:** written as an RGBA PNG with `zlib`.
+- **Decoding:** a PNG is decoded here (8-bit grey, grey+alpha, RGB, RGBA, not
+  interlaced). A JPEG is decoded with jpeg-js's decoder, **vendored** in
+  `agent/src/vendor/jpeg-js/` with its licences: `npm install` fails on this
+  workspace with an arborist error (`Cannot read properties of null (reading
+  'location')`), with or without the hidden lockfile.
+- **If no green is found,** or the picture can't be read, it's kept as it
+  came and the model is told (`transparent: "not done"`). Otherwise
+  `transparent: "emulated"`, and the card says "cut out".
+- **On real Gemini JPEGs** it decodes in about 100 ms.
+
+**Settings → Image** gets a read-only table beneath the select:
+- one row per parameter, with Gemini and Codex columns;
+- each cell gives the default, every value, and a note, or "—" when that
+  backend has none;
+- the column that draws in this chat is marked;
+- none is marked when nothing draws, and with an older agent there is no
+  table.
+- The data comes from `/sessions/:id/media` as `imageParams`.
+
+**The card shows the whole call.** A house tool's command was cut at 300
+characters (`oneLine(…, 300)`). It's now the full JSON, capped at 64 KB only
+against a runaway. The folded line stays one line by its CSS.
+
+**Findings:** `docs/image-generation-findings.md` gets "Parameters
+(2026-11-14)", with both tables, each row marked documented, measured or
+untried, and sources.
+
+Checked:
+- **Tests:**
+  - families and every value;
+  - the schema per family;
+  - OpenAI sizes, including every resolution × ratio within the limits;
+  - each refusal;
+  - parameters reaching the provider;
+  - the bodies for Antigravity, a Google key, the Codex sign-in and an OpenAI
+    key (JSON and multipart);
+  - the cutout from a JPEG and a PNG, with the edge fade and despill;
+  - the emulated, not-done and native transparency;
+  - the Settings table, marked and unmarked;
+  - the whole command and its cap.
+- **Mutation check:** 11 mutants, all killed:
+  - no `imageSize`;
+  - no max fit;
+  - no min fit;
+  - quality on Gemini;
+  - no green prompt;
+  - no key;
+  - no despill;
+  - the 300 cut back;
+  - no highlight;
+  - no format;
+  - JPEG with transparency.
+- **Full suite** on Windows: 2,427 total, 2,393 passing, 0 failing, 34 skipped.

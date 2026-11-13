@@ -1331,6 +1331,9 @@
         <label class="memory-label" for="settingsImage">Image — what draws when the model calls <code>generate_image</code></label>
         <select id="settingsImage" class="device-select settings-select"></select>
         <div class="section-item-note settings-note" id="settingsImageNote" role="status"></div>
+        <!-- What each image backend can be asked for, and its default (D411).
+             Read-only: the model chooses per picture; this says what it can. -->
+        <div class="image-params" id="settingsImageParams"></div>
         <label class="memory-label" for="settingsTts">TTS — the speech model</label>
         <select id="settingsTts" class="device-select settings-select"></select>
         <div class="section-item-note settings-note" id="settingsTtsNote" role="status"></div>

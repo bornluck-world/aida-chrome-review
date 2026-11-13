@@ -4464,6 +4464,32 @@ html[data-web] body.panel {
 /* A chat's Settings (D385): a select per model, and a line saying what it does now. */
 .settings-select { width: 100%; font-family: var(--mono); font-size: 11px; }
 .settings-note { display: block; margin: 2px 0 6px; }
+
+/* Settings → Image: both backends' parameters, read-only (D411). Two value
+   columns that wrap their lists rather than scroll, so it fits 345px. */
+.image-params { margin: 2px 0 10px; }
+.image-params-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.image-params-table th,
+.image-params-table td {
+  padding: 4px 5px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.image-params-table tr > th:first-child { width: 24%; font-weight: 600; }
+.image-params-table tr:first-child th { font-weight: 650; }
+.image-params-table .is-drawing { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.image-params-who,
+.image-params-note { color: var(--muted); font-weight: 400; font-size: 10px; }
+.image-params-default { font-weight: 600; }
+.image-params-values { font-family: var(--mono); }
 /* generate_image in Tools: shown, not chosen. */
 .tool-info { opacity: 0.85; cursor: default; }
 .tool-info input { cursor: not-allowed; }

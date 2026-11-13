@@ -1122,6 +1122,33 @@ whether it's offered and who draws, or why not.
   the model can't send another file on the machine to the vendor. A new picture
   in the chat changes the tool's text, so that turn reads the cached prefix
   again from the tools on.
+- **Size, shape and the rest** ([D411](SUMMARIZE.md#d411)). The model is
+  offered what the drawing backend takes, and anything else is refused in
+  words. Settings → Image shows both backends side by side, read-only: every
+  parameter, its default, and every value, with the one that draws in this
+  chat marked.
+  - **Gemini** (Antigravity, Google key):
+    - `resolution`: `512` (3.1 Flash Image only), `1K` (the default), `2K`,
+      `4K`;
+    - `aspect_ratio`: `1:1` `2:3` `3:2` `3:4` `4:3` `4:5` `5:4` `9:16` `16:9`
+      `21:9` `1:4` `4:1` `1:8` `8:1`;
+    - `transparent_background`, emulated: drawn on flat green, the green cut
+      out here, saved as PNG. Fine edges may keep a faint fringe.
+  - **Codex** (sign-in, OpenAI key):
+    - `resolution`: `1K` `2K` `4K`, a long edge of 1024, 2048 or 3840 px,
+      fitted to gpt-image-2's limits;
+    - `aspect_ratio`: the ten up to 3:1;
+    - `transparent_background`, native (PNG or WebP);
+    - `quality`: `low` `medium` `high` `auto`;
+    - `output_format`: `png` `jpeg` `webp`;
+    - `output_compression`: 0–100, for JPEG and WebP.
+  - Antigravity's `imageSize`, and the Codex sign-in's format and compression,
+    aren't sent by their own clients, so they're untried there. The full table
+    and its sources are in
+    [docs/image-generation-findings.md](docs/image-generation-findings.md#parameters-2026-11-14).
+- **The card shows the whole call**: every field the model sent, prompt
+  included, where it was cut at 300 characters. The folded line is still one
+  line.
 - **What the model sees.** It is told where the picture was saved, not shown
   it: a picture costs input tokens on every later request it stays in. Each
   picture in the chat has a tick, **Let model see**: ticked, it
