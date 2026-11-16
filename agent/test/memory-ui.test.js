@@ -32,7 +32,7 @@ class Node {
   set textContent(v) { this.children = []; this.own = String(v); }
   get classList() {
     return {
-      add: (c) => { if (!this.className.split(' ').includes(c)) this.className = `${this.className} ${c}`.trim(); },
+      add: (...cs) => { for (const c of cs) if (!this.className.split(' ').includes(c)) this.className = `${this.className} ${c}`.trim(); },
       contains: (c) => this.className.split(' ').includes(c),
       remove: (c) => { this.className = this.className.split(' ').filter((x) => x && x !== c).join(' '); },
       toggle: (c, on) => {
@@ -85,11 +85,12 @@ const buttons = (row) => row.all((n) => n.tag === 'button' && n.className !== 'm
 const grip = (row) => row.find((n) => n.className === 'memory-grip');
 const ids = (host) => host.children.map((n) => n.dataset.id);
 
-function lift({ replies = {}, sessionId = 's1' } = {}) {
+function lift({ replies = {}, sessionId = 's1', storage = new Map(), storageThrows = false } = {}) {
   const ids = {};
   for (const id of ['chatMemoryPanel', 'memoryLongList', 'memoryShortList', 'memoryCount', 'memoryState', 'memoryLongNew', 'memoryLongAdd',
     'memoryShortNew', 'memoryShortAdd', 'manageMemoryList', 'manageMemoryTitle', 'manageMemoryCaption', 'manageMemoryCount', 'manageMemoryNote',
-    'manageMemoryLong', 'manageMemoryShort', 'manageMemoryShortViews', 'manageMemoryByChat', 'manageMemoryAll', 'input']) ids[id] = new Node('div');
+    'manageMemoryLong', 'manageMemoryShort', 'manageMemoryShortViews', 'manageMemoryByChat', 'manageMemoryAll', 'input',
+    'memoryViewMd', 'memoryViewSource', 'manageMemoryViewMd', 'manageMemoryViewSource']) ids[id] = new Node('div');
   ids.chatMemoryPanel.append(ids.memoryLongList, ids.memoryShortList);
   const sent = [];
   const opened = [];
@@ -112,6 +113,12 @@ function lift({ replies = {}, sessionId = 's1' } = {}) {
     openFromManage: (id, section) => opened.push([id, section]),
     manageMatches: new Function(`${source('manageMatches')}\nreturn manageMatches;`)(),
     manageShown: new Function(`${source('manageShown')}\nreturn manageShown;`)(),
+    // Markdown drawn as a marked copy of the text, so a test can tell it was (D413).
+    renderMarkdown: (host, text) => { host.textContent = text; host.markdown = text; },
+    localStorage: {
+      getItem: (k) => { if (storageThrows) throw new Error('blocked'); return storage.get(k) ?? null; },
+      setItem: (k, v) => { if (storageThrows) throw new Error('blocked'); storage.set(k, String(v)); },
+    },
   };
   const code = [
     `let session = { id: ${JSON.stringify(sessionId)}, shortMemory: '' };`,
@@ -121,13 +128,15 @@ function lift({ replies = {}, sessionId = 's1' } = {}) {
     'let manageMemory = { long: [], chats: [] }; let manageMemoryView = "long"; let manageMemoryShortView = "bychat"; let manageMemoryWaiting = false;',
     panelJs.match(/^const MEMORY_FIRST_EMPTY = \{[\s\S]*?\n\};$/m)[0],
     panelJs.match(/^const MEMORY_VIEW_WORDS = \{[\s\S]*?\n\};$/m)[0],
-    ...['manageCount', 'manageChip', 'memoryChars', 'memoryRow', 'editMemoryRow', 'memoryDragPeers', 'placeMemoryRow', 'memoryOrderOf',
+    panelJs.match(/^const MEMORY_VIEW_KEY = .*$/m)[0],
+    panelJs.match(/^let memoryView = .*$/m)[0],
+    ...['readMemoryView', 'paintMemoryView', 'setMemoryView', 'manageCount', 'manageChip', 'memoryChars', 'memoryRow', 'editMemoryRow', 'memoryDragPeers', 'placeMemoryRow', 'memoryOrderOf',
       'startMemoryDrag', 'moveMemoryRow', 'memoryEditing', 'redrawHeldMemory', 'renderMemory', 'loadMemory',
       'memorySaved', 'tickLongMemory', 'refineMemoryLine', 'memoryRefinable', 'memoryHandlers', 'drawMemory', 'addMemoryLine', 'autoTickOn',
       'loadManageMemory', 'setManageMemoryView', 'setManageMemoryShortView', 'manageMemorySaved', 'manageShortLines', 'manageMemoryFields',
       'manageLongRow', 'manageShortRow', 'manageMemoryGroupHead', 'renderManageMemory'].map(source),
     `return {
-      renderMemory, drawMemory, memoryRow, tickLongMemory, addMemoryLine, autoTickOn, memoryChars,
+      renderMemory, drawMemory, memoryRow, setMemoryView, paintMemoryView, get memoryView() { return memoryView; }, tickLongMemory, addMemoryLine, autoTickOn, memoryChars,
       loadManageMemory, setManageMemoryView, setManageMemoryShortView, renderManageMemory,
       get session() { return session; }, set session(v) { session = v; }, get summary() { return conversationSummary; },
       search(q) { manageSearch = { memory: q }; },
@@ -243,7 +252,7 @@ test('Cancel puts the line back as it was, with its buttons, and nothing is sent
   const before = h.sent.length;
   button(tea, 'Cancel').handlers.click();
   assert.equal(h.sent.length, before);
-  assert.equal(tea.find((n) => n.className === 'memory-text').hidden, false);
+  assert.equal(tea.find((n) => n.className.split(' ').includes('memory-text')).hidden, false);
   assert.deepEqual(buttons(tea), ['Refine', 'Edit', 'Delete']);
 });
 
@@ -431,4 +440,74 @@ test('the wiring: Manage has a Memory tab and views; the worker has every memory
   assert.match(panelJs, /if \(event\.change === 'memory' && activeView === 'chat' && chatSection === 'memory'\) loadMemory\(\);/);
   assert.match(panelJs, /if \(name === 'memory'\) loadManageMemory\(\);/);
   assert.match(panelCss, /\.memory-tick \{ width: auto; margin: 2px 0 0; padding: 0;/);
+});
+
+const textOf = (row) => row.find((n) => n.className.split(' ').includes('memory-text'));
+
+test('memory lines are drawn as Markdown by default; Source shows them as stored, in both places, and is kept (D413)', async () => {
+  const lists = { long: [LISTS.long[0], { ...LISTS.long[1], text: '**likes** tea\n- green' }], short: LISTS.short };
+  const storage = new Map();
+  const h = lift({ storage, replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists }, [MSG.MEMORY_ALL]: { ok: true, data: { long: lists.long, chats: [] } } } });
+  assert.equal(h.memoryView, 'md', 'MD when nothing was chosen');
+  await h.renderMemory();
+  await h.loadManageMemory();
+  const tea = textOf(h.ids.memoryLongList.children[1]);
+  assert.equal(tea.markdown, '**likes** tea\n- green');
+  assert.ok(tea.classList.contains('md') && tea.classList.contains('memory-md'));
+  const manageTea = () => textOf(h.ids.manageMemoryList.find((n) => n.dataset?.id === 'f-aaaaaaaaaaaa'));
+  assert.equal(manageTea().markdown, '**likes** tea\n- green', 'Manage → Memory too');
+  // An empty first line keeps its plain hint.
+  const summary = textOf(h.ids.memoryShortList.children[0]);
+  assert.equal(summary.markdown, undefined);
+  assert.ok(summary.classList.contains('is-empty'));
+
+  h.setMemoryView('source');
+  assert.equal(storage.get('aida.memoryView'), 'source');
+  const plain = textOf(h.ids.memoryLongList.children[1]);
+  assert.equal(plain.markdown, undefined);
+  assert.equal(plain.textContent, '**likes** tea\n- green');
+  assert.ok(!plain.classList.contains('memory-md'));
+  assert.equal(manageTea().markdown, undefined, 'Manage redrawn too');
+  for (const [id, on] of [['memoryViewMd', 'false'], ['memoryViewSource', 'true'], ['manageMemoryViewMd', 'false'], ['manageMemoryViewSource', 'true']]) {
+    assert.equal(h.ids[id].attrs['aria-selected'], on, id);
+  }
+
+  // A panel opened later reads the choice back.
+  assert.equal(lift({ storage }).memoryView, 'source');
+  h.setMemoryView('md');
+  assert.equal(lift({ storage }).memoryView, 'md');
+});
+
+test('MD/Source with storage blocked: MD, and the switch still works for this panel (D413)', async () => {
+  const h = lift({ storageThrows: true, replies: { [MSG.SESSION_MEMORY]: { ok: true, data: LISTS } } });
+  assert.equal(h.memoryView, 'md');
+  await h.renderMemory();
+  h.setMemoryView('source');
+  assert.equal(h.memoryView, 'source');
+  assert.equal(textOf(h.ids.memoryLongList.children[1]).markdown, undefined);
+});
+
+test('Edit opens the stored text in MD too; a switch while a line is open waits for it (D413)', async () => {
+  const lists = { long: [LISTS.long[0], { ...LISTS.long[1], text: '**likes** tea' }], short: LISTS.short };
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
+  await h.renderMemory();
+  const tea = h.ids.memoryLongList.children[1];
+  button(tea, 'Edit').handlers.click();
+  assert.equal(tea.find((n) => n.className === 'memory-edit').value, '**likes** tea', 'the source, not the drawing');
+  h.setMemoryView('source');
+  assert.equal(h.ids.memoryLongList.children[1], tea, 'held while editing');
+  button(tea, 'Cancel').handlers.click();
+  assert.equal(textOf(h.ids.memoryLongList.children[1]).markdown, undefined, 'drawn as Source once put down');
+});
+
+test('MD | Source sits in the Memory tab heading and in Manage → Memory, MD first and chosen (D413)', () => {
+  for (const [md, src] of [['memoryViewMd', 'memoryViewSource'], ['manageMemoryViewMd', 'manageMemoryViewSource']]) {
+    assert.match(panelHtml, new RegExp(`id="${md}" type="button" aria-selected="true"[^>]*>MD<`));
+    assert.match(panelHtml, new RegExp(`id="${src}" type="button" aria-selected="false"[^>]*>Source<`));
+    assert.ok(panelHtml.indexOf(md) < panelHtml.indexOf(src));
+  }
+  const chat = panelHtml.slice(panelHtml.indexOf('id="chatMemoryPanel"'));
+  assert.ok(chat.indexOf('memoryViewMd') < chat.indexOf('memoryLongList'), 'in the heading, above the lists');
+  assert.match(panelCss, /\.memory-text\.memory-md \{ white-space: normal; \}/);
+  assert.match(panelJs, /\['memoryViewMd', 'md'\][^\n]*\n {2}el\(id\)\?\.addEventListener\('click', \(\) => setMemoryView\(view\)\);/);
 });

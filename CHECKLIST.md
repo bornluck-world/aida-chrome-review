@@ -69,6 +69,10 @@ Difficulty, on each point:
 - **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
 - **easy** · Try D408 live: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture" on Antigravity, a Google key and Codex. If a model still draws from words alone, consider passing the picture attached to the same message by default — D408
 
+## feat(memory)
+
+- **easy** · Look at memory drawn as Markdown (D413) in the panel, light and dark, at the narrowest width: a line with a list, a table, a code block and a long URL; then Source and back, and a reload keeping the choice — D413
+
 ## feat(manage)
 
 - **easy** · Try D412 in the panel: type in each Manage tab's search, switch tab and back (empty, every row listed), switch Uploads/Downloads and Long/Short (kept), and Show in Files from a pack card after a search elsewhere — D412

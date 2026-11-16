@@ -1211,6 +1211,10 @@
         <div class="section-head">
           <span>Memory</span>
           <span class="section-count" id="memoryCount"></span>
+          <nav class="manage-views memory-views" aria-label="How memory lines are shown">
+            <button class="models-tab active" id="memoryViewMd" type="button" aria-selected="true" title="Draw each line as Markdown, as a reply is">MD</button>
+            <button class="models-tab" id="memoryViewSource" type="button" aria-selected="false" title="Show each line exactly as it is stored and sent">Source</button>
+          </nav>
         </div>
         <p class="section-note">
           Ticked lines go into the system prompt of every turn, so they cost
@@ -1419,6 +1423,10 @@
       <section class="chat-section" id="manageMemoryPanel" hidden>
         <div class="models-head">
           <strong><span id="manageMemoryTitle">Long-term memory</span> <span class="section-count" id="manageMemoryCount"></span></strong>
+          <nav class="manage-views memory-views" aria-label="How memory lines are shown">
+            <button class="models-tab active" id="manageMemoryViewMd" type="button" aria-selected="true" title="Draw each line as Markdown, as a reply is">MD</button>
+            <button class="models-tab" id="manageMemoryViewSource" type="button" aria-selected="false" title="Show each line exactly as it is stored and sent">Source</button>
+          </nav>
           <button type="button" class="icon-button manage-refresh" id="manageMemoryRefresh" title="Read memory again">Refresh</button>
         </div>
         <div class="manage-caption-row">

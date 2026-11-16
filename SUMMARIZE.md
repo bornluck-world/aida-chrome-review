@@ -409,6 +409,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D410](#d410) | `generate_image` takes a mask where an OpenAI key draws: `mask_image`, a PNG with transparency the size of the first reference, sent as `mask` on `/v1/images/edits`; refused in words elsewhere | 2026-11-14 |
 | [D411](#d411) | `generate_image` parameters per backend: Gemini's 14 ratios and `512`–`4K`; OpenAI's 10 ratios, `1K`–`4K` as a fitted size, quality, format, compression; transparency on both (emulated on Gemini by a green key); Settings → Image shows both read-only; the card shows the whole call | 2026-11-14 |
 | [D412](#d412) | Manage: leaving Chat List, Scheduler List, Files or Memory empties that tab's search box and draws its list whole; a view inside a tab (Uploads/Downloads, Long/Short, Queue/By chat) keeps it | 2026-11-17 |
+| [D413](#d413) | Memory lines drawn as Markdown by default, in a chat's Memory tab and Manage → Memory; an MD \| Source switch in each heading, one choice for both, kept in the browser; Edit opens the source | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22774,3 +22775,30 @@ Checked:
   in Files after a search elsewhere; no view switch touching the search.
 - **Mutation check:** without the call in `setManageSection`, 3 tests fail.
 - **Full suite** on Windows: 2,430 total, 2,396 passing, 0 failing, 34 skipped.
+
+## D413
+
+**Memory lines drawn as Markdown, with a Source switch.** 2026-11-17.
+
+Asked: "memory -> md/source switch, default md".
+
+- **Where:** an MD | Source switch at the right of the chat's Memory tab
+  heading and of Manage → Memory's, styled as Manage's other view switches.
+- **MD**, the default, draws each line with `renderMarkdown`, as a reply is
+  drawn (`.memory-text.md.memory-md`, the transcript's rules one size down,
+  wide blocks scrolling inside the line). **Source** sets the text as stored,
+  as before.
+- **One choice** (`memoryView`) for both places; switching redraws both lists.
+  It's kept in `localStorage` under `aida.memoryView`; with storage blocked it
+  starts at MD and the switch works for that panel.
+- **Edit** always opens the stored text. A switch while a line is being edited
+  waits for it, as any other redraw does.
+- **An empty first line** keeps its plain hint in either view.
+
+Checked:
+- **Tests:** MD by default in both places; Source in both, with the buttons
+  marked; kept and read back; storage blocked; Edit giving the source; a switch
+  held while editing; the switch's place in the HTML.
+- **Mutation check:** 3 mutants, all killed: Source as the default; Manage not
+  redrawn; the choice ignored when drawing a line.
+- **Full suite** on Windows: 2,434 total, 2,400 passing, 0 failing, 34 skipped.

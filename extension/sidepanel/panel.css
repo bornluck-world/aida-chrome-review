@@ -954,6 +954,18 @@ body.panel { min-width: 360px; }
 .memory-tick { width: auto; margin: 2px 0 0; padding: 0; flex: 0 0 auto; }
 .memory-text { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.8em; overflow: auto; }
 .memory-text.is-empty { color: var(--muted); font-style: italic; }
+/* A line drawn as Markdown (D413): the transcript's rules, one size down, as
+   Overview's rendered view. Wide blocks scroll inside the line. */
+.memory-text.memory-md { white-space: normal; }
+.memory-md > :first-child { margin-top: 0; }
+.memory-md > :last-child { margin-bottom: 0; }
+.memory-md :is(h1, h2, h3, h4) { font-size: 12px; margin: 6px 0 2px; }
+.memory-md :is(p, ul, ol, pre, table, blockquote) { margin: 3px 0; }
+.memory-md :is(pre, table) { display: block; max-width: 100%; overflow-x: auto; }
+.memory-md :is(ul, ol) { padding-left: 16px; }
+/* MD | Source sits at the right of its heading; Manage's Refresh follows it. */
+.memory-views { margin-left: auto; align-self: center; }
+.memory-views + .manage-refresh { margin-left: 0; }
 .memory-edit { flex: 1 1 auto; min-width: 0; width: 100%; font-size: 11.5px; }
 /* Save and Cancel take Edit's and Delete's place, on the row of facts (D400). */
 .memory-save { color: var(--fg); font-weight: 650; }

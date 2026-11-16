@@ -14243,6 +14243,46 @@ let memoryLists = null;
 /** A redraw that waited for a line being edited to be saved or put down. */
 let memoryRedrawWaiting = false;
 
+/** Where the MD/Source choice is kept in this browser (D413). */
+const MEMORY_VIEW_KEY = 'aida.memoryView';
+
+/**
+ * How memory lines are drawn (D413): `md`, as Markdown, the way a reply is;
+ * or `source`, the text exactly as stored and sent. MD unless Source was
+ * chosen. One switch for the chat's Memory tab and Manage â†’ Memory. Edit
+ * always opens the source.
+ */
+let memoryView = readMemoryView();
+
+function readMemoryView() {
+  try {
+    return localStorage.getItem(MEMORY_VIEW_KEY) === 'source' ? 'source' : 'md';
+  } catch {
+    return 'md';
+  }
+}
+
+/** The MD/Source buttons in both places, showing the choice. */
+function paintMemoryView() {
+  for (const [id, view] of [['memoryViewMd', 'md'], ['memoryViewSource', 'source'], ['manageMemoryViewMd', 'md'], ['manageMemoryViewSource', 'source']]) {
+    el(id)?.classList.toggle('active', memoryView === view);
+    el(id)?.setAttribute('aria-selected', String(memoryView === view));
+  }
+}
+
+/** Switch MD/Source, keep it, and redraw both lists; a line being edited holds its redraw. */
+function setMemoryView(view) {
+  memoryView = view === 'source' ? 'source' : 'md';
+  try {
+    localStorage.setItem(MEMORY_VIEW_KEY, memoryView);
+  } catch {
+    // Kept for this panel only, then.
+  }
+  paintMemoryView();
+  drawMemory();
+  renderManageMemory();
+}
+
 /** What an empty first line says instead of nothing. */
 const MEMORY_FIRST_EMPTY = {
   long: 'Empty — Edit to write what every conversation should know.',
@@ -14311,7 +14351,13 @@ function memoryRow(f, opts = {}) {
   const text = document.createElement('div');
   text.className = 'memory-text';
   const said = String(f.text ?? '').trim();
-  text.textContent = said || (f.first ? MEMORY_FIRST_EMPTY[opts.scope] ?? '' : '');
+  if (said && memoryView !== 'source') {
+    // As a reply is drawn (D413); Source shows the stored text.
+    text.classList.add('md', 'memory-md');
+    renderMarkdown(text, said);
+  } else {
+    text.textContent = said || (f.first ? MEMORY_FIRST_EMPTY[opts.scope] ?? '' : '');
+  }
   text.classList.toggle('is-empty', !said);
   head.append(text);
 
@@ -17493,6 +17539,10 @@ el('manageMemoryLong')?.addEventListener('click', () => setManageMemoryView('lon
 el('manageMemoryShort')?.addEventListener('click', () => setManageMemoryView('short'));
 el('manageMemoryByChat')?.addEventListener('click', () => setManageMemoryShortView('bychat'));
 el('manageMemoryAll')?.addEventListener('click', () => setManageMemoryShortView('all'));
+for (const [id, view] of [['memoryViewMd', 'md'], ['memoryViewSource', 'source'], ['manageMemoryViewMd', 'md'], ['manageMemoryViewSource', 'source']]) {
+  el(id)?.addEventListener('click', () => setMemoryView(view));
+}
+paintMemoryView();
 
 /**
  * Refresh, on each Manage list (D371): read it again now. The lists already
