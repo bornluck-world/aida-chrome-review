@@ -25,6 +25,12 @@ import { openaiWindow, WINDOWS_PAGE, WINDOWS_READ } from './key-windows.js';
  * `.aida/models.json` under the provider's name (`selection.js`), so a new key
  * offers nothing until something is ticked.
  *
+ * An OpenRouter key (D416) is the same record with `vendor: 'openrouter'`: its
+ * list is every model OpenRouter serves, each with its own price, and only a
+ * model whose output is a picture, or text alone, can be ticked. A text model
+ * chats through the OpenAI-compatible adapter, a picture model draws through
+ * `POST /api/v1/images` (`providers/openrouter-key.js`).
+ *
  * A Google key (D380) is the same record with `vendor: 'google'`, answered by
  * the Antigravity adapter pointed at the public Gemini API
  * (`providers/antigravity.js`, `platform` mode), and billed to the Cloud
@@ -38,23 +44,29 @@ import { openaiWindow, WINDOWS_PAGE, WINDOWS_READ } from './key-windows.js';
 export const KEYS_DIR = 'keys';
 export const KEY_TYPE = 'codex-key';
 export const GOOGLE_KEY_TYPE = 'gemini-key';
-export const VENDORS = ['openai', 'google'];
+export const OPENROUTER_KEY_TYPE = 'openrouter-key';
+export const VENDORS = ['openai', 'google', 'openrouter'];
 /** The provider type that answers a vendor's key. */
-export const TYPE_OF_VENDOR = { openai: KEY_TYPE, google: GOOGLE_KEY_TYPE };
+export const TYPE_OF_VENDOR = { openai: KEY_TYPE, google: GOOGLE_KEY_TYPE, openrouter: OPENROUTER_KEY_TYPE };
 export const KEY_TYPES = new Set(Object.values(TYPE_OF_VENDOR));
 export const LABEL_MAX = 60;
 const KEY_MAX = 400;
 /** A key's id, its provider name and its file's: the vendor, then the name's slug (D381). */
-const ID = /^(openai|google)-[a-z0-9][a-z0-9-]{0,39}$/;
+const ID = /^(openai|google|openrouter)-[a-z0-9][a-z0-9-]{0,39}$/;
 
 export const OPENAI_API = 'https://api.openai.com/v1';
 export const GEMINI_API = 'https://generativelanguage.googleapis.com/v1beta';
+export const OPENROUTER_API = 'https://openrouter.ai/api/v1';
+/** Where an OpenRouter key's prices are read from: its own model list, live (D416). */
+export const OPENROUTER_MODELS_PAGE = 'https://openrouter.ai/models';
+/** OpenRouter's optional attribution header: the app's name, nothing of the user's. */
+export const OPENROUTER_HEADERS = { 'X-Title': 'AIDA' };
 
 /** The picture model a key uses until one is chosen on its card. */
 
 /** A record's vendor: what it says, or OpenAI for one written before there was a choice. */
 export function vendorOfKey(record) {
-  return record?.vendor === 'google' ? 'google' : 'openai';
+  return record?.vendor === 'google' || record?.vendor === 'openrouter' ? record.vendor : 'openai';
 }
 const LIST_TIMEOUT_MS = 15_000;
 
@@ -122,7 +134,7 @@ export function maskKey(key) {
   const k = String(key ?? '');
   if (k.length < 12) return '…';
   // Google's two shapes (D380): the classic `AIza…` and the newer `AQ.…`.
-  const kind = k.match(/^sk-(proj|svcacct|admin)-/)?.[0] ?? k.match(/^(AIza|AQ\.)/)?.[0];
+  const kind = k.match(/^sk-(proj|svcacct|admin|or-v1)-/)?.[0] ?? k.match(/^(AIza|AQ\.)/)?.[0];
   const head = kind ?? (k.startsWith('sk-') ? 'sk-' : '');
   return `${head}…${k.slice(-4)}`;
 }
@@ -156,8 +168,45 @@ export function modelKind(id, { methods = null, name = '' } = {}) {
   return 'other';
 }
 
+/**
+ * An OpenRouter model's kind (D416), from what it outputs rather than its id:
+ * `image` when it draws through `/api/v1/images`, `chat` when its only output
+ * is text, else the output it makes (`embedding`, `speech`, `video`,
+ * `decisions` …).
+ */
+export function openrouterKind(m) {
+  const out = Array.isArray(m?.output) ? m.output : [];
+  if (m?.imageParams || (out.includes('image') && m?.imageEndpoint)) return 'image';
+  if (out.length === 1 && out[0] === 'text') return 'chat';
+  const other = out.find((o) => o !== 'text') ?? out[0];
+  return { embeddings: 'embedding', transcription: 'transcribe' }[other] ?? other ?? 'other';
+}
+
+/**
+ * Whether an OpenRouter model can be ticked, and why not (D416): a picture
+ * model OpenRouter draws through `/api/v1/images`, or a model whose only
+ * output is text and which answers chat completions. Every other model is
+ * listed, searchable, and its box is off.
+ */
+export function openrouterTickable(m) {
+  const kind = openrouterKind(m);
+  if (kind === 'image') return { ok: true };
+  if (kind === 'chat') {
+    return m?.chatEndpoint === false
+      ? { ok: false, why: 'OpenRouter serves it only in batches, not in a chat.' }
+      : { ok: true };
+  }
+  return { ok: false, why: `Its output is ${(m?.output ?? []).join(' and ') || 'not a picture or text'}: only a picture model or a text-only model can be ticked.` };
+}
+
 /** A model's kind from its stored entry. */
-const kindOf = (m) => modelKind(m.id, { methods: m.methods, name: m.name });
+const kindOf = (m) => (Array.isArray(m?.output) ? openrouterKind(m) : modelKind(m.id, { methods: m.methods, name: m.name }));
+
+/** The ids a key's ticks may hold: every listed model, or on OpenRouter the tickable ones (D416). */
+export function tickableIds(record) {
+  const models = record?.models ?? [];
+  return new Set((vendorOfKey(record) === 'openrouter' ? models.filter((m) => openrouterTickable(m).ok) : models).map((m) => m.id));
+}
 
 /**
  * The models a key can make a picture with: an image model, and on Google one
@@ -168,6 +217,12 @@ export function imageModelsOf(record) {
   return (record?.models ?? [])
     .filter((m) => kindOf(m) === 'image' && (!google || m.methods?.includes('generateContent')))
     .map((m) => m.id);
+}
+
+/** An OpenRouter picture model's parameters, as `/images/models` listed them (D416), or null. */
+export function imageParamsOfModel(record, id) {
+  const m = (record?.models ?? []).find((x) => x.id === id);
+  return m?.imageParams && typeof m.imageParams === 'object' ? m.imageParams : null;
 }
 
 /** Kinds a tick offers in a chat's Settings rather than in the Chat picker (D385). */
@@ -210,6 +265,7 @@ export function keyModelLimits(record, id) {
   if (!m) return {};
   return {
     ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
+    ...(Number.isFinite(m.contextLength) ? { contextTokens: m.contextLength } : {}),
     ...(Number.isFinite(m.outputTokenLimit) ? { maxOutputTokens: m.outputTokenLimit } : {}),
     ...(typeof m.thinking === 'boolean' ? { thinking: m.thinking } : {}),
   };
@@ -217,6 +273,12 @@ export function keyModelLimits(record, id) {
 
 /** A model's context window and output ceiling for its card (D387), from Google's list or OpenAI's pages. */
 function windowOf(vendor, m) {
+  if (vendor === 'openrouter') {
+    return {
+      ...(Number.isFinite(m.contextLength) && m.contextLength > 0 ? { contextTokens: m.contextLength } : {}),
+      ...(Number.isFinite(m.maxOutput) && m.maxOutput > 0 ? { maxOutputTokens: m.maxOutput } : {}),
+    };
+  }
   if (vendor === 'google') {
     return {
       ...(Number.isFinite(m.inputTokenLimit) ? { contextTokens: m.inputTokenLimit } : {}),
@@ -246,9 +308,43 @@ function stageOf(status) {
   };
 }
 
+/** Dollars a token, as OpenRouter writes it, to dollars per 1M; null where it says nothing. */
+const perMillion = (value) => {
+  const n = Number(value);
+  return value === undefined || value === null || value === '' || !Number.isFinite(n) || n < 0 ? null : Math.round(n * 1e6 * 1e6) / 1e6;
+};
+
+/**
+ * An OpenRouter model's price from its own listing (D416), per 1M tokens:
+ * input, cached input (`input_cache_read`), cache write
+ * (`input_cache_write`), output, and for a picture model its picture output
+ * (`image_output`); with what a request, an input picture, a web search or
+ * reasoning costs where it says. Null when it lists none.
+ */
+export function openrouterPrice(m) {
+  const p = m?.pricing;
+  if (!p || typeof p !== 'object') return null;
+  const price = { in: perMillion(p.prompt) ?? 0 };
+  const put = (field, value) => { if (value !== null) price[field] = value; };
+  put('cached', perMillion(p.input_cache_read));
+  put('cacheWrite', perMillion(p.input_cache_write));
+  put('out', perMillion(p.completion));
+  put('pictureOut', perMillion(p.image_output));
+  put('imageTokenIn', perMillion(p.image_token));
+  put('reasoning', perMillion(p.internal_reasoning));
+  // Each, not per token.
+  const each = (value) => { const n = Number(value); return value !== undefined && Number.isFinite(n) && n > 0 ? n : null; };
+  if (each(p.image) !== null) price.imageIn = each(p.image);
+  if (each(p.request) !== null) price.request = each(p.request);
+  if (each(p.web_search) !== null) price.webSearch = each(p.web_search);
+  if (openrouterKind(m) === 'image') price.picture = true;
+  return price;
+}
+
 /** A key as the panel may see it. Never the key. */
 export function publicKey(record, { selected = [], now = Date.now() } = {}) {
   const vendor = vendorOfKey(record);
+  const openrouter = vendor === 'openrouter';
   return {
     id: record.id,
     label: record.label ?? record.id,
@@ -273,12 +369,17 @@ export function publicKey(record, { selected = [], now = Date.now() } = {}) {
       ...windowOf(vendor, m),
       // Google's word on its stage, from the last reply that carried one (D382).
       ...stageOf(record.modelStatus?.[m.id]),
-      // Its vendor's published price, where the page lists it (D384).
-      ...((price) => (price ? { price } : {}))(modelPrice(vendor, m.id, { now })),
+      // Its vendor's published price, where the page lists it (D384); on
+      // OpenRouter, its own listing's (D416).
+      ...((price) => (price ? { price } : {}))(openrouter ? openrouterPrice(m) : modelPrice(vendor, m.id, { now })),
+      // On OpenRouter, only a picture model or a text-only one can be ticked (D416).
+      ...(openrouter && !openrouterTickable(m).ok ? { tickable: false, untickable: openrouterTickable(m).why } : {}),
     })),
-    prices: priceSource(vendor),
-    // Where an OpenAI key's windows come from; a Google key's are its own list's (D387).
-    windows: vendor === 'openai' ? { page: WINDOWS_PAGE, read: WINDOWS_READ } : { list: true },
+    prices: openrouter
+      ? { page: OPENROUTER_MODELS_PAGE, read: new Date(record.checkedAt ?? now).toISOString().slice(0, 10), live: true }
+      : priceSource(vendor),
+    // Where an OpenAI key's windows come from; a Google or OpenRouter key's are its own list's (D387).
+    windows: vendor === 'openai' ? { page: WINDOWS_PAGE, read: WINDOWS_READ } : { list: true, from: openrouter ? 'OpenRouter' : 'Google' },
     selected,
   };
 }
@@ -312,7 +413,7 @@ export function cleanKeyLabel(raw) {
 /** A vendor as asked for: OpenAI unless it says Google. */
 export function cleanVendor(raw) {
   if (raw === undefined || raw === null || raw === '') return 'openai';
-  if (!VENDORS.includes(raw)) throw Object.assign(new Error('Vendor: openai or google.'), { code: 'invalid_vendor' });
+  if (!VENDORS.includes(raw)) throw Object.assign(new Error('Vendor: openai, google or openrouter.'), { code: 'invalid_vendor' });
   return raw;
 }
 
@@ -324,6 +425,12 @@ export function cleanSecret(raw, vendor = 'openai') {
   const key = typeof raw === 'string' ? raw.trim() : '';
   if (!key) throw Object.assign(new Error('Key: paste the API key.'), { code: 'invalid_key' });
   const plain = key.length <= KEY_MAX && key.length >= 20 && !/\s/.test(key);
+  if (vendor === 'openrouter') {
+    if (!plain || !/^sk-or-[A-Za-z0-9_-]+$/.test(key)) {
+      throw Object.assign(new Error('Key: an OpenRouter key starts with sk-or- and has no spaces.'), { code: 'invalid_key' });
+    }
+    return key;
+  }
   if (vendor === 'google') {
     if (!plain || !/^(AIza|AQ\.)[A-Za-z0-9._-]+$/.test(key)) {
       throw Object.assign(new Error('Key: a Google AI Studio key starts with AIza or AQ. and has no spaces.'), { code: 'invalid_key' });
@@ -344,9 +451,86 @@ export function labelTaken(label, records, except = null) {
 
 /** The models a key can call, from its vendor. Free, and the check that the key works. */
 export async function fetchKeyModels(key, { vendor = 'openai', fetchImpl = fetch, signal } = {}) {
+  if (vendor === 'openrouter') return fetchOpenRouterModels(key, { fetchImpl, signal });
   return vendor === 'google'
     ? fetchGoogleModels(key, { fetchImpl, signal })
     : fetchOpenAiModels(key, { fetchImpl, signal });
+}
+
+/** One OpenRouter read: JSON, or the error a key card says (D416). */
+async function openrouterGet(path, key, { fetchImpl, signal }) {
+  const limit = AbortSignal.timeout(LIST_TIMEOUT_MS);
+  let res;
+  try {
+    res = await fetchImpl(`${OPENROUTER_API}${path}`, {
+      headers: { authorization: `Bearer ${key}`, ...OPENROUTER_HEADERS },
+      signal: signal ? AbortSignal.any([signal, limit]) : limit,
+    });
+  } catch (err) {
+    throw Object.assign(new Error(limit.aborted ? 'OpenRouter did not answer within 15 s.' : `Could not reach OpenRouter: ${err.message}`), { code: 'connection_failed' });
+  }
+  const text = await res.text().catch(() => '');
+  if (res.status === 401 || res.status === 403) {
+    throw Object.assign(new Error(`OpenRouter refused the key (HTTP ${res.status}): ${errorText(text)}`), { code: 'key_refused' });
+  }
+  if (!res.ok) throw Object.assign(new Error(`OpenRouter answered HTTP ${res.status}: ${errorText(text)}`), { code: 'backend_error' });
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error('OpenRouter answered with something that is not JSON.'), { code: 'backend_error' });
+  }
+}
+
+const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
+
+/**
+ * OpenRouter's lists (D416). `GET /api/v1/key` first: the models list is
+ * public, so this is the call that says whether the key works. Then every
+ * model (`/models?output_modalities=all`; without it only text models come)
+ * and the picture models with the parameters each takes (`/images/models`).
+ * Kept to what the card and the calls read: id, name, date, window, input and
+ * output, which endpoints serve it, its price, and a picture model's
+ * parameters. Newest first.
+ */
+async function fetchOpenRouterModels(key, { fetchImpl, signal }) {
+  await openrouterGet('/key', key, { fetchImpl, signal });
+  const all = await openrouterGet('/models?output_modalities=all', key, { fetchImpl, signal });
+  // The picture list adds each model's parameters; without it, a picture
+  // model still draws, offered only a prompt.
+  let images = [];
+  try {
+    images = (await openrouterGet('/images/models', key, { fetchImpl, signal }))?.data ?? [];
+  } catch (err) {
+    if (err.code === 'key_refused') throw err;
+  }
+  const paramsOf = new Map((Array.isArray(images) ? images : [])
+    .filter((m) => typeof m?.id === 'string')
+    .map((m) => [m.id, m.supported_parameters && typeof m.supported_parameters === 'object' ? m.supported_parameters : {}]));
+  const list = Array.isArray(all?.data) ? all.data : [];
+  return list
+    .filter((m) => typeof m?.id === 'string' && m.id)
+    .map((m) => {
+      const endpoints = strings(m.endpoints);
+      const pricing = m.pricing && typeof m.pricing === 'object'
+        ? Object.fromEntries(Object.entries(m.pricing).filter(([, v]) => typeof v === 'string' || typeof v === 'number'))
+        : null;
+      return {
+        id: m.id,
+        created: Number.isFinite(m.created) ? m.created : null,
+        ...(typeof m.name === 'string' && m.name ? { name: m.name } : {}),
+        ...(Number.isFinite(m.context_length) ? { contextLength: m.context_length } : {}),
+        ...(Number.isFinite(m.top_provider?.max_completion_tokens) ? { maxOutput: m.top_provider.max_completion_tokens } : {}),
+        input: strings(m.architecture?.input_modalities),
+        output: strings(m.architecture?.output_modalities),
+        // Which calls serve it; an older listing without `endpoints` is taken to chat.
+        chatEndpoint: endpoints.length ? endpoints.includes('/api/v1/chat/completions') : true,
+        imageEndpoint: endpoints.includes('/api/v1/images') || paramsOf.has(m.id),
+        params: strings(m.supported_parameters),
+        ...(pricing ? { pricing } : {}),
+        ...(paramsOf.has(m.id) ? { imageParams: paramsOf.get(m.id) } : {}),
+      };
+    })
+    .sort((a, b) => (b.created ?? 0) - (a.created ?? 0) || a.id.localeCompare(b.id));
 }
 
 /**

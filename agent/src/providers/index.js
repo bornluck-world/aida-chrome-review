@@ -9,7 +9,8 @@ import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccount
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
-import { listKeys, readKey, isKeyId, KEY_TYPE, GOOGLE_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
+import { listKeys, readKey, isKeyId, KEY_TYPE, GOOGLE_KEY_TYPE, OPENROUTER_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
+import { createOpenRouterKeyProvider } from './openrouter-key.js';
 import { aidaHome } from '../config.js';
 
 /**
@@ -49,6 +50,9 @@ const FACTORIES = {
   // A Google AI Studio key (D380): the Antigravity adapter, sent to the
   // public Gemini API with the key.
   [GOOGLE_KEY_TYPE]: (args) => createAntigravityProvider({ ...args, config: { ...args.config, platform: true } }),
+  // An OpenRouter key (D416): chat through the OpenAI-compatible adapter,
+  // pictures through OpenRouter's Images API.
+  [OPENROUTER_KEY_TYPE]: createOpenRouterKeyProvider,
 };
 
 /**

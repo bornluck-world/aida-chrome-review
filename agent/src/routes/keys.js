@@ -2,15 +2,15 @@ import { Router } from 'express';
 
 import {
   listKeys, readKey, writeKey, removeKey, publicKey, keyIdFrom, cleanKeyLabel, cleanSecret,
-  labelTaken, fetchKeyModels, cleanVendor, vendorOfKey, TYPE_OF_VENDOR,
+  labelTaken, fetchKeyModels, cleanVendor, vendorOfKey, TYPE_OF_VENDOR, tickableIds,
 } from '../providers/api-keys.js';
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 
 /**
- * Model → Keys (D379): OpenAI Platform keys and Google AI Studio keys (D380),
- * as many as you like.
+ * Model → Keys (D379): OpenAI Platform keys, Google AI Studio keys (D380) and
+ * OpenRouter keys (D416), as many as you like.
  *
  * Each one is checked with `GET /v1/models` before it is kept — that call is
  * free and is the list of what the key can call — and becomes the provider
@@ -154,7 +154,8 @@ export function keyRoutes(ctx) {
     if (!Array.isArray(models) || models.some((m) => typeof m !== 'string')) {
       return res.status(400).json({ error: 'invalid_request', detail: 'models is a list of model ids.' });
     }
-    const listed = new Set((record.models ?? []).map((m) => m.id));
+    // On OpenRouter only a picture model or a text-only one (D416).
+    const listed = tickableIds(record);
     const selected = setSelectedModels(record.id, models.filter((m) => listed.has(m)), { home: home() });
     res.json({ selected });
   });

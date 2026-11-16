@@ -5,7 +5,7 @@ import { UPLOADS_DIR } from '../uploads.js';
 import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES } from '../providers/api-keys.js';
 import {
-  BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, ratiosFor, resolutionsFor,
+  BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { cutOut } from './cutout.js';
 
@@ -95,9 +95,22 @@ export function pictureStatus(route) {
 /**
  * For Settings → Image (D411): both families' parameters with their defaults
  * and every value, and `family`, the one that draws in this chat, or null.
+ * An OpenRouter column is added when an OpenRouter model draws, with that
+ * model's own values, or when `openrouterKeys` says there is an OpenRouter key
+ * (D416).
  */
-export function pictureParams(route) {
-  return { family: route.offered ? imageFamily(route.imageProvider ?? route.type) : null, params: imageParamsTable() };
+export function pictureParams(route, { openrouterKeys = false } = {}) {
+  const family = route.offered ? imageFamily(route.imageProvider ?? route.type) : null;
+  if (family === 'openrouter') {
+    return { family, model: route.model ?? null, params: imageParamsTable(openrouterSpec(route.imageProvider?.imageParamsOf?.(route.model))) };
+  }
+  return { family, params: imageParamsTable(openrouterKeys ? null : undefined) };
+}
+
+/** What an OpenRouter picture model takes (D416): the model asked for, or the key's first ticked. */
+function openrouterSpecOf(provider, model = null) {
+  const drawing = model ?? provider?.pictureModels?.()[0] ?? null;
+  return openrouterSpec(drawing ? provider?.imageParamsOf?.(drawing) : null);
 }
 
 /** How many of a conversation's pictures the tool lists, newest first (D408). */
@@ -161,34 +174,15 @@ export function conversationPictures(session, limit = LISTED_PICTURES) {
  * picture plus a prompt is the tool's other half, and a model that has to dig
  * a path out of an old message draws from the words alone instead.
  */
-export function imageTool(provider, { pictures = [] } = {}) {
+export function imageTool(provider, { pictures = [], model = null } = {}) {
   const family = imageFamily(provider);
+  if (family === 'openrouter') return openrouterImageTool(provider, { pictures, model });
   const openai = family === 'openai';
   const transparent = family !== null;
   const resolutions = resolutionsFor(family);
-  const listed = pictures.length
-    ? [
-      '\n\nPictures in this conversation, newest first. Pass a path in `reference_images` to use it:',
-      ...pictures.map((p) => `\n- ${p.path}${p.name ? ` (${p.name})` : ''} — ${p.from === 'made' ? 'made by generate_image' : 'attached by the user'}`),
-    ].join('')
-    : '';
   return {
     name: IMAGE_TOOL,
-    description: [
-      'Make a picture. Two ways: from a prompt alone, or from pictures plus a prompt — change a picture, restyle it,',
-      'put its subject in a new scene, combine several, or take after one.',
-      'Use it when the user asks for an image, illustration, icon, logo, photo-like scene, poster, comic or any',
-      'other picture, or to change one.',
-      'When the user attached a picture, or speaks of one ("this", "it", "the photo", "the last one", "like that"),',
-      'pass its path in `reference_images`; without it the image model never sees the picture and draws from your words alone.',
-      'Pictures the user attached in this chat, made ones (downloads folder), uploads, and pictures in this chat\'s',
-      'working folder can be used; a path or just its file name both work.',
-      'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
-      'not the picture itself, so describe what you asked for rather than what you see.',
-      'Write the prompt in full: subject, style, composition, colours, any text to show; with a reference, say what to keep and what to change.',
-      'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same',
-      'picture unless the user asks for another try.',
-    ].join(' ') + listed,
+    description: imageToolDescription(pictures),
     input_schema: {
       type: 'object',
       properties: {
@@ -247,6 +241,125 @@ export function imageTool(provider, { pictures = [] } = {}) {
       },
       required: ['prompt'],
     },
+  };
+}
+
+/** The tool's opening, the same whatever draws. */
+function imageToolDescription(pictures) {
+  const listed = pictures.length
+    ? [
+      '\n\nPictures in this conversation, newest first. Pass a path in `reference_images` to use it:',
+      ...pictures.map((p) => `\n- ${p.path}${p.name ? ` (${p.name})` : ''} — ${p.from === 'made' ? 'made by generate_image' : 'attached by the user'}`),
+    ].join('')
+    : '';
+  return [
+    'Make a picture. Two ways: from a prompt alone, or from pictures plus a prompt — change a picture, restyle it,',
+    'put its subject in a new scene, combine several, or take after one.',
+    'Use it when the user asks for an image, illustration, icon, logo, photo-like scene, poster, comic or any',
+    'other picture, or to change one.',
+    'When the user attached a picture, or speaks of one ("this", "it", "the photo", "the last one", "like that"),',
+    'pass its path in `reference_images`; without it the image model never sees the picture and draws from your words alone.',
+    'Pictures the user attached in this chat, made ones (downloads folder), uploads, and pictures in this chat\'s',
+    'working folder can be used; a path or just its file name both work.',
+    'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
+    'not the picture itself, so describe what you asked for rather than what you see.',
+    'Write the prompt in full: subject, style, composition, colours, any text to show; with a reference, say what to keep and what to change.',
+    'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same',
+    'picture unless the user asks for another try.',
+  ].join(' ') + listed;
+}
+
+/**
+ * The tool for an OpenRouter picture model (D416): only the parameters that
+ * model lists, each with only its values. References only where it takes
+ * them, up to its own count.
+ */
+function openrouterImageTool(provider, { pictures, model }) {
+  const spec = openrouterSpecOf(provider, model);
+  const maxRefs = Math.min(MAX_REFERENCES, spec.maxReferences);
+  return {
+    name: IMAGE_TOOL,
+    description: imageToolDescription(pictures) + (maxRefs ? '' : '\n\nThis image model takes no reference pictures: it draws from the prompt alone.'),
+    input_schema: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'What to draw, or what to change in the reference pictures.' },
+        ...(spec.ratios.length
+          ? { aspect_ratio: { type: 'string', enum: spec.ratios, description: 'The shape. Leave it out to let the image model choose.' } }
+          : {}),
+        ...(spec.resolutions.length
+          ? { resolution: { type: 'string', enum: spec.resolutions, description: 'How large. Leave it out for the model\'s own size. Larger takes longer.' } }
+          : {}),
+        ...(maxRefs
+          ? {
+            reference_images: {
+              type: 'array', items: { type: 'string' }, maxItems: maxRefs,
+              description: `Up to ${maxRefs} pictures to change or to take after, by path or file name.`,
+            },
+          }
+          : {}),
+        transparent_background: {
+          type: 'boolean',
+          description: spec.transparent === 'native'
+            ? 'A transparent background, for a cutout or an icon. PNG or WebP only.'
+            : 'A transparent background, for a cutout or an icon: drawn on flat green and cut out, saved as PNG. Fine edges'
+              + ' such as hair may keep a faint fringe, and a subject that is itself bright green should not ask for it.',
+        },
+        ...(spec.qualities.length ? { quality: { type: 'string', enum: spec.qualities, description: 'Leave it out for the model\'s own. Higher takes longer.' } } : {}),
+        ...(spec.formats.length ? { output_format: { type: 'string', enum: spec.formats, description: 'The file type. Leave it out for the model\'s own.' } } : {}),
+        ...(spec.compression
+          ? {
+            output_compression: {
+              type: 'integer', minimum: spec.compression.min, maximum: spec.compression.max,
+              description: `For jpeg or webp only: ${spec.compression.min}–${spec.compression.max}, the highest the least compressed.`,
+            },
+          }
+          : {}),
+      },
+      required: ['prompt'],
+    },
+  };
+}
+
+/** `checkParams` for an OpenRouter picture model (D416): each value against the model's own list. */
+function checkOpenRouterParams(provider, input, model) {
+  const spec = openrouterSpecOf(provider, model);
+  const no = (refused) => ({ refused });
+  const oneOf = (name, value, list) => {
+    if (value === null) return null;
+    if (!list.length) return no(`This image model takes no ${name}.`);
+    return list.includes(value) ? null : no(`${name} is one of ${list.join(', ')}.`);
+  };
+  const aspectRatio = input?.aspect_ratio ?? null;
+  const resolution = input?.resolution ?? null;
+  const quality = input?.quality ?? null;
+  const outputFormat = input?.output_format ?? null;
+  const compression = input?.output_compression ?? null;
+  const transparent = input?.transparent_background === true;
+  const refused = oneOf('aspect_ratio', aspectRatio, spec.ratios)
+    ?? oneOf('resolution', resolution, spec.resolutions)
+    ?? oneOf('quality', quality, spec.qualities)
+    ?? oneOf('output_format', outputFormat, spec.formats);
+  if (refused) return refused;
+  if (compression !== null) {
+    if (!spec.compression) return no('This image model takes no output_compression.');
+    if (!Number.isInteger(compression) || compression < spec.compression.min || compression > spec.compression.max) {
+      return no(`output_compression is a whole number from ${spec.compression.min} to ${spec.compression.max}.`);
+    }
+    if (outputFormat !== 'jpeg' && outputFormat !== 'webp') return no('output_compression is for jpeg or webp only; set output_format.');
+  }
+  const native = spec.transparent === 'native';
+  if (transparent && native && outputFormat && outputFormat !== 'png' && outputFormat !== 'webp') {
+    return no('A transparent background needs png or webp.');
+  }
+  const asked = Array.isArray(input?.reference_images) ? input.reference_images.length : 0;
+  if (asked > spec.maxReferences) {
+    return no(spec.maxReferences ? `This image model takes at most ${spec.maxReferences} reference pictures.` : 'This image model takes no reference pictures.');
+  }
+  return {
+    family: 'openrouter', aspectRatio, resolution, quality, outputFormat, compression, transparent,
+    // Drawn on green and cut out where the model has no transparency of its own.
+    cutting: transparent && !native,
   };
 }
 
@@ -394,8 +507,9 @@ export function imageFileName(prompt, mediaType) {
  * Returns them normalised, or `{ refused }` with the reason for the model:
  * a value the backend doesn't take is said, never quietly dropped.
  */
-export function checkParams(provider, input) {
+export function checkParams(provider, input, model = null) {
   const family = imageFamily(provider);
+  if (family === 'openrouter') return checkOpenRouterParams(provider, input, model);
   const openai = family === 'openai';
   const no = (refused) => ({ refused });
   const aspectRatio = input?.aspect_ratio ?? null;
@@ -445,7 +559,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (prompt.length > PROMPT_MAX) {
     return { payload: { status: 'refused', detail: `The prompt is over ${PROMPT_MAX} characters.` }, note: 'No picture' };
   }
-  const asked = checkParams(provider, input);
+  const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
   const { aspectRatio, resolution, quality, outputFormat, compression, transparent, family } = asked;
   const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached });
@@ -459,8 +573,9 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
 
   // Gemini cannot draw transparency, so it draws on green and the green is
-  // cut out below (D411).
-  const cutting = transparent && family === 'gemini';
+  // cut out below (D411); nor can an OpenRouter model that lists no
+  // background (D416).
+  const cutting = asked.cutting ?? (transparent && family === 'gemini');
   const started = Date.now();
   let made;
   try {
@@ -529,6 +644,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
       ...(transparent ? { transparent: cutting ? (cutoutNote ? 'not done' : 'emulated') : 'native' } : {}),
+      // What OpenRouter says the picture cost, in dollars (D416).
+      ...(Number.isFinite(made.cost) ? { cost: made.cost } : {}),
       seconds,
       detail: [
         cutoutNote,
@@ -536,6 +653,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       ].filter(Boolean).join(' '),
     },
     image,
-    note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'}${cutting && !cutoutNote ? ' · cut out' : ''} · ${seconds} s`,
+    note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'}${cutting && !cutoutNote ? ' · cut out' : ''}`
+      + `${Number.isFinite(made.cost) ? ` · $${made.cost.toFixed(made.cost < 0.01 ? 4 : 2)}` : ''} · ${seconds} s`,
   };
 }

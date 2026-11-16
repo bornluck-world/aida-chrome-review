@@ -359,3 +359,26 @@ test('a model that draws, or an agent too old to say, keeps "the chat model’s 
     assert.equal(options(h.nodes.settingsImage)[0][1], 'Default — the chat model’s own', String(chat?.type ?? chat));
   }
 });
+
+test('Settings → Image gains an OpenRouter column, marked with the model that draws when one does (D416)', async () => {
+  const spec = { ratios: ['1:1', '16:9'], resolutions: ['1K', '2K'], qualities: [], formats: ['png'], compression: null, transparent: 'native', maxReferences: 4 };
+  const h = lift({
+    media: {
+      ...MEDIA,
+      image: { offered: true, setting: 'default', provider: 'openrouter-main', label: 'Main', type: 'openrouter-key', model: 'acme/draw-1' },
+      imageParams: { family: 'openrouter', model: 'acme/draw-1', params: imageParamsTable(spec) },
+    },
+  });
+  await h.loadChatMedia();
+  const table = h.nodes.settingsImageParams.find((n) => n.tag === 'table');
+  const [head, ...rows] = table.children;
+  assert.deepEqual(head.children.map((c) => c.textContent), [
+    'Parameter', 'GeminiAntigravity · Google key', 'CodexCodex sign-in · OpenAI key', 'OpenRouter · draws hereOpenRouter key · acme/draw-1',
+  ]);
+  assert.deepEqual(head.children.map((c) => c.className), ['', '', '', 'is-drawing']);
+  const cell = (name) => rows.find((r) => r.dataset.param === name).children[3];
+  assert.equal(cell('aspect_ratio').find((n) => n.className === 'image-params-values').textContent, '1:1 · 16:9');
+  assert.equal(cell('quality').textContent, '—', 'this model takes none');
+  assert.match(cell('transparent_background').textContent, /native/);
+  assert.equal(h.nodes.settingsImageNote.textContent, 'Offered — draws with acme/draw-1 through OpenRouter key Main');
+});

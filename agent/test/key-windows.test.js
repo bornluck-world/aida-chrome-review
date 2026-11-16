@@ -52,7 +52,7 @@ test('a key\'s card has each model\'s window: Google\'s list for a Google key, t
   });
   assert.deepEqual([google.models[0].contextTokens, google.models[0].maxOutputTokens], [1_048_576, 65_536]);
   assert.equal('contextTokens' in google.models[1], false);
-  assert.deepEqual(google.windows, { list: true });
+  assert.deepEqual(google.windows, { list: true, from: 'Google' }, 'whose list, said since OpenRouter has one too (D416)');
   // A Google model's window is never looked up in OpenAI's table.
   const named = publicKey({ id: 'google-y', label: 'G', vendor: 'google', key: 'k', models: [{ id: 'gpt-5.5' }] });
   assert.equal('contextTokens' in named.models[0], false);

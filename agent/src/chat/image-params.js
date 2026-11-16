@@ -8,6 +8,11 @@
  * a Codex sign-in and an OpenAI key — draws through the Images API (gpt-image).
  * Values from the vendors' documentation (docs/image-generation-findings.md,
  * "Parameters"); which of them the subscriptions honour is marked there.
+ *
+ * A third, **OpenRouter** (D416), draws through OpenRouter's Images API, and
+ * each of its picture models lists what it takes (`/images/models`):
+ * `openrouterSpec` reads one model's list, and the tool offers that model
+ * only those.
  */
 
 /** Every ratio Gemini's `imageConfig.aspectRatio` takes. */
@@ -33,12 +38,45 @@ const LONG_EDGE = { '1K': 1024, '2K': 2048, '4K': OPENAI_MAX_EDGE };
 const GEMINI_TYPES = new Set(['antigravity', 'antigravity-cli', 'gemini-key']);
 const OPENAI_TYPES = new Set(['codex', 'codex-key']);
 
-/** `gemini`, `openai`, or null for a provider of neither. */
+/** `gemini`, `openai`, `openrouter`, or null for a provider of none. */
 export function imageFamily(provider) {
   const type = typeof provider === 'string' ? provider : provider?.type;
   if (GEMINI_TYPES.has(type)) return 'gemini';
   if (OPENAI_TYPES.has(type)) return 'openai';
+  if (type === 'openrouter-key') return 'openrouter';
   return null;
+}
+
+/**
+ * Every value OpenRouter's Images API documents (D416). A model takes the ones
+ * its `/images/models` entry lists, often fewer.
+ */
+export const OPENROUTER_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '1:2', '2:1', '9:21', '21:9', '1:4', '4:1', '1:8', '8:1'];
+export const OPENROUTER_RESOLUTIONS = ['512', '768', '1K', '1.5K', '2K', '4K'];
+export const OPENROUTER_QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+export const OPENROUTER_FORMATS = ['png', 'jpeg', 'webp', 'gif', 'svg'];
+
+/**
+ * What one OpenRouter picture model takes (D416), from its `/images/models`
+ * entry: `{ type: 'enum', values }` or `{ type: 'range', min, max }` per
+ * parameter. `auto` is left out of the ratios, as leaving the shape out is the
+ * same. A transparent background is `native` where `background` lists
+ * `transparent`, otherwise `emulated`: drawn on green and cut out, as on
+ * Gemini. With no list at all, the model is offered a prompt alone.
+ */
+export function openrouterSpec(params) {
+  const p = params && typeof params === 'object' ? params : {};
+  const enumOf = (k) => (p[k]?.type === 'enum' && Array.isArray(p[k].values) ? p[k].values.filter((v) => typeof v === 'string') : []);
+  const range = (k) => (p[k]?.type === 'range' ? { min: Number.isInteger(p[k].min) ? p[k].min : 0, max: Number.isInteger(p[k].max) ? p[k].max : 100 } : null);
+  return {
+    ratios: enumOf('aspect_ratio').filter((v) => v !== 'auto'),
+    resolutions: enumOf('resolution'),
+    qualities: enumOf('quality'),
+    formats: enumOf('output_format'),
+    compression: range('output_compression'),
+    transparent: enumOf('background').includes('transparent') ? 'native' : 'emulated',
+    maxReferences: range('input_references')?.max ?? 0,
+  };
 }
 
 /** The ratios a family takes. */
@@ -93,10 +131,51 @@ export const CUTOUT_PROMPT = 'Isolated on a flat, solid, pure green (#00FF00) ba
   + ' with no shadow, gradient, floor or reflection, and no green anywhere in the subject itself.';
 
 /**
- * Every parameter of both families, with its default and every value it
- * takes, for the table in Settings → Image (D411). Read-only there.
+ * The OpenRouter column of Settings → Image (D416): the drawing model's own
+ * values when an OpenRouter model draws (`spec`), or everything the API
+ * documents, each model taking some, when none does (`null`).
  */
-export function imageParamsTable() {
+function openrouterColumn(spec) {
+  const any = spec === null;
+  const values = (mine, all) => (any ? all : mine);
+  const cell = (list, all, extra = {}) => (any || list.length ? { default: 'model’s choice', values: values(list, all), ...extra } : null);
+  const some = any ? { note: 'each model takes some of these; its own show when it draws' } : {};
+  return {
+    resolution: cell(spec?.resolutions ?? [], OPENROUTER_RESOLUTIONS, some),
+    aspect_ratio: cell(spec?.ratios ?? [], OPENROUTER_RATIOS, some),
+    transparent_background: {
+      default: 'off',
+      values: ['on', 'off'],
+      note: any
+        ? 'native where the model lists background (PNG or WebP), else drawn on green and cut out'
+        : (spec.transparent === 'native' ? 'native; PNG or WebP only' : 'emulated: drawn on green, cut out by the agent, saved as PNG'),
+    },
+    quality: cell(spec?.qualities ?? [], OPENROUTER_QUALITIES, some),
+    output_format: cell(spec?.formats ?? [], OPENROUTER_FORMATS, some),
+    output_compression: any || spec.compression
+      ? { default: 'model’s choice', values: [any ? '0–100' : `${spec.compression.min}–${spec.compression.max}`], note: 'JPEG and WebP only' }
+      : null,
+    reference_images: any
+      ? { default: 'none', values: ['as the model lists'], note: 'up to 16 on most' }
+      : (spec.maxReferences > 0 ? { default: 'none', values: [`up to ${spec.maxReferences}`] } : null),
+    mask_image: null,
+  };
+}
+
+/**
+ * Every parameter of both families, with its default and every value it
+ * takes, for the table in Settings → Image (D411). Read-only there. With
+ * `openrouter` given (a model's spec, or null for none drawing), each row has
+ * an OpenRouter column too (D416); left out, it has none.
+ */
+export function imageParamsTable(openrouter = undefined) {
+  const rows = imageParamsRows();
+  if (openrouter === undefined) return rows;
+  const column = openrouterColumn(openrouter);
+  return rows.map((row) => ({ ...row, openrouter: column[row.name] ?? null }));
+}
+
+function imageParamsRows() {
   return [
     {
       name: 'resolution',

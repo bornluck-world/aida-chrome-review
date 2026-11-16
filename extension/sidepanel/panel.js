@@ -11053,7 +11053,7 @@ let providerCache = [];
 const SUB_TYPES = new Set(['antigravity', 'antigravity-cli', 'codex', 'claude']);
 
 /** Provider types that are keys from Model → Keys: OpenAI's (D379) and Google's (D380). */
-const KEY_TYPES = new Set(['codex-key', 'gemini-key']);
+const KEY_TYPES = new Set(['codex-key', 'gemini-key', 'openrouter-key']);
 
 /** The subscription an account belongs to: `claude-2` → `claude` (D344). */
 function subTypeOf(id) {
@@ -14044,6 +14044,7 @@ const mediaKey = (ref) => `${ref.provider}::${ref.model}`;
 function mediaOwner(ref) {
   if (ref.type === 'gemini-key') return `Google key ${ref.label}`;
   if (ref.type === 'codex-key') return `OpenAI key ${ref.label}`;
+  if (ref.type === 'openrouter-key') return `OpenRouter key ${ref.label}`;
   return ref.label ?? ref.provider;
 }
 
@@ -14082,6 +14083,11 @@ function renderImageParams(info) {
     return;
   }
   const families = [['gemini', 'Gemini', 'Antigravity · Google key'], ['openai', 'Codex', 'Codex sign-in · OpenAI key']];
+  // OpenRouter (D416): there when the agent sends its column, with the
+  // drawing model's own values when one of its models draws.
+  if (rows.some((row) => 'openrouter' in row)) {
+    families.push(['openrouter', 'OpenRouter', info.family === 'openrouter' && info.model ? `OpenRouter key · ${info.model}` : 'OpenRouter key']);
+  }
   const table = document.createElement('table');
   table.className = 'image-params-table';
   const head = document.createElement('tr');
@@ -18608,12 +18614,23 @@ function renderKeys(keys) {
 }
 
 /** The vendors on Model → Keys, in the order their groups are drawn. */
-const KEY_VENDORS = [['openai', 'OpenAI (Codex)'], ['google', 'Google AI Studio (Gemini)']];
+const KEY_VENDORS = [['openai', 'OpenAI (Codex)'], ['google', 'Google AI Studio (Gemini)'], ['openrouter', 'OpenRouter']];
+
+/** A vendor as a key card says it. */
+function keyVendorName(vendor) {
+  return { google: 'Google', openrouter: 'OpenRouter' }[vendor] ?? 'OpenAI';
+}
+
+/** What a vendor's key looks like, for the field it is pasted into. */
+function keySecretShape(vendor) {
+  return { google: 'AIza… or AQ.…', openrouter: 'sk-or-v1-…' }[vendor] ?? 'sk-…';
+}
 
 /** What each vendor's heading on Model → Keys says on hover. */
 const KEY_VENDOR_NOTES = {
   openai: 'Keys from platform.openai.com. Turns go to OpenAI’s API and are billed to the key’s organization, not a ChatGPT plan.',
   google: 'Keys from aistudio.google.com. Turns go to the Gemini API and are billed to the key’s Cloud project, not a Google One plan.',
+  openrouter: 'Keys from openrouter.ai. A ticked text model chats and a ticked picture model draws, both through OpenRouter, billed to the key’s OpenRouter credits.',
 };
 
 /**
@@ -18701,7 +18718,10 @@ function keyPriceText(price, fast = false) {
   } else {
     parts.push(`${usd(rate.in)} in`);
     if (rate.cached != null) parts.push(`${usd(rate.cached)} cached`);
-    if (rate.out != null) parts.push(`${usd(rate.out)} ${rate.picture ? 'picture out' : 'out'}`);
+    // OpenRouter lists what writing the cache costs too (D416).
+    if (rate.cacheWrite != null) parts.push(`${usd(rate.cacheWrite)} cache write`);
+    if (rate.out != null) parts.push(`${usd(rate.out)} ${rate.picture && rate.pictureOut == null ? 'picture out' : 'out'}`);
+    if (rate.pictureOut != null) parts.push(`${usd(rate.pictureOut)} picture out`);
     unit = ' per 1M tokens';
   }
   let text = `${parts.join(' · ')}${unit}`;
@@ -18719,7 +18739,7 @@ function keyWindowTitle(m, source = null) {
   if (m.maxOutputTokens) lines.push(`At most ${said(m.maxOutputTokens)} tokens out`);
   lines.push(source?.page
     ? `From OpenAI’s model pages, read ${priceDay(source.read)}. A turn through this key still budgets 128k.`
-    : 'From Google’s model list for this key.');
+    : `From ${source?.from ?? 'Google'}’s model list for this key.`);
   return lines.join('\n');
 }
 
@@ -18731,6 +18751,8 @@ function keyPriceTitle(price, source = null) {
     if (rate.cached != null) bits.push(`cached ${usd(rate.cached)}`);
     if (rate.out != null) bits.push(`${price.picture ? 'picture output' : 'output'} ${usd(rate.out)}`);
     if (rate.write30 != null) bits.push(`cache write ${usd(rate.write30)} (30 min) / ${usd(rate.write12h)} (12 h)`);
+    if (rate.cacheWrite != null) bits.push(`cache write ${usd(rate.cacheWrite)}`);
+    if (rate.pictureOut != null) bits.push(`picture output ${usd(rate.pictureOut)}`);
     lines.push(`${label}: ${bits.join(', ')} per 1M tokens`);
   };
   const sizes = (perImage) => Object.entries(perImage).map(([size, each]) => `${size} ${usd(each)}`).join(', ');
@@ -18743,7 +18765,14 @@ function keyPriceTitle(price, source = null) {
   if (price.textOut != null) lines.push(`Text output ${usd(price.textOut)} per 1M tokens`);
   if (price.perImage) lines.push(`A picture: ${sizes(price.perImage)}`);
   if (price.storage != null) lines.push(`Cache storage ${usd(price.storage)} per 1M tokens an hour`);
-  if (price.fast) {
+  // OpenRouter's other lines (D416): each, not per token.
+  if (price.imageTokenIn != null) lines.push(`Image tokens ${usd(price.imageTokenIn)} per 1M`);
+  if (price.reasoning != null) lines.push(`Reasoning ${usd(price.reasoning)} per 1M tokens`);
+  if (price.request != null) lines.push(`A request ${usd(price.request)}`);
+  if (price.webSearch != null) lines.push(`A web search ${usd(price.webSearch)}`);
+  if (source?.live) {
+    // OpenRouter's own listing: no Fast tier to speak of.
+  } else if (price.fast) {
     if (price.fast.perImage) lines.push(`Fast: input ${usd(price.fast.in)}, a picture ${sizes(price.fast.perImage)}`);
     else rateLine('Fast', price.fast);
     if (price.fast.long) rateLine(`Fast above ${Math.round(price.fast.long.above / 1000)}K`, price.fast.long);
@@ -18779,7 +18808,8 @@ function keyCard(key) {
   const refused = key.status === 'refused';
   dot.dataset.tone = refused ? 'bad' : 'ok';
   const google = key.vendor === 'google';
-  const vendorName = google ? 'Google' : 'OpenAI';
+  const openrouter = key.vendor === 'openrouter';
+  const vendorName = keyVendorName(key.vendor);
   describeControl(dot, refused ? `${vendorName} refused this key when it was last checked` : `${vendorName} accepted this key when it was last checked`);
   const state = document.createElement('span');
   state.className = 'sub-state';
@@ -18813,7 +18843,7 @@ function keyCard(key) {
     link.href = key.prices.page;
     link.target = '_blank';
     link.rel = 'noreferrer';
-    link.textContent = `${google ? 'Google' : 'OpenAI'}’s pricing page`;
+    link.textContent = openrouter ? 'OpenRouter’s model list' : `${google ? 'Google' : 'OpenAI'}’s pricing page`;
     // A price goes stale in a way a model list does not: past 90 days, say so.
     const stale = Date.now() - Date.parse(key.prices.read) > 90 * 86_400_000;
     line.append(
@@ -18822,7 +18852,9 @@ function keyCard(key) {
       document.createTextNode(`, read ${priceDay(key.prices.read)} · ${priced} of ${key.models.length} models priced${stale ? ' · may be out of date' : ''}`),
     );
     if (stale) line.dataset.tone = 'bad';
-    describeControl(line, 'Each model row’s price is copied from this page on the date read. Hover a price for all of it. Past 90 days the line says it may be out of date.', 'down-left');
+    describeControl(line, openrouter
+      ? 'Each model row’s price is OpenRouter’s own, from its list when this key was last checked. Refetch models reads them again. Hover a price for all of it.'
+      : 'Each model row’s price is copied from this page on the date read. Hover a price for all of it. Past 90 days the line says it may be out of date.', 'down-left');
     body.append(line);
   }
 
@@ -18878,8 +18910,11 @@ function keyCard(key) {
   const ranAt = google && key.fast && key.lastServiceTier && key.lastServiceTier !== 'priority'
     ? ` · Google ran the last turn at ${key.lastServiceTier}`
     : '';
-  switchRow('key-fast', key.fast === true, `${fastWords}${ranAt}`, 'fast', 'Could not switch Fast',
-    'On: every turn through this key asks for priority processing, quicker and steadier, at the Fast price on each row. Off: standard.');
+  // OpenRouter has no Fast tier of its own (D416).
+  if (!openrouter) {
+    switchRow('key-fast', key.fast === true, `${fastWords}${ranAt}`, 'fast', 'Could not switch Fast',
+      'On: every turn through this key asks for priority processing, quicker and steadier, at the Fast price on each row. Off: standard.');
+  }
   if (google) {
     // `store: false` unless this is off: the project's AI Studio logs (D383).
     switchRow('key-fast key-logs', key.projectLogs !== true,
@@ -18914,7 +18949,7 @@ function keyCard(key) {
   }, 'Save the name typed beside it: what this key is called here and in the Chat picker. The key itself does not change.'));
   const secretInput = document.createElement('input');
   secretInput.type = 'password';
-  secretInput.placeholder = google ? 'a new AIza… or AQ.… key' : 'a new sk-… key';
+  secretInput.placeholder = `a new ${keySecretShape(key.vendor)} key`;
   secretInput.autocomplete = 'off';
   secretInput.spellcheck = false;
   body.append(editRow('Key', secretInput, 'Replace', (button) => {
@@ -19016,6 +19051,14 @@ function keyCard(key) {
       const box = document.createElement('input');
       box.type = 'checkbox';
       box.checked = chosen.has(m.id);
+      // On OpenRouter only a picture model or a text-only one ticks (D416);
+      // the rest are listed and searchable, their box off, the reason on hover.
+      if (m.tickable === false) {
+        box.disabled = true;
+        box.checked = false;
+        label.className = 'sub-model is-disabled';
+        label.title = m.untickable ?? 'This model cannot be ticked.';
+      }
       box.addEventListener('change', () => {
         if (box.checked) chosen.add(m.id); else chosen.delete(m.id);
         head.textContent = keyTickHead(chosen, key.models, shown.length);
@@ -19026,7 +19069,7 @@ function keyCard(key) {
       name.className = 'sub-model-name';
       markWords(name, m.id, words);
       // Google's own name for it, where it says one (D380): "Nano Banana 2".
-      if (m.name && m.name.toLowerCase() !== m.id.toLowerCase()) label.title = m.name;
+      if (m.name && m.name.toLowerCase() !== m.id.toLowerCase()) label.title = m.tickable === false ? `${m.name}\n${label.title}` : m.name;
       const kind = document.createElement('span');
       kind.className = 'sub-model-ctx key-kind';
       kind.dataset.kind = m.kind;
@@ -19122,7 +19165,7 @@ function setKeyAddForm(open) {
 el('keyAddBtn')?.addEventListener('click', () => setKeyAddForm(el('keyAddForm').hidden));
 // The key's shape follows the vendor, so the field says what to paste (D380).
 el('keyAddVendor')?.addEventListener('change', () => {
-  el('keyAddSecret').placeholder = el('keyAddVendor').value === 'google' ? 'AIza… or AQ.…' : 'sk-…';
+  el('keyAddSecret').placeholder = keySecretShape(el('keyAddVendor').value);
 });
 el('keyAddCancel')?.addEventListener('click', () => setKeyAddForm(false));
 el('keyAddForm')?.addEventListener('submit', async (event) => {
@@ -19131,7 +19174,7 @@ el('keyAddForm')?.addEventListener('submit', async (event) => {
   const msg = el('keyAddMsg');
   save.disabled = true;
   msg.dataset.tone = 'muted';
-  msg.textContent = `Checking the key with ${el('keyAddVendor')?.value === 'google' ? 'Google' : 'OpenAI'}…`;
+  msg.textContent = `Checking the key with ${keyVendorName(el('keyAddVendor')?.value)}…`;
   const res = await send(MSG.KEY_ADD, { vendor: el('keyAddVendor')?.value || 'openai', label: el('keyAddLabel').value, key: el('keyAddSecret').value });
   save.disabled = false;
   if (!res.ok) {

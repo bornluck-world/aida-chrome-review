@@ -1090,7 +1090,9 @@ Who draws is the conversation's **Settings → Image** ([D385](SUMMARIZE.md#d385
 - **Off:** no `generate_image` in this conversation.
 - **An image model ticked on a key card**, which then draws for any chat model
   that can call tools — a local model, Claude, or Codex drawing through your
-  Google key — billed to that key.
+  Google key — billed to that key. An OpenRouter key's picture models draw
+  this way too, each offered only the parameters it lists
+  ([D416](SUMMARIZE.md#d416)).
 
 The Tools tab shows `generate_image` with a tick you can't click, and says
 whether it's offered and who draws, or why not.
@@ -1568,10 +1570,33 @@ in `.aida/endpoints.json` and the key in `.aida/keys/<id>`, never in
 
 ### API keys (Model → Keys)
 
-The **Keys** tab holds API keys, as many as you like, from two vendors:
-**OpenAI** ([D379](SUMMARIZE.md#d379)) and **Google AI Studio**
-([D380](SUMMARIZE.md#d380)). Add key asks which. Each key is one provider in
-the Chat picker, its cards grouped under its vendor.
+The **Keys** tab holds API keys, as many as you like, from three vendors:
+**OpenAI** ([D379](SUMMARIZE.md#d379)), **Google AI Studio**
+([D380](SUMMARIZE.md#d380)) and **OpenRouter** ([D416](SUMMARIZE.md#d416)).
+Add key asks which. Each key is one provider in the Chat picker, its cards
+grouped under its vendor.
+
+**OpenRouter keys** (`sk-or-v1-…`) are checked with OpenRouter's `/key`, and
+the card lists every model OpenRouter serves (about 720), searchable and
+filterable by type.
+- **What can be ticked:** a model whose output is a picture, or a model whose
+  only output is text. Every other model (embeddings, speech, transcription,
+  video, rerank, `decisions`, and text models served only in batches) is
+  listed with its box off and the reason on hover.
+- **A ticked text model** is offered in the Chat picker and chats through
+  OpenRouter with the key (the OpenAI-compatible adapter, with OpenRouter's
+  session id and cache breakpoint).
+- **A ticked picture model** is a chat's Settings → Image choice, and draws
+  through OpenRouter's Images API (`POST /api/v1/images`). Each picture
+  model lists the parameters it takes, and `generate_image` offers it only
+  those, with only its values; a transparent background is the model's own
+  where it lists one, otherwise drawn on green and cut out. What the picture
+  cost comes back on its card.
+- **Prices** on each row are OpenRouter's own, from its list when the key was
+  last checked: in, cached, cache write and out per 1M tokens, and a picture
+  model's picture output; the rest (a request, a web search, reasoning) on
+  hover. Refetch models reads them again.
+- No Fast switch: OpenRouter has no priority tier of its own.
 
 **Google AI Studio keys** (`AIza…`, or the newer `AQ.…`) are answered by the
 Antigravity adapter at the public Gemini API

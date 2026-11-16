@@ -596,7 +596,7 @@ export function sessionRoutes(ctx) {
       chat: chatting ? { provider: chatting.name, label: chatting.label ?? chatting.name, type: chatting.type, draws: canMakeImages(chatting) } : null,
       image: { ...pictureStatus(route), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
       // Both families' parameters and defaults, for Settings → Image (D411).
-      imageParams: pictureParams(route),
+      imageParams: pictureParams(route, { openrouterKeys: keys.some((p) => p.type === 'openrouter-key') }),
       tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
       choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
       pack: packOffered(ctx, chatting),

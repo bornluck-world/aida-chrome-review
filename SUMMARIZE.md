@@ -412,6 +412,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D413](#d413) | Memory lines drawn as Markdown by default, in a chat's Memory tab and Manage → Memory; an MD \| Source switch in each heading, one choice for both, kept in the browser; Edit opens the source | 2026-11-17 |
 | [D414](#d414) | Up to 32 agents a conversation (was 8); at most 4 running at once per subscription account (`codex` #m1 and `codex-2` #m2 each their own; was 3 for all calls together); other models share a cap of 32 (`maxRunningOther`) | 2026-11-17 |
 | [D415](#d415) | A chat on a model with no image model of its own (Claude, an endpoint, local): Settings → Image's Default says "none: Claude has no image model of its own", only API keys' image models are offered, and the note says so; borrowing a subscription to draw for it is declined | 2026-11-17 |
+| [D416](#d416) | OpenRouter keys on Model → Keys: every model listed and searchable, only picture and text-only models tickable; OpenRouter's own prices with cache read and write; text models chat through OpenRouter, picture models draw through `POST /api/v1/images` offered only the parameters each lists; an OpenRouter column in Settings → Image | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22891,3 +22892,105 @@ Checked:
 - **Mutation check:** 2 mutants, both killed: the route saying every model
   draws; the Default text ignoring the chat.
 - **Full suite** on Windows: 2,443 total, 2,409 passing, 0 failing, 34 skipped.
+
+## D416
+
+**OpenRouter keys: every model searchable, picture and text models
+tickable, prices with the cache.** 2026-11-17.
+
+Asked: "key -> support openrouter, model search (only image); price, cache, in
+out, need to show", then "not only read image, those tickable is output image,
+and text only"; "other all searchable but untickable".
+
+**The key** (`providers/api-keys.js`): a third vendor, `openrouter`, provider
+type `openrouter-key`, id `openrouter-<slug>`, the key `sk-or-…`, masked
+`sk-or-v1-…wxyz`.
+- **Checked** with `GET /api/v1/key`, the one call that fails for a bad key
+  (the model lists are public). Then `GET /api/v1/models?output_modalities=all`
+  (every model; without the parameter only text ones come) and
+  `GET /api/v1/images/models` (each picture model's parameters).
+- **Kept per model:** id, name, date, window, output ceiling, input and output
+  types, whether it answers chat completions and whether it draws, its listed
+  parameters, its price strings, and a picture model's parameters. About 720
+  models.
+
+**What can be ticked** (`openrouterKind`, `openrouterTickable`):
+- `image`: OpenRouter draws with it through `/api/v1/images`.
+- `chat`: its only output is text and it answers chat completions.
+- Everything else is listed, searchable, its box off, the reason on hover:
+  embeddings, speech, transcription, video, rerank, `decisions` (41 models; the
+  "decision" in the request), audio-and-text, and text models served only in
+  batches. `PUT /keys/:id/models` drops any of them (`tickableIds`).
+
+**Prices** (`openrouterPrice`), from the listing, per 1M tokens: in, cached
+(`input_cache_read`), cache write (`input_cache_write`), out, and a picture
+model's picture out (`image_output`); per unit on hover: an input picture, a
+request, a web search, reasoning tokens. The row reads "$2.00 in · $0.20 cached
+· $2.50 cache write · $10.00 out per 1M tokens". The prices line links
+OpenRouter's model list and dates it from the last check; Refetch reads them
+again. No "No Fast price" line: OpenRouter has no priority tier, and the card
+has no Fast switch.
+
+**Chat** (`providers/openrouter-key.js`): the ticked text models through the
+OpenAI-compatible adapter pointed at `https://openrouter.ai/api/v1`, with the
+key, `X-Title: AIDA`, and the adapter's OpenRouter session id and cache
+breakpoint (D274). Each model's window, picture input and tool support come
+from its listing. The adapter is rebuilt only when the key or the ticked chat
+models change; the chosen model is kept across a rebuild.
+
+**Pictures:** `POST /api/v1/images` with the model, the prompt, `n: 1`, and only
+what was asked: `aspect_ratio`, `resolution`, `quality`, `output_format`,
+`output_compression`, `background: "transparent"`, and references as
+`input_references` data URLs. The answer's `b64_json` and `media_type` are
+saved as any picture is; `usage.cost` comes back in the payload (`cost`) and on
+the card ("· $0.03"). A 401 or 403 is the key, 402 the credit, anything else
+the picture, each in OpenRouter's words.
+
+**`generate_image` per model** (`image-params.js`, `images.js`):
+- A third family, `openrouter`. `openrouterSpec` reads one model's
+  `supported_parameters`: its ratios (less `auto`), resolutions, qualities,
+  formats, compression range, reference count, and whether `background` lists
+  `transparent`.
+- The tool offers that model only those parameters, each with only its values;
+  `reference_images` only where it takes references, up to its count. A model
+  with no list is offered a prompt alone.
+- `checkParams` refuses anything else in words ("aspect_ratio is one of 1:1,
+  16:9.", "This image model takes no quality.", "… at most 4 reference
+  pictures.").
+- **Transparency:** native where the model lists it (PNG or WebP); otherwise
+  drawn on green and cut out, as on Gemini (D411).
+- The tool is built for the model that will draw: the chat's Settings choice,
+  or the key's first ticked picture model.
+
+**Settings → Image:** an OpenRouter column when there is an OpenRouter key.
+When one of its models draws, the column has that model's own values, and the
+heading names it; otherwise every value the API documents, noted "each model
+takes some of these". No OpenRouter key, no column.
+
+**The panel:** OpenRouter in Add key's vendor list (the field says
+`sk-or-v1-…`), its own vendor group and note, "OpenRouter key Main" in
+Settings, the untickable rows faded as a disabled subscription model's are
+(D407).
+
+**Not done:** OpenRouter's audio, video, embedding and `decisions` models; a
+key's credit and limit (`/key` returns them; not shown yet); `n` above 1; GIF
+and SVG are offered where a model lists them but have not been tried.
+
+Checked:
+- **Tests:** the key's shape, id and mask; the three reads, in order, with the
+  key and `X-Title`; a refused key stopping at `/key`; kinds and what ticks,
+  with the reasons; prices per 1M with cache read and write and picture out;
+  adding a key through the route, ticks filtered, the picker getting only the
+  text model and Settings the picture model, with its own values; chat to
+  OpenRouter with the key and model; a picture body with only what was asked,
+  and its cost; 401, 402 and 400 in words; the tool per model; each refusal;
+  a cut-out picture from a model without transparency; the Settings column
+  three ways; the card with untickable rows, no Fast and OpenRouter's prices;
+  the row's price text; the Settings table with the column marked. A Google
+  key's window source now says whose list it is (`from: 'Google'`), and its
+  test says so.
+- **Mutation check:** 8 mutants, all killed: the tick rule ignored; a ratio
+  the model lacks offered; never cutting out; no cache write; an untickable box
+  left on; `background` always sent; the column without a key; references
+  unchecked.
+- **Full suite** on Windows: 2,459 total, 2,425 passing, 0 failing, 34 skipped.

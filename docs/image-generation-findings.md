@@ -180,3 +180,55 @@ The `WxH` limits are:
 - [OpenAI: image generation guide](https://developers.openai.com/api/docs/guides/image-generation)
 - [OpenAI: Create image](https://developers.openai.com/api/reference/resources/images/methods/generate)
 - [OpenAI: Create image edit](https://developers.openai.com/api/reference/resources/images/methods/edit)
+
+## OpenRouter (2026-11-17)
+
+Read on 2026-11-17 from OpenRouter's documentation and its public lists, for
+D416. **Untried with a real key**: no request has been sent with one yet.
+
+**The call:** `POST https://openrouter.ai/api/v1/images` with the key as a
+Bearer token. One body for every picture model:
+
+| Field | Values in the docs | What decides |
+|---|---|---|
+| `model`, `prompt` | — | required |
+| `n` | 1–10 | AIDA sends 1 |
+| `aspect_ratio` | `auto` `1:1` `16:9` `9:16` `4:3` `3:4` `3:2` `2:3` `4:5` `5:4` `1:2` `2:1` `1:4` `4:1` `1:8` `8:1` `9:21` `21:9` | the model's list |
+| `resolution` | `512` `768` `1K` `1.5K` `2K` `4K` | the model's list |
+| `size` | a tier or `WxH` | not sent by AIDA |
+| `quality` | `auto` `low` `medium` `high`; some list `xhigh` `max` | the model's list |
+| `output_format` | `png` `jpeg` `webp` `svg` `gif` | the model's list |
+| `background` | `auto` `transparent` `opaque`; transparent needs PNG or WebP | the model's list |
+| `output_compression` | 0–100, JPEG and WebP only | the model's list |
+| `input_references` | `[{ "type": "image_url", "image_url": { "url": "https://… or data:…" } }]` | the model's list gives a count |
+| `seed`, `markup`, `frame_count`, `frame_duration_ms`, `stream`, `provider` | — | not sent by AIDA |
+
+**The answer:** `{ "created", "data": [{ "b64_json", "media_type" }], "usage": { …, "cost" } }`.
+The picture is raw base64, not a data URL; `usage.cost` is in dollars. A failed
+or cancelled picture is not billed.
+
+**What each model takes:** `GET /api/v1/images/models` lists every picture
+model with `supported_parameters`, each `{ "type": "enum", "values": [...] }`,
+`{ "type": "range", "min", "max" }` or `{ "type": "boolean" }`. On 2026-11-17 it
+listed 68 models. Counts of models listing each: `aspect_ratio` 66,
+`input_references` 64, `n` 63, `resolution` 30, `output_format` 28, `seed` 19,
+`background` 16, `quality` 11, `output_compression` 10, `size` 4. So most models
+take a ratio and references (up to 4–16), fewer than half a resolution, and only
+16 a transparent background.
+
+**The full list:** `GET /api/v1/models?output_modalities=all` (without the
+parameter, text models only). On 2026-11-17: 723 models. By output: text 450,
+image 59, image and text 13, embeddings 43, `decisions` 41, speech 39,
+transcription 30, video 30, rerank 12, audio and text 4, text and video 2. Each
+says its `endpoints`; 91 text models are served only through `/api/v1/batches`.
+Prices are strings in dollars per token (`prompt`, `completion`,
+`input_cache_read`, `input_cache_write`, `image_output`, `image_token`,
+`internal_reasoning`), or per unit (`image`, `request`, `web_search`).
+
+**The key:** `GET /api/v1/key` answers for any valid key (label, limit, usage,
+free tier) and 401 for a bad one; `/api/v1/credits` needs a management key.
+
+**Sources:**
+- [OpenRouter: image generation](https://openrouter.ai/docs/features/multimodal/image-generation)
+- [OpenRouter: list models](https://openrouter.ai/docs/api/api-reference/models/list-all-models-and-their-properties)
+- [OpenRouter: current API key](https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key)

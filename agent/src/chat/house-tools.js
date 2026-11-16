@@ -446,7 +446,7 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // for this, and the Tools tab only says whether it is offered.
   const pictures = pictureRoute(ctx, session, provider);
   // With this chat's pictures listed by path, for a picture plus a prompt (D408).
-  if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session) }));
+  if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session), model: pictures.model }));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
   // Files shown in the chat where they are, unread by the model (D392): the

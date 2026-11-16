@@ -101,7 +101,7 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
     'const keyKinds = new Map();',
     constLine('KEY_VENDORS'),
     constBlock('KEY_VENDOR_NOTES'),
-    ...['describeControl', 'sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
+    ...['keyVendorName', 'keySecretShape', 'describeControl', 'sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
     'return { keyCard, renderKeys, keyModelMatches, keyKindChoices, keyKinds, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -259,7 +259,7 @@ test('every button and remark on a key card says what it does on hover, in a bal
   assert.match(panelHtml, /id="keyAddSave"\s+aria-label="Check the key with its vendor[^"]*" data-balloon-pos="down-right"/);
   assert.match(panelHtml, /id="keyAddCancel"\s+aria-label="Close without adding[^"]*" data-balloon-pos="down-right"/);
   // And it checks with the vendor chosen, not always OpenAI.
-  assert.match(panelJs, /msg\.textContent = `Checking the key with \$\{el\('keyAddVendor'\)\?\.value === 'google' \? 'Google' : 'OpenAI'\}…`;/);
+  assert.match(panelJs, /msg\.textContent = `Checking the key with \$\{keyVendorName\(el\('keyAddVendor'\)\?\.value\)\}…`;/);
 });
 
 test('a refused Google key says Google refused it', () => {
@@ -401,9 +401,12 @@ test('a Google key is a key in the picker, by its name, with Google as the maker
 });
 
 test('Add key asks which vendor, and the key field follows it', () => {
-  assert.match(panelHtml, /<select id="keyAddVendor">\s*<option value="openai" selected>OpenAI \(Codex\)<\/option>\s*<option value="google">Google AI Studio \(Gemini\)<\/option>/);
+  assert.match(panelHtml, /<select id="keyAddVendor">\s*<option value="openai" selected>OpenAI \(Codex\)<\/option>\s*<option value="google">Google AI Studio \(Gemini\)<\/option>\s*<option value="openrouter">OpenRouter<\/option>/);
   assert.match(panelJs, /send\(MSG\.KEY_ADD, \{ vendor: el\('keyAddVendor'\)\?\.value \|\| 'openai',/);
-  assert.match(panelJs, /el\('keyAddSecret'\)\.placeholder = el\('keyAddVendor'\)\.value === 'google' \? 'AIza… or AQ\.…' : 'sk-…';/);
+  assert.match(panelJs, /el\('keyAddSecret'\)\.placeholder = keySecretShape\(el\('keyAddVendor'\)\.value\);/);
+  // Each vendor's shape (D416).
+  const shape = new Function(`${source('keySecretShape')}\nreturn keySecretShape;`)();
+  assert.deepEqual(['openai', 'google', 'openrouter'].map(shape), ['sk-…', 'AIza… or AQ.…', 'sk-or-v1-…']);
 });
 
 test('a model Google calls legacy or preview says so on its row, with the retirement date and Google\'s words on hover', () => {
@@ -580,4 +583,52 @@ test('a type filter beside the search shows one type, with each type\'s count, a
   assert.equal(rowsOf(card).length, 4);
   assert.deepEqual(h.keyModelMatches(KEY.models, '', 'embedding').shown.map((m) => m.id), ['text-embedding-3-small']);
   assert.deepEqual(h.keyKindChoices([]), [['', 'All types · 0']]);
+});
+
+const ROUTER = {
+  id: 'openrouter-main',
+  label: 'Main',
+  vendor: 'openrouter',
+  hint: 'sk-or-v1-…wxyz',
+  checkedAt: Date.now() - 60_000,
+  status: 'ok',
+  fast: false,
+  prices: { page: 'https://openrouter.ai/models', read: new Date().toISOString().slice(0, 10), live: true },
+  windows: { list: true, from: 'OpenRouter' },
+  models: [
+    { id: 'acme/chat-1', kind: 'chat', name: 'Acme: Chat 1', contextTokens: 128000, maxOutputTokens: 8192, price: { in: 2, cached: 0.2, cacheWrite: 2.5, out: 10, webSearch: 0.01 } },
+    { id: 'acme/draw-1', kind: 'image', price: { in: 0, out: 0, pictureOut: 30, picture: true } },
+    { id: 'acme/judge-1', kind: 'decisions', tickable: false, untickable: 'Its output is decisions: only a picture model or a text-only model can be ticked.', price: { in: 0, out: 0 } },
+  ],
+  selected: ['acme/chat-1'],
+};
+
+test('an OpenRouter card: every model searchable, only a picture or text-only model tickable, no Fast (D416)', () => {
+  const h = lift();
+  h.renderKeys([ROUTER]);
+  const [card] = h.cards();
+  const rows = rowsOf(card);
+  const allRows = card.all((n) => String(n.className).startsWith('sub-model') && n.tag === 'label');
+  assert.equal(allRows.length, 3, 'all three listed');
+  const judge = allRows[2];
+  assert.equal(judge.className, 'sub-model is-disabled');
+  assert.equal(judge.children[0].disabled, true);
+  assert.equal(judge.children[0].checked, false);
+  assert.match(judge.title, /Its output is decisions/);
+  assert.equal(rows[0].children[0].disabled, false);
+  assert.equal(card.find((n) => n.className === 'key-fast'), null, 'OpenRouter has no Fast');
+  assert.match(card.textContent, /Prices from OpenRouter’s model list, read .* · 3 of 3 models priced/);
+  const secret = card.find((n) => n.tag === 'input' && n.type === 'password');
+  assert.equal(secret.placeholder, 'a new sk-or-v1-… key');
+});
+
+test('an OpenRouter row says in, cached, cache write and out per 1M; a picture model its picture out (D416)', () => {
+  const h = lift();
+  assert.equal(h.keyPriceText(ROUTER.models[0].price), '$2.00 in · $0.20 cached · $2.50 cache write · $10.00 out per 1M tokens');
+  assert.equal(h.keyPriceText(ROUTER.models[1].price), '$0.00 in · $0.00 out · $30.00 picture out per 1M tokens');
+  const title = h.keyPriceTitle(ROUTER.models[0].price, ROUTER.prices);
+  assert.match(title, /Standard: input \$2\.00, cached \$0\.20, output \$10\.00, cache write \$2\.50 per 1M tokens/);
+  assert.match(title, /A web search \$0\.01/);
+  assert.doesNotMatch(title, /No Fast price listed/, 'OpenRouter has no Fast to list');
+  assert.match(title, /From https:\/\/openrouter\.ai\/models, read/);
 });

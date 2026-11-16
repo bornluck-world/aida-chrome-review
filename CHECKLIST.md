@@ -97,6 +97,9 @@ Difficulty, on each point:
 
 ## feat(keys)
 
+- **easy** · Try D416 with a real OpenRouter key: add it, check the list (about 720 models), tick a text model and chat with it (cached tokens on a second turn), tick a picture model and draw with a ratio, a resolution and a reference, then a transparent one on a model with `background` and one without; check the cost on the card against OpenRouter's activity page — D416
+- **easy** · Show an OpenRouter key's credit on its card: `/api/v1/key` already returns `limit`, `limit_remaining` and `usage` at every check — D416
+- **medium** · OpenRouter's other model types, if wanted: speech (`/api/v1/audio/speech`) for Settings → TTS, video, embeddings; listed but untickable today — D416
 - **easy** · Look at the key card balloons in the panel at its narrowest (345px) and widest, light and dark: none clipped at the list's edges, none covering the control below while it is used — D391
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
 - **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
