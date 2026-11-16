@@ -5821,6 +5821,34 @@ function packCard(pack) {
   return card;
 }
 
+/** Ratios worth naming, landscape; each is tried the other way up too (D417). */
+const NAMED_RATIOS = [[1, 1], [5, 4], [4, 3], [3, 2], [16, 10], [16, 9], [2, 1], [21, 9], [3, 1], [4, 1], [8, 1]];
+
+/**
+ * A picture's shape in words (D417): a named ratio when it is one exactly
+ * (`16:9`, `21:9`), the reduced one when that is small (`2:3`), the nearest
+ * named one within 2% (`≈21:9` for 1248×528), else `2.36:1`.
+ */
+function ratioWords(width, height) {
+  if (!(width > 0 && height > 0)) return '';
+  const r = width / height;
+  const named = NAMED_RATIOS.flatMap(([a, b]) => (a === b ? [[a, b]] : [[a, b], [b, a]]));
+  const exact = named.find(([a, b]) => Math.abs(r - a / b) < 1e-9);
+  if (exact) return `${exact[0]}:${exact[1]}`;
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const g = gcd(width, height);
+  if (width / g <= 16 && height / g <= 16) return `${width / g}:${height / g}`;
+  const near = named.find(([a, b]) => Math.abs(r - a / b) / (a / b) <= 0.02);
+  if (near) return `≈${near[0]}:${near[1]}`;
+  const two = (n) => String(Math.round(n * 100) / 100);
+  return r >= 1 ? `${two(r)}:1` : `1:${two(1 / r)}`;
+}
+
+/** `1536×1024 · 3:2`, or nothing when the size is not known (D417). */
+function pictureShape(width, height) {
+  return width > 0 && height > 0 ? `${width}×${height} · ${ratioWords(width, height)}` : '';
+}
+
 function addMadeImage(wrap, image) {
   if (!wrap || !image?.stored) return;
   const strip = madeImageStrip(wrap);
@@ -5860,7 +5888,12 @@ function madeImageFigure(image) {
   tick.append(box, document.createTextNode('Let model see'));
   const facts = document.createElement('span');
   facts.className = 'made-image-facts';
-  facts.textContent = [image.edited ? 'Changed' : null, image.model, formatBytes(image.bytes)].filter(Boolean).join(' · ');
+  // What made it, its size and shape, and its bytes (D417).
+  const madeFacts = (width, height) => [image.edited ? 'Changed' : null, image.model, pictureShape(width, height), formatBytes(image.bytes)]
+    .filter(Boolean).join(' · ');
+  facts.textContent = madeFacts(image.width, image.height);
+  // A picture made before its size was kept is measured once drawn.
+  if (!(image.width > 0)) img.addEventListener('load', () => { facts.textContent = madeFacts(img.naturalWidth, img.naturalHeight); });
   const save = document.createElement('button');
   save.type = 'button';
   save.className = 'linky';
@@ -6006,8 +6039,13 @@ function addShownFiles(wrap, shown, { covered = false } = {}) {
 }
 
 /** "image · 2.0 KB", "text · 14 KB". */
-function shownFacts(file) {
-  return [file.kind && file.kind !== 'file' ? file.kind : (extOf(file.name) ? `.${extOf(file.name)}` : 'file'), formatBytes(file.bytes)].filter(Boolean).join(' · ');
+function shownFacts(file, width = file.width, height = file.height) {
+  return [
+    file.kind && file.kind !== 'file' ? file.kind : (extOf(file.name) ? `.${extOf(file.name)}` : 'file'),
+    // A picture's size and shape (D417).
+    file.kind === 'image' ? pictureShape(width, height) : null,
+    formatBytes(file.bytes),
+  ].filter(Boolean).join(' · ');
 }
 
 function extOf(name) {
@@ -6146,6 +6184,8 @@ function shownCard(file, id, { covered = false } = {}) {
       frame.className = 'shown-frame';
       const img = document.createElement('img');
       img.alt = file.name ?? 'A shown picture';
+      // Shown before its size was kept: measured once drawn (D417).
+      if (!(file.width > 0)) img.addEventListener('load', () => { facts.textContent = shownFacts(file, img.naturalWidth, img.naturalHeight); });
       img.src = URL.createObjectURL(blob);
       frame.append(img);
       body.append(frame);

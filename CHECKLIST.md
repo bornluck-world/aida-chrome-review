@@ -55,6 +55,7 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · Look at the picture cards' new facts (D417) at the narrowest width, light and dark: a made picture with a long model name, an old picture measured on load, a shown camera JPEG — D417
 - **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
 - **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378

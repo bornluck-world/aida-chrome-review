@@ -109,7 +109,8 @@ function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
     constLine('SHOWN_TEXT_LINES'),
     constLine('SHOWN_TEXT_CHARS'),
     'const shownReads = new Map();',
-    ...['fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard', 'describeControl'].map(source),
+    panelJs.match(/^const NAMED_RATIOS = .*$/m)[0],
+    ...['ratioWords', 'pictureShape', 'fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard', 'describeControl'].map(source),
     'return { addShownFiles, shownCard, shownFacts };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -378,4 +379,18 @@ test('a shown card stays inside the chat and its foot is one line tall (D397)', 
   assert.match(panelCss, /\.shown-tick \{[^}]*display: inline-flex;[^}]*gap: 4px;[^}]*margin: 0;[^}]*white-space: nowrap/);
   assert.match(panelCss, /\.shown-tick input \{ width: auto; margin: 0; padding: 0; \}/);
   assert.match(panelCss, /\.shown-foot \{[^}]*gap: 0 8px;[^}]*line-height: 1\.3/);
+});
+
+test('a shown picture\'s facts say its size and shape; one shown before that was kept is measured when drawn (D417)', async () => {
+  const h = lift({ replies: { '/work/old.png': ok('image', 'image/png', 'PNGDATA') } });
+  assert.equal(h.shownFacts(file({ name: 'chart.png', kind: 'image', bytes: 2048, width: 1920, height: 1080 })), 'image · 1920×1080 · 16:9 · 2048 B');
+  assert.equal(h.shownFacts(file()), 'text · 40 B', 'not a picture: no shape');
+  const card = h.shownCard(file({ path: '/work/old.png', name: 'old.png', kind: 'image', bytes: 2048 }), 's1');
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  const facts = card.find((n) => n.className === 'shown-facts');
+  assert.equal(facts.textContent, 'image · 2048 B');
+  const img = card.find((n) => n.tag === 'img');
+  Object.assign(img, { naturalWidth: 816, naturalHeight: 1024 });
+  img.handlers.load();
+  assert.equal(facts.textContent, 'image · 816×1024 · ≈4:5 · 2048 B');
 });

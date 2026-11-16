@@ -8,6 +8,7 @@ import {
   BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { cutOut } from './cutout.js';
+import { imageDimensions } from './image-dims.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -613,6 +614,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       mediaType = cut.mediaType;
     }
   }
+  // Its width and height, from the file as saved (D417): what the card shows and the model is told.
+  const dims = imageDimensions(made.data);
   // A download, not an upload (D396): the agent made it, and its line names the conversation.
   const saved = await saveDownload({
     home,
@@ -630,6 +633,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     name: saved.name,
     mediaType,
     bytes: saved.bytes,
+    ...(dims ? { width: dims.width, height: dims.height } : {}),
     model: made.model ?? null,
     ...(references.length ? { edited: references.map((r) => r.path) } : {}),
   };
@@ -641,6 +645,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       bytes: saved.bytes,
       model: made.model ?? null,
       ...(made.size ? { size: made.size } : {}),
+      ...(dims ? { width: dims.width, height: dims.height } : {}),
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
       ...(transparent ? { transparent: cutting ? (cutoutNote ? 'not done' : 'emulated') : 'native' } : {}),

@@ -3,6 +3,7 @@ import { basename, extname, isAbsolute } from 'node:path';
 
 import { packGuard, packOffered } from './pack.js';
 import { previewType } from '../routes/files.js';
+import { imageDimensions } from './image-dims.js';
 
 /**
  * `show_files`: files on this machine, shown in the chat where they are (D392).
@@ -61,10 +62,13 @@ export function kindOf(path, head) {
   return type.startsWith('image/') ? { kind: 'image', mediaType: type } : { kind: 'text', mediaType: 'text/plain; charset=utf-8' };
 }
 
-async function headOf(path) {
+/** How far into a picture its size is looked for (D417): a JPEG's can follow a large EXIF block. */
+const DIMS_BYTES = 1024 * 1024;
+
+async function headOf(path, size = 8192) {
   const handle = await open(path, 'r');
   try {
-    const buf = Buffer.alloc(8192);
+    const buf = Buffer.alloc(size);
     const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
     return buf.subarray(0, bytesRead);
   } finally {
@@ -156,7 +160,16 @@ export async function showFiles({ input, home }) {
       continue;
     }
     const { kind, mediaType } = kindOf(real, head);
-    files.push({ path: asked, real, name: basename(asked), kind, mediaType, bytes: info.size, at: Math.round(info.mtimeMs) });
+    // A picture's width and height (D417), for its card and for the model.
+    let dims = null;
+    if (kind === 'image') {
+      dims = imageDimensions(head);
+      if (!dims && info.size > head.length) dims = imageDimensions(await headOf(real, Math.min(info.size, DIMS_BYTES)).catch(() => head));
+    }
+    files.push({
+      path: asked, real, name: basename(asked), kind, mediaType, bytes: info.size, at: Math.round(info.mtimeMs),
+      ...(dims ? { width: dims.width, height: dims.height } : {}),
+    });
   }
   if (!files.length) {
     return {
@@ -168,7 +181,7 @@ export async function showFiles({ input, home }) {
   return {
     payload: {
       status: 'shown',
-      files: files.map(({ path, name, kind, bytes }) => ({ path, name, kind, bytes })),
+      files: files.map(({ path, name, kind, bytes, width, height }) => ({ path, name, kind, bytes, ...(width ? { width, height } : {}) })),
       ...(skipped.length ? { skipped } : {}),
       detail: 'The user sees these in the chat. You have not seen their contents: do not describe them. '
         + 'Read one with a shell command only if the user asks you to work on it.',

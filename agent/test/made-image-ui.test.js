@@ -91,10 +91,11 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   const code = [
     'let attachedTabsContext = [];',
     'const updateAttachmentUI = () => { syncMadeImageTicks(); };',
-    ...['imageReference', 'madeImageInDownloads', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
+    panelJs.match(/^const NAMED_RATIOS = .*$/m)[0],
+    ...['ratioWords', 'pictureShape', 'imageReference', 'madeImageInDownloads', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
     'const madeImageReads = new Map();',
     `return {
-      addMadeImage, setImageForNext, syncMadeImageTicks,
+      addMadeImage, setImageForNext, syncMadeImageTicks, ratioWords, pictureShape,
       get attached() { return attachedTabsContext; },
       spend() { attachedTabsContext = attachedTabsContext.filter((i) => !i.image); updateAttachmentUI(); },
     };`,
@@ -239,4 +240,38 @@ test('a pack sits before the reply, beside the pictures, once however often it i
   assert.match(panelJs, /const madePack = run\.pack \?\? kept\?\.pack;\s+if \(madePack\?\.stored\) \{\s+runFor\(run\.jobId\)\.pack = madePack;\s+addPackCard\(first\.wrap, madePack\);/);
   assert.match(panelJs, /case 'pack_progress': \{\s+const card = cards\.get\(event\.jobId\);\s+if \(card\) setToolStatus\(card, packProgressLine\(event\), 'running'\);/);
   assert.match(panelCss, /\.made-pack \{[^}]*border: 1px solid var\(--line\)/);
+});
+
+const factsOf = (fig) => [...fig.walk()].find((n) => n.className === 'made-image-facts').textContent;
+
+test('a picture\'s ratio in words: named when it is one, reduced when small, nearest named within 2%, else decimal (D417)', () => {
+  const h = lift();
+  const cases = [
+    [1024, 1024, '1:1'], [1536, 1024, '3:2'], [1024, 1536, '2:3'], [1920, 1080, '16:9'], [1080, 1920, '9:16'],
+    [2520, 1080, '21:9'], [1280, 800, '16:10'], [1000, 700, '10:7'],
+    [1248, 528, '≈21:9'], [2048, 880, '≈21:9'], [816, 1024, '≈4:5'], [2880, 2880, '1:1'],
+    [1000, 423, '≈21:9'], [1000, 370, '2.7:1'], [370, 1000, '1:2.7'],
+  ];
+  for (const [w, h2, want] of cases) assert.equal(h.ratioWords(w, h2), want, `${w}×${h2}`);
+  assert.equal(h.ratioWords(0, 10), '');
+  assert.equal(h.pictureShape(1536, 1024), '1536×1024 · 3:2');
+  assert.equal(h.pictureShape(undefined, 5), '');
+});
+
+test('a made picture\'s card says its model, its size and shape, and its bytes (D417)', async () => {
+  const h = lift();
+  h.addMadeImage(h.wrap, { ...IMAGE, width: 1536, height: 1024 });
+  const [fig] = h.wrap.querySelectorAll('.made-image');
+  assert.equal(factsOf(fig), 'gpt-image-2 · 1536×1024 · 3:2 · 2048 B');
+});
+
+test('a picture made before its size was kept is measured once it is drawn (D417)', async () => {
+  const h = lift();
+  h.addMadeImage(h.wrap, IMAGE);
+  const [fig] = h.wrap.querySelectorAll('.made-image');
+  assert.equal(factsOf(fig), 'gpt-image-2 · 2048 B');
+  const img = [...fig.walk()].find((n) => n.tag === 'img');
+  Object.assign(img, { naturalWidth: 1248, naturalHeight: 528 });
+  img.handlers.load();
+  assert.equal(factsOf(fig), 'gpt-image-2 · 1248×528 · ≈21:9 · 2048 B');
 });

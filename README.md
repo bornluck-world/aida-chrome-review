@@ -1097,6 +1097,14 @@ Who draws is the conversation's **Settings → Image** ([D385](SUMMARIZE.md#d385
 The Tools tab shows `generate_image` with a tick you can't click, and says
 whether it's offered and who draws, or why not.
 
+**A picture's card** in the chat says what made it, its size and shape, and its
+bytes: `gpt-image-2 · 1536×1024 · 3:2 · 1.2 MB`. The ratio is named when it is
+one (`16:9`, `21:9`), reduced when that is small (`2:3`), the nearest named one
+when within 2% (`≈21:9` for 1248×528), else a decimal (`2.36:1`). A picture
+`show_files` puts in the chat says the same. The model is told the width and
+height too. A picture made before this is measured when drawn
+([D417](SUMMARIZE.md#d417)).
+
 - **Codex** asks `gpt-image-2` (`…/codex/images/generations`, or `/edits` to
   change a picture). About 15–30 s.
 - **An OpenAI API key** (Model → Keys) asks its image model (`gpt-image-2`, …)

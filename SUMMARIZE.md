@@ -413,6 +413,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D414](#d414) | Up to 32 agents a conversation (was 8); at most 4 running at once per subscription account (`codex` #m1 and `codex-2` #m2 each their own; was 3 for all calls together); other models share a cap of 32 (`maxRunningOther`) | 2026-11-17 |
 | [D415](#d415) | A chat on a model with no image model of its own (Claude, an endpoint, local): Settings → Image's Default says "none: Claude has no image model of its own", only API keys' image models are offered, and the note says so; borrowing a subscription to draw for it is declined | 2026-11-17 |
 | [D416](#d416) | OpenRouter keys on Model → Keys: every model listed and searchable, only picture and text-only models tickable; OpenRouter's own prices with cache read and write; text models chat through OpenRouter, picture models draw through `POST /api/v1/images` offered only the parameters each lists; an OpenRouter column in Settings → Image | 2026-11-17 |
+| [D417](#d417) | A picture's card in the chat (made by `generate_image` or shown by `show_files`) says its width×height and ratio beside its model and bytes; both tools tell the model the width and height | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22994,3 +22995,37 @@ Checked:
   left on; `background` always sent; the column without a key; references
   unchecked.
 - **Full suite** on Windows: 2,459 total, 2,425 passing, 0 failing, 34 skipped.
+
+## D417
+
+**A picture's card says its size and ratio.** 2026-11-17.
+
+Asked: "the image card inside chat; show size, dimension wxh, ratio".
+
+- **Read from the file** (`chat/image-dims.js`, `imageDimensions`): width and
+  height from the header, nothing decoded. PNG's IHDR, GIF's screen, WebP's
+  `VP8X`, `VP8 ` and `VP8L` chunks, and a JPEG's first frame header (SOF0–15
+  less DHT, JPG and DAC), walking past any EXIF block. `null` otherwise.
+- **A made picture** (`makeImage`) keeps `width` and `height` on its record,
+  measured after any cutout, and the model's result says them.
+- **A shown picture** (`show_files`) keeps them on its record and in what the
+  model is told. Its 8 KB head usually holds them; a JPEG whose frame header
+  is further in is read again, up to 1 MB.
+- **The card:** `gpt-image-2 · 1536×1024 · 3:2 · 1.2 MB` for a made picture;
+  `image · 1920×1080 · 16:9 · 2.0 MB` for a shown one. A picture from before
+  this has no size on its record: it is measured from the drawn picture when
+  it loads.
+- **The ratio** (`ratioWords`): a named ratio when it is exactly one (1:1, 5:4,
+  4:3, 3:2, 16:10, 16:9, 2:1, 21:9, 3:1, 4:1, 8:1, either way up); else the
+  reduced ratio when both terms are 16 or less (`10:7`); else the nearest named
+  one within 2%, marked `≈` (1248×528 is `≈21:9`, 816×1024 `≈4:5`); else a
+  decimal (`2.7:1`, `1:2.7`).
+
+Checked:
+- **Tests:** each format, a JPEG behind a 20 KB EXIF block, a cut-off JPEG and
+  non-pictures; a made picture's record and result; `show_files` for a PNG, a
+  late JPEG and a text file; the ratio rules; both cards with a size, and
+  measured on load without one.
+- **Mutation check:** 4 mutants, all killed: no second read for a late JPEG;
+  WebP `VP8X` off by one; no `≈`; an older picture left unmeasured.
+- **Full suite** on Windows: 2,466 total, 2,432 passing, 0 failing, 34 skipped.
