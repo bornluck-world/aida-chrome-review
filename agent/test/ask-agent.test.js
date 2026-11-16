@@ -611,8 +611,8 @@ test('a child stopped before its first word hands the parent "stopped" with an e
   assert.ok(events.some((e) => e.type === 'text' && /parent heard: stopped/.test(e.text)), 'and the parent carries on');
 });
 
-test('no more than maxRunning children at once; the next one is told so', async (t) => {
-  const agent = await startTestAgent({ agents: { maxRunning: 1 } });
+test('no more than maxRunningOther children at once on models other than a subscription; the next one is told so', async (t) => {
+  const agent = await startTestAgent({ agents: { maxRunningOther: 1 } });
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider({ chunks: Array.from({ length: 30 }, () => 'slow '), everyMs: 10 });
@@ -627,6 +627,7 @@ test('no more than maxRunning children at once; the next one is told so', async 
   }
   await ask(agent, second.a.id);
   assert.equal(parent.seen.result.status, 'limit');
+  assert.match(parent.seen.result.detail, /already running on models other than a subscription; at most 1 run there at once/);
   await asking;
 });
 

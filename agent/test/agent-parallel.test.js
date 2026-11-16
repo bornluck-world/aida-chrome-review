@@ -4,6 +4,7 @@ import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { runToolRound, queueInTurn, runsAlongside } from '../src/chat/tool-round.js';
 import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
+import { agentLimits, runningBucket } from '../src/chat/delegate.js';
 
 /**
  * A round's agent calls run together; everything else still runs in turn.
@@ -289,7 +290,7 @@ test('the same conversation named twice in one round runs once; the second is to
 test('a round asking more than the cap waits for its own siblings instead of refusing itself', async (t) => {
   // Against a cap of two, the third used to be answered `limit` — by calls
   // from its own round that would be done a moment later.
-  const agent = await startTestAgent({ agents: { maxRunning: 2 } });
+  const agent = await startTestAgent({ agents: { maxRunningOther: 2 } });
   t.after(() => agent.close());
   const children = slowChildren(60);
   const parent = askingParent([
@@ -351,4 +352,86 @@ test('an API model\'s agent calls overlap too, and its tool messages keep the or
   } finally {
     globalThis.fetch = real;
   }
+});
+
+/* ---------- D414: up to 32 agents, 4 at once per subscription account ---------- */
+
+/** Slow children answering as one provider, counted on their own. */
+function slowAs(name, type, ms = 80) {
+  const p = slowChildren(ms);
+  return Object.assign(p, { name, type, label: 'Codex' });
+}
+
+/** A parent with children on the providers named, in that order. */
+function conversationsOn(agent, providers) {
+  const parent = agent.ctx.sessions.create({ title: 'Planning' });
+  const children = providers.map((provider, i) => {
+    const c = agent.ctx.sessions.create({ title: `Child ${i + 1}` });
+    agent.ctx.sessions.update(c.id, { provider, model: 'c-1', instruction: `Child ${i + 1}` });
+    return c;
+  });
+  agent.ctx.sessions.update(parent.id, { agents: children.map((c) => ({ id: c.id })) });
+  return parent;
+}
+
+test('the limits: 32 attached, 4 running per subscription account, the rest up to the attached count (D414)', () => {
+  assert.deepEqual(agentLimits({}), { maxAttached: 32, maxRunning: 4, maxRunningOther: 32 });
+  assert.deepEqual(agentLimits({ agents: { maxAttached: 12 } }), { maxAttached: 12, maxRunning: 4, maxRunningOther: 12 });
+  assert.deepEqual(agentLimits({ agents: { maxRunning: 2, maxRunningOther: 5 } }), { maxAttached: 32, maxRunning: 2, maxRunningOther: 5 });
+  const limits = agentLimits({});
+  assert.deepEqual(runningBucket({ name: 'codex', type: 'codex', label: 'Codex' }, limits), { key: 'sub:codex', cap: 4, said: 'Codex #m1' });
+  assert.deepEqual(runningBucket({ name: 'codex-2', type: 'codex', label: 'Codex' }, limits), { key: 'sub:codex-2', cap: 4, said: 'Codex #m2' });
+  assert.equal(runningBucket({ name: 'claude-3', type: 'claude' }, limits).key, 'sub:claude-3');
+  for (const type of ['codex-key', 'gemini-key', 'openai-compat', 'local', 'stub']) {
+    assert.deepEqual(runningBucket({ name: 'x', type }, limits), { key: 'other', cap: 32, said: 'models other than a subscription' }, type);
+  }
+});
+
+test('each subscription account runs its own few at once: #m1 and #m2 each to the cap, together past it (D414)', async (t) => {
+  const agent = await startTestAgent({ agents: { maxRunning: 2 } });
+  t.after(() => agent.close());
+  const m1 = slowAs('codex', 'codex');
+  const m2 = slowAs('codex-2', 'codex');
+  const parent = askingParent([1, 2, 3, 4, 5].map((n) => ({ agent: `#a${n}`, task: `t${n}` })));
+  withProviders(agent, [parent, m1, m2]);
+  const a = conversationsOn(agent, ['codex', 'codex', 'codex', 'codex-2', 'codex-2']);
+
+  // Both accounts' calls overlap, so the peak together is read while they run.
+  let together = 0;
+  const watch = setInterval(() => { together = Math.max(together, m1.live.now + m2.live.now); }, 2);
+  await ask(agent, a.id);
+  clearInterval(watch);
+  assert.deepEqual(parent.seen.results.map((r) => r.status), ['done', 'done', 'done', 'done', 'done'], 'the third on #m1 waited for its siblings');
+  assert.equal(m1.live.peak, 2, '#m1 never past its cap');
+  assert.equal(m2.live.peak, 2, '#m2 has its own');
+  assert.equal(together, 4, 'not one cap for every call, as before');
+});
+
+test('a full account refuses a call from another conversation, naming the account (D414)', async (t) => {
+  const agent = await startTestAgent({ agents: { maxRunning: 1 } });
+  t.after(() => agent.close());
+  const m1 = slowAs('codex', 'codex', 300);
+  const first = askingParent([{ agent: '#a1', task: 'long' }]);
+  withProviders(agent, [first, m1]);
+  const one = conversationsOn(agent, ['codex']);
+  const two = conversationsOn(agent, ['codex']);
+  const asking = ask(agent, one.id);
+  for (let i = 0; i < 100 && m1.live.now === 0; i += 1) await wait(5);
+  await ask(agent, two.id);
+  const refused = first.seen.results[0];
+  assert.equal(refused.status, 'limit');
+  assert.match(refused.detail, /1 subagents are already running on Codex #m1; at most 1 run there at once/);
+  await asking;
+});
+
+test('models other than a subscription are not held to an account\'s 4: six run at once (D414)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const children = slowChildren(80);
+  const parent = askingParent([1, 2, 3, 4, 5, 6].map((n) => ({ agent: `#a${n}`, task: `t${n}` })));
+  withProviders(agent, [parent, children]);
+  const a = conversations(agent, ['One', 'Two', 'Three', 'Four', 'Five', 'Six']);
+  await ask(agent, a.id);
+  assert.deepEqual(parent.seen.results.map((r) => r.status), Array(6).fill('done'));
+  assert.equal(children.live.peak, 6);
 });

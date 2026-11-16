@@ -8,6 +8,8 @@ import { condense } from './compact-tools.js';
 import { ensureWorkdir, sessionWorkdir } from '../sessions/workdir.js';
 import { estimateTokens } from '../providers/tokenizer.js';
 import { log } from '../logger.js';
+import { SUB_IDS } from '../subs/index.js';
+import { accountHandle } from '../subs/accounts.js';
 
 /**
  * Another conversation, asked as a subagent.
@@ -83,14 +85,38 @@ export function finalAnswer(text, marks = []) {
   return '';
 }
 
-/** The limits, with `config.agents` able to move each. */
+/**
+ * The limits, with `config.agents` able to move each (D414).
+ *
+ * - `maxAttached`: agents one conversation may have (was 8).
+ * - `maxRunning`: calls running at once on one subscription account — codex
+ *   #m1 has its own, codex #m2 its own (was 3, for every call together).
+ * - `maxRunningOther`: calls running at once on every other model together
+ *   (a key, an endpoint, a local model). It follows `maxAttached` unless set.
+ */
 export function agentLimits(config) {
   const set = config?.agents ?? {};
   const whole = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);
+  const maxAttached = whole(set.maxAttached, 32);
   return {
-    maxAttached: whole(set.maxAttached, 8),
-    maxRunning: whole(set.maxRunning, 3),
+    maxAttached,
+    maxRunning: whole(set.maxRunning, 4),
+    maxRunningOther: whole(set.maxRunningOther, maxAttached),
   };
+}
+
+/**
+ * Where a call is counted while it runs (D414): a subscription account by its
+ * provider name (`codex`, `codex-2`), so each account has its own cap; any
+ * other model in one shared count. `cap` is that count's limit and `said` how
+ * a refusal names it.
+ */
+export function runningBucket(provider, limits) {
+  if (SUB_IDS.has(provider?.type)) {
+    const label = provider.label ?? provider.type;
+    return { key: `sub:${provider.name}`, cap: limits.maxRunning, said: `${label} ${accountHandle(provider.name)}` };
+  }
+  return { key: 'other', cap: limits.maxRunningOther, said: 'models other than a subscription' };
 }
 
 /**
@@ -310,7 +336,8 @@ function release(state, callId, childId = null) {
 }
 
 /**
- * A slot under `maxRunning`, waiting for one only when this turn holds the rest.
+ * A slot in a call's bucket (D414: per subscription account, or the shared
+ * one), waiting for one only when this turn holds the rest of that bucket.
  *
  * A round that asks four conversations against a cap of three used to have its
  * fourth refused as `limit` — refused by its own siblings, which would be done
@@ -327,13 +354,14 @@ function release(state, callId, childId = null) {
  * Answers `'ok'`, `'limit'`, or `'stopped'` when the parent turn was stopped
  * while this call waited and so never started.
  */
-async function takeSlot(state, callId, parentTurn, maxRunning) {
+async function takeSlot(state, callId, parentTurn, bucket) {
   for (;;) {
-    if (state.calls.size < maxRunning) {
-      state.calls.set(callId, parentTurn.id);
+    const held = [...state.calls.values()].filter((c) => c.bucket === bucket.key);
+    if (held.length < bucket.cap) {
+      state.calls.set(callId, { turn: parentTurn.id, bucket: bucket.key });
       return 'ok';
     }
-    if (![...state.calls.values()].includes(parentTurn.id)) return 'limit';
+    if (!held.some((c) => c.turn === parentTurn.id)) return 'limit';
     await new Promise((resolve) => {
       const wake = () => {
         state.waiters.delete(wake);
@@ -468,16 +496,16 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   who.provider = provider.name;
   who.model = model;
 
-  const { maxRunning } = agentLimits(ctx.config);
+  const bucket = runningBucket(provider, agentLimits(ctx.config));
   const state = runningCalls(ctx);
   // The compaction that followed this child's last task is waited for, not
   // answered busy (D365): it is the end of that task, and asking again
   // straight after is the ordinary case.
   const settling = state.settling.get(child.id);
   if (settling) await settling;
-  const slot = await takeSlot(state, callId, parentTurn, maxRunning);
+  const slot = await takeSlot(state, callId, parentTurn, bucket);
   if (slot === 'limit') {
-    return finish({ status: 'limit', agent: who.name, detail: `${state.calls.size} subagents are already running; at most ${maxRunning} run at once.` });
+    return finish({ status: 'limit', agent: who.name, detail: `${bucket.cap} subagents are already running on ${bucket.said}; at most ${bucket.cap} run there at once.` });
   }
   if (slot === 'stopped') {
     return finish({ status: 'stopped', agent: who.name, detail: 'This conversation was stopped before the call started.' });

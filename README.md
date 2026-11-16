@@ -1326,8 +1326,16 @@ final reply comes back.
   `context.roomTokens`). An answer over 30,000 characters is saved as a file
   even when it fits, because the saved transcript keeps only its start and
   end.
-- **Limits**, all optional in `config.json`:
-  `"agents": { "maxAttached": 8, "maxRunning": 3 }`.
+- **Limits** ([D414](SUMMARIZE.md#d414)): up to **32 agents** a conversation.
+  At most **4 run at once on one subscription account**: codex #m1 runs 4 and
+  codex #m2 another 4 at the same time. Agents on any other model (a key, an
+  endpoint, a local model) are not held to 4; together they run up to 32 at
+  once. A round asking more than a cap waits for its own calls to finish; a
+  call from another conversation into a full account is told so, naming it.
+  All optional in `config.json`:
+  `"agents": { "maxAttached": 32, "maxRunning": 4, "maxRunningOther": 32 }`
+  (`maxRunning` is per subscription account; `maxRunningOther` follows
+  `maxAttached` unless set).
 
 **Let the model manage agents** is a tick under the tab's heading, off until you
 tick it, per conversation. While it is on, the model is offered:

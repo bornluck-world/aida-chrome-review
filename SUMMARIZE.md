@@ -410,6 +410,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D411](#d411) | `generate_image` parameters per backend: Gemini's 14 ratios and `512`–`4K`; OpenAI's 10 ratios, `1K`–`4K` as a fitted size, quality, format, compression; transparency on both (emulated on Gemini by a green key); Settings → Image shows both read-only; the card shows the whole call | 2026-11-14 |
 | [D412](#d412) | Manage: leaving Chat List, Scheduler List, Files or Memory empties that tab's search box and draws its list whole; a view inside a tab (Uploads/Downloads, Long/Short, Queue/By chat) keeps it | 2026-11-17 |
 | [D413](#d413) | Memory lines drawn as Markdown by default, in a chat's Memory tab and Manage → Memory; an MD \| Source switch in each heading, one choice for both, kept in the browser; Edit opens the source | 2026-11-17 |
+| [D414](#d414) | Up to 32 agents a conversation (was 8); at most 4 running at once per subscription account (`codex` #m1 and `codex-2` #m2 each their own; was 3 for all calls together); other models share a cap of 32 (`maxRunningOther`) | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22802,3 +22803,52 @@ Checked:
 - **Mutation check:** 3 mutants, all killed: Source as the default; Manage not
   redrawn; the choice ignored when drawing a line.
 - **Full suite** on Windows: 2,434 total, 2,400 passing, 0 failing, 34 skipped.
+
+## D414
+
+**Up to 32 agents, and 4 at once per subscription account.** 2026-11-17.
+
+Asked: "agent -> up to 32 agent", then "max running 4 under same sub #m1,
+#m2, #m3...; else up to 32".
+
+**Limits** (`agentLimits`, each still movable in `config.agents`):
+- `maxAttached`: 32 (was 8). The panel's "N of 32" and Add follow it through
+  `/health`; a panel talking to an older agent still says 8.
+- `maxRunning`: 4, now **per subscription account** (was 3 for every call
+  together).
+- `maxRunningOther`: new; the cap for every call on a model that is not a
+  subscription (a key, an endpoint, a local model), counted together. It
+  follows `maxAttached` unless set, so 32.
+
+**How a call is counted** (`runningBucket`):
+- A provider whose `type` is a subscription (`SUB_IDS`) counts under its own
+  provider name: `codex` is #m1, `codex-2` #m2, `claude-3` #m3. Each has its
+  own 4.
+- Anything else counts in one shared bucket.
+- `takeSlot` keeps, per call, its parent turn and its bucket. The rule from
+  D266 holds within a bucket: a round asking more than the cap waits for its
+  own calls there; a full bucket held by other conversations answers `limit`
+  at once.
+- The refusal names the bucket: "4 subagents are already running on Codex
+  #m1; at most 4 run there at once", or "on models other than a
+  subscription".
+
+**Why other models aren't held to 4:** the cap is about one account's
+concurrency; a key or an endpoint has no account to share, as asked. A local
+model still serves one sequence at a time (K8), so its calls queue inside the
+runtime rather than here.
+
+**The cost of 32:** each attached agent is a line in `ask_agent`'s
+description, sent every turn, so a conversation with many agents carries a
+longer tool list.
+
+Checked:
+- **Tests:** the defaults and overrides; the bucket of each provider type;
+  #m1 and #m2 each reaching their cap of 2 while 4 run together, the third on
+  #m1 waiting for its siblings; a full account refusing another
+  conversation's call by name; six calls at once on a non-subscription model;
+  `/health` saying 32. The existing cap tests now set `maxRunningOther`, the
+  cap their stub children fall under.
+- **Mutation check:** 4 mutants, all killed: one bucket per type instead of
+  per account; the bucket ignored; 8 attached; other models held to 4.
+- **Full suite** on Windows: 2,438 total, 2,404 passing, 0 failing, 34 skipped.
