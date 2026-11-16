@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef } from '../sessions/store.js';
-import { pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
+import { canMakeImages, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { isStamp } from '../sessions/stamp.js';
 import { memoryLabel } from '../sessions/memory.js';
@@ -590,6 +590,10 @@ export function sessionRoutes(ctx) {
     const ttsKey = tts ? keys.find((p) => p.name === tts.provider) : null;
     const route = pictureRoute(ctx, session, chatting);
     res.json({
+      // The chat's own model, and whether it has a picture model of its own
+      // (D415): Claude, an endpoint or a local model has none, so its Default
+      // draws nothing and only an API key's image model can be chosen.
+      chat: chatting ? { provider: chatting.name, label: chatting.label ?? chatting.name, type: chatting.type, draws: canMakeImages(chatting) } : null,
       image: { ...pictureStatus(route), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
       // Both families' parameters and defaults, for Settings → Image (D411).
       imageParams: pictureParams(route),

@@ -1082,7 +1082,11 @@ Who draws is the conversation's **Settings → Image** ([D385](SUMMARIZE.md#d385
 - **Default:** the chat model's own provider. A **Codex** or **Antigravity**
   sign-in draws with its own picture model. A key from Model → Keys draws with
   the first image model ticked on its card, and with none ticked isn't offered
-  the tool.
+  the tool. **Claude, an endpoint or a local model has no image model of its
+  own**, so for them Default reads "Default — none: Claude has no image model
+  of its own" and draws nothing; such a chat draws only with an API key's
+  image model, chosen below it ([D415](SUMMARIZE.md#d415)). A Codex or
+  Antigravity sign-in is never borrowed to draw for it.
 - **Off:** no `generate_image` in this conversation.
 - **An image model ticked on a key card**, which then draws for any chat model
   that can call tools — a local model, Claude, or Codex drawing through your
@@ -1261,7 +1265,9 @@ besides the one it chats with, kept on the conversation like its other settings
 ([D385](SUMMARIZE.md#d385)):
 
 - **Image** — Default, Off, or an image model ticked on a key card; see
-  [Pictures](#pictures).
+  [Pictures](#pictures). In a chat on Claude, an endpoint or a local model,
+  Default draws nothing and only an API key's image model can draw
+  ([D415](SUMMARIZE.md#d415)).
 - **TTS** — a speech model ticked on a key card. Kept for reading replies aloud,
   which isn't built yet.
 - **Fallback** — any model the Chat picker offers. At the conversation's first

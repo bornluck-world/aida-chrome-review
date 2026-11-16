@@ -176,6 +176,7 @@ test('a chat\'s Settings are kept on it, checked, and its media says who draws a
 
   const unbound = (await call('GET', `/sessions/${session.id}/media`)).body;
   assert.deepEqual(unbound.image, { offered: false, setting: 'default', reason: 'no_model' });
+  assert.equal(unbound.chat, null, 'no model, nothing to say about it (D415)');
   assert.equal(unbound.tts, null);
   assert.deepEqual(unbound.choices, {
     image: [{ provider: 'google-studio', label: 'Studio', type: 'gemini-key', model: 'gemini-2.5-flash-image' }],
@@ -183,8 +184,10 @@ test('a chat\'s Settings are kept on it, checked, and its media says who draws a
   }, 'only what is ticked, by use');
 
   await call('PATCH', `/sessions/${session.id}`, { provider: 'google-studio', model: 'gemini-3.8-flash' });
-  const own = (await call('GET', `/sessions/${session.id}/media`)).body.image;
+  const ownMedia = (await call('GET', `/sessions/${session.id}/media`)).body;
+  const own = ownMedia.image;
   assert.deepEqual(own, { offered: true, setting: 'default', provider: 'google-studio', label: 'Studio', type: 'gemini-key', model: 'gemini-2.5-flash-image' });
+  assert.deepEqual(ownMedia.chat, { provider: 'google-studio', label: 'Studio', type: 'gemini-key', draws: true }, 'a key draws with its own (D415)');
 
   for (const bad of [{ imageModel: 'on' }, { imageModel: { provider: 'x' } }, { imageModel: { provider: '', model: 'm' } }, { ttsModel: 'off' }, { ttsModel: { provider: 'x', model: 7 } }]) {
     assert.equal((await call('PATCH', `/sessions/${session.id}`, bad)).status, 400, JSON.stringify(bad));
@@ -214,4 +217,22 @@ test('a chat\'s Settings are kept on it, checked, and its media says who draws a
   await call('PATCH', `/sessions/${session.id}`, { imageModel: null });
   assert.equal((await call('GET', `/sessions/${session.id}`)).body.imageModel, null, 'back to Default');
   assert.equal((await call('GET', '/sessions/nope/media')).status, 400);
+});
+
+test('a chat on Claude: its media says Claude has no image model, and a key\'s image model chosen draws for it (D415)', async (t) => {
+  const { call } = await agentWithKeys(t);
+  const { body: session } = await call('POST', '/sessions', {});
+  await call('PATCH', `/sessions/${session.id}`, { provider: 'claude', model: 'claude-opus-4-1' });
+  const media = (await call('GET', `/sessions/${session.id}/media`)).body;
+  assert.equal(media.chat.provider, 'claude');
+  assert.equal(media.chat.draws, false);
+  assert.equal(media.image.reason, 'cannot_draw');
+  assert.deepEqual(media.choices.image.map((c) => c.type), ['gemini-key'], 'only API keys\' image models');
+
+  await call('PATCH', `/sessions/${session.id}`, { imageModel: { provider: 'google-studio', model: 'gemini-2.5-flash-image' } });
+  const chosen = (await call('GET', `/sessions/${session.id}/media`)).body;
+  assert.equal(chosen.chat.draws, false, 'still Claude chatting');
+  assert.equal(chosen.image.offered, true);
+  assert.equal(chosen.image.provider, 'google-studio');
+  assert.equal(chosen.imageParams.family, 'gemini');
 });

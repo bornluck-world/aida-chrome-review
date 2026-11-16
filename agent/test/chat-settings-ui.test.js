@@ -88,7 +88,7 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     'let chatMedia = null;',
     constLine('mediaKey'),
     constLine('choiceKey'),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
     'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
@@ -197,7 +197,7 @@ test('every reason a chat cannot draw is said, and how to change it', () => {
   assert.equal(said({ offered: false, reason: 'off' }), 'Not offered — off in this chat’s Settings');
   assert.equal(said({ offered: false, reason: 'no_model' }), 'Not offered — this chat has no model yet');
   assert.equal(said({ offered: false, reason: 'no_tools' }), 'Not offered — this chat’s model can’t call tools');
-  assert.equal(said({ offered: false, reason: 'cannot_draw' }), 'Not offered — this chat’s model can’t draw; choose an image model in Settings');
+  assert.equal(said({ offered: false, reason: 'cannot_draw', provider: 'claude', label: 'Claude', type: 'claude' }), 'Not offered — Claude has no image model of its own; choose an API key’s image model above');
   assert.equal(said({ offered: false, reason: 'none_ticked', ...STUDIO }), 'Not offered — tick an image model on Google key Studio’s card in Model → Keys, or choose one in Settings');
   assert.equal(said({ offered: false, reason: 'gone', provider: 'openai-x', label: 'openai-x' }), 'Not offered — openai-x, chosen in Settings, is gone');
   assert.equal(said(null), '');
@@ -307,4 +307,55 @@ test('a reply the fallback answered says so over its words, once, and names what
   assert.match(panelJs, /\.\.\.\(m\.fallback\?\.from \? \{ fallback: m\.fallback \} : \{\}\),/);
   assert.match(panelJs, /if \(m\.role === 'assistant' && m\.fallback\?\.from\) markFallback\(t, m\.fallback\);/);
   assert.ok(panelHtml.includes('id="settingsFallback"'));
+});
+
+const CLAUDE_CHAT = { provider: 'claude', label: 'Claude', type: 'claude', draws: false };
+
+test('a Claude chat: Default says it draws nothing, and only the API keys\' image models are offered (D415)', async () => {
+  const h = lift({
+    bound: ['claude', 'opus'],
+    media: { ...MEDIA, chat: CLAUDE_CHAT, image: { offered: false, setting: 'default', provider: 'claude', label: 'Claude', type: 'claude', reason: 'cannot_draw' }, imageParams: { family: null, params: imageParamsTable() } },
+  });
+  await h.loadChatMedia();
+  assert.deepEqual(options(h.nodes.settingsImage), [
+    ['default', 'Default — none: Claude has no image model of its own'],
+    ['off', 'Off — no pictures in this chat'],
+    ['google-studio::gemini-3.1-flash-image', 'gemini-3.1-flash-image · Google key Studio'],
+    ['openai-o::gpt-image-2', 'gpt-image-2 · OpenAI key O'],
+  ]);
+  assert.equal(h.nodes.settingsImageNote.textContent, 'Not offered — Claude has no image model of its own; choose an API key’s image model above');
+});
+
+test('a Claude chat with no image model ticked on any key is told where they come from (D415)', async () => {
+  const h = lift({
+    media: { ...MEDIA, chat: CLAUDE_CHAT, choices: { image: [], speech: [] }, image: { offered: false, setting: 'default', provider: 'claude', label: 'Claude', type: 'claude', reason: 'cannot_draw' } },
+  });
+  await h.loadChatMedia();
+  assert.deepEqual(options(h.nodes.settingsImage).map(([v]) => v), ['default', 'off']);
+  assert.match(h.nodes.settingsImageNote.textContent, / · Claude draws only with an API key’s image model: tick one on a key card in Model → Keys to choose it here\.$/);
+});
+
+test('a Claude chat with an API key\'s image model chosen draws with it, and that family is marked (D415)', async () => {
+  const h = lift({
+    session: { id: 's1', imageModel: { provider: 'openai-o', model: 'gpt-image-2' }, ttsModel: null, fallback: null },
+    media: {
+      ...MEDIA, chat: CLAUDE_CHAT,
+      image: { offered: true, setting: 'model', provider: 'openai-o', label: 'O', type: 'codex-key', model: 'gpt-image-2' },
+      imageParams: { family: 'openai', params: imageParamsTable() },
+    },
+  });
+  await h.loadChatMedia();
+  assert.equal(h.nodes.settingsImage.value, 'openai-o::gpt-image-2');
+  assert.equal(options(h.nodes.settingsImage)[0][1], 'Default — none: Claude has no image model of its own');
+  assert.equal(h.nodes.settingsImageNote.textContent, 'Offered — draws with gpt-image-2 through OpenAI key O');
+  const head = h.nodes.settingsImageParams.find((n) => n.tag === 'table').children[0];
+  assert.deepEqual(head.children.map((c) => c.className), ['', '', 'is-drawing']);
+});
+
+test('a model that draws, or an agent too old to say, keeps "the chat model’s own" (D415)', async () => {
+  for (const chat of [{ provider: 'codex', label: 'Codex', type: 'codex', draws: true }, undefined, null]) {
+    const h = lift({ media: { ...MEDIA, chat } });
+    await h.loadChatMedia();
+    assert.equal(options(h.nodes.settingsImage)[0][1], 'Default — the chat model’s own', String(chat?.type ?? chat));
+  }
 });

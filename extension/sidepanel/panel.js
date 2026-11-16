@@ -14059,7 +14059,7 @@ function pictureLine(image) {
     off: 'Not offered — off in this chat’s Settings',
     no_model: 'Not offered — this chat has no model yet',
     no_tools: 'Not offered — this chat’s model can’t call tools',
-    cannot_draw: 'Not offered — this chat’s model can’t draw; choose an image model in Settings',
+    cannot_draw: `Not offered — ${mediaOwner(image)} has no image model of its own; choose an API key’s image model above`,
     none_ticked: `Not offered — tick an image model on ${mediaOwner(image)}’s card in Model → Keys, or choose one in Settings`,
     gone: `Not offered — ${mediaOwner(image)}, chosen in Settings, is gone`,
     unticked: `Not offered — ${image.model} is no longer ticked on ${mediaOwner(image)}`,
@@ -14143,6 +14143,18 @@ function renderImageParams(info) {
   host.replaceChildren(caption, table);
 }
 
+/**
+ * Image's Default, said for this chat's model (D415). Claude, an endpoint or a
+ * local model has no picture model of its own, so its Default draws nothing:
+ * it can draw only with an API key's image model, chosen below it. An agent
+ * too old to say keeps the old wording.
+ */
+function imageDefaultText(chat) {
+  return chat?.draws === false
+    ? `Default — none: ${chat.label ?? chat.provider} has no image model of its own`
+    : 'Default — the chat model’s own';
+}
+
 /** The Settings tab: Image and TTS, each a select of what is ticked on Model → Keys (D385). */
 function renderChatSettings() {
   const imageSelect = el('settingsImage');
@@ -14161,7 +14173,7 @@ function renderChatSettings() {
   const image = session?.imageModel ?? null;
   const imageValue = image === 'off' ? 'off' : (image ? mediaKey(image) : 'default');
   const imageOptions = [
-    option('default', 'Default — the chat model’s own'),
+    option('default', imageDefaultText(media?.chat)),
     option('off', 'Off — no pictures in this chat'),
     ...choices.image.map((c) => option(mediaKey(c), labelOf(c))),
   ];
@@ -14173,7 +14185,11 @@ function renderChatSettings() {
   imageSelect.value = imageValue;
   el('settingsImageNote').textContent = [
     pictureLine(media?.image),
-    choices.image.length ? null : 'Tick an image model on a key card in Model → Keys to choose it here.',
+    choices.image.length
+      ? null
+      : (media?.chat?.draws === false
+        ? `${media.chat.label ?? media.chat.provider} draws only with an API key’s image model: tick one on a key card in Model → Keys to choose it here.`
+        : 'Tick an image model on a key card in Model → Keys to choose it here.'),
   ].filter(Boolean).join(' · ');
   renderImageParams(media?.imageParams ?? null);
 

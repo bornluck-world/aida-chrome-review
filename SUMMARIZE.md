@@ -411,6 +411,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D412](#d412) | Manage: leaving Chat List, Scheduler List, Files or Memory empties that tab's search box and draws its list whole; a view inside a tab (Uploads/Downloads, Long/Short, Queue/By chat) keeps it | 2026-11-17 |
 | [D413](#d413) | Memory lines drawn as Markdown by default, in a chat's Memory tab and Manage → Memory; an MD \| Source switch in each heading, one choice for both, kept in the browser; Edit opens the source | 2026-11-17 |
 | [D414](#d414) | Up to 32 agents a conversation (was 8); at most 4 running at once per subscription account (`codex` #m1 and `codex-2` #m2 each their own; was 3 for all calls together); other models share a cap of 32 (`maxRunningOther`) | 2026-11-17 |
+| [D415](#d415) | A chat on a model with no image model of its own (Claude, an endpoint, local): Settings → Image's Default says "none: Claude has no image model of its own", only API keys' image models are offered, and the note says so; borrowing a subscription to draw for it is declined | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22852,3 +22853,41 @@ Checked:
 - **Mutation check:** 4 mutants, all killed: one bucket per type instead of
   per account; the bucket ignored; 8 attached; other models held to 4.
 - **Full suite** on Windows: 2,438 total, 2,404 passing, 0 failing, 34 skipped.
+
+## D415
+
+**A Claude chat draws only through an API key's image model.** 2026-11-17.
+
+Asked: "settings -> claude do not have own image model, but can support api
+image model only".
+
+What was there: Settings → Image already listed only image models ticked on
+API keys, and a key's model chosen there already drew for any chat that calls
+tools (D385). What was wrong was the wording: a Claude chat's first option read
+"Default — the chat model's own", which is nothing.
+
+- **The media reply** (`GET /sessions/:id/media`) gains `chat`: the chat's own
+  provider, label and type, and `draws`, whether it can make a picture itself
+  (`canMakeImages`). `null` with no model.
+- **Default, said per model** (`imageDefaultText`): "Default — none: Claude has
+  no image model of its own" where `draws` is false; "Default — the chat
+  model's own" otherwise, and with an older agent that doesn't say.
+- **The not-offered line** for `cannot_draw` names the model: "Not offered —
+  Claude has no image model of its own; choose an API key's image model
+  above".
+- **With no image model ticked on any key**, the note says the chat draws only
+  with an API key's image model and where to tick one.
+- **Declined:** borrowing a connected Codex or Antigravity subscription to draw
+  for another model (the CHECKLIST item from D378). As asked, a chat that can't
+  draw uses an API key's image model only.
+- The same holds for an endpoint and a local model: none has a picture model.
+
+Checked:
+- **Tests:** the route's `chat` (none, a key that draws, Claude that doesn't),
+  Claude with a key's model chosen drawing through it with that family marked;
+  the panel's options, note and table for Claude with and without ticked
+  models and with one chosen; a drawing model and an older agent keeping the
+  old wording.
+- **Mutation check:** 2 mutants, both killed: the route saying every model
+  draws; the Default text ignoring the chat.
+- **Full suite** on Windows: 2,443 total, 2,409 passing, 0 failing, 34 skipped.

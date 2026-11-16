@@ -55,7 +55,7 @@ Difficulty, on each point:
 
 ## feat(images)
 
-- **medium** · Pictures for a conversation on another model (Claude, an endpoint): borrow a connected Codex or Antigravity subscription, chosen in a setting — D378
+- **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
 - **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
 - **easy** · Measure how many references each backend takes (Codex sign-in `/codex/images/edits`, OpenAI `/v1/images/edits`, Antigravity and a Google key on `gemini-3.1-flash-image`), and say each limit in the tool so the model doesn't learn it from a refusal — D409
