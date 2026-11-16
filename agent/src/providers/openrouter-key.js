@@ -160,6 +160,7 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
     get models() { return chat().models ?? []; },
     get supportsTools() { return chat().supportsTools; },
     get contextTokens() { return chat().contextTokens; },
+    get takesImages() { return chat().takesImages; },
     get options() { return chat().options; },
     get chosenEfforts() { return chat().chosenEfforts; },
     get connected() { return Boolean(record()); },

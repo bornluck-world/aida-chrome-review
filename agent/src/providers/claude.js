@@ -5,6 +5,7 @@ import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import { anthropicToolResult } from './content.js';
 
 const SUB_ID = 'claude';
 // Where a turn goes when its own model stays rate limited (D279).
@@ -378,6 +379,8 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
           if (part?.type === 'image' && part?.url) {
             return { type: 'image', source: { type: 'url', url: part.url } };
           }
+          // Pictures the model asked to see go inside its tool result (D418).
+          if (part?.type === 'tool_result') return anthropicToolResult(part);
           // A caller's cache breakpoint survives the rebuild: dropping it moves
           // where the cache ends without anyone asking.
           if (part?.type === 'text') {

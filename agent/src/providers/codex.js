@@ -15,6 +15,7 @@ import { aidaHome } from '../config.js';
 import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
 import { selectedModels } from './selection.js';
 import { openaiImageSize } from '../chat/image-params.js';
+import { seenPicturesText } from './content.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -629,6 +630,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
             output: String(result?.content ?? ''),
           });
         }
+        // Pictures the model asked to see (D418): one message after every
+        // output of the round, so each call keeps its output next to it.
+        const seenPictures = outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : []));
+        if (seenPictures.length) {
+          inputItems.push({
+            role: 'user',
+            content: [
+              { type: 'input_text', text: seenPicturesText(seenPictures) },
+              ...seenPictures.map((i) => ({ type: 'input_image', image_url: `data:${i.mediaType};base64,${i.data}` })),
+            ],
+          });
+        }
 
         // Condense older tool results in-flight so long agentic loops stay within budget
         // The model's own window: a flat 1,050,000 put the half-window trigger
@@ -831,6 +844,17 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
             role: 'tool',
             tool_call_id: call.id,
             content: String(result?.content ?? ''),
+          });
+        }
+        // Pictures the model asked to see (D418), as a user message after the tool messages.
+        const seenPictures = outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : []));
+        if (seenPictures.length) {
+          conversation.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: seenPicturesText(seenPictures) },
+              ...seenPictures.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
+            ],
           });
         }
 

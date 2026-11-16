@@ -55,6 +55,9 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
+- **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
+- **easy** · Shrink a large picture before it is sent with `see` (a phone photo is 3–5 MB, about 1,600 tokens on Claude after its own resize; past 5 MB it is refused today) — D418
 - **easy** · Look at the picture cards' new facts (D417) at the narrowest width, light and dark: a made picture with a long model name, an old picture measured on load, a shown camera JPEG — D417
 - **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378

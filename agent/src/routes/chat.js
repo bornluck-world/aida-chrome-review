@@ -1247,6 +1247,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
           tool_use_id: call.id,
           content: result.content,
           ...(result.isError ? { is_error: true } : {}),
+          // Pictures the model asked to see (D418); each adapter sends them its way.
+          ...(Array.isArray(result.images) && result.images.length ? { images: result.images } : {}),
         });
       });
 

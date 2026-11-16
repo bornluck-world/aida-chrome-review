@@ -414,6 +414,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D415](#d415) | A chat on a model with no image model of its own (Claude, an endpoint, local): Settings → Image's Default says "none: Claude has no image model of its own", only API keys' image models are offered, and the note says so; borrowing a subscription to draw for it is declined | 2026-11-17 |
 | [D416](#d416) | OpenRouter keys on Model → Keys: every model listed and searchable, only picture and text-only models tickable; OpenRouter's own prices with cache read and write; text models chat through OpenRouter, picture models draw through `POST /api/v1/images` offered only the parameters each lists; an OpenRouter column in Settings → Image | 2026-11-17 |
 | [D417](#d417) | A picture's card in the chat (made by `generate_image` or shown by `show_files`) says its width×height and ratio beside its model and bytes; both tools tell the model the width and height | 2026-11-17 |
+| [D418](#d418) | The model looks at a picture when it decides to: `show_files` with `see: true` sends the pictures among the files to it with the result, in the same turn (up to 4, 5 MB each), its card says "Model saw it"; each provider takes them its own way; a saved record now keeps a picture's size (D417's gap) | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23029,3 +23030,82 @@ Checked:
 - **Mutation check:** 4 mutants, all killed: no second read for a late JPEG;
   WebP `VP8X` off by one; no `≈`; an older picture left unmeasured.
 - **Full suite** on Windows: 2,466 total, 2,432 passing, 0 failing, 34 skipped.
+
+**Found in D418:** the transcript's records (`scribe.js`) keep a fixed list of
+fields, and width and height were not on it, so a saved reply lost them and a
+reopened card measured the picture instead. Fixed there.
+
+## D418
+
+**The model looks at a picture when it decides to.** 2026-11-17.
+
+Asked: "model can select which image (let model see)", then "current let model
+can see under show_files?" and "model can decide read which file based on user
+request".
+
+Before: no tool gave the model a picture. `generate_image` returned a path,
+`show_files` said "you have not seen it", and a shell command reads bytes as
+text. A picture reached the model only when the user attached one or ticked
+**Let model see**, and then with their next message.
+
+**`show_files` with `see`** (`chat/show.js`):
+- Offered where the chat's model reads pictures (`canSee`): Claude, an
+  Anthropic key, Codex and an OpenAI key, Antigravity (IDE, CLI) and a Google
+  key, or a provider that says so itself (`takesImages`: an endpoint's or an
+  OpenRouter key's selected model, per model). Not a local model.
+- The description tells the model to decide from the request: look when the
+  user wants it to look at, describe, compare, check, read the text in, or
+  work from a picture; leave `see` out to only show. The chat's pictures are
+  listed by path, newest first, as for `generate_image`, so it can name the one
+  meant.
+- With `see: true`, each picture among the files (PNG, JPEG, WebP or GIF, at
+  most 4, 5 MB each, Anthropic's per-picture limit) is read whole and returned
+  with the result. The payload says `seen` (paths) and `notSeen` (path and
+  why); the text never carries the bytes. Other files are never sent.
+- The record of each picture sent says `seen: true`, and its card says
+  **Model saw it**, edged in the accent. **Let model see** stays the user's
+  own tick for the next message.
+
+**How the pictures travel:** a house call's result gains `images` (on the
+result only, never on an event, so no bytes reach the panel or the transcript).
+The route's loop puts them on the `tool_result` block; an adapter that runs its
+own loop reads them off the result. Each sends them its way:
+- **Claude** (subscription) and **an Anthropic key:** inside the
+  `tool_result`, the text then each picture as a base64 image block
+  (`anthropicToolResult`).
+- **Antigravity / a Google key:** after the round's `functionResponse` parts,
+  in the same user turn, a line naming them and an `inlineData` part each.
+- **Codex** (Responses): after the round's `function_call_output` items, one
+  user message with `input_image` data URLs, the way the Codex client's own
+  `view_image` sends a picture. The Chat Completions path for a pasted key
+  sends a user message with `image_url` parts.
+- **An OpenAI-compatible endpoint or an OpenRouter key:** a tool message takes
+  text only, so a user message with `image_url` parts follows the tool
+  messages, for a model that reads pictures.
+- The picture is in that turn's later rounds only: the next turn's history has
+  the tool's text, as before.
+
+**Also:** a saved record keeps a picture's width and height (the D417 gap) and
+`seen`.
+
+**Not done:** PDFs (Claude, Gemini and OpenAI each read them, as documents);
+resizing a large picture before sending; showing the model the picture again
+in a later turn without a new call.
+
+Checked:
+- **Tests:** who may see, per type and per model; the tool with and without
+  `see`, and the chat's pictures listed; a call reading pictures whole and
+  leaving a text file out; past 4, past 5 MB, a model that can't see, and
+  `see` not asked; a house call with the pictures on its result and none on
+  any event; Anthropic's block shape; Claude's request on the wire; Gemini's
+  parts; Codex's message after the outputs; an OpenAI-compatible model with
+  and without pictures; a whole turn putting them on the next round's
+  `tool_result`; the card's mark; the saved record keeping size and `seen`.
+  The Anthropic-key adapter uses the same helper and has no wire test of its
+  own.
+- **Mutation check:** 9 mutants, all killed: the route dropping them; Claude
+  sending the plain block; Gemini without the parts; Codex without the
+  message; an OpenAI-compatible model sent them when it can't see; no cap of
+  4; the house call dropping them; the saved record dropping `seen`; a local
+  model allowed to see.
+- **Full suite** on Windows: 2,478 total, 2,444 passing, 0 failing, 34 skipped.

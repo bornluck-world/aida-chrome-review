@@ -83,7 +83,8 @@ export function logNote(log) {
 
 /** A made picture as the transcript keeps it: where it is, never its bytes. */
 function imageRecord(image) {
-  const keep = ['stored', 'folder', 'path', 'name', 'mediaType', 'bytes', 'model', 'edited'];
+  // Its size kept too (D417), so a reopened card says it without measuring.
+  const keep = ['stored', 'folder', 'path', 'name', 'mediaType', 'bytes', 'width', 'height', 'model', 'edited'];
   return Object.fromEntries(keep.filter((k) => image[k] !== undefined && image[k] !== null).map((k) => [k, image[k]]));
 }
 
@@ -95,7 +96,8 @@ function packRecord(pack) {
 
 /** Shown files as the transcript keeps them (D392): where each is and what it was, never its bytes. */
 function shownRecordOf(shown) {
-  const keep = ['path', 'real', 'name', 'kind', 'mediaType', 'bytes', 'at'];
+  // A picture's size (D417), and whether the model asked to see it (D418).
+  const keep = ['path', 'real', 'name', 'kind', 'mediaType', 'bytes', 'width', 'height', 'seen', 'at'];
   const files = (Array.isArray(shown?.files) ? shown.files : [])
     .filter((f) => f && typeof f.path === 'string' && f.path)
     .map((f) => Object.fromEntries(keep.filter((k) => f[k] !== undefined && f[k] !== null).map((k) => [k, f[k]])));

@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { flatten } from './content.js';
+import { anthropicToolResult, flatten } from './content.js';
 import {
   ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, describeHttpError,
 } from './base.js';
@@ -45,6 +45,10 @@ export function createAnthropicProvider({ name, config, apiKey }) {
   function asContent(content) {
     if (typeof content === 'string') return content;
     if (!Array.isArray(content)) return content;
+    // Tool results, with any picture the model asked to see inside (D418).
+    if (content.some((part) => part?.type === 'tool_result')) {
+      return content.map((part) => (part?.type === 'tool_result' ? anthropicToolResult(part) : part));
+    }
     if (!content.every((part) => part?.type === 'text' || part?.type === 'image')) return content;
     return content.map((part) => (part.type === 'image'
       ? { type: 'image', source: { type: 'base64', media_type: part.mediaType, data: part.data } }

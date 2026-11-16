@@ -10,7 +10,7 @@ import { sessionWorkdir } from '../sessions/workdir.js';
 /** How far back an attached picture still counts as chosen for `reference_images` (D408). */
 const ATTACHED_ALLOWED = 100;
 import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
-import { SHOW_TOOL, showTool, showFiles, rememberShown } from './show.js';
+import { SHOW_TOOL, showTool, showFiles, rememberShown, canSee } from './show.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
 
 /**
@@ -451,7 +451,8 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // commands, shown in the Tools tab without a tick.
   // Files shown in the chat where they are, unread by the model (D392): the
   // same gate, since it reads the disk.
-  if (packOffered(ctx, provider).offered) out.push(packTool(), showTool());
+  // With `see` where this chat's model reads pictures (D418).
+  if (packOffered(ctx, provider).offered) out.push(packTool(), showTool({ see: canSee(provider), pictures: canSee(provider) ? conversationPictures(session) : [] }));
   return out;
 }
 
@@ -494,8 +495,9 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     // still ends in an ellipsis, by its CSS. Capped only against a runaway.
     const command = `${name} ${capped(JSON.stringify(input ?? {}), COMMAND_MAX)}`;
     turn.emit({ type: 'tool_started', jobId, command });
-    // `extra` rides on the end event: a picture's record (D378).
-    const done = (payload, note, extra = {}) => {
+    // `extra` rides on the end event: a picture's record (D378). `images`
+    // ride on the result only, to the model, never on an event (D418).
+    const done = (payload, note, extra = {}, images = null) => {
       const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
@@ -503,7 +505,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       turn.emit({ type: 'tool_output', jobId, stream: 'stdout', text: output });
       turn.emit({ type: 'tool_finished', jobId, exitCode: ok ? 0 : 1, note, output, ...extra });
       log.info('house_tool', { tool: name, sessionId, status: payload.status });
-      return { content: output, isError: !ok };
+      return { content: output, isError: !ok, ...(images?.length ? { images } : {}) };
     };
     return fn(done, jobId);
   };
@@ -908,18 +910,18 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
-  /** Files shown in the chat from where they are; the model is not given them (D392). */
+  /** Files shown in the chat from where they are; the model sees the pictures only when it asks (D392, D418). */
   async function show(input) {
     return call(SHOW_TOOL, input, async (done) => {
       if (!packOffered(ctx, provider).offered) {
         return done({ status: 'refused', detail: 'Running commands is switched off in the Tools tab, so files are not read or shown.' }, 'Nothing shown');
       }
-      const { payload, shown, note } = await showFiles({ input, home: ctx.config.home });
+      const { payload, shown, note, images } = await showFiles({ input, home: ctx.config.home, canSee: canSee(provider) });
       if (shown) {
         rememberShown(sessionId, shown.files);
-        log.info('files_shown', { sessionId, files: shown.files.length, kinds: [...new Set(shown.files.map((f) => f.kind))] });
+        log.info('files_shown', { sessionId, files: shown.files.length, kinds: [...new Set(shown.files.map((f) => f.kind))], seen: images?.length ?? 0 });
       }
-      return done(payload, note, shown ? { shown } : {});
+      return done(payload, note, shown ? { shown } : {}, images);
     });
   }
 

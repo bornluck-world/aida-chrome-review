@@ -394,3 +394,15 @@ test('a shown picture\'s facts say its size and shape; one shown before that was
   img.handlers.load();
   assert.equal(facts.textContent, 'image · 816×1024 · ≈4:5 · 2048 B');
 });
+
+test('a picture the model asked to see says "Model saw it" on its card; one it did not, nothing (D418)', () => {
+  const h = lift();
+  const seen = h.shownCard(file({ path: '/work/p.png', name: 'p.png', kind: 'image', seen: true }), 's1');
+  assert.equal(seen.className, 'shown-file is-seen');
+  const mark = seen.find((n) => n.className === 'shown-seen');
+  assert.equal(mark.textContent, 'Model saw it');
+  assert.match(mark.title, /asked to look at this picture/);
+  const plain = h.shownCard(file({ path: '/work/q.png', name: 'q.png', kind: 'image' }), 's1');
+  assert.equal(plain.find((n) => n.className === 'shown-seen'), null);
+  assert.equal(plain.className, 'shown-file');
+});

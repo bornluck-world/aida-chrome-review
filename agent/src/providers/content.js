@@ -108,3 +108,25 @@ export function contentChars(content) {
     0,
   );
 }
+
+/**
+ * A tool result with pictures the model asked to see (D418), in Anthropic's
+ * shape: its text, then each picture as a base64 image block, inside the
+ * `tool_result`. Without pictures, the block as it was, less the empty field.
+ */
+export function anthropicToolResult(block) {
+  const { images, ...rest } = block ?? {};
+  if (!Array.isArray(images) || !images.length) return rest;
+  return {
+    ...rest,
+    content: [
+      { type: 'text', text: String(rest.content ?? '') },
+      ...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })),
+    ],
+  };
+}
+
+/** What goes before seen pictures sent as a message of their own (D418): which call, which files. */
+export function seenPicturesText(images) {
+  return `The pictures you asked show_files to let you see, in order: ${images.map((i) => i.path).join(', ')}`;
+}

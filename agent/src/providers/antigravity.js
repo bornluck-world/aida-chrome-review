@@ -7,7 +7,7 @@ import { subUserAgent } from '../subs/user-agent.js';
 import { trajectoryIdFor } from '../sessions/keys.js';
 import { accessToken, forgetAccess } from '../subs/antigravity/auth.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
-import { flatten } from './content.js';
+import { flatten, seenPicturesText } from './content.js';
 import { parseSSE } from './sse.js';
 import { log } from '../logger.js';
 import { aidaHome } from '../config.js';
@@ -304,7 +304,7 @@ function nameFor(id, known) {
  * `functionResponse` with a guessed name. The model still reads the output; a
  * wrong name is a 400 that loses the whole turn.
  */
-function toContents(messages) {
+export function toContents(messages) {
   const known = new Map();
   const contents = [];
 
@@ -344,6 +344,13 @@ function toContents(messages) {
             response: block.is_error ? { error: output } : { output },
           },
         });
+      }
+      // Pictures the model asked to see (D418): after every response, as
+      // parts of the same turn, so each call still has its response first.
+      const seen = results.flatMap((block) => (Array.isArray(block.images) ? block.images : []));
+      if (seen.length) {
+        parts.push({ text: seenPicturesText(seen) });
+        for (const i of seen) parts.push({ inlineData: { mimeType: i.mediaType, data: i.data } });
       }
       contents.push({ role: 'user', parts });
       continue;

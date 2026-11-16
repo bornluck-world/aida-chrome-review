@@ -135,6 +135,11 @@ test('offered beside pack_files, behind the same gate; a call ends with the reco
 
   const record = runRecord({ jobId: 'h-1', command: 'show_files {}', state: 'finished', exitCode: 0, shown: { note: 'n', files: [{ ...finished.shown.files[0], extra: 'dropped' }] } }, '');
   assert.deepEqual(Object.keys(record.shown.files[0]).sort(), ['at', 'bytes', 'kind', 'mediaType', 'name', 'path', 'real']);
+  // A picture's size and its seen mark are kept (D417, D418); anything else is not.
+  const picture = runRecord({ jobId: 'h-2', command: 'show_files {}', state: 'finished', exitCode: 0, shown: { files: [{ path: '/p.png', kind: 'image', width: 4, height: 3, seen: true, data: 'BYTES' }] } }, '');
+  assert.deepEqual(picture.shown.files[0], { path: '/p.png', kind: 'image', width: 4, height: 3, seen: true });
+  const made = runRecord({ jobId: 'h-3', command: 'generate_image {}', state: 'finished', exitCode: 0, image: { stored: 'a.png', bytes: 9, width: 1536, height: 1024, data: 'BYTES' } }, '');
+  assert.deepEqual(made.image, { stored: 'a.png', bytes: 9, width: 1536, height: 1024 });
   assert.equal(record.shown.note, 'n');
 
   ctx.config.shellMode = 'off';

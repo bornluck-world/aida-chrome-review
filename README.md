@@ -1102,8 +1102,9 @@ bytes: `gpt-image-2 · 1536×1024 · 3:2 · 1.2 MB`. The ratio is named when it 
 one (`16:9`, `21:9`), reduced when that is small (`2:3`), the nearest named one
 when within 2% (`≈21:9` for 1248×528), else a decimal (`2.36:1`). A picture
 `show_files` puts in the chat says the same. The model is told the width and
-height too. A picture made before this is measured when drawn
-([D417](SUMMARIZE.md#d417)).
+height too, and a reopened conversation keeps them
+([D418](SUMMARIZE.md#d418)). A picture made before this is measured when
+drawn ([D417](SUMMARIZE.md#d417)).
 
 - **Codex** asks `gpt-image-2` (`…/codex/images/generations`, or `/edits` to
   change a picture). About 15–30 s.
@@ -1192,9 +1193,21 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
 - **Covered on a reload.** Reopen the panel or the conversation and each
   preview waits behind **👁 Show preview**; nothing is read until you press
   it ([D393](SUMMARIZE.md#d393)). Shown live in a turn, it loads at once.
-- **The model doesn't read it.** It's told the name, kind and size only. Tick
-  **Let model see** to send a picture with your next message, or
-  to put a file's path line in it; or just ask.
+- **The model doesn't read it, unless it decides to look.** It's told the
+  name, kind and size only (and a picture's width and height). Tick **Let
+  model see** to send a picture with your next message, or to put a file's
+  path line in it; or just ask.
+- **The model can look at a picture itself** ([D418](SUMMARIZE.md#d418)).
+  When what you ask needs it to see one — "what's in this screenshot", "compare
+  these two", "read the label in the photo" — it shows the picture with
+  `see`, and the picture is sent to it in the same turn, so it answers
+  having seen it. It chooses which: the chat's own pictures (attached or made)
+  are listed in the tool for it to pick by path. Up to 4 pictures a call, 5 MB
+  each, PNG, JPEG, WebP or GIF; for that turn only, as later turns have only
+  the path. The card says **Model saw it**. Offered where the chat's model reads
+  pictures: Claude, Codex, Gemini/Antigravity, OpenAI and Google keys, and an
+  endpoint or OpenRouter model that takes pictures; not a local model. Other
+  files are never sent this way; it reads a text file with a command.
 - Over 10 MB, a card offers Download instead of a view.
 - Offered where the chat can run commands, as `pack_files` is, and never for
   the agent's own folder.

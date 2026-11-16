@@ -5,7 +5,7 @@ import {
 } from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
 import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
-import { flatten } from './content.js';
+import { flatten, seenPicturesText } from './content.js';
 import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
 import { compactOpenAiTools } from '../chat/compact-tools.js';
@@ -819,6 +819,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           content: String(outcomes[i]?.result?.content ?? ''),
         });
       }
+      // Pictures the model asked to see (D418): a tool message carries text
+      // only on this dialect, so they follow as a user message.
+      const seenPictures = takesImages ? outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : [])) : [];
+      if (seenPictures.length) {
+        conversation.push({
+          role: 'user',
+          content: [
+            { type: 'text', text: seenPicturesText(seenPictures) },
+            ...seenPictures.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
+          ],
+        });
+      }
 
       // The newest results stay whole and older ones shrink to what they
       // established, so a long run does not fill the window with output the
@@ -871,6 +883,11 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     },
     get contextTokens() {
       return entry()?.contextTokens ?? config.contextTokens ?? null;
+    },
+    // Whether the selected model reads pictures (D418): what `show_files`
+    // asks before it offers `see`.
+    get takesImages() {
+      return entry()?.images === true;
     },
     get options() {
       return optionsView();
