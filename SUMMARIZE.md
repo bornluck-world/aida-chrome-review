@@ -408,6 +408,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D409](#d409) | `reference_images` takes up to 100 pictures (was 5), with a 100 MB cap on them together; the backends' own lower limits are theirs to refuse | 2026-11-14 |
 | [D410](#d410) | `generate_image` takes a mask where an OpenAI key draws: `mask_image`, a PNG with transparency the size of the first reference, sent as `mask` on `/v1/images/edits`; refused in words elsewhere | 2026-11-14 |
 | [D411](#d411) | `generate_image` parameters per backend: Gemini's 14 ratios and `512`–`4K`; OpenAI's 10 ratios, `1K`–`4K` as a fitted size, quality, format, compression; transparency on both (emulated on Gemini by a green key); Settings → Image shows both read-only; the card shows the whole call | 2026-11-14 |
+| [D412](#d412) | Manage: leaving Chat List, Scheduler List, Files or Memory empties that tab's search box and draws its list whole; a view inside a tab (Uploads/Downloads, Long/Short, Queue/By chat) keeps it | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -22748,3 +22749,28 @@ Checked:
   - no format;
   - JPEG with transparency.
 - **Full suite** on Windows: 2,427 total, 2,393 passing, 0 failing, 34 skipped.
+
+## D412
+
+**Manage empties a tab's search when you leave it.** 2026-11-17.
+
+Asked: "manage -> all search, when switch tab, clear search box", then "clear
+on [chat, scheduler, files, memory] only".
+
+- **`clearManageSearch(list)`** empties the box and `manageSearch[list]`, and
+  draws that list whole (`renderManage`, `renderManageFiles` or
+  `renderManageMemory`), so coming back shows everything. Nothing is drawn
+  when nothing was typed.
+- **`setManageSection`** calls it for the tab being left, and only when the
+  tab changes; choosing the tab already showing keeps its search.
+- **The views inside a tab** (Uploads/Downloads, Long-term/Short-term,
+  Queue/By chat) keep what is typed, as asked.
+- **Show in Files** from a chat's pack card switches to Files first and then
+  types the pack's name, so it still lands on its pack.
+
+Checked:
+- **Tests:** the box and the list emptied on leaving, the list drawn whole;
+  Uploads ↔ Downloads keeping the search; the same tab again keeping it; Show
+  in Files after a search elsewhere; no view switch touching the search.
+- **Mutation check:** without the call in `setManageSection`, 3 tests fail.
+- **Full suite** on Windows: 2,430 total, 2,396 passing, 0 failing, 34 skipped.

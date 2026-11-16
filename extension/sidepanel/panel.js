@@ -16931,8 +16931,29 @@ function refreshManageSoon() {
   manageTimer = setTimeout(() => loadManage(), 150);
 }
 
+/** Each Manage list's search box (D412). */
+const MANAGE_SEARCH_BOXES = { chats: 'manageChatSearch', tasks: 'manageTaskSearch', files: 'manageFileSearch', memory: 'manageMemorySearch' };
+
+/**
+ * A tab left keeps no search (D412): its box is emptied and its list drawn
+ * whole, so coming back shows everything. Only the four tabs; a view inside
+ * one (Uploads/Downloads, Long/Short, Queue/By chat) keeps what is typed.
+ */
+function clearManageSearch(list) {
+  const box = el(MANAGE_SEARCH_BOXES[list]);
+  const typed = Boolean(manageSearch[list]) || Boolean(box?.value);
+  if (box) box.value = '';
+  if (!typed) return;
+  manageSearch = { ...manageSearch, [list]: '' };
+  if (list === 'memory') renderManageMemory();
+  else if (list === 'files') renderManageFiles();
+  else renderManage();
+}
+
 function setManageSection(name) {
+  const left = manageSection;
   manageSection = name;
+  if (left !== name) clearManageSearch(left);
   for (const [id, tab, panel] of [
     ['chats', 'manageTabChats', 'manageChatsPanel'],
     ['tasks', 'manageTabTasks', 'manageTasksPanel'],

@@ -1466,7 +1466,10 @@ order. Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right
-of the line under the heading ([D372](SUMMARIZE.md#d372)).
+of the line under the heading ([D372](SUMMARIZE.md#d372)). Each tab has its
+own search box; leaving a tab empties its box, so a tab comes back listing
+everything. The views inside a tab (Uploads/Downloads, Long-term/Short-term,
+Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 
 - **Order.** Conversations with a turn running come first, then the one chatted
   in most recently. That is the time of its last message, not of its last

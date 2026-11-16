@@ -56,7 +56,7 @@ const LIFTED = [
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
-  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'setManageSection', 'refreshManageList',
+  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'clearManageSearch', 'setManageSection', 'refreshManageList',
   'loadManageFileView', 'setManageFileView', 'loadManageDownloads', 'manageDownloadFields', 'downloadPack', 'packWords', 'manageDownloadRow', 'renderManageDownloads', 'showPackInFiles',
   'packCard', 'packProgressLine', 'byteWords',
 ];
@@ -89,6 +89,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     'manageFileList', 'manageFileCount', 'manageFileNote',
     'manageFileTitle', 'manageFileCaption', 'manageFilesUploads', 'manageFilesDownloads', 'manageFileSearch',
     'manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageChatsPanel', 'manageTasksPanel', 'manageFilesPanel',
+    'manageChatSearch', 'manageTaskSearch',
   ]) ids[id] = document.createElement('div');
   ids.sessionDeleteConfirm.hidden = true;
   const sent = [];
@@ -161,6 +162,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     let manageFileView = 'uploads';
     let manageDownloads = { files: [], totalBytes: 0 };
     ${constBlock('FILE_VIEW_WORDS')}
+    ${panelJs.match(/^const MANAGE_SEARCH_BOXES = .*$/m)[0]}
     let manageHeldCell = null;
     let manageRedrawWaiting = false;
     let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
@@ -1144,4 +1146,61 @@ test('a pack in progress says how far it has got', () => {
   const t = tab();
   assert.equal(t.api.packProgressLine({ bytes: 1288490189, totalBytes: 3650722202, files: 120, totalFiles: 3410 }), 'Packing · 1.2 GB of 3.4 GB · 120 of 3,410 files');
   assert.equal(t.api.packProgressLine({ bytes: 512, totalBytes: 2048, files: 0, totalFiles: 1 }), 'Packing · 512 bytes of 2 KB');
+});
+
+test('leaving a Manage tab empties its search box and draws its list whole; a view inside a tab keeps it (D412)', async () => {
+  const t = tab({
+    data: { sessions: [chat(), chat({ id: 'c-b', title: 'Budget' })], tasks: [] },
+    uploads: { files: [], totalBytes: 0 },
+    downloads: { files: [pack(), pack({ stored: 'x.txt', name: 'notes.txt' })], totalBytes: 1 },
+  });
+  await t.api.loadManage();
+  t.ids.manageChatSearch.value = 'budget';
+  t.api.search = { ...t.api.search, chats: 'budget' };
+  t.api.renderManage();
+  assert.equal(t.chats().length, 1);
+
+  t.api.setManageSection('tasks');
+  assert.equal(t.ids.manageChatSearch.value, '');
+  assert.equal(t.api.search.chats, '');
+  assert.equal(t.chats().length, 2, 'drawn whole, ready for coming back');
+
+  // Inside Files, Uploads ↔ Downloads keeps what is typed.
+  t.api.setManageSection('files');
+  await t.api.setManageFileView('downloads');
+  t.ids.manageFileSearch.value = 'notes';
+  t.api.search = { ...t.api.search, files: 'notes' };
+  t.api.renderManageFiles();
+  assert.equal(fileRows(t).length, 1);
+  await t.api.setManageFileView('uploads');
+  await t.api.setManageFileView('downloads');
+  assert.equal(t.ids.manageFileSearch.value, 'notes');
+  assert.equal(fileRows(t).length, 1);
+
+  // The same tab again is no switch.
+  t.api.setManageSection('files');
+  assert.equal(t.api.search.files, 'notes');
+
+  t.api.setManageSection('chats');
+  assert.equal(t.ids.manageFileSearch.value, '');
+  assert.equal(t.api.search.files, '');
+  assert.equal(fileRows(t).length, 2);
+});
+
+test('Show in Files still lands on its pack after the switch has emptied the box (D412)', async () => {
+  const t = tab({ downloads: { files: [pack(), pack({ stored: 'x.txt', name: 'notes.txt' })], totalBytes: 1 } });
+  t.ids.manageChatSearch.value = 'x';
+  t.api.search = { ...t.api.search, chats: 'x' };
+  await t.api.showPackInFiles({ name: 'notes.txt' });
+  assert.equal(t.ids.manageChatSearch.value, '');
+  assert.equal(t.ids.manageFileSearch.value, 'notes.txt');
+  assert.equal(fileRows(t).length, 1);
+});
+
+test('the Manage tabs empty their search on a switch; the views inside them do not (D412)', () => {
+  const body = source('setManageSection');
+  assert.match(body, /if \(left !== name\) clearManageSearch\(left\);/);
+  for (const view of ['setManageFileView', 'setManageMemoryView', 'setManageTaskView']) {
+    assert.doesNotMatch(source(view), /clearManageSearch|manageSearch = /, `${view} keeps the search`);
+  }
 });

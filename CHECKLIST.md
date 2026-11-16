@@ -69,6 +69,10 @@ Difficulty, on each point:
 - **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
 - **easy** · Try D408 live: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture" on Antigravity, a Google key and Codex. If a model still draws from words alone, consider passing the picture attached to the same message by default — D408
 
+## feat(manage)
+
+- **easy** · Try D412 in the panel: type in each Manage tab's search, switch tab and back (empty, every row listed), switch Uploads/Downloads and Long/Short (kept), and Show in Files from a pack card after a search elsewhere — D412
+
 ## feat(chat)
 
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
