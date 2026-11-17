@@ -1163,15 +1163,16 @@ test('a long transcript is drawn from its end, and says there is more above', ()
   // Every turn now carries its reasoning and its commands, and a transcript is
   // capped at 2,000 messages — so opening an old conversation could mean
   // building tens of thousands of elements before the panel answers.
-  assert.match(panelJs, /const RENDER_WINDOW = \d+;/);
-  const render = panelJs.slice(panelJs.indexOf('function renderTranscript()'));
-  assert.match(render.slice(0, render.indexOf('\n}')), /messages\.length - RENDER_WINDOW/);
+  // Ten turns since D419; it was forty messages.
+  assert.match(panelJs, /const RENDER_TURNS = 10;/);
+  const render = panelJs.slice(panelJs.indexOf('function renderTranscript('));
+  assert.match(render.slice(0, render.indexOf('\n}')), /turnsFrom\(messages, messages\.length\)/);
 
   // Visible and counted. The prompt rail reads the DOM on purpose, so with a
   // window drawn it covers the drawn part — and the rule is that it must not
   // *quietly* omit prompts.
   assert.match(panelJs, /function renderEarlierControl\(\)/);
-  assert.match(panelJs, /earlier message/);
+  assert.match(panelJs, /more turn/);
   assert.match(panelCss, /\.load-earlier \{/);
 
   // Prepending changes scrollHeight, so without compensating the view jumps by

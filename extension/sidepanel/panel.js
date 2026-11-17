@@ -1664,6 +1664,15 @@ const READER_MOTION = ['pointermove', 'touchmove'];
 // -Infinity, not 0: a panel just opened has no reader to defer to, and
 // `performance.now()` starts near zero, so 0 would count as "just scrolled".
 let lastReaderMove = -Infinity;
+/**
+ * The reader has gone up into turns they loaded and has not come back down
+ * (D419). While it holds, nothing scrolls the transcript for them — not a
+ * reply arriving, not another device, not a rebuild — because each of those
+ * used to carry the view back to the end, away from the history just loaded.
+ * Over when they reach the end themselves, press the end dot, send, or open
+ * another conversation.
+ */
+let readingEarlier = false;
 
 /**
  * Whether a movement event is a person moving (D260).
@@ -1719,6 +1728,7 @@ function selectingInLog() {
  */
 function readerSent() {
   lastReaderMove = -Infinity;
+  readingEarlier = false;
   log.scrollTop = log.scrollHeight;
 }
 
@@ -1775,6 +1785,8 @@ function catchUpSoon() {
  * *position* is the whole point — see `follow()`.
  */
 function readerIsAway() {
+  // Up in turns they loaded: nothing carries them back down (D419).
+  if (readingEarlier) return false;
   if (selectingInLog()) return false;
   return performance.now() - lastReaderMove >= READER_GRACE_MS;
 }
@@ -2290,6 +2302,8 @@ function endDot(spec) {
   dot.setAttribute('aria-label', 'Go to the newest message');
   dot.setAttribute('data-balloon-pos', spec.balloon);
   dot.addEventListener('click', () => {
+    // Asked for by hand, so the transcript follows again from here (D419).
+    readingEarlier = false;
     // The same scroll `catchUp()` makes, so arriving here by hand and being
     // carried here by a reply land in the same place.
     log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
@@ -9284,7 +9298,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
 }
 
 /**
- * How much of a conversation is drawn when it opens.
+ * How much of a conversation is drawn when it opens: its last ten turns (D419).
  *
  * A transcript is capped at 2,000 messages ([D147](../../SUMMARIZE.md#d147)),
  * and each one now carries its reasoning and the commands it ran — so opening
@@ -9297,7 +9311,29 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
  * laid out ([D104](../../SUMMARIZE.md#d104)) — which is a fact this file has
  * been caught reading three times.
  */
-const RENDER_WINDOW = 40;
+const RENDER_TURNS = 10;
+
+/**
+ * Where the `count` turns before `end` begin: the index of the question that
+ * opens the earliest of them, or 0 when there are fewer. A turn is a question
+ * and everything said after it until the next, so a turn of eight hundred
+ * commands is still one turn (D419) — it used to be forty messages, which was
+ * twenty turns of a chat and two of a working session.
+ */
+function turnsFrom(list, end, count = RENDER_TURNS) {
+  let seen = 0;
+  for (let i = Math.min(end, list.length) - 1; i >= 0; i -= 1) {
+    if (list[i]?.role === 'user' && (seen += 1) === count) return i;
+  }
+  return 0;
+}
+
+/** How many turns begin before `end`. */
+function turnsBefore(list, end) {
+  let n = 0;
+  for (let i = 0; i < Math.min(end, list.length); i += 1) if (list[i]?.role === 'user') n += 1;
+  return n;
+}
 
 /** How far up the log counts as asking for more. */
 const EARLIER_TRIGGER_PX = 240;
@@ -9321,7 +9357,10 @@ function renderEarlierControl() {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'load-earlier linky';
-  button.textContent = `Show ${renderedFrom.toLocaleString()} earlier message${renderedFrom === 1 ? '' : 's'}`;
+  const turns = turnsBefore(messages, renderedFrom);
+  button.textContent = turns > 0
+    ? `Show earlier · ${turns.toLocaleString()} more turn${turns === 1 ? '' : 's'}`
+    : `Show ${renderedFrom.toLocaleString()} earlier message${renderedFrom === 1 ? '' : 's'}`;
   button.addEventListener('click', () => loadEarlier());
   log.prepend(button);
 }
@@ -9337,18 +9376,26 @@ function loadEarlier() {
   if (loadingEarlier || renderedFrom <= 0) return;
   loadingEarlier = true;
   try {
-    const from = Math.max(0, renderedFrom - RENDER_WINDOW);
+    const from = turnsFrom(messages, renderedFrom);
     log.querySelector('.load-earlier')?.remove();
     const anchor = log.firstElementChild;
     const was = log.scrollHeight;
     drawTurns(messages.slice(from, renderedFrom), from, { before: anchor });
     renderedFrom = from;
     log.scrollTop += log.scrollHeight - was;
+    // A transcript too short to fill the panel loads more the moment it is
+    // drawn, with the view still at the end; that is not reading history.
+    readingEarlier = !atLogEnd();
     renderEarlierControl();
     renderRails();
   } finally {
     loadingEarlier = false;
   }
+}
+
+/** Whether the transcript is scrolled to its end. */
+function atLogEnd() {
+  return log.scrollHeight - log.scrollTop - log.clientHeight <= AT_BOTTOM_PX;
 }
 
 /*
@@ -9361,13 +9408,23 @@ function loadEarlier() {
  * Home. `loadingEarlier` is what stops the prepend re-entering it.
  */
 log.addEventListener('scroll', () => {
+  if (readingEarlier && atLogEnd()) readingEarlier = false;
   if (log.scrollTop < EARLIER_TRIGGER_PX) loadEarlier();
 }, { passive: true });
 
-function renderTranscript() {
+/**
+ * Build the log from scratch.
+ *
+ * Opening a conversation draws its last ten turns and goes to the end.
+ * `from` and `keep` are the rebuild of the conversation already on screen
+ * (`rebuildInPlace`): it draws from where the screen did, so history the
+ * reader loaded stays loaded, and leaves the scrolling to its caller.
+ */
+function renderTranscript({ from = null, keep = false } = {}) {
   const host = el('log');
   host.innerHTML = '';
   renderedFrom = 0;
+  if (!keep) readingEarlier = false;
   if (messages.length === 0) {
     // An emptied log has no prompts, and `turn()` — which is what normally
     // redraws the rail — is never called on this path.
@@ -9386,7 +9443,9 @@ function renderTranscript() {
   const { tail } = liveView();
   const first = tail[0];
   const liveFrom = first ? messages.findIndex((m) => m.id === first.id) : messages.length;
-  renderedFrom = Math.max(liveFrom, messages.length - RENDER_WINDOW);
+  renderedFrom = Number.isInteger(from) && from >= 0 && from <= messages.length
+    ? from
+    : Math.max(liveFrom, turnsFrom(messages, messages.length));
   drawTurns(messages.slice(renderedFrom), renderedFrom, { trailing: true });
   renderEarlierControl();
   // At the end, where the conversation is. `scroll()` follows along only while
@@ -9398,9 +9457,45 @@ function renderTranscript() {
   // it runs when a session opens — but the house rule is that a scroll-to-bottom
   // states its condition, and here the condition is that a transcript was drawn
   // at all.
-  const grew = messages.length > 0;
+  // A rebuild in place leaves the scrolling to `rebuildInPlace` (D419).
+  const grew = messages.length > 0 && !keep;
   if (grew) log.scrollTop = log.scrollHeight;
   renderRails();
+}
+
+/**
+ * Rebuild the conversation on screen without moving the reader (D419).
+ *
+ * A sync that changed something above the drawn window, or moved a
+ * compaction, has to rebuild — and the rebuild used to open the conversation
+ * afresh: forty messages, at the end. Somebody reading turns they had
+ * scrolled up to load was thrown to the bottom and lost them. Now the rebuild
+ * starts where the screen started, and the line at the top of the view is put
+ * back where it was. At the end, it stays at the end.
+ */
+function rebuildInPlace(previous) {
+  if (!previous || atLogEnd()) return renderTranscript();
+  const top = log.getBoundingClientRect().top;
+  let place = null;
+  for (const node of log.children) {
+    const at = Number(node.dataset?.from);
+    if (!Number.isInteger(at)) continue;
+    const box = node.getBoundingClientRect();
+    if (box.bottom <= top) continue;
+    place = { id: previous[at]?.id ?? null, block: node.classList.contains('compacted'), offset: box.top - top };
+    break;
+  }
+  const indexOf = (id) => (id ? messages.findIndex((m) => m.id === id) : -1);
+  // The line the screen began on, or the first after it that is still there.
+  let from = -1;
+  for (let i = renderedFrom; i < previous.length && from === -1; i += 1) from = indexOf(previous[i]?.id);
+  renderTranscript({ from: from === -1 ? null : from, keep: true });
+  const at = indexOf(place?.id);
+  const node = at === -1 ? null : [...log.children].find((n) => Number(n.dataset?.from) === at
+    && n.classList.contains('compacted') === place.block);
+  if (node) log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top - place.offset;
+  renderRails();
+  return undefined;
 }
 
 /**
@@ -9462,12 +9557,12 @@ function firstDifference(before, after) {
  */
 function redrawTranscript(previous, previousGroups) {
   if (!previous) return renderTranscript();
-  if (JSON.stringify(previousGroups ?? []) !== JSON.stringify(compactions)) return renderTranscript();
+  if (JSON.stringify(previousGroups ?? []) !== JSON.stringify(compactions)) return rebuildInPlace(previous);
   const from = firstDifference(previous, messages);
   // Saved for reasons that changed nothing visible — the common case, and the
   // one where a redraw is pure cost. The rails still answer to the session.
   if (from === -1) return void renderRails();
-  if (from < renderedFrom || renderedFrom > messages.length) return renderTranscript();
+  if (from < renderedFrom || renderedFrom > messages.length) return rebuildInPlace(previous);
 
   for (const node of [...log.children]) {
     const at = Number(node.dataset?.from);

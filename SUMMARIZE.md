@@ -415,6 +415,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D416](#d416) | OpenRouter keys on Model → Keys: every model listed and searchable, only picture and text-only models tickable; OpenRouter's own prices with cache read and write; text models chat through OpenRouter, picture models draw through `POST /api/v1/images` offered only the parameters each lists; an OpenRouter column in Settings → Image | 2026-11-17 |
 | [D417](#d417) | A picture's card in the chat (made by `generate_image` or shown by `show_files`) says its width×height and ratio beside its model and bytes; both tools tell the model the width and height | 2026-11-17 |
 | [D418](#d418) | The model looks at a picture when it decides to: `show_files` with `see: true` sends the pictures among the files to it with the result, in the same turn (up to 4, 5 MB each), its card says "Model saw it"; each provider takes them its own way; a saved record now keeps a picture's size (D417's gap) | 2026-11-17 |
+| [D419](#d419) | A conversation opens on its last 10 turns (was 40 messages); reaching the top loads 10 more; while you are up in turns you loaded, nothing scrolls you back to the end (a reply, another device, a sync's rebuild) until you scroll down, press the end dot, send or open another chat | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23109,3 +23110,61 @@ Checked:
   4; the house call dropping them; the saved record dropping `seen`; a local
   model allowed to see.
 - **Full suite** on Windows: 2,478 total, 2,444 passing, 0 failing, 34 skipped.
+
+## D419
+
+**A conversation opens on its last 10 turns, and loading more never sends you back down.** 2026-11-17.
+
+Asked: "now conversation when load, just load 10 turn; when scroll to the top
+then only continue load from top, but dont trigger back to bottom to reload".
+
+Before: a conversation opened on its last 40 messages, and reaching the top
+drew 40 more. Three things could then carry the reader back to the end:
+- the catch-up, which after ten idle seconds glides to the latest whenever a
+  reply round ends or another device says something;
+- the working line's one-second tick during a turn, and a running command's
+  output, which follow on the same ten-second clock;
+- a sync that had to rebuild (a change above the drawn window, or a moved
+  compaction), which reopened the conversation: 40 messages, at the end,
+  dropping everything loaded.
+
+**The window is turns** (`RENDER_TURNS = 10`, `turnsFrom`): a turn is a
+question and all that follows it until the next, so it's ten turns whatever
+their length. A reply with no question before it goes with the first window.
+Opening still starts no earlier than what the last compaction left live; what
+it covers stays behind Show earlier. The button says how many turns are left:
+"Show earlier · 15 more turns".
+
+**Reaching the top loads 10 more** (`loadEarlier`), keeping the reader's place,
+as before.
+
+**Reading history holds the view** (`readingEarlier`): set when a load leaves
+the reader away from the end. A transcript too short to fill the panel loads
+more the moment it's drawn, with the view still at the end, and that doesn't
+count. While it holds, `readerIsAway()` answers no, so the catch-up, the tick
+and `follow()` leave the view alone. It ends when the reader reaches the end
+by scrolling, presses the end dot, sends a message, or opens another
+conversation.
+
+**A sync's rebuild stays put** (`rebuildInPlace`): it draws from the line the
+screen began on (or the first after it still there), finds the line at the
+top of the view and puts it back at the same height. A reader at the end
+stays at the end. Switching conversations still opens at the end.
+
+**Unchanged:** the panel still fetches the whole transcript (it's what goes to
+the model); only drawing is windowed.
+
+**Tests:** `transcript-window.test.js` runs `turnsFrom`/`turnsBefore` (25 turns,
+one four messages long → windows start at q-15, q-5, 0) and `rebuildInPlace`
+against a log of 100px rows: a sync that rewrote a line above the window and
+added one at the end keeps the window and the line at 750px; a removed first
+line moves the start to the next one still there; a reader at the end gets
+the ordinary open. `scroll-follow` drives the clock with `readingEarlier` on:
+neither `follow()` nor `catchUp()` moves. `transcript-append`'s fallbacks now
+expect `rebuildInPlace`.
+- **Mutation check:** 13 mutants, all killed. They covered: 20 turns; counting
+  replies as turns; `readerIsAway` ignoring the flag; the flag set at the end;
+  no scroll restore; the fallback reopening; the scroll, Send and end-dot
+  clears removed; a rebuild at the end keeping place; the start not searched
+  past a removed line; loading 40 messages; the start forgotten.
+- **Full suite** on macOS: 2,484 total, 2,470 passing, 0 failing, 14 skipped.

@@ -72,6 +72,7 @@ function harness() {
   const made = new Function('log', 'document', `
     const READER_GRACE_MS = ${grace};
     let lastReaderMove = -Infinity;
+    let readingEarlier = false;
     let clock = 0;
     const performance = { now: () => clock };
     ${lifted.join('\n')}
@@ -79,6 +80,7 @@ function harness() {
       readerIsAway, follow, catchUp, scroll, isReaderMotion,
       at: (t) => { clock = t; },
       touched: () => { lastReaderMove = clock; },
+      reading: (v) => { readingEarlier = v; },
       grace: ${grace},
     };
   `)(log, document);
@@ -233,4 +235,19 @@ test('movement is heard across the whole panel, before anything acts on it', () 
   assert.match(hook, /document\.addEventListener\(/);
   assert.match(hook, /if \(isReaderMotion\(event\)\) lastReaderMove = performance\.now\(\);/);
   assert.match(hook, /passive: true, capture: true/);
+});
+
+test('up in turns the reader loaded, nothing carries them back down (D419)', () => {
+  const h = harness();
+  h.at(60_000);
+  h.log.grow(4_000);
+  h.reading(true);
+  assert.equal(h.readerIsAway(), false, 'long idle, but reading history');
+  h.follow();
+  h.catchUp();
+  assert.equal(h.log.behind(), 4_000, 'neither a stream nor a boundary moved them');
+
+  h.reading(false);
+  h.catchUp();
+  assert.equal(h.log.behind(), 0, 'and once that is over the catch-up is back');
 });

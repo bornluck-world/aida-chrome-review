@@ -52,6 +52,7 @@ function panel({ messages, compactions = [], renderedFrom = 0, children = [] }) 
 
   const stubs = {
     renderTranscript: () => calls.push(['renderTranscript']),
+    rebuildInPlace: (previous) => calls.push(['rebuildInPlace', previous.length]),
     drawTurns: (list, from, opts) => calls.push(['drawTurns', list.length, from, opts]),
     renderEarlierControl: () => calls.push(['renderEarlierControl']),
     renderRails: () => calls.push(['renderRails']),
@@ -60,7 +61,7 @@ function panel({ messages, compactions = [], renderedFrom = 0, children = [] }) 
 
   const redraw = new Function(
     'messages', 'compactions', 'renderedFrom', 'log', 'stubs',
-    `const { renderTranscript, drawTurns, renderEarlierControl, renderRails, catchUpSoon } = stubs;
+    `const { renderTranscript, rebuildInPlace, drawTurns, renderEarlierControl, renderRails, catchUpSoon } = stubs;
      ${LIFTED}
      return redrawTranscript;`,
   )(messages, compactions, renderedFrom, log, stubs);
@@ -142,7 +143,9 @@ test('a change above the drawn window falls back to the rebuild', () => {
 
   redraw(before, []);
 
-  assert.deepEqual(did(calls, 'renderTranscript'), [['renderTranscript']]);
+  // Rebuilt where the reader is, not reopened at the end (D419).
+  assert.deepEqual(did(calls, 'rebuildInPlace'), [['rebuildInPlace', 40]]);
+  assert.deepEqual(did(calls, 'renderTranscript'), []);
   assert.deepEqual(did(calls, 'drawTurns'), []);
 });
 
@@ -156,7 +159,8 @@ test('a compaction that moved rebuilds, because it moves every summary', () => {
 
   redraw(lines, []);
 
-  assert.deepEqual(did(calls, 'renderTranscript'), [['renderTranscript']]);
+  assert.deepEqual(did(calls, 'rebuildInPlace'), [['rebuildInPlace', 1]]);
+  assert.deepEqual(did(calls, 'renderTranscript'), []);
   assert.deepEqual(did(calls, 'drawTurns'), []);
 });
 

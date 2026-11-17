@@ -1234,6 +1234,18 @@ calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
   running commands isn't off for it. The Tools tab shows it, under
   `generate_image`, with a tick that can't be clicked.
 
+### Long conversations
+
+- **Opens on the last 10 turns.** A turn is your message and everything that
+  answers it, however long. Older turns are behind **Show earlier · N more
+  turns** at the top.
+- **Scroll to the top for 10 more**, as often as you like; the view stays on
+  the line you were reading.
+- **Nothing pulls you back down while you read them.** A reply arriving,
+  another device writing or a sync redrawing the chat leaves the view where
+  it is. Following resumes when you scroll to the end yourself, press the end
+  dot, send a message or open another chat ([D419](SUMMARIZE.md#d419)).
+
 ### Memory
 
 A conversation's **Memory** tab holds two lists of short lines
