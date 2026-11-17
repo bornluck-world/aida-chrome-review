@@ -428,6 +428,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D429](#d429) | `ready_images`: up to 100 pictures sent to the chat's own model to look at in that turn, each as it is, held to its backend's limits (Claude 3.75 MB of file, 5 MB encoded; OpenAI 20 MB; Gemini 14 MB in all); cards marked Model saw it, and each in Manage → Image; `show_files`' `see` held to the same limits | 2026-11-18 |
 | [D430](#d430) | D427–D429 tried live: `ready_images` on Claude, Codex and Antigravity CLI answered from the picture, a 4 MB picture refused on Claude with its reason, `generate_image`'s references in Manage → Image tagged Uploaded and Working folder, the filter, ⧉ and the preview; fixed: its cards named an upload by its stored name | 2026-11-18 |
 | [D431](#d431) | A picture sent to the model (`ready_images`, `show_files`' `see`) is marked "Sent for 1 turn" on its card, not "Model saw it", which read as if the model still had it; the hover says later turns have only its path | 2026-11-18 |
+| [D432](#d432) | Manage → Image downloads a picture: ↓ on each tile and ↓ Download in the preview, the file as it is under its own name by a one-use link; a sent picture's through `/images/link`, a recorded path only; the chips bare in All too | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23987,4 +23988,56 @@ Checked:
 - **Mutation check:** not run: the change is two strings, each asserted
   whole.
 - **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
+  skipped.
+
+## D432
+
+**Manage → Image downloads a picture.** 2026-11-18.
+
+Asked: "manage -> image -> allow to download image".
+
+**The panel** (`sidepanel/panel.js`, `panel.css`):
+- **↓** on each tile, after ↗ and ⧉, on a picture with no chat too; **↓
+  Download** in the preview, before ✕ (the preview stays open).
+- **What is saved:** the file as it is, under the name it is known by (an
+  upload's own name, a made picture's), at any size: not the thumbnail, and
+  not held to the preview's 10 MB. By a link the agent makes for this one use,
+  as Manage → Files saves a file (`downloadManageImage`): a made picture's by
+  its stored name (`/downloads/:stored/link`, D390), a sent one's by its
+  recorded path (new). A link refused opens nothing and says why.
+- **Chips bare in All too:** with three, `↗ Chat` `⧉ Tab` `↓` left the chat's
+  name two letters at 360 px. Now ↗ ⧉ ↓ in both views, each saying what it
+  does on hover, and the name has room (D427 had the words in All).
+
+**The agent** (`routes/uploads.js`):
+- **`POST /images/link { path }`:** a one-use ticket, good for a minute, for
+  a picture the record holds (D428), by the rule the preview keeps (now one
+  helper, `recordedImage`): a path the record holds, still its own real path.
+- **The fetch** (`/uploads/download/:ticket`, before the token check, the
+  ticket being the credential): checks the record and the real path again, as
+  a shown file's is, then sends the file as an attachment of no particular
+  type, under its recorded name.
+
+**Live** (19223, headless; the extension reloaded, the agent not restarted):
+↓ on the test poster (D430) saved `a-small-flat-geometric-poster-using-the.png`,
+1,109,861 bytes, a PNG. Headless Chrome saves only while the connection that
+allowed downloads stays open; the first try closed it first and saved
+nothing. A sent picture's ↓ needs the new route, so waits on a restart.
+- **The person's own pictures:** the Uploaded filter had grown to 5 (42 in
+  all) with pictures from another chat since the restart, and two were in a
+  screenshot. Those screenshots were deleted and not described.
+
+Checked:
+- **Tests:** ↓ on a tile and in the preview, a made picture by its stored
+  name and a sent one by its path, under its own name, the preview staying; a
+  refused link saying why and clicking nothing; the chips bare in both views,
+  and on a gone chat's tile; the route's link for a recorded picture, fetched
+  once with its name, and none for a picture never sent, `config.json`, a
+  roundabout path or without the token; one gone between link and fetch
+  refused; the worker and client plumbing.
+- **Mutation check:** 8 mutants, all killed: a link for any path; the fetch
+  not checked again; the file under another name; a sent picture asked for by
+  stored name; no `download` name; no ↓ on the tile; none in the preview; no
+  notice.
+- **Full suite** on Windows: 2,527 total, 2,493 passing, 0 failing, 34
   skipped.

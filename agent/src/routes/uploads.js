@@ -302,14 +302,37 @@ export function uploadRoutes(ctx) {
    * holds, and only while it is still that same real file. No other path is
    * read, so this is not a way to read a file on the machine.
    */
-  router.post('/images/preview', async (req, res) => {
-    const path = req.body?.path;
+  /**
+   * A recorded picture's line, if `path` is one the record holds and it is
+   * still that same real file: `{ line }`, or `{ status, error, detail }` to
+   * answer with. For the preview, the link and the link's fetch alike.
+   */
+  const recordedImage = async (path) => {
     const index = readUsedImages(home());
     const line = typeof path === 'string' && Object.hasOwn(index, path) ? index[path] : null;
-    if (!line) return res.status(404).json({ error: 'not_found', detail: 'No picture sent to a model at that path.' });
+    if (!line) return { status: 404, error: 'not_found', detail: 'No picture sent to a model at that path.' };
     const real = await realpath(path).catch(() => null);
-    if (real !== path) return res.status(404).json({ error: 'missing', detail: `${line.name || 'The picture'} is no longer there.` });
-    return sendPreview(res, path, line.name || path, 'image_preview');
+    if (real !== path) return { status: 404, error: 'missing', detail: `${line.name || 'The picture'} is no longer there.` };
+    return { line };
+  };
+
+  router.post('/images/preview', async (req, res) => {
+    const path = req.body?.path;
+    const found = await recordedImage(path);
+    if (!found.line) return res.status(found.status).json({ error: found.error, detail: found.detail });
+    return sendPreview(res, path, found.line.name || path, 'image_preview');
+  });
+
+  /** A one-use link to download a recorded picture (D432), as a download's is. */
+  router.post('/images/link', async (req, res) => {
+    const path = req.body?.path;
+    const found = await recordedImage(path);
+    if (!found.line) return res.status(found.status).json({ error: found.error, detail: found.detail });
+    sweep();
+    const id = randomBytes(24).toString('hex');
+    const expires = Date.now() + LINK_TTL_MS;
+    links.set(id, { kind: 'image', path, expires });
+    return res.json({ path: `/uploads/download/${id}`, expires });
   });
 
   /** A download's preview (D396): a picture `generate_image` made is drawn from here. */
@@ -420,7 +443,19 @@ export function uploadRoutes(ctx) {
     let path;
     let info;
     let name;
-    if (link.kind === 'shown') {
+    if (link.kind === 'image') {
+      // A recorded picture (D432), checked again at the fetch as a shown file is.
+      const found = await recordedImage(link.path);
+      if (!found.line) return res.status(found.status).json({ error: found.error, detail: found.detail });
+      path = link.path;
+      try {
+        info = await stat(path);
+        if (!info.isFile()) throw new Error('not a file');
+      } catch {
+        return res.status(404).json({ error: 'missing', detail: `${found.line.name || 'The picture'} is no longer there.` });
+      }
+      name = found.line.name || 'picture';
+    } else if (link.kind === 'shown') {
       // Checked again at the fetch: the file may have moved since the link.
       const reached = await reachShown(link.record, home());
       if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });

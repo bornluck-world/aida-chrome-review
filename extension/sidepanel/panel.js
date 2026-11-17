@@ -17805,9 +17805,9 @@ function manageImageGrid(images, opts) {
 
 /**
  * One picture as a square: the picture whole on a checkerboard, with the
- * conversation's name top left in All, and top right ↗ to it and ⧉ to open the
- * picture in a new tab (D427); under it, what made it and its size. The
- * picture comes later, when the tile is in view.
+ * conversation's name top left in All, and top right ↗ to it, ⧉ to open the
+ * picture in a new tab (D427) and ↓ to download it (D432); under it, what made
+ * it and its size. The picture comes later, when the tile is in view.
  */
 function manageImageTile(image, { showChat }) {
   const tile = document.createElement('figure');
@@ -17842,7 +17842,8 @@ function manageImageTile(image, { showChat }) {
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'image-tile-open';
-    open.textContent = showChat ? '↗ Chat' : '↗';
+    // Bare in both views since D432: with ↓ beside, words left the chat's name no room.
+    open.textContent = '↗';
     open.title = 'Open chat';
     open.setAttribute('aria-label', `Open ${chat.title || 'the conversation'}`);
     open.addEventListener('click', () => openFromManage(chat.id, 'conversation'));
@@ -17851,11 +17852,18 @@ function manageImageTile(image, { showChat }) {
   const tab = document.createElement('button');
   tab.type = 'button';
   tab.className = 'image-tile-tab';
-  tab.textContent = showChat ? '⧉ Tab' : '⧉';
+  tab.textContent = '⧉';
   tab.title = 'Open in new tab';
   tab.setAttribute('aria-label', `Open ${image.name} in a new tab`);
   tab.addEventListener('click', () => openManageImageTab(image));
-  acts.append(tab);
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'image-tile-save';
+  save.textContent = '↓';
+  save.title = 'Download';
+  save.setAttribute('aria-label', `Download ${image.name}`);
+  save.addEventListener('click', () => downloadManageImage(image));
+  acts.append(tab, save);
   pic.append(acts);
 
   const facts = manageImageFacts(image);
@@ -17949,6 +17957,26 @@ async function openManageImageTab(image) {
 }
 
 /**
+ * ↓ (D432): the picture saved as a file, by a link the agent makes for this
+ * one use, as Manage → Files saves one: the file as it is, under its name,
+ * at any size (no 10 MB preview cap). A made one by its stored name, one sent
+ * to a model by its recorded path.
+ */
+async function downloadManageImage(image) {
+  const res = image.stored
+    ? await send(MSG.DOWNLOAD_LINK, { stored: image.stored })
+    : await send(MSG.IMAGE_LINK, { path: image.path });
+  if (!res.ok) return notice(`Could not download ${image.name}: ${explainReply(res)}`);
+  const a = document.createElement('a');
+  a.href = res.data.url;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  a.download = image.name;
+  a.click();
+  return undefined;
+}
+
+/**
  * A picture made small for its tile: at most IMAGE_THUMB_EDGE CSS pixels on its
  * longer side (twice that on a sharp screen), as WebP so transparency stays.
  * One already that small is used as it is.
@@ -17973,7 +18001,7 @@ let imagePreview = null;
 
 /**
  * A picture whole, over the panel, on the checkerboard: its conversation,
- * ↗ Open chat and ⧉ Open in new tab (D427) along the top, ✕ to close, what
+ * ↗ Open chat, ⧉ Open in new tab (D427) and ↓ Download (D432) along the top, ✕ to close, what
  * made it and its size beneath. Read afresh; Esc, ✕ or a click outside it
  * closes it.
  */
@@ -18011,6 +18039,12 @@ function openImagePreview(image) {
   tab.textContent = '⧉ Open in new tab';
   tab.addEventListener('click', () => openManageImageTab(image));
   top.append(tab);
+  const save = document.createElement('button');
+  save.type = 'button';
+  save.className = 'linky image-preview-save';
+  save.textContent = '↓ Download';
+  save.addEventListener('click', () => downloadManageImage(image));
+  top.append(save);
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'icon-button image-preview-close';

@@ -858,6 +858,14 @@ export async function previewImage(path) {
   return request('/images/preview', { method: 'POST', body: { path } });
 }
 
+/** A one-use link to download a picture sent to a model (D432); made absolute as `uploadLink` does. */
+export async function imageLink(path) {
+  const data = await request('/images/link', { method: 'POST', body: { path } });
+  const settings = await getSettings();
+  const base = webPanel() ? '' : agentBase({ port: settings.port });
+  return { ...data, url: `${base}${data.path}` };
+}
+
 /** A download's bytes for a preview, as an upload's (D396): a made picture is drawn from here. */
 export async function previewDownload(stored) {
   return request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });

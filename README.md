@@ -1589,14 +1589,17 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
   whole, with a grey and white checkerboard where it doesn't reach and
   through anything transparent. Under it: the model, then
   `1536×1024 · 3:2 · 1.8 MB`. In All, the chat's name sits top left. **↗**
-  top right opens the chat, and **⧉** beside it opens the picture whole in a
-  new browser tab (`↗ Chat` `⧉ Tab` in All) ([D427](SUMMARIZE.md#d427)). A
-  picture whose chat is gone still has ⧉.
+  top right opens the chat, **⧉** beside it opens the picture whole in a
+  new browser tab ([D427](SUMMARIZE.md#d427)), and **↓** downloads it, the
+  file as it is under its own name, at any size ([D432](SUMMARIZE.md#d432)).
+  Each says what it does on hover. A picture whose chat is gone still has ⧉
+  and ↓.
 - **Pictures load as you scroll:** a tile reads its picture when it comes
   within a screen of the view, as a small thumbnail. Nothing is kept, so
   opening the tab or Refresh reads them again.
-- **Click a picture** to see it whole, with **↗ Open chat** and **⧉ Open in
-  new tab** top right. Esc, ✕ or a click outside closes it.
+- **Click a picture** to see it whole, with **↗ Open chat**, **⧉ Open in
+  new tab** and **↓ Download** top right. Esc, ✕ or a click outside closes
+  it.
 - **No Delete here.** Manage → Files → Downloads still has it.
 - **Size:** width and height are saved with each new picture; one made before
   that is measured from its file.

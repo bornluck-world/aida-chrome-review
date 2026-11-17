@@ -4568,10 +4568,11 @@ html[data-web] body.panel {
   font-size: 10.5px;
 }
 .image-tile.is-missing .image-tile-frame { cursor: default; }
-/* The conversation, top left (All), and ↗ to it and ⧉ (D427), top right: chips over the picture. */
+/* The conversation, top left (All), and ↗ to it, ⧉ (D427) and ↓ (D432), top right: chips over the picture. */
 .image-tile-chat,
 .image-tile-open,
-.image-tile-tab {
+.image-tile-tab,
+.image-tile-save {
   padding: 1px 6px;
   border: 0;
   border-radius: 4px;
@@ -4584,18 +4585,21 @@ html[data-web] body.panel {
   position: absolute;
   top: 4px;
   left: 4px;
-  max-width: calc(100% - 104px);
+  max-width: calc(100% - 84px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .image-tile-acts { position: absolute; top: 4px; right: 4px; display: flex; gap: 3px; }
 .image-tile-open,
-.image-tile-tab { cursor: pointer; }
+.image-tile-tab,
+.image-tile-save { cursor: pointer; }
 .image-tile-open:hover,
 .image-tile-open:focus-visible,
 .image-tile-tab:hover,
-.image-tile-tab:focus-visible { background: var(--accent); }
+.image-tile-tab:focus-visible,
+.image-tile-save:hover,
+.image-tile-save:focus-visible { background: var(--accent); }
 .image-tile-strip {
   display: flex;
   flex: none;

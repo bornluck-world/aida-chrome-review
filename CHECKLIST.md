@@ -55,6 +55,7 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · After an agent restart, ↓ on a picture sent to a model (Uploaded or Working folder) in Manage → Image saves it under its own name — D432
 - **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
 - **easy** · Try ready_images live on the backends D430 did not: an Anthropic key, an OpenAI key, a Google key, OpenRouter and Antigravity IDE; and on Codex and Antigravity CLI, many pictures at once and one near their size (neither documents its limits) — D429, D430

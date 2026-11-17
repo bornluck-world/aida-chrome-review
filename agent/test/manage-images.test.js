@@ -228,6 +228,28 @@ test('/images lists the pictures sent to a model beside the made ones, tagged, e
   assert.equal((await ask(undefined)).status, 404);
   assert.equal((await ask([real(work), 'sub', '..', 'shot.png'].join(sep))).status, 404, 'in the record, but not its own real path');
   assert.equal((await ask(images[2].path, {})).status, 401, 'it needs the token');
+
+  // A one-use link to download it whole (D432), by the same rule.
+  const link = (path, headers = auth) => agent.fetch('/images/link', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+  const made = await link(images[0].path);
+  assert.equal(made.status, 200);
+  const { path: at } = await made.json();
+  assert.match(at, /^\/uploads\/download\/[0-9a-f]{48}$/);
+  const got = await agent.fetch(at);
+  assert.equal(got.status, 200, 'the ticket is the credential');
+  assert.equal(got.headers.get('content-type'), 'application/octet-stream');
+  assert.match(got.headers.get('content-disposition'), /filename="holiday\.png"/);
+  assert.equal(Buffer.from(await got.arrayBuffer()).length, 97);
+  assert.equal((await agent.fetch(at)).status, 404, 'one use');
+  assert.equal((await link(real(join(work, 'other.png')))).status, 404, 'a picture never sent has no link');
+  assert.equal((await link(join(home, 'config.json'))).status, 404);
+  assert.equal((await link([real(work), 'sub', '..', 'shot.png'].join(sep))).status, 404, 'not its own real path');
+  assert.equal((await link(images[0].path, {})).status, 401, 'it needs the token');
+  // Gone between the link and the fetch: refused then.
+  const late = await (await link(images[2].path)).json();
+  rmSync(join(work, 'shot.png'));
+  assert.equal((await agent.fetch(late.path)).status, 404);
+  writeFileSync(join(work, 'shot.png'), png(300, 200));
   rmSync(join(work, 'shot.png'));
   assert.equal((await ask(images[2].path)).status, 404, 'gone since');
 });
@@ -240,6 +262,9 @@ test('the worker asks the agent for /images', () => {
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
   assert.match(client, /export async function listImages\(\) \{\n {2}return request\('\/images'\);/);
   assert.match(worker, /\[MSG\.IMAGE_PREVIEW\]: \(\{ path \}\) => agent\.previewImage\(path\),/);
+  assert.equal(typeof createHandlers()[MSG.IMAGE_LINK], 'function', 'MSG.IMAGE_LINK is handled (D432)');
+  assert.match(worker, /\[MSG\.IMAGE_LINK\]: \(\{ path \}\) => agent\.imageLink\(path\),/);
+  assert.match(client, /export async function imageLink\(path\) \{\n {2}const data = await request\('\/images\/link', \{ method: 'POST', body: \{ path \} \}\);/);
   assert.match(client, /export async function previewImage\(path\) \{\n {2}return request\('\/images\/preview', \{ method: 'POST', body: \{ path \} \}\);/);
 });
 
@@ -267,6 +292,7 @@ class Node {
   replaceChildren(...kids) { this.children = []; this.own = ''; this.append(...kids); }
   remove() { if (this.parent) this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; }
   focus() { this.focused = true; }
+  click() { Node.clicked.push({ href: this.href, download: this.download, target: this.target, rel: this.rel }); }
   setAttribute(k, v) { this.attrs[k] = v; }
   addEventListener(type, fn) { this.handlers[type] = fn; }
   *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
@@ -276,9 +302,11 @@ class Node {
   all(fn) { return [...this.walk()].filter(fn); }
 }
 
+Node.clicked = [];
+
 const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r) => setImmediate(r)); };
 
-function lift({ images = [], preview = null } = {}) {
+function lift({ images = [], preview = null, link = null } = {}) {
   const ids = {};
   for (const id of ['manageImageList', 'manageImageCount', 'manageImagesPanel', 'manageImageByChat', 'manageImageAll',
     'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder']) ids[id] = new Node('div');
@@ -305,6 +333,7 @@ function lift({ images = [], preview = null } = {}) {
       sent.push([kind, payload]);
       if (kind === MSG.IMAGES) return { ok: true, data: { images } };
       if (kind === MSG.DOWNLOAD_PREVIEW || kind === MSG.IMAGE_PREVIEW) return preview ? preview(payload) : { ok: true, data: { data: 'AAAA', mediaType: 'image/png' } };
+      if (kind === MSG.DOWNLOAD_LINK || kind === MSG.IMAGE_LINK) return link ? link(kind, payload) : { ok: true, data: { url: `http://agent/uploads/download/t-${payload.stored ?? payload.path}` } };
       return { ok: true, data: {} };
     },
     explainReply: (res) => res.detail ?? res.error ?? 'failed',
@@ -333,7 +362,7 @@ function lift({ images = [], preview = null } = {}) {
     ...['manageMatches', 'manageShown', 'manageCount', 'formatBytes', 'ratioWords', 'pictureShape',
       'manageImageOriginOf', 'manageImageKey', 'manageImageFields', 'manageImageGroups', 'manageImageFacts', 'loadManageImages', 'leaveManageImages', 'forgetManageImageThumbs',
       'setManageImageView', 'setManageImageOrigin', 'renderManageImages', 'manageImageGroupHead', 'manageImageGrid', 'manageImageTile', 'watchManageImageTiles',
-      'showManageImageThumb', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'openImagePreview', 'closeImagePreview'].map(source),
+      'showManageImageThumb', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'downloadManageImage', 'openImagePreview', 'closeImagePreview'].map(source),
     `return {
       loadManageImages, leaveManageImages, setManageImageView, setManageImageOrigin, renderManageImages, manageImageGroups, manageImageFacts, openImagePreview, closeImagePreview,
       search: (q) => { manageSearch = { images: q }; },
@@ -381,7 +410,7 @@ test('By chat: the chat with the newest picture first, each one\'s pictures newe
   assert.deepEqual(p.opened, [['s-l', 'conversation']]);
 });
 
-test('All: every picture newest first, each tile naming its chat top left and ↗ Chat top right', async () => {
+test('All: every picture newest first, each tile naming its chat top left and ↗ top right', async () => {
   const p = lift({ images: IMAGES });
   await p.loadManageImages();
   p.setManageImageView('all');
@@ -392,7 +421,7 @@ test('All: every picture newest first, each tile naming its chat top left and �
   assert.deepEqual(names.map((n) => n.textContent), ['Logo', 'Trip ideas for Kyoto', 'No conversation', 'Logo', 'Trip ideas for Kyoto']);
   assert.equal(names[1].title, 'Trip ideas for Kyoto', 'the whole name on hover, as it may be cut short');
   const open = tiles(list)[1].find((n) => n.className === 'image-tile-open');
-  assert.equal(open.textContent, '↗ Chat');
+  assert.equal(open.textContent, '↗', 'bare, so the chat\'s name has room (D432)');
   assert.equal(open.title, 'Open chat');
   open.handlers.click();
   assert.deepEqual(p.opened, [['s-k', 'conversation']]);
@@ -477,7 +506,7 @@ test('clicking the picture shows it whole; ↗ Open chat top right; Esc, ✕ or 
   assert.equal(shade.className, 'image-preview');
   assert.equal(shade.attrs['aria-modal'], 'true');
   const top = shade.find((n) => n.className === 'image-preview-top');
-  assert.deepEqual(top.children.map((c) => c.textContent), ['Trip ideas for Kyoto', '↗ Open chat', '⧉ Open in new tab', '✕']);
+  assert.deepEqual(top.children.map((c) => c.textContent), ['Trip ideas for Kyoto', '↗ Open chat', '⧉ Open in new tab', '↓ Download', '✕']);
   assert.equal(shade.find((n) => n.className === 'image-preview-facts').textContent, 'Generated · gemini-3-pro-image · 1024×1536 · 2:3 · 1.8 MB · p4.png');
   const whole = shade.find((n) => n.tag === 'img');
   assert.ok(whole, 'the picture, read afresh');
@@ -520,11 +549,11 @@ test('⧉ opens the picture whole in a new tab, from a tile or the preview, chat
   // By chat: ⧉ beside ↗, top right; on a gone chat's tile too, alone.
   let all = tiles(p.ids.manageImageList);
   const acts = all[0].find((n) => n.className === 'image-tile-acts');
-  assert.deepEqual(acts.children.map((c) => [c.className, c.textContent]), [['image-tile-open', '↗'], ['image-tile-tab', '⧉']]);
+  assert.deepEqual(acts.children.map((c) => [c.className, c.textContent]), [['image-tile-open', '↗'], ['image-tile-tab', '⧉'], ['image-tile-save', '↓']]);
   assert.equal(tab(all[0]).title, 'Open in new tab');
   assert.equal(tab(all[0]).attrs['aria-label'], 'Open p5.png in a new tab');
   const gone = all[4].find((n) => n.className === 'image-tile-acts');
-  assert.deepEqual(gone.children.map((c) => c.textContent), ['⧉']);
+  assert.deepEqual(gone.children.map((c) => c.textContent), ['⧉', '↓']);
 
   await tab(all[0]).handlers.click();
   // Read afresh, whole: never the thumbnail.
@@ -533,10 +562,10 @@ test('⧉ opens the picture whole in a new tab, from a tile or the preview, chat
   await tab(all[4]).handlers.click();
   assert.deepEqual(p.tabs.at(-1), { data: 'whole-p3', type: 'image/webp' });
 
-  // All: ↗ Chat and ⧉ Tab.
+  // All: the same bare chips, the chat's name beside them (D432; was ↗ Chat ⧉ Tab).
   p.setManageImageView('all');
   all = tiles(p.ids.manageImageList);
-  assert.deepEqual(all[1].find((n) => n.className === 'image-tile-acts').children.map((c) => c.textContent), ['↗ Chat', '⧉ Tab']);
+  assert.deepEqual(all[1].find((n) => n.className === 'image-tile-acts').children.map((c) => c.textContent), ['↗', '⧉', '↓']);
 
   // The preview's button: the same, and the preview stays open.
   p.openImagePreview(IMAGES[1]);
@@ -610,6 +639,41 @@ test('each tile says where its picture came from; one sent to a model is named, 
   await all[0].find((n) => n.className === 'image-tile-tab').handlers.click();
   assert.deepEqual(p.sent.at(-1), [MSG.IMAGE_PREVIEW, { path: '/h/uploads/up.png' }]);
   assert.equal(p.tabs.length, 1);
+});
+
+test('↓ downloads the picture by a one-use link, under its name, from a tile or the preview; made by stored name, sent by path (D432)', async () => {
+  Node.clicked = [];
+  const p = lift({ images: MIXED });
+  await p.loadManageImages();
+  const save = (t) => t.find((n) => n.className === 'image-tile-save');
+  const all = tiles(p.ids.manageImageList);
+  const made = all.find((t) => t.dataset.key === 'p5');
+  assert.equal(save(made).title, 'Download');
+  assert.equal(save(made).attrs['aria-label'], 'Download p5.png');
+  await save(made).handlers.click();
+  assert.deepEqual(p.sent.at(-1), [MSG.DOWNLOAD_LINK, { stored: 'p5' }]);
+  assert.deepEqual(Node.clicked.at(-1), { href: 'http://agent/uploads/download/t-p5', download: 'p5.png', target: '_blank', rel: 'noopener' });
+  const up = all.find((t) => t.dataset.key === '/h/uploads/up.png');
+  await save(up).handlers.click();
+  assert.deepEqual(p.sent.at(-1), [MSG.IMAGE_LINK, { path: '/h/uploads/up.png' }]);
+  assert.equal(Node.clicked.at(-1).download, 'holiday.png', 'under the name it is known by');
+
+  // The preview's ↓ Download: the same, and the preview stays open.
+  p.openImagePreview(SHOT);
+  await settle();
+  await p.body.children[0].find((n) => n.textContent === '↓ Download').handlers.click();
+  assert.deepEqual(p.sent.at(-1), [MSG.IMAGE_LINK, { path: '/w/shot.png' }]);
+  assert.equal(p.body.children.length, 1);
+  p.closeImagePreview();
+  assert.deepEqual(p.notices, []);
+
+  // A link refused: said, nothing clicked.
+  Node.clicked = [];
+  const no = lift({ images: [IMAGES[0]], link: () => ({ ok: false, detail: 'No download by that name.' }) });
+  await no.loadManageImages();
+  await save(tiles(no.ids.manageImageList)[0]).handlers.click();
+  assert.deepEqual(Node.clicked, []);
+  assert.deepEqual(no.notices, ['Could not download p5.png: No download by that name.']);
 });
 
 test('the origin filter lists one kind, with the views and search, and says when there is none (D428)', async () => {
