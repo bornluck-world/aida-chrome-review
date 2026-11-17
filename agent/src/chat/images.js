@@ -9,6 +9,7 @@ import {
 } from './image-params.js';
 import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
+import { decodePicture, keepOutsideMask } from './mask-paste.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -243,10 +244,11 @@ function maskProperty(kind) {
   return {
     type: 'string',
     description: 'Optional: a PNG the size of the first reference picture, transparent where that picture is to be redrawn'
-      + ' and opaque where it is kept, by path or file name. Needs `reference_images`.'
+      + ' and opaque where it is kept, by path or file name. Needs `reference_images`. The result is the size of that picture,'
+      + ' and outside the mask it is that picture, pixel for pixel: what the model draws there is replaced by the original.'
       + (kind === 'guide'
         ? ' This image model has no mask of its own: it is shown the mask as one more picture, black and white, with words'
-          + ' saying what it means. It follows it closely, but not to the pixel.'
+          + ' saying what it means.'
         : ''),
   };
 }
@@ -437,6 +439,37 @@ export function maskGuide(bytes, path = 'The mask') {
   if (!open) return { refused: `${path} has no transparent pixel, so nothing would be redrawn.` };
   const guide = encodePng({ width: png.width, height: png.height, data });
   return { reference: { path: `${path} (as a guide)`, mediaType: 'image/png', data: guide.toString('base64') } };
+}
+
+/**
+ * The picture a mask is for and the mask, read to pixels before anything is
+ * drawn (D423), so the area outside the mask can be copied back afterwards.
+ * `{ source, mask }` as RGBA, or `{ refused }`.
+ */
+export function readKept(first, mask) {
+  let source;
+  try {
+    source = decodePicture(Buffer.from(first.data, 'base64'), first.mediaType);
+  } catch (err) {
+    return { refused: `${first.path} cannot be read here (${err.message}), so the area outside the mask could not be kept pixel for pixel: use an 8-bit PNG or a JPEG.` };
+  }
+  let own;
+  try {
+    own = decodePng(Buffer.from(mask.data, 'base64'));
+  } catch {
+    return { refused: `${mask.path} is a kind of PNG this cannot read; save it as 8-bit RGBA.` };
+  }
+  if (own.width !== source.width || own.height !== source.height) {
+    return { refused: `The mask is ${own.width}×${own.height} and the first reference picture ${source.width}×${source.height}; they have to be the same size.` };
+  }
+  return { source, mask: own };
+}
+
+/** Whether an `a:b` ratio is a picture's own shape, within 3% (D423); an unreadable ratio is not judged. */
+export function sameShape(ratio, { width, height }) {
+  const [a, b] = String(ratio).split(':').map(Number);
+  if (!(a > 0 && b > 0)) return true;
+  return Math.abs(a / b - width / height) <= 0.03 * (width / height);
 }
 
 /** A PNG's width and height from its header, or null. */
@@ -638,6 +671,22 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   }
   const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
   if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
+  // The area outside the mask is copied back afterwards (D423), so the picture
+  // and the mask are read now, and the result keeps the picture's size, shape
+  // and lossless format.
+  let kept = null;
+  if (mask) {
+    kept = readKept(references[0], mask);
+    const no = (detail) => ({ payload: { status: 'refused', detail }, note: 'No picture' });
+    if (kept.refused) return no(kept.refused);
+    const { width, height } = kept.source;
+    if (aspectRatio && !sameShape(aspectRatio, kept.source)) {
+      return no(`With a mask the picture keeps the size of ${references[0].path}, ${width}×${height}: leave aspect_ratio out.`);
+    }
+    if (outputFormat && outputFormat !== 'png') {
+      return no('With a mask the picture is saved as PNG, so the area outside it stays exactly as it was: leave output_format out.');
+    }
+  }
   // Gemini is shown the mask as a picture after the others, and told what it means (D421).
   let shown = references;
   let maskWords = null;
@@ -697,6 +746,19 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       mediaType = cut.mediaType;
     }
   }
+  // Outside the mask, the picture that was edited, pixel for pixel (D423).
+  let keptNote = null;
+  let pasted = false;
+  if (kept) {
+    try {
+      const drawn = decodePicture(made.data, mediaType);
+      made = { ...made, data: encodePng(keepOutsideMask({ source: kept.source, mask: kept.mask, made: drawn })) };
+      mediaType = 'image/png';
+      pasted = true;
+    } catch (err) {
+      keptNote = `The area outside the mask was not copied back (${err.message}); the picture is kept as the model drew it.`;
+    }
+  }
   // Its width and height, from the file as saved (D417): what the card shows and the model is told.
   const dims = imageDimensions(made.data);
   // A download, not an upload (D396): the agent made it, and its line names the conversation.
@@ -728,7 +790,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       mediaType,
       bytes: saved.bytes,
       model: made.model ?? null,
-      ...(made.size ? { size: made.size } : {}),
+      // The size asked of the model; not the picture's once it is pasted to the original's (D423).
+      ...(made.size && !pasted ? { size: made.size } : {}),
       ...(dims ? { width: dims.width, height: dims.height } : {}),
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
@@ -738,6 +801,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       seconds,
       detail: [
         cutoutNote,
+        keptNote,
+        pasted ? `Outside the mask it is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
         'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
       ].filter(Boolean).join(' '),
     },

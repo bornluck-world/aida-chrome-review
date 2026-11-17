@@ -8,13 +8,14 @@ import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
 import {
   IMAGE_TOOL, ASPECT_RATIOS, MAX_REFERENCES, imageTool, imageTypeOf, imageFileName, readReferences, makeImage, canMakeImages,
-  conversationPictures, takesMask, pngSize, pngHasAlpha, checkParams, pictureParams, maskKind, maskGuide, MASK_GUIDE_PROMPT,
+  conversationPictures, takesMask, pngSize, pngHasAlpha, checkParams, pictureParams, maskKind, maskGuide, MASK_GUIDE_PROMPT, readKept, sameShape,
 } from '../src/chat/images.js';
 import {
   GEMINI_RATIOS, OPENAI_RATIOS, GEMINI_RESOLUTIONS, OPENAI_RESOLUTIONS, CUTOUT_PROMPT,
   OPENAI_MAX_EDGE, OPENAI_MAX_PIXELS, OPENAI_MIN_PIXELS, imageFamily, imageParamsTable, openaiImageSize,
 } from '../src/chat/image-params.js';
 import { cutOut, decodePng, encodePng, keyGreen } from '../src/chat/cutout.js';
+import { decodePicture, keepOutsideMask, resample } from '../src/chat/mask-paste.js';
 import { COMMAND_MAX } from '../src/chat/house-tools.js';
 import { houseTools, createHouseCalls, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { runRecord } from '../src/chat/scribe.js';
@@ -388,10 +389,11 @@ test('D410: mask_image is offered where an OpenAI key draws, and on Gemini as a 
   assert.ok(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image);
   assert.equal(imageTool({ type: 'codex' }).input_schema.properties.mask_image, undefined, 'Codex sign-in: unmeasured');
   for (const type of ['antigravity', 'antigravity-cli', 'gemini-key']) {
-    assert.match(imageTool({ type }).input_schema.properties.mask_image.description, /shown the mask as one more picture.*not to the pixel/, type);
+    assert.match(imageTool({ type }).input_schema.properties.mask_image.description, /pixel for pixel.*shown the mask as one more picture/, type);
     assert.equal(maskKind({ type }), 'guide', type);
   }
   assert.doesNotMatch(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image.description, /one more picture/);
+  assert.match(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image.description, /outside the mask it is that picture, pixel for pixel/);
   assert.equal(maskKind({ type: 'codex-key' }), 'native');
   assert.equal(maskKind({ type: 'codex' }), null);
   assert.equal(maskKind({ type: 'openrouter-key' }), null, 'OpenRouter documents no mask');
@@ -407,8 +409,10 @@ test('D410: a mask goes with the edit; a wrong one is refused in words, and noth
   const home = tempHome(t);
   const uploads = join(home, 'uploads');
   mkdirSync(uploads, { recursive: true });
-  writeFileSync(join(uploads, 'photo.png'), pngOf(64, 32, 2));
-  writeFileSync(join(uploads, 'mask.png'), pngOf(64, 32, 6));
+  // Real pictures: the area outside the mask is read to pixels before drawing (D423).
+  const maskBytes = encodePng(rgba(64, 32, (x) => [0, 0, 0, x < 32 ? 255 : 0]));
+  writeFileSync(join(uploads, 'photo.png'), encodePng(rgba(64, 32, () => [9, 9, 9, 255])));
+  writeFileSync(join(uploads, 'mask.png'), maskBytes);
   writeFileSync(join(uploads, 'small.png'), pngOf(32, 32, 6));
   writeFileSync(join(uploads, 'flat.png'), pngOf(64, 32, 2));
   writeFileSync(join(uploads, 'mask.jpg'), JPEG);
@@ -419,7 +423,7 @@ test('D410: a mask goes with the edit; a wrong one is refused in words, and noth
   assert.equal(made.payload.status, 'created');
   assert.equal(made.payload.masked, true);
   assert.equal(provider.asked[0].mask.mediaType, 'image/png');
-  assert.equal(Buffer.from(provider.asked[0].mask.data, 'base64').equals(pngOf(64, 32, 6)), true);
+  assert.equal(Buffer.from(provider.asked[0].mask.data, 'base64').equals(maskBytes), true);
   const plain = key();
   await makeImage({ provider: plain, input: { prompt: 'a hat', reference_images: ['photo.png'] }, home });
   assert.equal('mask' in plain.asked[0], false, 'no mask asked, none sent');
@@ -473,7 +477,7 @@ test('D421: on Gemini the mask goes as a black-and-white picture after the other
   assert.equal(both.asked[0].prompt, `a hat\n\n${MASK_GUIDE_PROMPT}\n\n${CUTOUT_PROMPT}`);
 
   // Nothing to redraw, or a PNG this cannot read: said, nothing drawn.
-  for (const [file, why] of [['solid.png', /no transparent pixel/], ['grey16.png', /cannot read for this image model/]]) {
+  for (const [file, why] of [['solid.png', /no transparent pixel/], ['grey16.png', /grey16\.png is a kind of PNG this cannot read/]]) {
     const p = gemini();
     const out = await makeImage({ provider: p, input: { prompt: 'x', reference_images: ['photo.png'], mask_image: file }, home });
     assert.equal(out.payload.status, 'refused', file);
@@ -976,4 +980,118 @@ test('a turn: the model asks, the picture is saved, drawn from the event, kept o
   const listed = (await (await agent.fetch('/downloads', { headers: auth })).json()).files.find((f) => f.stored === end.image.stored);
   assert.equal(listed.kind, 'image');
   assert.deepEqual(listed.conversation, { id: session.id, title: 'Pictures' });
+});
+
+/* ---------- a mask kept to the pixel (D423) ---------- */
+
+// An 8×4 JPEG, solid green (0,199,0 decoded), made with sips: what Antigravity sends back.
+const GREEN_JPEG = Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAACKADAAQAAAABAAAABAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgABAAIAwERAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/bAEMBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/dAAQAAf/aAAwDAQACEQMRAD8A8nr/AJ7z/lfP/9k=', 'base64');
+
+test('D423: outside the mask the result is the edited picture, pixel for pixel, at its size; inside, the drawing', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  // 4×2 blue; the mask keeps the left column, redraws the right two, and half-keeps column 1.
+  writeFileSync(join(uploads, 'photo.png'), encodePng(rgba(4, 2, (x, y) => [10 + x, 20 + y, 230, 255])));
+  writeFileSync(join(uploads, 'mask.png'), encodePng(rgba(4, 2, (x) => [0, 0, 0, [255, 128, 0, 0][x]])));
+  const pixel = (image, x, y) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)];
+
+  for (const [type, drawn, kind] of [
+    ['antigravity', GREEN_JPEG, 'a JPEG twice the size'],
+    ['codex-key', encodePng(rgba(4, 2, () => [0, 200, 0, 255])), 'a PNG the same size'],
+  ]) {
+    const provider = { ...fakeMaker({ data: drawn, mediaType: imageTypeOf(drawn) }), type };
+    const made = await makeImage({ provider, input: { prompt: 'make it green', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+    assert.equal(made.payload.status, 'created', kind);
+    assert.equal(made.payload.mediaType, 'image/png', `${kind}: saved lossless`);
+    assert.deepEqual([made.payload.width, made.payload.height], [4, 2], `${kind}: the edited picture's size`);
+    assert.equal('size' in made.payload, false, `${kind}: the size asked of the model is not the picture's`);
+    assert.match(made.payload.detail, /Outside the mask it is photo\.png, pixel for pixel/, kind);
+    const out = decodePng(readFileSync(made.payload.path));
+    assert.deepEqual(pixel(out, 0, 0), [10, 20, 230, 255], `${kind}: kept exactly`);
+    assert.deepEqual(pixel(out, 0, 1), [10, 21, 230, 255], `${kind}: kept exactly`);
+    const green = pixel(out, 3, 1);
+    assert.ok(green[1] > 190 && green[0] < 10 && green[2] < 10, `${kind}: redrawn ${green}`);
+    const half = pixel(out, 1, 0);
+    assert.ok(Math.abs(half[2] - 115) <= 2 && Math.abs(half[1] - 110) <= 3, `${kind}: a half-transparent edge blends ${half}`);
+  }
+
+  // A drawing that cannot be read is kept as it came, and that is said.
+  const odd = { ...fakeMaker(), type: 'antigravity' };
+  const asCame = await makeImage({ provider: odd, input: { prompt: 'x', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(asCame.payload.status, 'created');
+  assert.match(asCame.payload.detail, /^The area outside the mask was not copied back \(.+\); the picture is kept as the model drew it\./);
+  assert.doesNotMatch(asCame.payload.detail, /pixel for pixel/);
+  assert.equal(readFileSync(asCame.payload.path).equals(PNG), true);
+});
+
+test('D423: what would stop the kept area matching is refused before anything is drawn', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  writeFileSync(join(uploads, 'photo.png'), encodePng(rgba(4, 2, () => [0, 0, 255, 255])));
+  writeFileSync(join(uploads, 'mask.png'), encodePng(rgba(4, 2, (x) => [0, 0, 0, x >= 2 ? 0 : 255])));
+  writeFileSync(join(uploads, 'mask8x4.png'), encodePng(rgba(8, 4, (x) => [0, 0, 0, x >= 4 ? 0 : 255])));
+  writeFileSync(join(uploads, 'header-only.png'), pngOf(4, 2, 2));
+  writeFileSync(join(uploads, 'photo3x2.png'), encodePng(rgba(3, 2, () => [0, 0, 255, 255])));
+  writeFileSync(join(uploads, 'mask3x2.png'), encodePng(rgba(3, 2, (x) => [0, 0, 0, x ? 0 : 255])));
+  writeFileSync(join(uploads, 'green.jpg'), GREEN_JPEG);
+  const refused = async (input, type = 'codex-key') => {
+    const p = { ...fakeMaker(), type };
+    const out = await makeImage({ provider: p, input: { prompt: 'x', reference_images: ['photo.png'], mask_image: 'mask.png', ...input }, home });
+    assert.equal(p.asked.length, 0, 'nothing drawn');
+    assert.equal(out.payload.status, 'refused');
+    return out.payload.detail;
+  };
+  assert.equal(await refused({ aspect_ratio: '1:1' }, 'antigravity'), 'With a mask the picture keeps the size of photo.png, 4×2: leave aspect_ratio out.');
+  assert.match(await refused({ output_format: 'jpeg' }), /^With a mask the picture is saved as PNG/);
+  assert.match(await refused({ output_format: 'webp', output_compression: 50 }), /saved as PNG/);
+  assert.match(await refused({ reference_images: ['header-only.png'] }), /^header-only\.png cannot be read here \(.+\), so the area outside the mask could not be kept pixel for pixel/);
+  // A JPEG to edit is read too, and its size is checked against the mask's.
+  assert.equal(await refused({ reference_images: ['green.jpg'] }), 'The mask is 4×2 and the first reference picture 8×4; they have to be the same size.');
+
+  // Its own shape, and PNG, are fine.
+  for (const input of [{ aspect_ratio: '3:2', reference_images: ['photo3x2.png'], mask_image: 'mask3x2.png' }, { output_format: 'png' }, { reference_images: ['green.jpg'], mask_image: 'mask8x4.png' }]) {
+    const p = { ...fakeMaker(), type: input.aspect_ratio ? 'antigravity' : 'codex-key' };
+    const out = await makeImage({ provider: p, input: { prompt: 'x', reference_images: ['photo.png'], mask_image: 'mask.png', ...input }, home });
+    assert.equal(out.payload.status, 'created', JSON.stringify(input));
+  }
+  // Without a mask nothing of this applies.
+  const plain = { ...fakeMaker(), type: 'codex-key' };
+  assert.equal((await makeImage({ provider: plain, input: { prompt: 'x', reference_images: ['photo.png'], output_format: 'jpeg', aspect_ratio: '1:1' }, home })).payload.status, 'created');
+});
+
+test('D423: the pieces: shape, reading, scaling and pasting', () => {
+  assert.equal(sameShape('2:1', { width: 4, height: 2 }), true);
+  assert.equal(sameShape('16:9', { width: 1920, height: 1088 }), true, 'within 3%');
+  assert.equal(sameShape('4:3', { width: 1920, height: 1080 }), false);
+  assert.equal(sameShape('auto', { width: 4, height: 2 }), true, 'not a ratio: not judged');
+
+  assert.deepEqual([...decodePicture(GREEN_JPEG, 'image/jpeg').data.subarray(0, 4)], [0, 199, 0, 255]);
+  assert.throws(() => decodePicture(Buffer.from('RIFF0000WEBP'), 'image/webp'), /image\/webp is not read here/);
+
+  // Shrinking past 2× averages; growing is bilinear; the same size is the same picture.
+  const checker = rgba(4, 4, (x, y) => ((x + y) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]));
+  assert.deepEqual([...resample(checker, 2, 2).data.subarray(0, 4)], [128, 128, 128, 255]);
+  assert.deepEqual([...resample(checker, 1, 1).data.subarray(0, 4)], [128, 128, 128, 255]);
+  // One bright corner pixel in 8×8 counts in the 1×1 it shrinks to: every pixel is averaged in, none skipped.
+  const dot = rgba(8, 8, (x, y) => (x || y ? [0, 0, 0, 255] : [255, 255, 255, 255]));
+  assert.deepEqual([...resample(dot, 1, 1).data.subarray(0, 4)], [4, 4, 4, 255]);
+  const ramp = rgba(2, 1, (x) => [x * 200, 0, 0, 255]);
+  assert.deepEqual([...resample(ramp, 4, 1).data].filter((_, i) => i % 4 === 0), [0, 50, 150, 200]);
+  assert.equal(resample(checker, 4, 4), checker);
+  const tall = resample(rgba(1, 1, () => [7, 8, 9, 10]), 3, 5);
+  assert.deepEqual([tall.width, tall.height], [3, 5]);
+  assert.deepEqual([...tall.data.subarray(56, 60)], [7, 8, 9, 10]);
+
+  const source = rgba(2, 1, () => [100, 100, 100, 255]);
+  const made = rgba(2, 1, () => [0, 0, 0, 0]);
+  const mask = rgba(2, 1, (x) => [0, 0, 0, x ? 0 : 255]);
+  assert.deepEqual([...keepOutsideMask({ source, mask, made }).data], [100, 100, 100, 255, 0, 0, 0, 0]);
+  assert.throws(() => keepOutsideMask({ source, mask: rgba(1, 1, () => [0, 0, 0, 0]), made }), /differ in size/);
+
+  // readKept: a PNG it cannot decode as the mask.
+  const first = { path: 'p.png', mediaType: 'image/png', data: encodePng(source).toString('base64') };
+  assert.match(readKept(first, { path: 'm.png', data: pngOf(2, 1, 4, 'x').toString('base64') }).refused, /^m\.png is a kind of PNG this cannot read/);
+  assert.deepEqual(readKept(first, { path: 'm.png', data: encodePng(mask).toString('base64') }).source.width, 2);
 });

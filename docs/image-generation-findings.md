@@ -150,7 +150,16 @@ Antigravity has answered in JPEG so far, and a Google key in PNG.
   squares moved by 0.1 on 255. Only a model reading the mask could tell the two
   squares apart.
 - It is a guide, not a pixel mask: a harder picture may see small changes
-  outside it.
+  outside it. So since D423 AIDA copies the area outside the mask back from
+  the edited picture after the drawing comes back (below).
+
+**The mask kept to the pixel (D423):** every masked edit, Gemini's guide or
+OpenAI's own `mask`, ends with the drawing scaled to the edited picture's size
+and the original pasted back wherever the mask is opaque (blended by alpha on a
+soft edge). The result is a PNG the size of the edited picture. Measured on
+Antigravity on 2026-11-17 with the two squares: the marked square went green
+both ways round, and 0 of the 924,672 pixels outside the mask differed from the
+original.
 
 **Transparency, emulated by AIDA:**
 - The prompt gets `CUTOUT_PROMPT` added: the subject on flat pure green

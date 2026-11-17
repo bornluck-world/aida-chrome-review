@@ -419,6 +419,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a grey and white checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height, older ones are measured from the file | 2026-11-17 |
 | [D421](#d421) | `mask_image` on Gemini (Antigravity IDE and CLI, a Google key): no mask setting exists, so the mask goes as a black-and-white picture after the references (white = redraw) with words saying what it means; measured on Antigravity, 4 of 4. OpenRouter documents no mask (none of its 68 picture models lists one), so it gets none | 2026-11-17 |
 | [D422](#d422) | The guide mask (D421) on OpenRouter's Gemini models too: measured on `google/gemini-3.1-flash-image` with the user's key, 2 of 2, $0.068 a picture; offered on `google/gemini…` models that take at least two pictures, the mask counted as one of them; OpenRouter's other models still none | 2026-11-17 |
+| [D423](#d423) | The mask kept to the pixel: after every masked edit (Gemini's guide, OpenAI's own mask) the drawing is scaled to the edited picture's size and the original pasted back wherever the mask is opaque, blended by alpha on a soft edge; saved as PNG. With a mask, an `aspect_ratio` of another shape and a non-PNG `output_format` are refused, and a picture to edit that can't be read to pixels too. Measured on Antigravity: 0 of 924,672 pixels outside the mask differed. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23409,3 +23410,66 @@ model:
   model ignored, at the offer and at the guide. The last one survived until
   the "first ticked is another" case was added.
 - **Full suite** on macOS: 2,500 total, 2,486 passing, 0 failing, 14 skipped.
+
+## D423
+
+**The mask kept to the pixel.** 2026-11-17.
+
+Asked: "the mask need follow pixel;". D421 and D422 said the guide mask is
+followed closely but not to the pixel, and OpenAI's own `mask` is a hint to
+gpt-image too, which redraws the whole frame.
+
+**Decided:** keep the mask in AIDA, not in the model. After the drawing comes
+back, the area outside the mask is copied back from the picture that was
+edited. Every masked edit gets this, whatever draws.
+
+**Built:**
+- **`chat/mask-paste.js`:**
+  - `decodePicture` reads a PNG or JPEG to RGBA.
+  - `resample` scales: halving (2×2 means) while over twice too big, then
+    bilinear.
+  - `keepOutsideMask` pastes: the original where the mask's alpha is 255, the
+    drawing where it is 0, blended by alpha between.
+- **`chat/images.js`:**
+  - **`readKept`:** before anything is drawn, reads the first reference and
+    the mask to pixels and checks they are the same size; this now covers a
+    JPEG to edit too, not only a PNG.
+  - **Refused before drawing, in words:** a picture to edit that can't be
+    read (only 8-bit PNG and JPEG are); an `aspect_ratio` not the picture's
+    own shape within 3% (`sameShape`); an `output_format` other than PNG.
+  - **After drawing (and after a cutout):** the drawing is decoded, pasted,
+    and saved as PNG, the edited picture's size. The payload drops the model's
+    asked `size` and says "Outside the mask it is <path>, pixel for pixel". A
+    drawing that can't be decoded is kept as it came, and that is said.
+  - **The `mask_image` description** says the result is the picture's size
+    and outside the mask is that picture, pixel for pixel; "not to the pixel"
+    is gone.
+- **Settings → Image:** the mask notes for Gemini, OpenAI and OpenRouter's
+  Gemini say the area outside is copied back pixel for pixel.
+
+**Measured** on Antigravity (`gemini-3.1-flash-image`), through `makeImage`
+with a throwaway home: two identical squares, the mask over one, each way
+round. The marked square went green, the other stayed blue, and 0 of the
+924,672 pixels outside the mask differed from the original. No seam was
+visible.
+
+**Tests** (`image-generation.test.js`, three more; D410 and D421 tests moved
+to real pictures and the new wording):
+- **The paste:** a JPEG twice the size (Gemini) and a PNG the same size
+  (OpenAI key). The kept pixels are exact, the redrawn ones the drawing's, a
+  half-transparent edge blended. The result is PNG at the original's size,
+  with no `size`. An unreadable drawing is kept as it came, and that is said.
+- **Refused before drawing:** another shape, JPEG or WebP output, a picture
+  that can't be decoded, and a JPEG to edit of another size than the mask.
+  The picture's own shape, PNG output, and a JPEG to edit of the right size
+  are fine. Without a mask none of it applies.
+- **The pieces:** `sameShape`, `decodePicture`, `resample` (halving,
+  bilinear, the same size), `keepOutsideMask`, and `readKept`.
+- **Mutation check:** 15 mutants, all killed. They covered: kept and redrawn
+  swapped; no blend; no halving; no bilinear; no size check in the paste; no
+  same-size shortcut; the shape and format refusals off; the shape tolerance
+  widened; an unreadable ratio judged; the size check in `readKept` off; the
+  media type not set to PNG; `size` kept; a refusal from `readKept` ignored;
+  JPEG read as PNG. The halving mutant survived until an 8×8 dot test was
+  added.
+- **Full suite** on macOS: 2,503 total, 2,489 passing, 0 failing, 14 skipped.

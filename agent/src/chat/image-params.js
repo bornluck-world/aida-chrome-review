@@ -160,7 +160,7 @@ function openrouterColumn(spec) {
       : (spec.maxReferences > 0 ? { default: 'none', values: [`up to ${spec.maxReferences}`] } : null),
     // Gemini models only, shown the mask as a guide picture (D421).
     mask_image: any || spec.guideMask
-      ? { default: 'none', values: ['a PNG'], note: any ? 'Gemini models only, as a black-and-white guide picture' : 'as a black-and-white guide picture; followed closely, not to the pixel' }
+      ? { default: 'none', values: ['a PNG'], note: any ? 'Gemini models only, as a black-and-white guide picture' : 'as a black-and-white guide picture; the area outside it is copied back pixel for pixel' }
       : null,
   };
 }
@@ -225,8 +225,8 @@ function imageParamsRows() {
     {
       name: 'mask_image',
       label: 'Mask',
-      gemini: { default: 'none', values: ['a PNG'], note: 'shown to the model as a black-and-white guide picture; followed closely, not to the pixel' },
-      openai: { default: 'none', values: ['a PNG'], note: 'OpenAI key only' },
+      gemini: { default: 'none', values: ['a PNG'], note: 'shown to the model as a black-and-white guide picture; the area outside it is copied back pixel for pixel' },
+      openai: { default: 'none', values: ['a PNG'], note: 'OpenAI key only; the area outside it is copied back pixel for pixel' },
     },
   ];
 }
