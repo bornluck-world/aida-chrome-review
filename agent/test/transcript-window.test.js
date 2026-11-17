@@ -32,9 +32,11 @@ function conversation(turns) {
   return list;
 }
 
+const LINES_MAX = `const RENDER_LINES_MAX = ${panelJs.match(/^const RENDER_LINES_MAX = (\d+);$/m)[1]};`;
 const counting = new Function(`const RENDER_TURNS = ${panelJs.match(/^const RENDER_TURNS = (\d+);$/m)[1]};
+  ${LINES_MAX}
   ${source('turnsFrom')}${source('turnsBefore')}
-  return { turnsFrom, turnsBefore, RENDER_TURNS };`)();
+  return { turnsFrom, turnsBefore, RENDER_TURNS, RENDER_LINES_MAX };`)();
 
 test('the window is the last ten turns, however long each one is', () => {
   const { turnsFrom, turnsBefore, RENDER_TURNS } = counting;
@@ -56,6 +58,36 @@ test('the window is the last ten turns, however long each one is', () => {
   // A reply with no question before it belongs to the turn after nothing.
   const lead = [answer('x'), ...conversation(10)];
   assert.equal(turnsFrom(lead, lead.length), 1);
+});
+
+/** A scheduled ping: its question and reply, both marked aside (D394). A command's line is a user line marked the same. */
+const ping = (id) => [{ id: `p-${id}`, role: 'user', content: 'ping?', scheduled: 't1', aside: 'ping' }, { id: `pr-${id}`, role: 'assistant', content: 'pong', aside: 'ping' }];
+const command = (id) => ({ id: `c-${id}`, role: 'user', content: '', scheduled: 't2', aside: 'command', run: {} });
+
+test('D424: scheduled pings and commands are drawn in the window but not counted as turns', () => {
+  const { turnsFrom, turnsBefore, RENDER_LINES_MAX } = counting;
+  // Twelve chat turns, then a night of hourly pings and commands.
+  const night = [];
+  for (let h = 0; h < 24; h += 1) night.push(...ping(h), command(h));
+  const list = [...conversation(12), ...night];
+  const from = turnsFrom(list, list.length);
+  assert.equal(list[from].id, 'q-2', 'still ten chat turns, the pings after them drawn too');
+  assert.equal(turnsBefore(list, from), 2, '"Show earlier · 2 more turns": pings are not turns');
+  assert.equal(turnsBefore(list, list.length), 12);
+
+  // Pings among the turns don't shorten the window either.
+  const mixed = [];
+  for (let k = 0; k < 15; k += 1) mixed.push(ask(`q-${k}`), answer(`a-${k}`), ...ping(k));
+  assert.equal(mixed[turnsFrom(mixed, mixed.length)].id, 'q-5');
+
+  // Months of pings and no chat: a bounded page, not all of them.
+  assert.equal(RENDER_LINES_MAX, 100);
+  const months = [...conversation(3)];
+  for (let h = 0; h < 500; h += 1) months.push(...ping(h));
+  const page = turnsFrom(months, months.length);
+  assert.equal(months.slice(page).filter((m) => m.role === 'user').length, 100);
+  assert.equal(months[page].id, 'p-400');
+  assert.equal(turnsBefore(months, page), 3, 'the chat is behind Show earlier, counted');
 });
 
 /**
@@ -93,6 +125,7 @@ function world({ previous, next, drawnFrom, scrollTop }) {
     let renderedFrom = state.renderedFrom;
     let readingEarlier = state.readingEarlier;
     const RENDER_TURNS = 10;
+    ${LINES_MAX}
     const renderRails = () => { state.rails += 1; };
     ${source('turnsFrom')}
     ${source('atLogEnd')}

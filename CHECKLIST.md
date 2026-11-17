@@ -95,8 +95,7 @@ Difficulty, on each point:
 
 ## feat(scheduler)
 
-- **easy** · Try D394 live: a ping and a command task with the panel open and closed; check the faded lines, Reply into the draft, the context meter left alone by a ping, the message count in Manage, and a long scheduled prompt compacting past 70% with every panel closed — D394
-- **easy** · Lines marked `aside` are covered by a compaction like the rest (behind "Show earlier"). If a recent ping or command result should stay on screen after Compact, draw lines marked `aside` after the compaction block instead — D394
+- **easy** · Look at D394 in the panel: open "D394 live test (scheduled ping, command, prompt)" (made on the live agent for D424; delete it after). Check the faded lines and "Not sent to the model", Reply into the draft on a ping and a command, the context meter left alone by a ping, and the 3 chat turns drawn with the pings between them. The agent side was tried live in D424 — D394, D424
 
 ## feat(keys)
 

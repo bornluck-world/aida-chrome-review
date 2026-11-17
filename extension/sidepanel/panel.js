@@ -9322,16 +9322,25 @@ const RENDER_TURNS = 10;
  */
 function turnsFrom(list, end, count = RENDER_TURNS) {
   let seen = 0;
+  let lines = 0;
   for (let i = Math.min(end, list.length) - 1; i >= 0; i -= 1) {
-    if (list[i]?.role === 'user' && (seen += 1) === count) return i;
+    if (list[i]?.role !== 'user') continue;
+    // A scheduled ping's question or command's line is drawn, not counted
+    // (D424): a night of hourly pings would otherwise be the whole window.
+    if (!list[i].aside && (seen += 1) === count) return i;
+    // Bounded all the same, so months of pings and no chat draw a page, not all of them.
+    if ((lines += 1) === RENDER_LINES_MAX) return i;
   }
   return 0;
 }
 
-/** How many turns begin before `end`. */
+/** At most this many questions and scheduled lines in one window, pings and commands included (D424). */
+const RENDER_LINES_MAX = 100;
+
+/** How many turns begin before `end`: chat turns, not scheduled pings or commands (D424). */
 function turnsBefore(list, end) {
   let n = 0;
-  for (let i = 0; i < Math.min(end, list.length); i += 1) if (list[i]?.role === 'user') n += 1;
+  for (let i = 0; i < Math.min(end, list.length); i += 1) if (list[i]?.role === 'user' && !list[i].aside) n += 1;
   return n;
 }
 

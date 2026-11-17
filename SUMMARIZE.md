@@ -420,6 +420,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D421](#d421) | `mask_image` on Gemini (Antigravity IDE and CLI, a Google key): no mask setting exists, so the mask goes as a black-and-white picture after the references (white = redraw) with words saying what it means; measured on Antigravity, 4 of 4. OpenRouter documents no mask (none of its 68 picture models lists one), so it gets none | 2026-11-17 |
 | [D422](#d422) | The guide mask (D421) on OpenRouter's Gemini models too: measured on `google/gemini-3.1-flash-image` with the user's key, 2 of 2, $0.068 a picture; offered on `google/gemini…` models that take at least two pictures, the mask counted as one of them; OpenRouter's other models still none | 2026-11-17 |
 | [D423](#d423) | The mask kept to the pixel: after every masked edit (Gemini's guide, OpenAI's own mask) the drawing is scaled to the edited picture's size and the original pasted back wherever the mask is opaque, blended by alpha on a soft edge; saved as PNG. With a mask, an `aspect_ratio` of another shape and a non-PNG `output_format` are refused, and a picture to edit that can't be read to pixels too. Measured on Antigravity: 0 of 924,672 pixels outside the mask differed. |
+| [D424](#d424) | Scheduled pings and commands don't count toward the 10-turn window (D419): they are drawn where they happened, and a window holds at most 100 questions and scheduled lines. Item 99 of the checklist (aside lines after Compact) dropped: they stay covered. D394 tried live on the running agent: lines marked, the model blind to them, counts and list order untouched. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23473,3 +23474,66 @@ to real pictures and the new wording):
   JPEG read as PNG. The halving mutant survived until an 8×8 dot test was
   added.
 - **Full suite** on macOS: 2,503 total, 2,489 passing, 0 failing, 14 skipped.
+
+## D424
+
+**Scheduled pings and commands don't count as turns; D394 tried live.** 2026-11-17.
+
+Asked, on CHECKLIST's two D394 items: "suggestion". The answer found a worse
+problem than either item: since D419 a conversation opens on its last 10
+turns, counted by user lines, and a ping's question and a command's line are
+user lines. A night of hourly pings would open the chat on 10 faded ping lines
+with the real conversation behind "Show earlier". Approved with "no need throw
+away, just test, go a head".
+
+**Built** (`sidepanel/panel.js`):
+- **`turnsFrom`** counts only user lines without `aside` toward
+  `RENDER_TURNS`. A ping or command is drawn where it happened, inside the
+  window, without being counted.
+- **`RENDER_LINES_MAX` = 100:** a window also ends at its 100th user line,
+  pings and commands included. So months of pings and no chat draw a page,
+  not all of them.
+- **`turnsBefore`** counts chat turns only, so "Show earlier · N more turns"
+  doesn't count pings. With only pings above, the button says "Show N earlier
+  messages".
+
+**Dropped:** the checklist item on drawing aside lines after a compaction.
+They stay covered behind "Show earlier": drawing them after the compaction
+block would put lines out of time order, and D394 found that leaving them
+uncovered brought covered lines back on a redraw. With the window fixed, what
+is left is a ping just before a Compact, which isn't worth it.
+
+**Tried live** on the running agent (8787), not a throwaway one, in a new
+conversation "D394 live test (scheduled ping, command, prompt)". Two prompt
+tasks and a ping on Antigravity (`gemini-3.8-flash-high`, a subscription),
+and a command task (`echo d394-live-$((40+2))`), each fired with Send now:
+- **The marks:** each prompt was an ordinary `scheduled` question and reply.
+  Each ping's question and reply had `aside: 'ping'`. Each command line had
+  `aside: 'command'`, with its run (`d394-live-42`, Exit 0).
+- **The model doesn't see them:** a third scheduled prompt asked the model to
+  list every message it was sent. It listed the prompts and their replies only,
+  and said neither "pong" nor "d394-live-42" appeared.
+- **The count:** the list row said 4 messages after two prompts and three
+  pings and commands each, then 6 after the third prompt.
+- **The list order:** `chattedAt` was the last chat line's time, not the later
+  pings'.
+- **The window,** run with the panel's own `turnsFrom` on the real lines and a
+  window of 2: it starts at the first prompt, with every ping and command
+  after it drawn. Before this it started at the last ping and showed only it
+  and the last command.
+- **Reply,** with the panel's own `asideReplyText` on the real lines:
+  ``Scheduled command `echo d394-live-$((40+2))` (Exit 0) printed:`` and the
+  output in a fence; `Scheduled ping "ping" replied:` and `> pong`.
+- **Left for the panel:** how the faded lines look, Reply into the draft, and
+  the meter left alone by a ping (CHECKLIST, feat(scheduler)). Compacting past
+  70% with every panel closed was not tried live, since it needs a full
+  context window; tests cover it. The tasks were removed after the test, and
+  the conversation was kept for that look.
+
+**Tests** (`transcript-window.test.js`, one more): 12 chat turns then 24
+hours of pings and commands open on 10 chat turns with "2 more turns" before;
+pings between turns don't shorten the window; 500 pings after 3 turns draw
+100 lines, with the 3 turns counted behind Show earlier.
+- **Mutation check:** 4 mutants, all killed: pings counted in `turnsFrom` or
+  in `turnsBefore`, no line cap, and assistant lines counted.
+- **Full suite** on macOS: 2,504 total, 2,490 passing, 0 failing, 14 skipped.

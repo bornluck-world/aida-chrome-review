@@ -1250,7 +1250,10 @@ calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
 
 - **Opens on the last 10 turns.** A turn is your message and everything that
   answers it, however long. Older turns are behind **Show earlier · N more
-  turns** at the top.
+  turns** at the top. A scheduled ping or command isn't a turn: it's drawn
+  where it happened but not counted, so a night of pings doesn't push your
+  chat off the screen ([D424](SUMMARIZE.md#d424)). At most 100 messages and
+  scheduled lines are drawn at once, however many pings there were.
 - **Scroll to the top for 10 more**, as often as you like; the view stays on
   the line you were reading.
 - **Nothing pulls you back down while you read them.** A reply arriving,
