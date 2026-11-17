@@ -97,7 +97,6 @@ Difficulty, on each point:
 
 - **easy** · Try D394 live: a ping and a command task with the panel open and closed; check the faded lines, Reply into the draft, the context meter left alone by a ping, the message count in Manage, and a long scheduled prompt compacting past 70% with every panel closed — D394
 - **easy** · Lines marked `aside` are covered by a compaction like the rest (behind "Show earlier"). If a recent ping or command result should stay on screen after Compact, draw lines marked `aside` after the compaction block instead — D394
-- **easy** · Older scheduled commands (before D394) have no `aside` and still reach the model; mark them on load if wanted (a scheduled line with no words and a run is always a command) — D394
 
 ## feat(keys)
 
