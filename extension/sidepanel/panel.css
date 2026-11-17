@@ -954,6 +954,11 @@ body.panel { min-width: 360px; }
 .memory-tick { width: auto; margin: 2px 0 0; padding: 0; flex: 0 0 auto; }
 .memory-text { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9.8em; overflow: auto; }
 .memory-text.is-empty { color: var(--muted); font-style: italic; }
+/* More below (D426): the foot fades until the box is scrolled to its end. */
+.memory-text.has-more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.4em), transparent);
+}
 /* A line drawn as Markdown (D413): the transcript's rules, one size down, as
    Overview's rendered view. Wide blocks scroll inside the line. */
 .memory-text.memory-md { white-space: normal; }
@@ -1294,6 +1299,8 @@ body.panel { min-width: 360px; }
 .turn.is-aside > .bubble, .turn.is-aside > .tool-group { opacity: 0.72; }
 .aside-note { display: flex; align-items: center; gap: 10px; margin-top: 3px; font-size: 10.5px; color: var(--muted); }
 .aside-reply { font-size: 11px; }
+/* One Reply on a ping's or command's line (D426): the aside's, not the quote. */
+.turn.is-aside .turn-act-reply { display: none; }
 
 /*
   A rendered message.

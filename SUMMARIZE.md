@@ -422,6 +422,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D423](#d423) | The mask kept to the pixel: after every masked edit (Gemini's guide, OpenAI's own mask) the drawing is scaled to the edited picture's size and the original pasted back wherever the mask is opaque, blended by alpha on a soft edge; saved as PNG. With a mask, an `aspect_ratio` of another shape and a non-PNG `output_format` are refused, and a picture to edit that can't be read to pixels too. Measured on Antigravity: 0 of 924,672 pixels outside the mask differed. |
 | [D424](#d424) | Scheduled pings and commands don't count toward the 10-turn window (D419): they are drawn where they happened, and a window holds at most 100 questions and scheduled lines. Item 99 of the checklist (aside lines after Compact) dropped: they stay covered. D394 tried live on the running agent: lines marked, the model blind to them, counts and list order untouched. |
 | [D425](#d425) | D394, D412 and D413 checked live in the panel, in a headless second Chrome (19223) on the live agent: all pass, and their CHECKLIST items are closed. Found and fixed: a ping written beside a watched conversation rebuilt it in place, and the rebuild reset the context line to a dash; a rebuild of the same conversation now keeps the last figure. |
+| [D426](#d426) | The two things D425 saw, fixed: a ping's or command's line shows one Reply (the aside's), the message's quote Reply hidden there by CSS; and a memory line longer than its box fades at the foot (`has-more`, a mask) until scrolled to the end, measured by one ResizeObserver and on scroll. Both seen live in the panel. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23628,3 +23629,62 @@ the dash.
   open, not just in place; any conversation; the model check gone; not
   cleared when nothing is drawn; never kept.
 - **Full suite** on macOS: 2,505 total, 2,491 passing, 0 failing, 14 skipped.
+
+## D426
+
+**One Reply on a ping's line; long memories fade.** 2026-11-17.
+
+Asked, on the two things D425 saw and didn't change: "fix the two".
+
+**One Reply** (`sidepanel/panel.js`, `panel.css`):
+- **The problem:** a ping's reply had two Reply links side by side. The
+  message's own Reply quotes the bubble (`> pong`). The aside's Reply (D394)
+  gives what ran and what came back (`Scheduled ping "ping" replied:` and the
+  quote).
+- **The fix:** the quote's button gets `turn-act-reply` in `turnActions`, and
+  `.turn.is-aside .turn-act-reply { display: none; }` hides it on a line
+  marked aside. Copy, Source and Branch stay.
+- **Why CSS:** a line is marked aside after its actions are drawn, on load and
+  when a watched ping ends. A rule on the class holds in either order.
+- **A ping's question** now has no Reply at all, which D394 already said it
+  shouldn't.
+
+**Long memories fade** (`sidepanel/panel.js`, `panel.css`):
+- **The problem:** a memory box is capped at about ten lines (9.8em), and its
+  scrollbar shows only while scrolling. A long line was cut mid-table with
+  nothing saying there was more.
+- **`markMemoryMore`** sets `has-more` while the box has more below what is
+  shown.
+- **`watchMemoryOverflow`** runs it on scroll, and whenever the box is laid
+  out or resized. A box is often drawn on a hidden tab, where every height is
+  zero.
+  - **The observer:** one `ResizeObserver` for every box, made on first use.
+  - **Let go:** a box taken off the page reports a last resize and is
+    unobserved.
+  - **No `ResizeObserver`:** measured once.
+- **Where:** every `memoryRow` is watched, so the chat's Memory tab and
+  Manage → Memory alike.
+- **The look:** `.memory-text.has-more` fades its last 2.4em with a mask. A
+  mask works on any background, light or dark, with no colour to match.
+
+**Seen live** in the headless second Chrome (19223) on the live agent, in a
+test conversation with one Antigravity ping and a 15-line memory, at 360px:
+- The ping's reply has one Reply (`aside-reply`), and its question none.
+- The memory has `has-more` in light and dark, and loses it when scrolled to
+  the end.
+- The test memory and conversation were then removed and the browser closed.
+
+**Tests:**
+- `memory-ui.test.js`, one more:
+  - with a fake `ResizeObserver`, a hidden box (all zero) shows no fade;
+  - shown and longer than its box, it fades, still while scrolled partway,
+    and not at the end;
+  - a short line never fades;
+  - one observer for all boxes, and a box taken off the page is let go;
+  - `memoryRow` watches its text, and the CSS mask.
+- `scheduler-aside-ui.test.js`, one more: the quote's class, the rule hiding
+  it on aside lines, and the aside's own Reply not hidden.
+- **Mutation check:** 8 mutants, all killed. They covered: no class; the rule
+  hiding the quote everywhere; scroll position ignored; no unobserve; no
+  scroll listener; rows not watched; a removed box still measured; no mask.
+- **Full suite** on macOS: 2,507 total, 2,493 passing, 0 failing, 14 skipped.

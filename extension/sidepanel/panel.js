@@ -1235,8 +1235,13 @@ function turnActions(wrap, bubble) {
     return button;
   };
 
+  // Its own class, so a ping's or command's line can hide it (D426): there the
+  // aside's Reply says what ran and what came back, and two Replies side by
+  // side read as one thing twice.
+  const quote = act('Reply', 'Quote this message in the composer', () => quoteInComposer(bubbleText(bubble)));
+  quote.classList.add('turn-act-reply');
   row.append(
-    act('Reply', 'Quote this message in the composer', () => quoteInComposer(bubbleText(bubble))),
+    quote,
     act('Copy', 'Copy this message', async (button) => {
       try {
         // The markdown, not the rendering. What is on screen is one reading of
@@ -14550,6 +14555,7 @@ function memoryRow(f, opts = {}) {
   }
   text.classList.toggle('is-empty', !said);
   head.append(text);
+  watchMemoryOverflow(text);
 
   const meta = document.createElement('div');
   meta.className = 'memory-meta';
@@ -14613,6 +14619,34 @@ function memoryRow(f, opts = {}) {
   meta.append(acts);
   row.append(head, meta);
   return row;
+}
+
+/**
+ * Whether a memory line runs past its box (D426). The box is capped at about
+ * ten lines and its scrollbar shows only while scrolling, so a long line was
+ * cut mid-table with nothing saying there was more. `has-more` fades its foot
+ * until it is scrolled to the end.
+ */
+function markMemoryMore(text) {
+  text.classList.toggle('has-more', text.scrollTop + text.clientHeight < text.scrollHeight - 1);
+}
+
+/**
+ * Measured on scroll, and whenever the box is laid out or resized: it is often
+ * drawn on a tab that is hidden, where every height is zero. A box taken off
+ * the page reports a last resize and stops being watched. The observer is made
+ * on first use, so nothing depends on where this file declares it.
+ */
+function watchMemoryOverflow(text) {
+  text.addEventListener('scroll', () => markMemoryMore(text), { passive: true });
+  if (typeof ResizeObserver !== 'function') return markMemoryMore(text);
+  watchMemoryOverflow.observer ??= new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (target.isConnected) markMemoryMore(target);
+      else watchMemoryOverflow.observer.unobserve(target);
+    }
+  });
+  watchMemoryOverflow.observer.observe(text);
 }
 
 /**

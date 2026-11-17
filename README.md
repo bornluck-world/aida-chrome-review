@@ -1308,7 +1308,8 @@ every turn, long-term first:
   says how lines are drawn: **MD** (the default) draws each as Markdown, the
   way a reply is; **Source** shows it exactly as stored and sent. One choice
   for both places, kept in this browser. Edit always opens the source
-  ([D413](SUMMARIZE.md#d413)).
+  ([D413](SUMMARIZE.md#d413)). A line longer than its box (about ten lines)
+  fades at the foot until you scroll it to the end ([D426](SUMMARIZE.md#d426)).
 
 ### Chat Settings
 
@@ -1441,7 +1442,9 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   - **The model never reads them,** no compaction summarises them, and they
     don't count as messages or move the conversation up the list.
   - **Reply** on a ping's answer or a command's card puts the result at the top
-    of your draft, so the model reads it once you send.
+    of your draft, so the model reads it once you send. It's the only Reply
+    on those lines: the usual one that quotes the bubble is hidden there
+    ([D426](SUMMARIZE.md#d426)).
   - **A prompt fills the window like a typed message.** Once it passes 70% of
     the model's window, the agent compacts the conversation, even with every
     panel closed.

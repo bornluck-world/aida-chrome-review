@@ -199,3 +199,17 @@ test('D425: a rebuild in place keeps the meter\'s last figure; a switch, a compa
   world.rebuild('c-1', true);
   assert.equal(box.textContent, '— / 1,000 tokens', 'after a compaction cleared it');
 });
+
+/**
+ * D426: one Reply on a ping's or command's line. The message's own Reply
+ * (quote the bubble) sat beside the aside's Reply (what ran and what came
+ * back); the quote is hidden on lines marked aside.
+ */
+test('D426: a line marked aside shows the aside\'s Reply, not the quote', () => {
+  const actions = source('turnActions');
+  assert.match(actions, /const quote = act\('Reply', 'Quote this message in the composer', [^\n]+\);\n\s+quote\.classList\.add\('turn-act-reply'\);\n\s+row\.append\(\n\s+quote,/);
+  assert.match(panelCss, /\.turn\.is-aside \.turn-act-reply \{ display: none; \}/);
+  // The aside's own Reply is another class, so it stays.
+  assert.match(source('markAside'), /reply\.className = 'linky aside-reply';/);
+  assert.doesNotMatch(panelCss, /\.aside-reply[^{]*\{[^}]*display: none/);
+});

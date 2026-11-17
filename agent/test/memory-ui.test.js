@@ -131,7 +131,7 @@ function lift({ replies = {}, sessionId = 's1', storage = new Map(), storageThro
     panelJs.match(/^const MEMORY_VIEW_KEY = .*$/m)[0],
     panelJs.match(/^let memoryView = .*$/m)[0],
     ...['readMemoryView', 'paintMemoryView', 'setMemoryView', 'manageCount', 'manageChip', 'memoryChars', 'memoryRow', 'editMemoryRow', 'memoryDragPeers', 'placeMemoryRow', 'memoryOrderOf',
-      'startMemoryDrag', 'moveMemoryRow', 'memoryEditing', 'redrawHeldMemory', 'renderMemory', 'loadMemory',
+      'startMemoryDrag', 'moveMemoryRow', 'markMemoryMore', 'watchMemoryOverflow', 'memoryEditing', 'redrawHeldMemory', 'renderMemory', 'loadMemory',
       'memorySaved', 'tickLongMemory', 'refineMemoryLine', 'memoryRefinable', 'memoryHandlers', 'drawMemory', 'addMemoryLine', 'autoTickOn',
       'loadManageMemory', 'setManageMemoryView', 'setManageMemoryShortView', 'manageMemorySaved', 'manageShortLines', 'manageMemoryFields',
       'manageLongRow', 'manageShortRow', 'manageMemoryGroupHead', 'renderManageMemory'].map(source),
@@ -510,4 +510,56 @@ test('MD | Source sits in the Memory tab heading and in Manage → Memory, MD fi
   assert.ok(chat.indexOf('memoryViewMd') < chat.indexOf('memoryLongList'), 'in the heading, above the lists');
   assert.match(panelCss, /\.memory-text\.memory-md \{ white-space: normal; \}/);
   assert.match(panelJs, /\['memoryViewMd', 'md'\][^\n]*\n {2}el\(id\)\?\.addEventListener\('click', \(\) => setMemoryView\(view\)\);/);
+});
+
+/**
+ * D426: a memory line longer than its box fades at the foot until scrolled to
+ * the end. Measured when the box resizes (it is often drawn on a hidden tab)
+ * and on scroll; a box taken off the page stops being watched.
+ */
+test('D426: a long memory line says there is more until it is scrolled to the end', () => {
+  const observed = [];
+  let fire = null;
+  class FakeResizeObserver {
+    constructor(fn) { fire = (targets) => fn(targets.map((target) => ({ target }))); }
+    observe(t) { observed.push(t); }
+    unobserve(t) { observed.splice(observed.indexOf(t), 1); }
+  }
+  const lift = new Function('ResizeObserver', `${source('markMemoryMore')}\n${source('watchMemoryOverflow')}\nreturn { markMemoryMore, watchMemoryOverflow };`);
+  const { watchMemoryOverflow } = lift(FakeResizeObserver);
+  const box = () => {
+    const n = new Node('div');
+    Object.assign(n, { scrollTop: 0, clientHeight: 0, scrollHeight: 0, isConnected: true });
+    return n;
+  };
+  const text = box();
+  watchMemoryOverflow(text);
+  assert.deepEqual(observed, [text]);
+  // Drawn on a hidden tab: every height zero, nothing said.
+  fire([text]);
+  assert.equal(text.classList.contains('has-more'), false);
+  // Shown: 400px of memory in a 137px box.
+  Object.assign(text, { clientHeight: 137, scrollHeight: 400 });
+  fire([text]);
+  assert.equal(text.classList.contains('has-more'), true);
+  // Scrolled partway, then to the end.
+  text.scrollTop = 100; text.handlers.scroll();
+  assert.equal(text.classList.contains('has-more'), true);
+  text.scrollTop = 263; text.handlers.scroll();
+  assert.equal(text.classList.contains('has-more'), false, 'at the end: no fade');
+  // A short line never fades.
+  const short = box();
+  watchMemoryOverflow(short);
+  Object.assign(short, { clientHeight: 40, scrollHeight: 40 });
+  fire([short]);
+  assert.equal(short.classList.contains('has-more'), false);
+  // One observer for every box; a box taken off the page is let go.
+  assert.equal(observed.length, 2);
+  text.isConnected = false;
+  fire([text]);
+  assert.deepEqual(observed, [short]);
+
+  // Every memory row is watched, and the fade is a mask at the foot.
+  assert.match(source('memoryRow'), /head\.append\(text\);\n  watchMemoryOverflow\(text\);/);
+  assert.match(panelCss, /\.memory-text\.has-more \{\n  -webkit-mask-image: linear-gradient\(to bottom, #000 calc\(100% - 2\.4em\), transparent\);\n  mask-image:/);
 });
