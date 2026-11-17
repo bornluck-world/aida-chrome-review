@@ -265,7 +265,7 @@ test('the worker asks the agent for /images', () => {
   assert.equal(typeof createHandlers()[MSG.IMAGE_LINK], 'function', 'MSG.IMAGE_LINK is handled (D432)');
   assert.match(worker, /\[MSG\.IMAGE_LINK\]: \(\{ path \}\) => agent\.imageLink\(path\),/);
   assert.match(client, /export async function imageLink\(path\) \{\n {2}const data = await request\('\/images\/link', \{ method: 'POST', body: \{ path \} \}\);/);
-  assert.match(client, /export async function previewImage\(path\) \{\n {2}return request\('\/images\/preview', \{ method: 'POST', body: \{ path \} \}\);/);
+  assert.match(client, /export async function previewImage\(path\) \{\n {2}return linkedPreview\(await request\('\/images\/preview', \{ method: 'POST', body: \{ path \} \}\)\);/);
 });
 
 /* ---------- the panel ---------- */
@@ -344,6 +344,11 @@ function lift({ images = [], preview = null, link = null } = {}) {
     blobFromBase64: (data, type) => ({ data, type }),
     imageThumb: async (blob) => ({ thumbOf: blob }),
     URL: { createObjectURL: () => `blob:${(urls.made += 1)}`, revokeObjectURL: (u) => urls.revoked.push(u) },
+    // A linked preview's fetch (D433).
+    fetch: async (url) => (url.includes('gone')
+      ? { ok: false, status: 404, json: async () => ({ detail: 'This download link has been used or has expired.' }) }
+      : { ok: true, blob: async () => ({ fetchedFrom: url }) }),
+    Blob: class { constructor(parts, opts) { Object.assign(this, { parts, type: opts?.type }); } },
     IntersectionObserver: class {
       constructor(callback, options) { Object.assign(this, { callback, options, watched: [], done: false }); observers.push(this); }
       observe(node) { this.watched.push(node); }
@@ -362,7 +367,7 @@ function lift({ images = [], preview = null, link = null } = {}) {
     ...['manageMatches', 'manageShown', 'manageCount', 'formatBytes', 'ratioWords', 'pictureShape',
       'manageImageOriginOf', 'manageImageKey', 'manageImageFields', 'manageImageGroups', 'manageImageFacts', 'loadManageImages', 'leaveManageImages', 'forgetManageImageThumbs',
       'setManageImageView', 'setManageImageOrigin', 'renderManageImages', 'manageImageGroupHead', 'manageImageGrid', 'manageImageTile', 'watchManageImageTiles',
-      'showManageImageThumb', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'downloadManageImage', 'openImagePreview', 'closeImagePreview'].map(source),
+      'showManageImageThumb', 'previewBlob', 'previewCarries', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'downloadManageImage', 'openImagePreview', 'closeImagePreview'].map(source),
     `return {
       loadManageImages, leaveManageImages, setManageImageView, setManageImageOrigin, renderManageImages, manageImageGroups, manageImageFacts, openImagePreview, closeImagePreview,
       search: (q) => { manageSearch = { images: q }; },
@@ -674,6 +679,49 @@ test('↓ downloads the picture by a one-use link, under its name, from a tile o
   await save(tiles(no.ids.manageImageList)[0]).handlers.click();
   assert.deepEqual(Node.clicked, []);
   assert.deepEqual(no.notices, ['Could not download p5.png: No download by that name.']);
+});
+
+test('a picture past 32 MB is read by its link, for the tile, the preview and ⧉; a dead link is said (D433)', async () => {
+  const p = lift({ images: [IMAGES[0]], preview: () => ({ ok: true, data: { mediaType: 'image/webp', bytes: 40 * 1024 * 1024, url: 'http://agent/uploads/download/v-1' } }) });
+  await p.loadManageImages();
+  const [tile] = tiles(p.ids.manageImageList);
+  p.observers.at(-1).show([tile]);
+  await settle();
+  assert.ok(tile.find((n) => n.tag === 'img'), 'drawn');
+  await tile.find((n) => n.className === 'image-tile-tab').handlers.click();
+  assert.deepEqual({ ...p.tabs.at(-1) }, { parts: [{ fetchedFrom: 'http://agent/uploads/download/v-1' }], type: 'image/webp' });
+  const dead = lift({ images: [IMAGES[0]], preview: () => ({ ok: true, data: { mediaType: 'image/png', url: 'http://agent/gone' } }) });
+  await dead.loadManageImages();
+  await tiles(dead.ids.manageImageList)[0].find((n) => n.className === 'image-tile-tab').handlers.click();
+  assert.deepEqual(dead.notices, ['Could not open the picture: This download link has been used or has expired.']);
+});
+
+test('the routes give a picture past 32 MB as a one-use link: made, sent and uploaded (D433)', async (t) => {
+  const agent = await startTestAgent();
+  const work = mkdtempSync(join(tmpdir(), 'aida-images-big-'));
+  t.after(async () => { await agent.close(); rmSync(work, { recursive: true, force: true }); });
+  const home = agent.ctx.config.home;
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const big = png(16, 16, 33 * 1024 * 1024);
+  mkdirSync(join(home, 'downloads'), { recursive: true });
+  writeFileSync(join(home, 'downloads', 'huge.png'), big);
+  writeFileSync(join(home, 'downloads', 'index.json'), JSON.stringify({ 'huge.png': { name: 'huge.png', at: 1, kind: 'image', mediaType: 'image/png' } }));
+  mkdirSync(join(home, 'uploads'), { recursive: true });
+  writeFileSync(join(home, 'uploads', 'up.png'), big);
+  writeFileSync(join(home, 'uploads', 'index.json'), JSON.stringify({ 'up.png': 'photo.png' }));
+  writeFileSync(join(work, 'w.png'), big);
+  const w = realpathSync(join(work, 'w.png'));
+  writeFileSync(join(home, USED_FILE), JSON.stringify({ [w]: { origin: 'folder', name: 'w.png', at: 2 } }));
+  const post = async (path, body) => (await agent.fetch(path, { method: 'POST', headers: auth, ...(body ? { body: JSON.stringify(body) } : {}) })).json();
+  for (const [route, body] of [['/downloads/huge.png/preview'], ['/uploads/up.png/preview'], ['/images/preview', { path: w }]]) {
+    const r = await post(route, body);
+    assert.equal(r.data, undefined, route);
+    assert.equal(r.mediaType, 'image/png', route);
+    assert.equal(r.bytes, big.length, route);
+    const got = await agent.fetch(r.path);
+    assert.equal(got.status, 200, route);
+    assert.ok(Buffer.from(await got.arrayBuffer()).equals(big), `${route}: the file whole`);
+  }
 });
 
 test('the origin filter lists one kind, with the views and search, and says when there is none (D428)', async () => {

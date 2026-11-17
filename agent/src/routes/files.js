@@ -31,14 +31,43 @@ import { saveUpload, UPLOAD_MAX_BYTES } from '../uploads.js';
  * through the browser, so its bytes have to come from here. It is held as
  * narrow as it can be: only a path this agent has itself described as
  * attached (by stat, the dialog or an upload) since it started; only a raster
- * image or text, the text always sent as text; at most 10 MB. A token holder
+ * image or text, the text always sent as text. Any size since D433: past
+ * `PREVIEW_INLINE_BYTES` the bytes come by a one-use link. A token holder
  * could stat a path first, so the first rule narrows reach rather than drawing
  * a boundary. The model never calls it: it is no tool, and the model still
  * reads through the shell and its approval.
  */
 
-/** The most a preview sends: a look at a file, not a download of one. */
-export const PREVIEW_MAX_BYTES = 10 * 1024 * 1024;
+/**
+ * The most a preview sends inline, as base64 in its JSON (D433; was the most
+ * any preview showed, 10 MB). In the extension the reply crosses the
+ * worker's messaging, which Chrome holds to 64 MB, and base64 is a third
+ * larger. Past this a preview answers with the file's facts and a one-use
+ * link, and the panel fetches the file itself, at any size.
+ */
+export const PREVIEW_INLINE_BYTES = 32 * 1024 * 1024;
+
+/** A file's first bytes, enough to say what it is, without reading the rest. */
+export async function headOf(path, size = 8192) {
+  const handle = await open(path, 'r');
+  try {
+    const buf = Buffer.alloc(size);
+    const { bytesRead } = await handle.read(buf, 0, size, 0);
+    return buf.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** A whole file. */
+export async function wholeOf(path) {
+  const handle = await open(path, 'r');
+  try {
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
 
 /** Pictures a browser shows as pictures, by extension and then by their first bytes. */
 const RASTER = {
@@ -125,7 +154,11 @@ async function describe(target) {
   };
 }
 
-export function fileRoutes(ctx) {
+/**
+ * `issueLink` (D433): the uploads routes' one-use links, so a preview past
+ * `PREVIEW_INLINE_BYTES` can be fetched at `/uploads/download/:ticket`.
+ */
+export function fileRoutes(ctx, { issueLink = null } = {}) {
   const router = Router();
   const home = ctx?.config?.home;
   const at = home ? { home } : {};
@@ -268,9 +301,10 @@ export function fileRoutes(ctx) {
   /**
    * An attached file's bytes, for the panel's preview button (D328). The
    * exception the head of this file describes, and only that: an attached
-   * path, a raster image or text, 10 MB at most. JSON with the bytes in
-   * base64, since in the extension the reply crosses the worker's messaging,
-   * which carries no binary.
+   * path, a raster image or text. JSON with the bytes in base64, since in the
+   * extension the reply crosses the worker's messaging, which carries no
+   * binary; past `PREVIEW_INLINE_BYTES`, its facts and a one-use `path` to
+   * fetch it from instead (D433; it was refused past 10 MB).
    */
   router.post('/files/preview', async (req, res) => {
     const path = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
@@ -284,25 +318,29 @@ export function fileRoutes(ctx) {
     } catch (err) {
       return res.status(err.status ?? 502).json({ error: err.code ?? 'stat_failed', detail: err.message });
     }
-    if (file.bytes > PREVIEW_MAX_BYTES) {
-      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; open it from the disk instead.` });
-    }
-    let bytes;
+    const failed = (err) => res.status(502).json({ error: 'read_failed', detail: `Could not read ${file.name}: ${err?.message ?? 'unknown error'}` });
+    // What it is, from its first bytes; the rest read only to send inline.
+    let mediaType;
     try {
-      const handle = await open(path, 'r');
-      try {
-        bytes = await handle.readFile();
-      } finally {
-        await handle.close();
-      }
+      mediaType = previewType(path, await headOf(path));
     } catch (err) {
-      return res.status(502).json({ error: 'read_failed', detail: `Could not read ${file.name}: ${err?.message ?? 'unknown error'}` });
+      return failed(err);
     }
-    const mediaType = bytes.length > PREVIEW_MAX_BYTES ? null : previewType(path, bytes.subarray(0, 8192));
     if (!mediaType) {
       return res.status(415).json({ error: 'not_previewable', detail: `${file.name} is not a picture or text, so it is not shown here.` });
     }
-    log.info('file_preview', { bytes: bytes.length, kind: mediaType.startsWith('image/') ? 'image' : 'text' });
+    const kind = mediaType.startsWith('image/') ? 'image' : 'text';
+    if (file.bytes > PREVIEW_INLINE_BYTES && issueLink) {
+      log.info('file_preview', { bytes: file.bytes, kind, linked: true });
+      return res.json({ name: file.name, mediaType, bytes: file.bytes, path: issueLink({ kind: 'file', path, name: file.name }).path });
+    }
+    let bytes;
+    try {
+      bytes = await wholeOf(path);
+    } catch (err) {
+      return failed(err);
+    }
+    log.info('file_preview', { bytes: bytes.length, kind });
     return res.json({ name: file.name, mediaType, bytes: bytes.length, data: bytes.toString('base64') });
   });
 

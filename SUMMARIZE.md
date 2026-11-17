@@ -429,6 +429,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D430](#d430) | D427–D429 tried live: `ready_images` on Claude, Codex and Antigravity CLI answered from the picture, a 4 MB picture refused on Claude with its reason, `generate_image`'s references in Manage → Image tagged Uploaded and Working folder, the filter, ⧉ and the preview; fixed: its cards named an upload by its stored name | 2026-11-18 |
 | [D431](#d431) | A picture sent to the model (`ready_images`, `show_files`' `see`) is marked "Sent for 1 turn" on its card, not "Model saw it", which read as if the model still had it; the hover says later turns have only its path | 2026-11-18 |
 | [D432](#d432) | Manage → Image downloads a picture: ↓ on each tile and ↓ Download in the preview, the file as it is under its own name by a one-use link; a sent picture's through `/images/link`, a recorded path only; the chips bare in All too | 2026-11-18 |
+| [D433](#d433) | Previews of any size: the 10 MB cap gone from every preview; up to 32 MB inline as before, past it a one-use link the panel fetches itself (Chrome holds a worker's message to 64 MB); a shown card past 32 MB waits behind its eye even live | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24040,4 +24041,69 @@ Checked:
   stored name; no `download` name; no ↓ on the tile; none in the preview; no
   notice.
 - **Full suite** on Windows: 2,527 total, 2,493 passing, 0 failing, 34
+  skipped.
+
+## D433
+
+**Previews of any size.** 2026-11-18.
+
+Asked: "is fine to show files that more than 10mb, suppose uncap". The plan
+was shown and approved ("yes proceed").
+
+**Before:** every preview refused a file past 10 MB (`PREVIEW_MAX_BYTES`):
+an attachment's Preview, Manage → Files, a made picture's card, a shown
+file's card ("Too large to show here"), and Manage → Image's tiles.
+
+**Why not just remove it:** a preview crosses as base64 in JSON, and in the
+extension through the worker's messaging, which Chrome holds to 64 MB a
+message. Base64 is a third larger, so past about 45 MB it would fail.
+
+**The agent** (`routes/files.js`, `routes/uploads.js`, `server.js`):
+- **`PREVIEW_INLINE_BYTES`, 32 MB:** up to it, a preview is as it was, its
+  bytes in base64. Past it, the answer is the file's facts (`name, mediaType,
+  bytes`, and `kind` for a shown file) and a one-use `path`, and nothing is
+  read but its first 8 KB, which say what it is.
+- **The link** is the downloads' (`/uploads/download/:ticket`, D390): good once
+  within a minute, checked again at the fetch, sent as an attachment of no
+  particular type, so nothing in it is rendered from the agent's own address.
+  Each preview's link is its download's kind: an upload, a download, a
+  recorded picture (D432), a shown file, and, new, an attached file (`file`),
+  whose path is checked again to be a file.
+- One issuer (`issueLink`), shared with `/files/preview` from the uploads
+  routes.
+- What a file is now comes from its first 8 KB everywhere, before reading the
+  rest, so a file of any size is not read whole to be refused.
+
+**The panel:**
+- **One reader** (`previewBlob`): a reply's base64, or past it, the file
+  fetched from its link (made absolute by the client, as a download link is;
+  on the page's own address in the web panel), typed as the agent said. A
+  link that fails says why. Every preview reads through it.
+- **A shown card past 32 MB** waits behind its eye even in a live turn, saying
+  its size ("👁 Show preview · 120 MB"), so a large file shown by the model is
+  read only when asked. "Too large to show here" is gone.
+- Manage → Files' Preview says "at any size".
+
+**Not done:** a large video or picture is read whole into the panel before it
+plays or shows; playing a video as it streams, with seeking, needs a link that
+lasts and answers ranges (CHECKLIST).
+
+Checked:
+- **Tests:** `/files/preview` past 32 MB giving a link that gives the file
+  once, as an attachment, and at 32 MB inline; a shown file past 32 MB the
+  same, and one of 11 MB (refused before) inline; a made picture, an upload
+  and a recorded picture past 32 MB, each by its link, whole; the client
+  making each preview's link fetchable, absolute in the extension and on the
+  page's address in the web panel, and leaving bytes as they are; the panel
+  reading a link for an attachment, a shown card, an Image tile and ⧉, a dead
+  link said; a shown card past 32 MB behind its eye live, with its size,
+  fetched when pressed, one at 32 MB read at once.
+- **Mutation check:** 17 mutants, all killed: inline at any size (uploads,
+  `/files/preview`, shown); the line one byte lower; the attached file's link
+  not served; a link sent typed; an upload's or a picture's link of the wrong
+  kind; the panel ignoring the link, not typing it, or hiding a failed fetch;
+  a linked reply not counted; a large card read live; the eye without its
+  size; the client with no `url`, not wrapping a preview, or absolute in the
+  web panel.
+- **Full suite** on Windows: 2,532 total, 2,498 passing, 0 failing, 34
   skipped.

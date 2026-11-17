@@ -298,7 +298,7 @@ export function createApp(ctx) {
   app.use(schedulerRoutes(ctx));
   app.use(manageRoutes(ctx));
   app.use(browserRoutes(ctx));
-  app.use(fileRoutes(ctx));
+  app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
   app.use(uploads.router);
   app.use(desktopRoutes(ctx));
   app.use(policyRoutes(ctx));

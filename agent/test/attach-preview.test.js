@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { previewType, PREVIEW_MAX_BYTES } from '../src/routes/files.js';
+import { previewType, PREVIEW_INLINE_BYTES } from '../src/routes/files.js';
 import { blobFromBase64 } from '../../extension/lib/agent-client.js';
 
 /**
@@ -63,14 +63,15 @@ test('preview shows an attached picture or text, and nothing it has not seen att
   assert.equal(html.body.mediaType, 'text/plain; charset=utf-8', 'html is shown as its source, never as a page');
 });
 
-test('preview refuses what is not a picture or text, a picture whose bytes disagree, and anything over 10 MB', async (t) => {
+test('preview refuses what is not a picture or text, or a picture whose bytes disagree; past 32 MB it gives a one-use link (D433)', async (t) => {
   const agent = await startTestAgent();
   const dir = mkdtempSync(join(tmpdir(), 'aida-preview-'));
   t.after(() => { agent.close(); rmSync(dir, { recursive: true, force: true }); });
   const files = {
     'archive.zip': Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]),
     'fake.png': Buffer.from('not a png at all'),
-    'big.log': Buffer.alloc(PREVIEW_MAX_BYTES + 1, 0x61),
+    'big.log': Buffer.alloc(PREVIEW_INLINE_BYTES + 1, 0x61),
+    'edge.log': Buffer.alloc(PREVIEW_INLINE_BYTES, 0x62),
   };
   for (const [name, bytes] of Object.entries(files)) {
     writeFileSync(join(dir, name), bytes);
@@ -79,8 +80,22 @@ test('preview refuses what is not a picture or text, a picture whose bytes disag
   const zip = await api(agent, '/files/preview', { path: join(dir, 'archive.zip') });
   assert.deepEqual([zip.status, zip.body.error], [415, 'not_previewable']);
   assert.equal((await api(agent, '/files/preview', { path: join(dir, 'fake.png') })).status, 415);
+  // Past what goes inline: its facts and a link, no bytes; the link gives the file once.
   const big = await api(agent, '/files/preview', { path: join(dir, 'big.log') });
-  assert.deepEqual([big.status, big.body.error], [413, 'too_large']);
+  assert.equal(big.status, 200);
+  assert.equal(big.body.data, undefined);
+  assert.deepEqual([big.body.name, big.body.mediaType, big.body.bytes], ['big.log', 'text/plain; charset=utf-8', PREVIEW_INLINE_BYTES + 1]);
+  assert.match(big.body.path, /^\/uploads\/download\/[0-9a-f]{48}$/);
+  const got = await agent.fetch(big.body.path);
+  assert.equal(got.status, 200, 'the ticket is the credential');
+  assert.equal(got.headers.get('content-type'), 'application/octet-stream', 'never rendered from the agent');
+  assert.equal(Buffer.from(await got.arrayBuffer()).length, PREVIEW_INLINE_BYTES + 1);
+  assert.equal((await agent.fetch(big.body.path)).status, 404, 'one use');
+  // At the line: inline still.
+  const edge = await api(agent, '/files/preview', { path: join(dir, 'edge.log') });
+  assert.equal(Buffer.from(edge.body.data, 'base64').length, PREVIEW_INLINE_BYTES);
+  assert.equal(edge.body.path, undefined);
+  assert.equal(PREVIEW_INLINE_BYTES, 32 * 1024 * 1024);
   assert.equal((await api(agent, '/files/preview', {})).status, 400);
 });
 
@@ -171,10 +186,12 @@ test('a preview button for pictures and text only, opened from the blob the pane
 
   const opened = [];
   const asked = [];
-  const run = (reply) => new Function('send', 'MSG', 'notice', 'explainReply', 'openBlob', 'blobIsText',
-    `${consts}${fn('blobFromBase64')}${fn('previewAttachment')} return previewAttachment;`)(
+  const fetched = [];
+  const run = (reply) => new Function('send', 'MSG', 'notice', 'explainReply', 'openBlob', 'blobIsText', 'fetch',
+    `${consts}${fn('blobFromBase64')}${fn('previewBlob')}${fn('previewAttachment')} return previewAttachment;`)(
     async (type, payload) => { asked.push(payload); return reply; }, { FILE_PREVIEW: 'aida/filePreview' }, (m) => opened.push(`notice: ${m}`), () => 'nope',
-    (b) => opened.push(b), async () => true);
+    (b) => opened.push(b), async () => true,
+    async (url) => { fetched.push(url); return url.endsWith('/gone') ? { ok: false, status: 404, json: async () => ({ detail: 'This download link has been used or has expired.' }) } : { ok: true, blob: async () => new Blob(['big']) }; });
 
   const original = new Blob(['png'], { type: 'image/png' });
   await run()({ image: true, blob: original, data: 'eA==', mediaType: 'image/jpeg' });
@@ -186,6 +203,15 @@ test('a preview button for pictures and text only, opened from the blob the pane
   await run({ ok: true, data: { mediaType: 'image/png', data: PNG.toString('base64') } })({ file: true, name: 'shot.png', path: '/p/shot.png', ext: 'png' });
   assert.deepEqual(asked.pop(), { path: '/p/shot.png' }, 'no blob: asked of the agent');
   assert.equal(opened.pop().type, 'image/png');
+
+  // Past 32 MB (D433): fetched by its link, typed as the agent said.
+  await run({ ok: true, data: { mediaType: 'image/png', bytes: 40 * 1024 * 1024, url: 'http://agent/uploads/download/t-1' } })({ file: true, name: 'big.png', path: '/p/big.png', ext: 'png' });
+  assert.deepEqual(fetched, ['http://agent/uploads/download/t-1']);
+  const linked = opened.pop();
+  assert.equal(linked.type, 'image/png');
+  assert.equal(await linked.text(), 'big');
+  await run({ ok: true, data: { mediaType: 'image/png', url: 'http://agent/gone' } })({ file: true, name: 'late.png', path: '/p/late.png', ext: 'png' });
+  assert.equal(opened.pop(), 'notice: Could not preview late.png: This download link has been used or has expired.');
 
   await run({ ok: true, data: { mediaType: 'text/html', data: 'eA==' } })({ file: true, name: 'x', path: '/p/x', ext: null });
   assert.match(opened.pop(), /^notice: x is not a picture or text/, 'the agent\'s word held to the same two kinds');

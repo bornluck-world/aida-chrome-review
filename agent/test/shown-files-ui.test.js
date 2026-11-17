@@ -72,8 +72,9 @@ const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((r
 const b64 = (s) => Buffer.from(s).toString('base64');
 
 /** Replies by path: `{ ok, data }` or `{ ok: false, error, detail }`. */
-function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
+function lift({ replies = {}, sessionId = 's1', draft = '', fetched = {} } = {}) {
   const sent = [];
+  const fetches = [];
   const opened = [];
   const clicked = [];
   const copied = [];
@@ -93,6 +94,13 @@ function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
     MSG: { SHOWN_PREVIEW: 'preview', SHOWN_LINK: 'link' },
     explainReply: (res) => res.detail ?? res.error ?? 'failed',
     blobFromBase64: (data, type) => new Blob([Buffer.from(data, 'base64')], { type }),
+    // A linked preview's fetch (D433): by URL, from `fetched`.
+    fetch: async (url) => {
+      fetches.push(url);
+      const body = fetched[url];
+      if (body === undefined) return { ok: false, status: 404, json: async () => ({ detail: 'This download link has been used or has expired. Press Download again.' }) };
+      return { ok: true, status: 200, blob: async () => new Blob([body]) };
+    },
     URL: { createObjectURL: (blob) => `blob:${blob.type}` },
     openBlob: (blob) => opened.push(blob),
     notice: () => {},
@@ -108,9 +116,10 @@ function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
     `let session = { id: ${JSON.stringify(sessionId)} };`,
     constLine('SHOWN_TEXT_LINES'),
     constLine('SHOWN_TEXT_CHARS'),
+    constLine('PREVIEW_INLINE_BYTES'),
     'const shownReads = new Map();',
     panelJs.match(/^const NAMED_RATIOS = .*$/m)[0],
-    ...['ratioWords', 'pictureShape', 'fileReference', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard', 'describeControl'].map(source),
+    ...['ratioWords', 'pictureShape', 'fileReference', 'previewBlob', 'previewCarries', 'shownBlob', 'addShownFiles', 'shownFacts', 'extOf', 'shownCard', 'describeControl'].map(source),
     'return { addShownFiles, shownCard, shownFacts };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -118,7 +127,7 @@ function lift({ replies = {}, sessionId = 's1', draft = '' } = {}) {
   const group = Object.assign(new Node('details'), { className: 'tool-group' });
   const bubble = Object.assign(new Node('div'), { className: 'bubble' });
   wrap.append(group, bubble);
-  return { ...api, wrap, input, sent, opened, clicked, copied, nextImage };
+  return { ...api, wrap, input, sent, opened, clicked, copied, nextImage, fetches };
 }
 
 const file = (over = {}) => ({ path: '/work/notes.md', real: '/work/notes.md', name: 'notes.md', kind: 'text', mediaType: 'text/plain', bytes: 40, at: 1, ...over });
@@ -194,19 +203,46 @@ test('a PDF has Open; audio and video play; each can be downloaded from where it
   assert.deepEqual(h.clicked, [{ href: 'http://agent/uploads/download/t-4', download: 'v.mp4' }]);
 });
 
-test('too large, or no view: said, with Download; moved or deleted: an empty, unloaded card', async () => {
+test('past 32 MB: behind its eye even live, with its size; pressed, fetched by its link and shown (D433)', async () => {
+  const MB = 1024 * 1024;
   const h = lift({
     replies: {
-      '/w/big.log': { ok: false, error: 'too_large', detail: 'over 10 MB' },
+      '/w/big.png': { ok: true, data: { name: 'big.png', kind: 'image', mediaType: 'image/png', bytes: 40 * MB, url: 'http://agent/uploads/download/v-1' } },
+      '/w/late.png': { ok: true, data: { name: 'late.png', kind: 'image', mediaType: 'image/png', bytes: 40 * MB, url: 'http://agent/uploads/download/v-2' } },
+    },
+    fetched: { 'http://agent/uploads/download/v-1': 'PNG-BYTES' },
+  });
+  const big = h.shownCard(file({ path: '/w/big.png', name: 'big.png', kind: 'image', bytes: 40 * MB }), 's1');
+  await settle();
+  assert.equal(h.sent.length, 0, 'nothing read, live as it is');
+  const eye = big.find((n) => n.className === 'shown-cover');
+  assert.equal(eye.textContent, '👁 Show preview · 41943040 B');
+  await eye.handlers.click();
+  await settle();
+  assert.deepEqual(h.fetches, ['http://agent/uploads/download/v-1']);
+  assert.equal(big.find((n) => n.tag === 'img').src, 'blob:image/png', 'typed as the agent said');
+  // A link that fails: said on the card, and Refresh asks again.
+  const late = h.shownCard(file({ path: '/w/late.png', name: 'late.png', kind: 'image', bytes: 40 * MB }), 's1');
+  await late.find((n) => n.className === 'shown-cover').handlers.click();
+  await settle();
+  assert.ok(late.classList.contains('is-unloaded'));
+  assert.match(bodyOf(late).textContent, /This download link has been used or has expired/);
+  // One just under: read at once, inline, as before.
+  const h2 = lift({ replies: { '/w/ok.png': { ok: true, data: { name: 'ok.png', kind: 'image', mediaType: 'image/png', bytes: 32 * MB, data: b64('x') } } } });
+  h2.shownCard(file({ path: '/w/ok.png', name: 'ok.png', kind: 'image', bytes: 32 * MB }), 's1');
+  await settle();
+  assert.equal(h2.sent.length, 1);
+});
+
+test('no view: said, with Download; moved or deleted: an empty, unloaded card', async () => {
+  const h = lift({
+    replies: {
       '/w/blob.bin': { ok: false, error: 'not_previewable', detail: 'no view' },
     },
   });
-  const big = h.shownCard(file({ path: '/w/big.log', name: 'big.log' }), 's1');
   const bin = h.shownCard(file({ path: '/w/blob.bin', name: 'blob.bin', kind: 'file' }), 's1');
   const gone = h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1');
   await settle();
-  assert.equal(bodyOf(big).textContent, 'Too large to show here.');
-  assert.ok(button(big, 'Download'));
   assert.equal(bodyOf(bin).textContent, 'No view for this kind of file.');
   assert.ok(button(bin, 'Download'));
 
@@ -221,8 +257,7 @@ test('too large, or no view: said, with Download; moved or deleted: an empty, un
   h.shownCard(file({ path: '/w/gone.png', name: 'gone.png', kind: 'image' }), 's1');
   await settle();
   assert.equal(h.sent.filter(([, p]) => p.path === '/w/gone.png').length, 2);
-  // Too large or no view is not a failed read: no Refresh.
-  assert.equal(button(big, 'Refresh'), null);
+  // No view is not a failed read: no Refresh.
   assert.equal(button(bin, 'Refresh'), null);
 });
 

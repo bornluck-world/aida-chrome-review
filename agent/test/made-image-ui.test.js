@@ -92,7 +92,7 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
     'let attachedTabsContext = [];',
     'const updateAttachmentUI = () => { syncMadeImageTicks(); };',
     panelJs.match(/^const NAMED_RATIOS = .*$/m)[0],
-    ...['ratioWords', 'pictureShape', 'imageReference', 'madeImageInDownloads', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
+    ...['ratioWords', 'pictureShape', 'imageReference', 'madeImageInDownloads', 'previewBlob', 'previewCarries', 'madeImageBlob', 'madeImageStrip', 'addMadeImage', 'madeImageFigure', 'setImageForNext', 'syncMadeImageTicks'].map(source),
     'const madeImageReads = new Map();',
     `return {
       addMadeImage, setImageForNext, syncMadeImageTicks, ratioWords, pictureShape,

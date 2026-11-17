@@ -1242,7 +1242,11 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   model", each by its own name (an upload's original one,
   [D430](SUMMARIZE.md#d430)), and Manage → Image lists each, tagged where it came from. The
   Tools tab says whether it's offered.
-- Over 10 MB, a card offers Download instead of a view.
+- **Any size** ([D433](SUMMARIZE.md#d433)). Over 32 MB a card waits behind
+  **👁 Show preview · 120 MB** even in a live turn, so a large file is read
+  only when you ask; pressed, it's read whole and shown. The same goes for
+  every preview: an attachment's Preview, Manage → Files, a made picture,
+  and Manage → Image. A very large video is read whole before it plays.
 - Offered where the chat can run commands, as `pack_files` is, and never for
   the agent's own folder.
 

@@ -5768,12 +5768,14 @@ function madeImageBlob(image) {
   const downloads = madeImageInDownloads(image);
   const key = `${downloads ? 'downloads' : 'uploads'}/${image.stored}`;
   if (!madeImageReads.has(key)) {
-    madeImageReads.set(key, send(downloads ? MSG.DOWNLOAD_PREVIEW : MSG.UPLOAD_PREVIEW, { stored: image.stored }).then((res) => {
-      if (!res.ok || typeof res.data?.data !== 'string') {
+    madeImageReads.set(key, send(downloads ? MSG.DOWNLOAD_PREVIEW : MSG.UPLOAD_PREVIEW, { stored: image.stored }).then(async (res) => {
+      try {
+        if (!previewCarries(res)) throw new Error(explainReply(res));
+        return { blob: await previewBlob(res.data, res.data.mediaType || image.mediaType || 'image/png') };
+      } catch (err) {
         madeImageReads.delete(key);
-        return { error: explainReply(res) };
+        return { error: err.message };
       }
-      return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
     }));
   }
   return madeImageReads.get(key);
@@ -6028,12 +6030,17 @@ const shownReads = new Map();
 function shownBlob(id, file) {
   const key = `${id}\n${file.path}`;
   if (!shownReads.has(key)) {
-    shownReads.set(key, send(MSG.SHOWN_PREVIEW, { id, path: file.path }).then((res) => {
-      if (!res.ok || typeof res.data?.data !== 'string') {
+    shownReads.set(key, send(MSG.SHOWN_PREVIEW, { id, path: file.path }).then(async (res) => {
+      if (!previewCarries(res)) {
         shownReads.delete(key);
         return { error: res.error ?? 'failed', detail: explainReply(res) };
       }
-      return { blob: blobFromBase64(res.data.data, res.data.mediaType || 'application/octet-stream'), kind: res.data.kind };
+      try {
+        return { blob: await previewBlob(res.data, res.data.mediaType || 'application/octet-stream'), kind: res.data.kind };
+      } catch (err) {
+        shownReads.delete(key);
+        return { error: 'failed', detail: err.message };
+      }
     }));
   }
   return shownReads.get(key);
@@ -6207,11 +6214,6 @@ function shownCard(file, id, { covered = false } = {}) {
         noView();
         return;
       }
-      if (error === 'too_large') {
-        body.textContent = 'Too large to show here.';
-        acts.prepend(download());
-        return;
-      }
       unloaded(detail || 'it could not be read.');
       retry();
       return;
@@ -6255,7 +6257,9 @@ function shownCard(file, id, { covered = false } = {}) {
     }
     acts.prepend(download());
   });
-  if (!covered || shownReads.has(`${id}\n${file.path}`)) {
+  // Past what comes inline, behind its eye even live (D433): read whole only when asked.
+  const large = Number(file.bytes) > PREVIEW_INLINE_BYTES;
+  if ((!covered && !large) || shownReads.has(`${id}\n${file.path}`)) {
     load();
     return card;
   }
@@ -6266,8 +6270,10 @@ function shownCard(file, id, { covered = false } = {}) {
   const eye = document.createElement('button');
   eye.type = 'button';
   eye.className = 'shown-cover';
-  eye.textContent = '👁 Show preview';
-  describeControl(eye, 'Read it from where it is and show it here. Nothing is read until you press this.');
+  eye.textContent = large ? `👁 Show preview · ${formatBytes(file.bytes)}` : '👁 Show preview';
+  describeControl(eye, large
+    ? `It is ${formatBytes(file.bytes)}: pressing this reads all of it from where it is and shows it here. Nothing is read until you press this.`
+    : 'Read it from where it is and show it here. Nothing is read until you press this.');
   eye.addEventListener('click', () => {
     eye.remove();
     load();
@@ -6313,6 +6319,37 @@ function previewable(item) {
 }
 
 /** Bytes from base64, as the transcript and the agent's preview carry them. */
+/**
+ * How large a preview comes inline, as the agent's `PREVIEW_INLINE_BYTES`
+ * (D433): past it the bytes come by a link, and a shown card waits behind
+ * its eye even live, so a large file is read only when asked.
+ */
+const PREVIEW_INLINE_BYTES = 32 * 1024 * 1024;
+
+/**
+ * A preview's bytes as a blob of `type` (D433): its base64, or, past what
+ * the worker's messaging carries, fetched from the one-use link the reply
+ * carries (`url`), at any size. Throws, saying why, when it cannot.
+ */
+async function previewBlob(data, type) {
+  if (typeof data?.data === 'string') return blobFromBase64(data.data, type);
+  if (typeof data?.url !== 'string') throw new Error('The agent sent nothing to show.');
+  const res = await fetch(data.url);
+  if (!res.ok) {
+    let detail = null;
+    try {
+      detail = (await res.json())?.detail ?? null;
+    } catch { /* not JSON */ }
+    throw new Error(detail ?? `The agent answered ${res.status}.`);
+  }
+  return new Blob([await res.blob()], { type });
+}
+
+/** Whether a preview's reply carries something to show: its bytes or their link (D433). */
+function previewCarries(res) {
+  return res.ok && (typeof res.data?.data === 'string' || typeof res.data?.url === 'string');
+}
+
 function blobFromBase64(data, type) {
   const binary = atob(String(data ?? ''));
   const bytes = new Uint8Array(binary.length);
@@ -6370,7 +6407,11 @@ async function previewAttachment(item) {
     const type = String(res.data?.mediaType ?? '');
     // The agent's word on the type, held to the same two kinds here.
     if (!RASTER_TYPES.has(type) && !type.startsWith('text/plain')) return notice(`${item.name} is not a picture or text, so it is not previewed.`);
-    blob = blobFromBase64(res.data.data, RASTER_TYPES.has(type) ? type : 'text/plain;charset=utf-8');
+    try {
+      blob = await previewBlob(res.data, RASTER_TYPES.has(type) ? type : 'text/plain;charset=utf-8');
+    } catch (err) {
+      return notice(`Could not preview ${item.name}: ${err.message}`);
+    }
   }
   openBlob(blob);
 }
@@ -17327,7 +17368,11 @@ async function previewManageFile(file, kind = MSG.UPLOAD_PREVIEW) {
   if (!res.ok) return notice(`Could not preview ${file.name}: ${explainReply(res)}`);
   const type = uploadPreviewType(String(res.data?.mediaType ?? ''));
   if (!type) return notice(`${file.name} is not a picture, text or a PDF, so it is not previewed.`);
-  return openBlob(blobFromBase64(res.data.data, type));
+  try {
+    return openBlob(await previewBlob(res.data, type));
+  } catch (err) {
+    return notice(`Could not preview ${file.name}: ${err.message}`);
+  }
 }
 
 /**
@@ -17433,7 +17478,7 @@ function manageFileRow(file) {
   const foot = document.createElement('div');
   foot.className = 'manage-file-foot';
   foot.append(
-    act('Preview', 'Open it in a new tab: a picture, text or a PDF, up to 10 MB', () => previewManageFile(file)),
+    act('Preview', 'Open it in a new tab: a picture, text or a PDF, at any size', () => previewManageFile(file)),
     act('Download', 'Save a copy under the name it was uploaded as', () => downloadManageFile(file)),
     act('Copy path', 'Copy its full path on this machine', async (b) => {
       flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');
@@ -17935,8 +17980,12 @@ async function showManageImageThumb(tile) {
 async function readManageImage(image) {
   // A made picture by its stored name; one sent to a model by its recorded path (D428).
   const res = image.stored ? await send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored }) : await send(MSG.IMAGE_PREVIEW, { path: image.path });
-  if (!res.ok || typeof res.data?.data !== 'string') return { res };
-  return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
+  if (!previewCarries(res)) return { res };
+  try {
+    return { blob: await previewBlob(res.data, res.data.mediaType || image.mediaType || 'image/png') };
+  } catch (err) {
+    return { res: { ok: false, detail: err.message } };
+  }
 }
 
 async function readManageImageThumb(image) {
@@ -17959,7 +18008,7 @@ async function openManageImageTab(image) {
 /**
  * ↓ (D432): the picture saved as a file, by a link the agent makes for this
  * one use, as Manage → Files saves one: the file as it is, under its name,
- * at any size (no 10 MB preview cap). A made one by its stored name, one sent
+ * at any size, without reading it into the panel. A made one by its stored name, one sent
  * to a model by its recorded path.
  */
 async function downloadManageImage(image) {

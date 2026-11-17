@@ -714,7 +714,19 @@ export function blobFromBase64(data, mediaType = 'application/octet-stream') {
 
 /** An attached file's bytes, for the panel's preview: base64, with its type (D328). */
 export async function previewFile({ path }) {
-  return request('/files/preview', { method: 'POST', body: { path } });
+  return linkedPreview(await request('/files/preview', { method: 'POST', body: { path } }));
+}
+
+/**
+ * A preview past what crosses inline (D433) answers with a one-use `path`
+ * and no bytes: made absolute here, as a download link is, as `url` for the
+ * panel to fetch the file from itself. One with its bytes is as it was.
+ */
+async function linkedPreview(data) {
+  if (typeof data?.data === 'string' || typeof data?.path !== 'string') return data;
+  const settings = await getSettings();
+  const base = webPanel() ? '' : agentBase({ port: settings.port });
+  return { ...data, url: `${base}${data.path}` };
 }
 
 /** What a turn would send to this provider, composed by the agent. */
@@ -822,9 +834,9 @@ export async function listUploads() {
   return request('/uploads');
 }
 
-/** One upload's bytes for a preview: an image, text or a PDF, at most 10 MB. */
+/** One upload's bytes for a preview: an image, text or a PDF, at any size (D433). */
 export async function previewUpload(stored) {
-  return request(`/uploads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });
+  return linkedPreview(await request(`/uploads/${encodeURIComponent(stored)}/preview`, { method: 'POST' }));
 }
 
 /**
@@ -855,7 +867,7 @@ export async function listImages() {
 
 /** A picture sent to a model, by the path the agent recorded (D428): Manage → Image draws it from here. */
 export async function previewImage(path) {
-  return request('/images/preview', { method: 'POST', body: { path } });
+  return linkedPreview(await request('/images/preview', { method: 'POST', body: { path } }));
 }
 
 /** A one-use link to download a picture sent to a model (D432); made absolute as `uploadLink` does. */
@@ -868,7 +880,7 @@ export async function imageLink(path) {
 
 /** A download's bytes for a preview, as an upload's (D396): a made picture is drawn from here. */
 export async function previewDownload(stored) {
-  return request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });
+  return linkedPreview(await request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' }));
 }
 
 /** A link for one pack, good for one use within a minute; made absolute as `uploadLink` does. */
@@ -879,9 +891,9 @@ export async function downloadLink(stored) {
   return { ...data, url: `${base}${data.path}` };
 }
 
-/** A file a conversation showed (D392), read from where it is: up to 10 MB, base64, with its kind now. */
+/** A file a conversation showed (D392), read from where it is, with its kind now: base64, or past 32 MB a link (D433). */
 export async function shownPreview(id, path) {
-  return request(`/sessions/${encodeURIComponent(id)}/shown/preview`, { method: 'POST', body: { path } });
+  return linkedPreview(await request(`/sessions/${encodeURIComponent(id)}/shown/preview`, { method: 'POST', body: { path } }));
 }
 
 /** A one-use link to download a shown file from where it is; made absolute as `uploadLink` does. */

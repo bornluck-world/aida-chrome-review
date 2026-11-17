@@ -226,13 +226,22 @@ test('moved, deleted or swapped for a link: unloaded, with why', { skip: !posix 
   assert.match(swapped.body.detail, /now leads elsewhere/);
 });
 
-test('over 10 MB is not sent to the card, but downloads by a one-use link, checked again at the fetch', async (t) => {
+test('past 32 MB a card is sent a one-use link, not the bytes; any file downloads by one, checked again at the fetch (D433)', async (t) => {
   const { agent, call, home } = await withAgent(t);
   const { dir } = files(t);
-  writeFileSync(join(dir, 'big.log'), '');
-  truncateSync(join(dir, 'big.log'), 11 * 1024 * 1024);
-  const chat = await chatShowing(agent, home, [join(dir, 'big.log'), join(dir, 'notes.md')]);
-  assert.equal((await call(`/sessions/${chat.id}/shown/preview`, { body: { path: join(dir, 'big.log') } })).status, 413);
+  writeFileSync(join(dir, 'big.log'), Buffer.alloc(33 * 1024 * 1024, 0x61));
+  writeFileSync(join(dir, 'mid.log'), Buffer.alloc(11 * 1024 * 1024, 0x61));
+  const chat = await chatShowing(agent, home, [join(dir, 'big.log'), join(dir, 'mid.log'), join(dir, 'notes.md')]);
+  const big = await call(`/sessions/${chat.id}/shown/preview`, { body: { path: join(dir, 'big.log') } });
+  assert.equal(big.status, 200);
+  assert.equal(big.body.data, undefined);
+  assert.deepEqual([big.body.kind, big.body.bytes], ['text', 33 * 1024 * 1024]);
+  const fetched = await call(big.body.path, { method: 'GET', headers: {} });
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.body.length, 33 * 1024 * 1024);
+  // 11 MB, refused before D433: inline now.
+  const mid = await call(`/sessions/${chat.id}/shown/preview`, { body: { path: join(dir, 'mid.log') } });
+  assert.equal(Buffer.from(mid.body.data, 'base64').length, 11 * 1024 * 1024);
 
   const link = await call(`/sessions/${chat.id}/shown/link`, { body: { path: join(dir, 'notes.md') } });
   assert.equal(link.status, 200);

@@ -6,7 +6,7 @@ import { extname } from 'node:path';
 
 import { readIndex, readHidden, uploadPath, hideUpload } from '../uploads.js';
 import { readDownloads, downloadPath, removeDownload } from '../downloads.js';
-import { PREVIEW_MAX_BYTES, previewType } from './files.js';
+import { PREVIEW_INLINE_BYTES, headOf, previewType, wholeOf } from './files.js';
 import { shownRecord, reachShown, kindOf } from '../chat/show.js';
 import { isSessionId } from '../sessions/store.js';
 import { imageDimensions } from '../chat/image-dims.js';
@@ -22,7 +22,9 @@ import { log } from '../logger.js';
  *
  * Previews follow `/files/preview` (D328): an image whose bytes agree with its
  * name, text (always sent as text, so an `.html` is shown and never run), or a
- * PDF, at most 10 MB, as base64 for a blob in a new tab.
+ * PDF, as base64 for a blob in a new tab. Any size since D433: past
+ * `PREVIEW_INLINE_BYTES` a preview answers with its facts and a one-use link,
+ * fetched by the panel itself as a download is.
  *
  * Delete hides, as a conversation's does: the file stays on the disk and in
  * the index, and leaves the list (`hidden.json`).
@@ -76,15 +78,20 @@ function transcriptsOf(ctx) {
 export function uploadRoutes(ctx) {
   const router = Router();
   const home = () => ctx.config.home;
-  /** ticket → { kind: 'upload'|'download', stored, expires }. Spent on first use. */
+  /**
+   * ticket → what it fetches, and when it expires. Spent on first use. `kind`
+   * is `upload` or `download` (`stored`), `image` (a recorded `path`, D432),
+   * `shown` (a `record`), or `file` (an attached `path` and its `name`, D433).
+   */
   const links = new Map();
-  const ticket = (kind, stored) => {
+  const issueLink = (entry) => {
     sweep();
     const id = randomBytes(24).toString('hex');
     const expires = Date.now() + LINK_TTL_MS;
-    links.set(id, { kind, stored, expires });
+    links.set(id, { ...entry, expires });
     return { path: `/uploads/download/${id}`, expires };
   };
+  const ticket = (kind, stored) => issueLink({ kind, stored });
 
   const sweep = (now = Date.now()) => {
     for (const [ticket, link] of links) if (link.expires <= now) links.delete(ticket);
@@ -126,36 +133,40 @@ export function uploadRoutes(ctx) {
 
   /**
    * A file's bytes for a preview, as `/files/preview` sends them (D328): a
-   * picture, text or a PDF, at most 10 MB, base64. An upload's, and a
-   * download's since a made picture is one (D396).
+   * picture, text or a PDF, base64. An upload's, and a download's since a
+   * made picture is one (D396). Any size since D433: what it is comes from
+   * its first bytes, and past `PREVIEW_INLINE_BYTES` the answer is its facts
+   * and a one-use `path` (`link`, the ticket's entry) the panel fetches it from.
    */
-  const sendPreview = async (res, path, name, event) => {
-    let bytes;
-    try {
-      const info = await stat(path);
-      if (info.size > PREVIEW_MAX_BYTES) {
-        return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
-      }
-      const handle = await open(path, 'r');
-      try {
-        bytes = await handle.readFile();
-      } finally {
-        await handle.close();
-      }
-    } catch (err) {
+  const sendPreview = async (res, path, name, event, link) => {
+    const missing = (err) => {
       const gone = err?.code === 'ENOENT';
       return res.status(gone ? 404 : 502).json({
         error: gone ? 'missing' : 'read_failed',
         detail: gone ? `${name} is no longer on the disk.` : `Could not read ${name}: ${err?.message ?? 'unknown error'}`,
       });
+    };
+    let info;
+    let head;
+    try {
+      info = await stat(path);
+      head = await headOf(path);
+    } catch (err) {
+      return missing(err);
     }
-    if (bytes.length > PREVIEW_MAX_BYTES) {
-      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
-    }
-    const head = bytes.subarray(0, 8192);
     const mediaType = isPdf(path, head) ? 'application/pdf' : previewType(path, head);
     if (!mediaType) {
       return res.status(415).json({ error: 'not_previewable', detail: `${name} is not a picture, text or a PDF; download it instead.` });
+    }
+    if (info.size > PREVIEW_INLINE_BYTES) {
+      log.info(event, { bytes: info.size, kind: mediaType.split('/')[0], linked: true });
+      return res.json({ name, mediaType, bytes: info.size, path: issueLink(link).path });
+    }
+    let bytes;
+    try {
+      bytes = await wholeOf(path);
+    } catch (err) {
+      return missing(err);
     }
     log.info(event, { bytes: bytes.length, kind: mediaType.split('/')[0] });
     return res.json({ name, mediaType, bytes: bytes.length, data: bytes.toString('base64') });
@@ -164,7 +175,7 @@ export function uploadRoutes(ctx) {
   router.post('/uploads/:stored/preview', async (req, res) => {
     const path = named(req, res);
     if (!path) return undefined;
-    return sendPreview(res, path, readIndex(home())[req.params.stored] || req.params.stored, 'upload_preview');
+    return sendPreview(res, path, readIndex(home())[req.params.stored] || req.params.stored, 'upload_preview', { kind: 'upload', stored: req.params.stored });
   });
 
   router.post('/uploads/:stored/link', (req, res) => {
@@ -320,7 +331,7 @@ export function uploadRoutes(ctx) {
     const path = req.body?.path;
     const found = await recordedImage(path);
     if (!found.line) return res.status(found.status).json({ error: found.error, detail: found.detail });
-    return sendPreview(res, path, found.line.name || path, 'image_preview');
+    return sendPreview(res, path, found.line.name || path, 'image_preview', { kind: 'image', path });
   });
 
   /** A one-use link to download a recorded picture (D432), as a download's is. */
@@ -328,18 +339,14 @@ export function uploadRoutes(ctx) {
     const path = req.body?.path;
     const found = await recordedImage(path);
     if (!found.line) return res.status(found.status).json({ error: found.error, detail: found.detail });
-    sweep();
-    const id = randomBytes(24).toString('hex');
-    const expires = Date.now() + LINK_TTL_MS;
-    links.set(id, { kind: 'image', path, expires });
-    return res.json({ path: `/uploads/download/${id}`, expires });
+    return res.json(issueLink({ kind: 'image', path }));
   });
 
   /** A download's preview (D396): a picture `generate_image` made is drawn from here. */
   router.post('/downloads/:stored/preview', async (req, res) => {
     const path = downloadPath(req.params.stored, home());
     if (!path) return res.status(404).json({ error: 'not_found', detail: 'No download by that name.' });
-    return sendPreview(res, path, readDownloads(home())[req.params.stored]?.name || req.params.stored, 'download_preview');
+    return sendPreview(res, path, readDownloads(home())[req.params.stored]?.name || req.params.stored, 'download_preview', { kind: 'download', stored: req.params.stored });
   });
 
   router.post('/downloads/:stored/link', (req, res) => {
@@ -359,38 +366,39 @@ export function uploadRoutes(ctx) {
   };
 
   /**
-   * A shown file's bytes for its card, as the preview of an upload is: up to
-   * 10 MB, base64, with its kind as it is now. Past that, or a kind with no
-   * inline view, the card offers Download instead.
+   * A shown file's bytes for its card, as the preview of an upload is: base64,
+   * with its kind as it is now. Any size since D433 (was 10 MB): past
+   * `PREVIEW_INLINE_BYTES`, its facts and a one-use `path` to fetch it from.
+   * A kind with no inline view: the card offers Download instead.
    */
   router.post('/sessions/:id/shown/preview', async (req, res) => {
     const record = shownFor(req, res);
     if (!record) return undefined;
     const reached = await reachShown(record, home());
     if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });
-    if (reached.info.size > PREVIEW_MAX_BYTES) {
-      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
-    }
-    let bytes;
+    let head;
     try {
-      const handle = await open(reached.real, 'r');
-      try {
-        bytes = await handle.readFile();
-      } finally {
-        await handle.close();
-      }
+      head = await headOf(reached.real);
     } catch {
       return res.status(404).json({ error: 'unloaded', detail: 'It could not be read.' });
     }
-    if (bytes.length > PREVIEW_MAX_BYTES) {
-      return res.status(413).json({ error: 'too_large', detail: `It is over ${PREVIEW_MAX_BYTES / 1048576} MB; download it instead.` });
-    }
-    const { kind, mediaType } = kindOf(reached.real, bytes.subarray(0, 8192));
+    const { kind, mediaType } = kindOf(reached.real, head);
     if (kind === 'file') {
       return res.status(415).json({ error: 'not_previewable', detail: `${record.name} has no view here; download it instead.` });
     }
+    const facts = { name: record.name, kind, mediaType, at: Math.round(reached.info.mtimeMs) };
+    if (reached.info.size > PREVIEW_INLINE_BYTES) {
+      log.info('shown_preview', { bytes: reached.info.size, kind, linked: true });
+      return res.json({ ...facts, bytes: reached.info.size, path: issueLink({ kind: 'shown', record }).path });
+    }
+    let bytes;
+    try {
+      bytes = await wholeOf(reached.real);
+    } catch {
+      return res.status(404).json({ error: 'unloaded', detail: 'It could not be read.' });
+    }
     log.info('shown_preview', { bytes: bytes.length, kind });
-    return res.json({ name: record.name, kind, mediaType, bytes: bytes.length, at: Math.round(reached.info.mtimeMs), data: bytes.toString('base64') });
+    return res.json({ ...facts, bytes: bytes.length, data: bytes.toString('base64') });
   });
 
   router.post('/sessions/:id/shown/link', async (req, res) => {
@@ -398,11 +406,7 @@ export function uploadRoutes(ctx) {
     if (!record) return undefined;
     const reached = await reachShown(record, home());
     if (reached.unloaded) return res.status(404).json({ error: 'unloaded', detail: reached.unloaded });
-    sweep();
-    const id = randomBytes(24).toString('hex');
-    const expires = Date.now() + LINK_TTL_MS;
-    links.set(id, { kind: 'shown', record, expires });
-    return res.json({ path: `/uploads/download/${id}`, expires });
+    return res.json(issueLink({ kind: 'shown', record }));
   });
 
   router.delete('/downloads/:stored', async (req, res) => {
@@ -455,6 +459,16 @@ export function uploadRoutes(ctx) {
         return res.status(404).json({ error: 'missing', detail: `${found.line.name || 'The picture'} is no longer there.` });
       }
       name = found.line.name || 'picture';
+    } else if (link.kind === 'file') {
+      // An attached file's preview past what goes inline (D433).
+      path = link.path;
+      try {
+        info = await stat(path);
+        if (!info.isFile()) throw new Error('not a file');
+      } catch {
+        return res.status(404).json({ error: 'missing', detail: `${link.name || 'That file'} is no longer there.` });
+      }
+      name = link.name || 'file';
     } else if (link.kind === 'shown') {
       // Checked again at the fetch: the file may have moved since the link.
       const reached = await reachShown(link.record, home());
@@ -483,5 +497,5 @@ export function uploadRoutes(ctx) {
     return stream.pipe(res);
   });
 
-  return { router, publicRouter };
+  return { router, publicRouter, issueLink };
 }

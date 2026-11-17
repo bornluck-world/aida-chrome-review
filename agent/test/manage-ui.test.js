@@ -56,7 +56,7 @@ const LIFTED = [
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
-  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'clearManageSearch', 'setManageSection', 'refreshManageList',
+  'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewBlob', 'previewCarries', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'clearManageSearch', 'setManageSection', 'refreshManageList',
   'loadManageFileView', 'setManageFileView', 'loadManageDownloads', 'manageDownloadFields', 'downloadPack', 'packWords', 'manageDownloadRow', 'renderManageDownloads', 'showPackInFiles',
   'packCard', 'packProgressLine', 'byteWords',
 ];
