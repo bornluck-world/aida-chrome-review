@@ -1253,7 +1253,9 @@ calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
   turns** at the top. A scheduled ping or command isn't a turn: it's drawn
   where it happened but not counted, so a night of pings doesn't push your
   chat off the screen ([D424](SUMMARIZE.md#d424)). At most 100 messages and
-  scheduled lines are drawn at once, however many pings there were.
+  scheduled lines are drawn at once, however many pings there were. A ping
+  arriving while you watch leaves the context line above the composer as your
+  last chat turn measured it ([D425](SUMMARIZE.md#d425)).
 - **Scroll to the top for 10 more**, as often as you like; the view stays on
   the line you were reading.
 - **Nothing pulls you back down while you read them.** A reply arriving,

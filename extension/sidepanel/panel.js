@@ -583,15 +583,24 @@ function spentTail() {
   return total ? ` \u00b7 ${total.toLocaleString()} spent` : '';
 }
 
+/**
+ * What the line last measured, and in which conversation (D425): a rebuild of
+ * that same conversation in place (a sync, a scheduled ping written beside it)
+ * draws it again rather than going back to a dash.
+ */
+let contextMeasured = null;
+
 function renderContextUsage(usage, { provider = selectedProvider ?? defaultProvider, model = null } = {}) {
   const box = el('chatContext');
   if (!box) return;
   const { used, size } = usage ? usageOf(usage, provider, model) : { used: null, size: null };
   if (!used || !size) {
+    contextMeasured = null;
     box.hidden = true;
     box.textContent = '';
     return;
   }
+  contextMeasured = { id: session?.id ?? null, usage, provider, model };
   box.hidden = false;
   const share = used / size;
   box.textContent = `${used.toLocaleString()} / ${size.toLocaleString()} tokens · ${Math.round(share * 100)}%${spentTail()}`;
@@ -8499,10 +8508,16 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   renderInstructions();
   redrawTranscript(shown, shownGroups);
   renderSessionPicker();
+  // The same conversation rebuilt in place keeps what its last turn measured
+  // (D425): a ping written beside it, or a sync, used to put the dash back.
+  // Not if its model changed meanwhile, which the figure was not measured against.
+  const measured = inPlace && contextMeasured?.id === id
+    && contextMeasured.provider === session.provider && contextMeasured.model === session.model ? contextMeasured : null;
   renderContextUsage(null);
   // The model bar too — it is drawn from this conversation's binding, so
   // without this it would keep naming the model of the one just left.
   renderChatModels(providerCache);
+  if (measured) renderContextUsage(measured.usage, { provider: measured.provider, model: measured.model });
   syncChatBar();
   // Both lists are drawn from the session's own choices, and both can be on
   // screen before it has loaded — opening Chat fetches the session and the
@@ -17157,8 +17172,8 @@ const MANAGE_SEARCH_BOXES = { chats: 'manageChatSearch', tasks: 'manageTaskSearc
 
 /**
  * A tab left keeps no search (D412): its box is emptied and its list drawn
- * whole, so coming back shows everything. Only the four tabs; a view inside
- * one (Uploads/Downloads, Long/Short, Queue/By chat) keeps what is typed.
+ * whole, so coming back shows everything. Only the five tabs; a view inside
+ * one (Uploads/Downloads, Long/Short, Queue/By chat, By chat/All) keeps what is typed.
  */
 function clearManageSearch(list) {
   const box = el(MANAGE_SEARCH_BOXES[list]);

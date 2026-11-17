@@ -421,6 +421,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D422](#d422) | The guide mask (D421) on OpenRouter's Gemini models too: measured on `google/gemini-3.1-flash-image` with the user's key, 2 of 2, $0.068 a picture; offered on `google/gemini…` models that take at least two pictures, the mask counted as one of them; OpenRouter's other models still none | 2026-11-17 |
 | [D423](#d423) | The mask kept to the pixel: after every masked edit (Gemini's guide, OpenAI's own mask) the drawing is scaled to the edited picture's size and the original pasted back wherever the mask is opaque, blended by alpha on a soft edge; saved as PNG. With a mask, an `aspect_ratio` of another shape and a non-PNG `output_format` are refused, and a picture to edit that can't be read to pixels too. Measured on Antigravity: 0 of 924,672 pixels outside the mask differed. |
 | [D424](#d424) | Scheduled pings and commands don't count toward the 10-turn window (D419): they are drawn where they happened, and a window holds at most 100 questions and scheduled lines. Item 99 of the checklist (aside lines after Compact) dropped: they stay covered. D394 tried live on the running agent: lines marked, the model blind to them, counts and list order untouched. |
+| [D425](#d425) | D394, D412 and D413 checked live in the panel, in a headless second Chrome (19223) on the live agent: all pass, and their CHECKLIST items are closed. Found and fixed: a ping written beside a watched conversation rebuilt it in place, and the rebuild reset the context line to a dash; a rebuild of the same conversation now keeps the last figure. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23537,3 +23538,93 @@ pings between turns don't shorten the window; 500 pings after 3 turns draw
 - **Mutation check:** 4 mutants, all killed: pings counted in `turnsFrom` or
   in `turnsBefore`, no line cap, and assistant lines counted.
 - **Full suite** on macOS: 2,504 total, 2,490 passing, 0 failing, 14 skipped.
+
+## D425
+
+**Three panel checks done live; the context line kept through a rebuild.** 2026-11-17.
+
+Asked, on CHECKLIST's D413 and D412 items: "show suggestion". Suggested
+running both, and the D394 look left from D424, in a second Chrome driven
+through its debug port. Approved with "yes".
+
+**How:**
+- **The browser:** `start-aida-19223.sh --no-agent --headless`, the repo's own
+  second browser. It has a persistent profile, is paired to the running agent
+  (8787) and is listed beside the user's 19222. The user's browser on 19222 was
+  not touched.
+- **Driving it:** the panel page was opened as a tab and driven through CDP.
+  It was clicked like a user, since `panel.js` is a module, at a set width
+  and colour scheme, with screenshots.
+- **Afterwards:** the test memory, the test pack, the D394 test conversation
+  (hidden, as a delete does) and the headless browser were removed.
+
+**D394 (scheduled ping and command lines), at the narrowest width, light and
+dark:**
+- **The lines:** 9 lines were marked aside, each with "Not sent to the
+  model", their bubbles at 0.72 opacity.
+- **Reply:** on 3 ping replies and 3 commands. Each Reply put its text at the
+  top of the draft, above words already typed, as D394 specified.
+- **The meter:** checked by sending a chat message from the panel, then firing
+  a ping with Send now while watching. The line was `7,662 / 1,048,576 tokens ·
+  1%` after the chat turn. **Before the fix, the ping reset it to `— /
+  1,048,576 tokens`.** The ping's own usage was not drawn, as D394 had it.
+  But the agent writing the ping made the panel rebuild the conversation in
+  place (`openSession(id, { inPlace: true })`). `openSessionNow` cleared the
+  line and `renderChatModels` drew the dash, so any in-place sync lost the
+  figure.
+
+**The fix** (`sidepanel/panel.js`):
+- **`contextMeasured`:** `renderContextUsage` keeps what it last drew, and in
+  which conversation; drawing nothing clears it.
+- **`openSessionNow`:** on a rebuild in place of that same conversation, with
+  the same provider and model, it draws that figure again after the model bar.
+  The "spent" total is brought up to date, and includes the ping's tokens,
+  which were spent. A switch, a New, a compaction or a model changed
+  elsewhere still clear it.
+- **Live after the fix:** the line stayed `7,662 / 1,048,576 tokens · 1%`
+  through the ping, with spent going from 49,482 to 49,602.
+- **Read too early:** the first runs read the line before the reply's real
+  figure arrived. A send first shows the panel's own count of the outgoing
+  text (161–177), and the reply's usage replaces it seconds later. A
+  MutationObserver on the line showed the order.
+
+**D413 (memory as Markdown):**
+- **The memory:** a test memory with a list, nested list, inline code, a
+  table, a code block and a long URL.
+- **At 360px, light and dark:** everything is drawn. The URL wraps, and the
+  code block wraps with its Copy button.
+- **MD/Source:** switching works, and a reload keeps the choice either way.
+- **345px is not the narrowest:** the first shots were taken at 345px, where
+  the page scrolls sideways. That is by design: the panel's minimum is 360px
+  (D334, D336). The checks were redone at 360px, with no sideways scroll.
+- **Not changed:** the box is capped at about 10 lines (9.8em), so a long
+  memory is cut mid-table. Its scrollbar shows only while scrolling. This was
+  reported, not changed.
+
+**D412 (Manage search), five tabs now, Image included:**
+- **Leaving a tab:** in each tab, typing a search that matches nothing, then
+  leaving and coming back, emptied the box and listed the same as before.
+- **Views inside a tab:** Uploads/Downloads, Long/Short, By chat/All (Image)
+  and Queue/By chat each kept what was typed, both ways.
+- **Show in Files:** no conversation had a pack card, so the model packed a
+  one-file folder in the test conversation (`pack_files`, 244 B). After a
+  search typed in Memory, Show in Files on the card opened Files → Downloads
+  with the search `packme.zip`, listing it "1 of 2", and the Memory search
+  was emptied.
+- **Comment fixed:** `clearManageSearch`'s comment said "the four tabs"; it is
+  five, with By chat/All among the views.
+
+**Seen, not changed (reported):**
+- **Two Reply links on a ping's reply:** the message's own Reply (quotes the
+  bubble) and the aside's Reply (the D394 text), side by side.
+- **The memory box's cut-off,** as above.
+
+**Tests** (`scheduler-aside-ui.test.js`, one more): `renderContextUsage` and
+the lines of `openSessionNow` around the model bar, run with the bar drawing
+the dash.
+- **Cases:** in place keeps the figure; opened afresh, another conversation,
+  another model, or cleared by a compaction, does not.
+- **Mutation check:** 6 mutants, all killed. They covered: no redraw; any
+  open, not just in place; any conversation; the model check gone; not
+  cleared when nothing is drawn; never kept.
+- **Full suite** on macOS: 2,505 total, 2,491 passing, 0 failing, 14 skipped.

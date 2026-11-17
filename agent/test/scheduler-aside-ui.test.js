@@ -134,3 +134,68 @@ test('wired: kept on load and on the turn\'s own record; a ping\'s usage and a s
   assert.match(panelCss, /\.turn\.is-aside > \.bubble, \.turn\.is-aside > \.tool-group \{ opacity: 0\.72; \}/);
   assert.match(panelCss, /\.aside-note \{[^}]*color: var\(--muted\)/);
 });
+
+/**
+ * D425: the same conversation rebuilt in place keeps what the meter last
+ * measured. Live, a ping written beside a watched conversation made the panel
+ * rebuild it, and the rebuild put "— / 1,048,576 tokens" back over the chat
+ * turn's figure. Run: `renderContextUsage` itself, and the lines of
+ * `openSessionNow` around the model bar, with the model bar drawing the dash
+ * the way `renderContextLimit` does.
+ */
+test('D425: a rebuild in place keeps the meter\'s last figure; a switch, a compaction or another model do not', () => {
+  const open = source('openSessionNow');
+  const from = open.indexOf('  const measured = ');
+  const to = open.indexOf('\n', open.indexOf('  if (measured) renderContextUsage('));
+  assert.ok(from > 0 && to > from, 'the block is in openSessionNow');
+  const block = open.slice(from, to);
+  assert.ok(block.indexOf('renderContextUsage(null);') < block.indexOf('renderChatModels(providerCache);'), 'cleared, then the bar drawn');
+
+  const box = { hidden: true, textContent: '', classList: { toggle() {}, remove() {} } };
+  const world = new Function('box', `
+    let session = { id: 'c-1', provider: 'p', model: 'm' };
+    let contextMeasured = null;
+    const selectedProvider = null; const defaultProvider = null;
+    const el = () => box;
+    const usageOf = (u) => ({ used: u?.used ?? null, size: 1000 });
+    const spentTail = () => '';
+    const providerCache = [];
+    const renderChatModels = () => { box.hidden = false; box.textContent = '— / 1,000 tokens'; };
+    ${source('renderContextUsage')}
+    const rebuild = (id, inPlace) => { ${block} };
+    return {
+      measure: (used, provider = 'p', model = 'm') => renderContextUsage({ used }, { provider, model }),
+      clear: () => renderContextUsage(null),
+      rebuild,
+      set: (next) => { session = next; },
+      measured: () => contextMeasured,
+    };
+  `)(box);
+
+  world.measure(77);
+  assert.equal(box.textContent, '77 / 1,000 tokens · 8%');
+  assert.deepEqual(world.measured(), { id: 'c-1', usage: { used: 77 }, provider: 'p', model: 'm' });
+  world.rebuild('c-1', true);
+  assert.equal(box.textContent, '77 / 1,000 tokens · 8%', 'a ping written beside it: the figure stays');
+
+  world.rebuild('c-1', false);
+  assert.equal(box.textContent, '— / 1,000 tokens', 'opened afresh: the dash');
+  assert.equal(world.measured(), null);
+
+  world.measure(77);
+  world.set({ id: 'c-2', provider: 'p', model: 'm' });
+  world.rebuild('c-2', true);
+  assert.equal(box.textContent, '— / 1,000 tokens', 'another conversation: not its figure');
+
+  world.set({ id: 'c-1', provider: 'p', model: 'm' });
+  world.measure(77);
+  world.set({ id: 'c-1', provider: 'p', model: 'other' });
+  world.rebuild('c-1', true);
+  assert.equal(box.textContent, '— / 1,000 tokens', 'its model changed elsewhere: not measured against this one');
+
+  world.set({ id: 'c-1', provider: 'p', model: 'm' });
+  world.measure(77);
+  world.clear();
+  world.rebuild('c-1', true);
+  assert.equal(box.textContent, '— / 1,000 tokens', 'after a compaction cleared it');
+});

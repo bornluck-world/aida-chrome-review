@@ -74,14 +74,6 @@ Difficulty, on each point:
 - **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
 - **easy** · Try D408 live: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture" on Antigravity, a Google key and Codex. If a model still draws from words alone, consider passing the picture attached to the same message by default — D408
 
-## feat(memory)
-
-- **easy** · Look at memory drawn as Markdown (D413) in the panel, light and dark, at the narrowest width: a line with a list, a table, a code block and a long URL; then Source and back, and a reload keeping the choice — D413
-
-## feat(manage)
-
-- **easy** · Try D412 in the panel: type in each Manage tab's search, switch tab and back (empty, every row listed), switch Uploads/Downloads and Long/Short (kept), and Show in Files from a pack card after a search elsewhere — D412
-
 ## feat(chat)
 
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
@@ -92,10 +84,6 @@ Difficulty, on each point:
 - **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
 - **easy** · Try `show_files` live: a picture, a long log, a PDF, an mp4, and a 50 MB video (Download only today); from the web panel on another computer; then move one and reopen the conversation — D392
 - **easy** · Look at the covered card in the panel (light and dark, narrowest width): the 👁 cover, its balloon, and Refresh on an unloaded card; reload a conversation with several shown files and press one — D393
-
-## feat(scheduler)
-
-- **easy** · Look at D394 in the panel: open "D394 live test (scheduled ping, command, prompt)" (made on the live agent for D424; delete it after). Check the faded lines and "Not sent to the model", Reply into the draft on a ping and a command, the context meter left alone by a ping, and the 3 chat turns drawn with the pings between them. The agent side was tried live in D424 — D394, D424
 
 ## feat(keys)
 
