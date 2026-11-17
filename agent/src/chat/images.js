@@ -7,7 +7,7 @@ import { KEY_TYPES } from '../providers/api-keys.js';
 import {
   BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
-import { cutOut } from './cutout.js';
+import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
 
 /**
@@ -235,7 +235,11 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
             mask_image: {
               type: 'string',
               description: 'Optional: a PNG the size of the first reference picture, transparent where that picture is to be redrawn'
-                + ' and opaque where it is kept, by path or file name. Needs `reference_images`.',
+                + ' and opaque where it is kept, by path or file name. Needs `reference_images`.'
+                + (maskKind(provider) === 'guide'
+                  ? ' This image model has no mask of its own: it is shown the mask as one more picture, black and white, with words'
+                    + ' saying what it means. It follows it closely, but not to the pixel.'
+                  : ''),
             },
           }
           : {}),
@@ -365,12 +369,56 @@ function checkOpenRouterParams(provider, input, model) {
 }
 
 /**
- * Whether the drawing provider takes a mask (D410): an OpenAI key, whose
- * `/v1/images/edits` documents one. The Codex sign-in's endpoint is
- * unmeasured and Gemini has none.
+ * How the drawing provider takes a mask: `native` on an OpenAI key, whose
+ * `/v1/images/edits` documents one (D410); `guide` on Gemini (Antigravity IDE
+ * and CLI, a Google key), which has no mask setting, so the mask goes as one
+ * more picture, black and white, with words saying what it means (D421) —
+ * measured on Antigravity, where gemini-3.1-flash-image changed the marked one
+ * of two identical squares and left the rest, both ways round. Null elsewhere:
+ * the Codex sign-in's endpoint is unmeasured, and OpenRouter documents no
+ * mask.
  */
+export function maskKind(provider) {
+  if (provider?.type === 'codex-key') return 'native';
+  if (imageFamily(provider) === 'gemini') return 'guide';
+  return null;
+}
+
+/** Whether the drawing provider takes a mask, natively or as a guide. */
 export function takesMask(provider) {
-  return provider?.type === 'codex-key';
+  return maskKind(provider) !== null;
+}
+
+/** What a model shown a mask as a guide picture is told (D421): the words measured on Antigravity. */
+export const MASK_GUIDE_PROMPT = 'The last image is a mask the same size as the first image: white marks the only area you may change;'
+  + ' everything that is black in the mask must stay exactly as it is in the first image. Do not draw the mask itself.';
+
+/**
+ * A mask as a guide picture (D421): white where AIDA's mask is transparent
+ * (redraw), black where it is opaque (keep), as an opaque PNG. `{ reference }`,
+ * or `{ refused }` for a PNG this cannot read or one with nothing to redraw.
+ */
+export function maskGuide(bytes, path = 'The mask') {
+  let png;
+  try {
+    png = decodePng(bytes);
+  } catch {
+    return { refused: `${path} is a kind of PNG this cannot read for this image model; save it as 8-bit RGBA.` };
+  }
+  const data = Buffer.alloc(png.width * png.height * 4);
+  let open = 0;
+  for (let i = 0; i < png.width * png.height; i += 1) {
+    const redraw = png.data[i * 4 + 3] < 128;
+    if (redraw) open += 1;
+    const v = redraw ? 255 : 0;
+    data[i * 4] = v;
+    data[i * 4 + 1] = v;
+    data[i * 4 + 2] = v;
+    data[i * 4 + 3] = 255;
+  }
+  if (!open) return { refused: `${path} has no transparent pixel, so nothing would be redrawn.` };
+  const guide = encodePng({ width: png.width, height: png.height, data });
+  return { reference: { path: `${path} (as a guide)`, mediaType: 'image/png', data: guide.toString('base64') } };
 }
 
 /** A PNG's width and height from its header, or null. */
@@ -572,6 +620,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   }
   const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
   if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
+  // Gemini is shown the mask as a picture after the others, and told what it means (D421).
+  let shown = references;
+  let maskWords = null;
+  if (mask && maskKind(provider) === 'guide') {
+    const guide = maskGuide(Buffer.from(mask.data, 'base64'), mask.path);
+    if (guide.refused) return { payload: { status: 'refused', detail: guide.refused }, note: 'No picture' };
+    shown = [...references, guide.reference];
+    maskWords = MASK_GUIDE_PROMPT;
+  }
 
   // Gemini cannot draw transparency, so it draws on green and the green is
   // cut out below (D411); nor can an OpenRouter model that lists no
@@ -581,15 +638,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   let made;
   try {
     made = await provider.generateImage({
-      prompt: cutting ? `${prompt}\n\n${CUTOUT_PROMPT}` : prompt,
+      prompt: [prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
       aspectRatio,
       transparent: transparent && !cutting,
       ...(resolution ? { resolution } : {}),
       ...(quality ? { quality } : {}),
       ...(outputFormat ? { outputFormat } : {}),
       ...(compression !== null ? { compression } : {}),
-      references,
-      ...(mask ? { mask } : {}),
+      references: shown,
+      ...(mask && maskKind(provider) === 'native' ? { mask } : {}),
       signal,
       // The picture model a chat's Settings chose, or the key's first ticked (D385).
       ...(model ? { model } : {}),

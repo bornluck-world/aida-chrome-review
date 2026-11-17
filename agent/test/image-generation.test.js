@@ -8,7 +8,7 @@ import { readDownloads } from '../src/downloads.js';
 import { ProviderError } from '../src/providers/base.js';
 import {
   IMAGE_TOOL, ASPECT_RATIOS, MAX_REFERENCES, imageTool, imageTypeOf, imageFileName, readReferences, makeImage, canMakeImages,
-  conversationPictures, takesMask, pngSize, pngHasAlpha, checkParams, pictureParams,
+  conversationPictures, takesMask, pngSize, pngHasAlpha, checkParams, pictureParams, maskKind, maskGuide, MASK_GUIDE_PROMPT,
 } from '../src/chat/images.js';
 import {
   GEMINI_RATIOS, OPENAI_RATIOS, GEMINI_RESOLUTIONS, OPENAI_RESOLUTIONS, CUTOUT_PROMPT,
@@ -384,12 +384,19 @@ function pngOf(width, height, colourType = 6, extra = '') {
   return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([0, 0, 0, 13]), Buffer.from('IHDR'), ihdr, Buffer.from(`body${extra}`)]);
 }
 
-test('D410: mask_image is offered only where an OpenAI key draws', () => {
+test('D410: mask_image is offered where an OpenAI key draws, and on Gemini as a guide (D421); not on a Codex sign-in', () => {
   assert.ok(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image);
-  for (const type of ['codex', 'antigravity', 'gemini-key']) {
-    assert.equal(imageTool({ type }).input_schema.properties.mask_image, undefined, type);
+  assert.equal(imageTool({ type: 'codex' }).input_schema.properties.mask_image, undefined, 'Codex sign-in: unmeasured');
+  for (const type of ['antigravity', 'antigravity-cli', 'gemini-key']) {
+    assert.match(imageTool({ type }).input_schema.properties.mask_image.description, /shown the mask as one more picture.*not to the pixel/, type);
+    assert.equal(maskKind({ type }), 'guide', type);
   }
+  assert.doesNotMatch(imageTool({ type: 'codex-key' }).input_schema.properties.mask_image.description, /one more picture/);
+  assert.equal(maskKind({ type: 'codex-key' }), 'native');
+  assert.equal(maskKind({ type: 'codex' }), null);
+  assert.equal(maskKind({ type: 'openrouter-key' }), null, 'OpenRouter documents no mask');
   assert.equal(takesMask({ type: 'codex-key' }), true);
+  assert.equal(takesMask({ type: 'antigravity' }), true);
   assert.deepEqual(pngSize(pngOf(640, 480)), { width: 640, height: 480 });
   assert.equal(pngHasAlpha(pngOf(4, 4, 6)), true);
   assert.equal(pngHasAlpha(pngOf(4, 4, 2)), false);
@@ -431,6 +438,62 @@ test('D410: a mask goes with the edit; a wrong one is refused in words, and noth
     'Codex sign-in: not measured, so not sent');
 });
 
+test('D421: on Gemini the mask goes as a black-and-white picture after the others, with words saying what it means', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  // 4×2: the right half transparent (redraw), the left half opaque (keep).
+  const mask = encodePng(rgba(4, 2, (x) => [10, 20, 30, x >= 2 ? 0 : 255]));
+  writeFileSync(join(uploads, 'photo.png'), encodePng(rgba(4, 2, () => [0, 0, 255, 255])));
+  writeFileSync(join(uploads, 'mask.png'), mask);
+  writeFileSync(join(uploads, 'solid.png'), encodePng(rgba(4, 2, () => [0, 0, 0, 255])));
+  writeFileSync(join(uploads, 'grey16.png'), pngOf(4, 2, 4, 'x'));
+  const gemini = () => ({ ...fakeMaker(), type: 'antigravity' });
+
+  const provider = gemini();
+  const made = await makeImage({ provider, input: { prompt: 'make it green', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(made.payload.status, 'created');
+  assert.equal(made.payload.masked, true);
+  const asked = provider.asked[0];
+  assert.equal('mask' in asked, false, 'Gemini has no mask field; it is a picture');
+  assert.equal(asked.references.length, 2, 'the picture, then the guide');
+  assert.equal(asked.references[1].mediaType, 'image/png');
+  const guide = decodePng(Buffer.from(asked.references[1].data, 'base64'));
+  assert.deepEqual([guide.width, guide.height], [4, 2]);
+  const at = (x, y) => [...guide.data.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4)];
+  assert.deepEqual(at(0, 0), [0, 0, 0, 255], 'kept: black');
+  assert.deepEqual(at(3, 1), [255, 255, 255, 255], 'redrawn: white');
+  assert.equal(asked.prompt, `make it green\n\n${MASK_GUIDE_PROMPT}`);
+  assert.match(MASK_GUIDE_PROMPT, /^The last image is a mask/);
+  assert.deepEqual(made.image.edited, ['photo.png'], 'the guide is not one of your pictures');
+
+  // With transparency asked too: the mask's words, then the cutout's.
+  const both = gemini();
+  await makeImage({ provider: both, input: { prompt: 'a hat', reference_images: ['photo.png'], mask_image: 'mask.png', transparent_background: true }, home });
+  assert.equal(both.asked[0].prompt, `a hat\n\n${MASK_GUIDE_PROMPT}\n\n${CUTOUT_PROMPT}`);
+
+  // Nothing to redraw, or a PNG this cannot read: said, nothing drawn.
+  for (const [file, why] of [['solid.png', /no transparent pixel/], ['grey16.png', /cannot read for this image model/]]) {
+    const p = gemini();
+    const out = await makeImage({ provider: p, input: { prompt: 'x', reference_images: ['photo.png'], mask_image: file }, home });
+    assert.equal(out.payload.status, 'refused', file);
+    assert.match(out.payload.detail, why, file);
+    assert.equal(p.asked.length, 0);
+  }
+  assert.match(maskGuide(Buffer.from('nope')).refused, /^The mask is a kind of PNG/);
+
+  // An OpenRouter model still takes none.
+  const router = { ...fakeMaker(), type: 'openrouter-key' };
+  const no = await makeImage({ provider: router, input: { prompt: 'x', mask_image: 'mask.png' }, home });
+  assert.match(no.payload.detail, /takes no mask/);
+});
+
+test('D421: Settings → Image says Gemini takes a mask as a guide', () => {
+  const row = imageParamsTable().find((r) => r.name === 'mask_image');
+  assert.deepEqual(row.gemini.values, ['a PNG']);
+  assert.match(row.gemini.note, /black-and-white guide picture/);
+});
+
 /* ---------- parameters per family, the cutout, the whole command (D411) ---------- */
 
 /** 16×8: the left half pure green, the right half red. Made with jpeg-js's encoder at quality 95. */
@@ -457,7 +520,8 @@ test('D411: the families, and every ratio and resolution each takes', () => {
   const gemini = imageTool({ type: 'antigravity' }).input_schema.properties;
   assert.deepEqual(gemini.aspect_ratio.enum, GEMINI_RATIOS);
   assert.deepEqual(gemini.resolution.enum, GEMINI_RESOLUTIONS);
-  for (const name of ['quality', 'output_format', 'output_compression', 'mask_image']) assert.equal(gemini[name], undefined, name);
+  for (const name of ['quality', 'output_format', 'output_compression']) assert.equal(gemini[name], undefined, name);
+  assert.ok(gemini.mask_image, 'a mask, as a guide (D421)');
   const openai = imageTool({ type: 'codex-key' }).input_schema.properties;
   assert.deepEqual(openai.resolution.enum, OPENAI_RESOLUTIONS);
   assert.deepEqual(openai.quality.enum, ['low', 'medium', 'high', 'auto']);

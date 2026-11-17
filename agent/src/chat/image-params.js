@@ -222,7 +222,7 @@ function imageParamsRows() {
     {
       name: 'mask_image',
       label: 'Mask',
-      gemini: null,
+      gemini: { default: 'none', values: ['a PNG'], note: 'shown to the model as a black-and-white guide picture; followed closely, not to the pixel' },
       openai: { default: 'none', values: ['a PNG'], note: 'OpenAI key only' },
     },
   ];

@@ -417,6 +417,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D418](#d418) | The model looks at a picture when it decides to: `show_files` with `see: true` sends the pictures among the files to it with the result, in the same turn (up to 4, 5 MB each), its card says "Model saw it"; each provider takes them its own way; a saved record now keeps a picture's size (D417's gap) | 2026-11-17 |
 | [D419](#d419) | A conversation opens on its last 10 turns (was 40 messages); reaching the top loads 10 more; while you are up in turns you loaded, nothing scrolls you back to the end (a reply, another device, a sync's rebuild) until you scroll down, press the end dot, send or open another chat | 2026-11-17 |
 | [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a grey and white checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height, older ones are measured from the file | 2026-11-17 |
+| [D421](#d421) | `mask_image` on Gemini (Antigravity IDE and CLI, a Google key): no mask setting exists, so the mask goes as a black-and-white picture after the references (white = redraw) with words saying what it means; measured on Antigravity, 4 of 4. OpenRouter documents no mask (none of its 68 picture models lists one), so it gets none | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23273,3 +23274,82 @@ before building:
   measured from their files. Two more mutants (never measure, always measure)
   were killed.
 - **Full suite** on macOS: 2,497 total, 2,483 passing, 0 failing, 14 skipped.
+
+## D421
+
+**A mask on Gemini, as a guide picture; none on OpenRouter.** 2026-11-17.
+
+Asked: "check on gemini and openrouter can support mask or not; can test on
+"Antigravity Image"; if can, need to add it".
+
+**What the vendors document:**
+- **Gemini:** no mask setting. Its image models edit by words, with up to 14
+  input pictures. Google's mask editing is Imagen's, on Vertex AI, a different
+  model.
+- **OpenRouter:** no mask or inpainting field in the images API. None of the
+  68 picture models' `supported_parameters` lists one (read from the public
+  `/api/v1/images/models` on 2026-11-17). `markup` is an overlay that only
+  OpenAI gpt-image-2.6 honours, and no model listed it.
+
+**The test, on the user's Antigravity IDE sign-in** (which they asked for):
+- **The picture:** white, 1024×1024, two identical blue squares.
+- **The mask:** a separate picture, black, white over one square.
+- **The prompt:** "make the square in the masked area green".
+- **Why this design:** only a model that reads the mask can tell which square
+  is meant, so the trial was run with the left one marked and with the right.
+- **Result:** gemini-3.1-flash-image changed the marked square and left the
+  other blue every time, 2 of 2 from a script and 2 of 2 through the shipped
+  `makeImage`. The background outside moved by 0.1 on 255, and each picture
+  took 10–33 s.
+- **Safety:** the script ran in its own process. Google's refresh token doesn't
+  rotate, so the live agent's sign-in was untouched. Pictures were saved in a
+  throwaway folder, and no credential was printed.
+
+**Built** (`chat/images.js`):
+- **`maskKind(provider)`:** `native` on an OpenAI key (D410); `guide` for the
+  Gemini family (`antigravity`, `antigravity-cli`, `gemini-key`); null
+  elsewhere (a Codex sign-in, still unmeasured; OpenRouter). `takesMask` is
+  `maskKind !== null`.
+- **The same `mask_image`:** a PNG the first picture's size, transparent where
+  to redraw. It is checked the same way first (D410), so a mask means the same
+  thing whichever model draws. On Gemini the tool's description adds that it
+  is shown as a picture and followed closely, not to the pixel.
+- **`maskGuide`:**
+  - The mask is decoded, and each pixel becomes white where its alpha is under
+    128 and black elsewhere. It is saved as an opaque PNG and goes last among
+    the references.
+  - A mask with no transparent pixel is refused: there would be nothing to
+    redraw.
+  - So is a PNG kind the decoder doesn't read (palette, 16-bit, interlaced),
+    with "save it as 8-bit RGBA".
+- **The prompt:** the user's words, then `MASK_GUIDE_PROMPT` (the measured
+  words), then the cutout's when a transparent background is asked too.
+- **What isn't passed:** the provider gets no `mask` field, and the card's
+  `edited` list keeps only the user's pictures. `masked: true` is said as
+  before.
+- **Settings → Image:** the Mask row now has a Gemini cell: a PNG, "shown to
+  the model as a black-and-white guide picture; followed closely, not to the
+  pixel".
+
+**Docs:** `docs/image-generation-findings.md` has the measurement and the
+OpenRouter reading; README's mask bullet says where each works.
+
+**Tests** (`image-generation.test.js`):
+- **Where a mask is offered:** OpenAI key natively; IDE, CLI and Google key as
+  a guide, with the description saying so; not on a Codex sign-in or
+  OpenRouter.
+- **The guide as sent:**
+  - a 4×2 RGBA mask arrives as the second reference, black where kept and
+    white where redrawn;
+  - the prompt is the user's plus the guide words;
+  - with transparency asked too, the cutout's words come after;
+  - no `mask` field is sent, and `edited` names only the photo.
+- **Refused:** no transparent pixel; an unreadable PNG kind; and an OpenRouter
+  model still "takes no mask".
+- **Settings:** the Mask row's Gemini cell.
+- **Mutation check:** 10 mutants, all killed. They covered Gemini not
+  offered; colours inverted; the guide first; the words dropped; a native mask
+  sent to Gemini; the empty-mask refusal gone; colour read for alpha; the
+  description unchanged; the Settings cell gone; and the guide listed as
+  edited.
+- **Full suite** on macOS: 2,499 total, 2,485 passing, 0 failing, 14 skipped.

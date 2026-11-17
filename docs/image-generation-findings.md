@@ -123,7 +123,7 @@ Sent in `generationConfig.imageConfig`.
 | `responseModalities` | `["IMAGE"]`, `["TEXT","IMAGE"]` | — | measured (`["IMAGE"]`) |
 | reference pictures | `inlineData` parts before the text | none | documented; measured on Antigravity |
 | transparency | none | — | documented: no such setting |
-| mask | none; the area is said in words | — | documented: no such setting |
+| mask | no setting; AIDA sends it as a black-and-white picture after the others, with words (D421) | — | documented: no such setting; **the guide measured on Antigravity**, 4 of 4 |
 
 Pixel sizes at 16:9:
 
@@ -134,6 +134,23 @@ Pixel sizes at 16:9:
 | 4K | 5504×3072 | 2,520 |
 
 Antigravity has answered in JPEG so far, and a Google key in PNG.
+
+**A mask, emulated by AIDA (D421):**
+- Gemini has no mask setting (Google's docs edit by words; Imagen's mask
+  editing is Vertex-only and a different model).
+- AIDA's mask (a PNG, transparent where to redraw) is turned into an opaque
+  black-and-white PNG, white where to redraw, and sent after the reference
+  pictures. The prompt gets `MASK_GUIDE_PROMPT`: the last image is a mask, white
+  marks the only area to change, black stays exactly as in the first image.
+- **Measured on Antigravity (gemini-3.1-flash-image), 2026-11-17:** a white
+  1024×1024 picture with two identical blue squares, and a mask over one. Asked
+  to make "the square in the masked area" green, it changed the marked one and
+  left the other blue, with the left and with the right marked. That was 2 of 2
+  through a script and 2 of 2 through `makeImage`. The background outside the
+  squares moved by 0.1 on 255. Only a model reading the mask could tell the two
+  squares apart.
+- It is a guide, not a pixel mask: a harder picture may see small changes
+  outside it.
 
 **Transparency, emulated by AIDA:**
 - The prompt gets `CUTOUT_PROMPT` added: the subject on flat pure green
@@ -202,6 +219,14 @@ Bearer token. One body for every picture model:
 | `output_compression` | 0–100, JPEG and WebP only | the model's list |
 | `input_references` | `[{ "type": "image_url", "image_url": { "url": "https://… or data:…" } }]` | the model's list gives a count |
 | `seed`, `markup`, `frame_count`, `frame_duration_ms`, `stream`, `provider` | — | not sent by AIDA |
+
+**No mask:** neither the API reference nor the guide documents a mask or
+inpainting field, and on 2026-11-17 none of the 68 models' `supported_parameters`
+listed one. The nearest is `markup`, an overlay marking where an edit applies,
+which the schema says only OpenAI gpt-image-2.6 honours; no model listed it that
+day. AIDA offers no mask through OpenRouter. The guide picture Gemini follows
+(D421) might work through OpenRouter's Gemini models, which take
+`input_references`, but it is untried there, and a try is billed to the key.
 
 **The answer:** `{ "created", "data": [{ "b64_json", "media_type" }], "usage": { …, "cost" } }`.
 The picture is raw base64, not a data URL; `usage.cost` is in dollars. A failed
