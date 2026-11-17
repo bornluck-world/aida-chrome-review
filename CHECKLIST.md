@@ -55,11 +55,9 @@ Difficulty, on each point:
 
 ## feat(images)
 
-- **easy** · Try D428 live: change an attached picture and a working-folder picture with generate_image, check both are in Manage → Image tagged Uploaded and Working folder under that chat, the filter and their ⧉ — D428
-- **easy** · Try D427 live: ⧉ on a tile (By chat and All) and ⧉ Open in new tab in the preview open the picture whole in a new tab — D427
 - **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
-- **easy** · Try D429 live on each backend: attach photos and ask "what's written on them?", check the model calls ready_images and answers from the pictures; on Claude a picture of 3.75–5 MB is said not sent; Codex and Antigravity are undocumented, so try a large one and many — D429
+- **easy** · Try ready_images live on the backends D430 did not: an Anthropic key, an OpenAI key, a Google key, OpenRouter and Antigravity IDE; and on Codex and Antigravity CLI, many pictures at once and one near their size (neither documents its limits) — D429, D430
 - **easy** · Look at the picture cards' new facts (D417) at the narrowest width, light and dark: a made picture with a long model name, an old picture measured on load, a shown camera JPEG — D417
 - **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378

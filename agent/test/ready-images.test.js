@@ -128,7 +128,8 @@ test('sends an upload, an attached picture and the working folder\'s, whole, in 
     [join(elsewhere, 'photo.png'), 'image', true, realpathSync(join(elsewhere, 'photo.png'))],
     ['chart.png', 'image', true, realpathSync(join(work, 'chart.png'))],
   ]);
-  assert.equal(r.shown.files[0].name, '20261118-1-aaa.png');
+  assert.equal(r.shown.files[0].name, 'receipt.png', 'an upload by its own name, not the stored one');
+  assert.equal(r.shown.files[2].name, 'chart.png');
 
   // Manage → Image: each, tagged where it came from, under this chat.
   const used = readUsedImages(home);
@@ -216,7 +217,7 @@ test('a house call puts the pictures on its result, the cards on its event, and 
   assert.equal(finished.exitCode, 0);
   assert.equal(finished.shown.note, 'Ready for the model');
   assert.equal(finished.shown.files[0].seen, true);
-  assert.equal(finished.note, 'Sent 20261118-1-aaa.png to the model');
+  assert.equal(finished.note, 'Sent receipt.png to the model');
   assert.ok(!JSON.stringify(events).includes(result.images[0].data), 'no bytes on any event');
   assert.match(events[0].command, /^ready_images /);
 

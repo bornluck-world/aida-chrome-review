@@ -1239,7 +1239,8 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   | Anything else (an endpoint, OpenRouter) | about 3.75 MB; 8000 px a side | 14 MB |
 
   The chat shows them as cards marked **Model saw it**, under "Ready for the
-  model", and Manage → Image lists each, tagged where it came from. The
+  model", each by its own name (an upload's original one,
+  [D430](SUMMARIZE.md#d430)), and Manage → Image lists each, tagged where it came from. The
   Tools tab says whether it's offered.
 - Over 10 MB, a card offers Download instead of a view.
 - Offered where the chat can run commands, as `pack_files` is, and never for

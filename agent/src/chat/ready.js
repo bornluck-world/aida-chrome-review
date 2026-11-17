@@ -1,11 +1,10 @@
 import { readFile, stat } from 'node:fs/promises';
-import { basename } from 'node:path';
 
 import { imageTypeOf, pictureFinder } from './images.js';
 import { imageDimensions } from './image-dims.js';
 import { canSee } from './show.js';
 import { pictureLimits, pictureTooLarge, sizeWords } from './picture-limits.js';
-import { recordUsedImages } from '../images-used.js';
+import { nameOf, recordUsedImages } from '../images-used.js';
 
 /**
  * `ready_images`: pictures sent to the chat's own model to look at, in the
@@ -142,7 +141,8 @@ export async function readyImages({ input, home, provider = null, workdir = null
     real: f.real, origin: f.origin, mediaType: f.mediaType, bytes: f.bytes.length, ...(f.dims ?? {}),
   })), { sessionId });
   const files = sent.map((f) => ({
-    path: f.path, real: f.real, name: basename(f.path), kind: 'image', mediaType: f.mediaType, bytes: f.bytes.length, at: f.at,
+    // The name it is known by: an upload's own, not the name it was stored under.
+    path: f.path, real: f.real, name: nameOf(f.real, f.origin, home), kind: 'image', mediaType: f.mediaType, bytes: f.bytes.length, at: f.at,
     ...(f.dims ? { width: f.dims.width, height: f.dims.height } : {}),
     seen: true,
   }));

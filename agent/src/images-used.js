@@ -49,8 +49,11 @@ export function originOf(real, { uploads = null, downloads = null, attached = ne
   return 'folder';
 }
 
-/** The name a person knows it by: an upload's or a made picture's from its index, else the file's. */
-function nameOf(real, origin, home) {
+/**
+ * The name a person knows it by: an upload's or a made picture's from its
+ * index, else the file's. Also the name `ready_images`' cards show (D429).
+ */
+export function nameOf(real, origin, home) {
   const stored = basename(real);
   if (origin === 'uploaded') {
     const name = readIndex(home)[stored];

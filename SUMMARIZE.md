@@ -426,6 +426,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D427](#d427) | Manage → Image: ⧉ beside ↗ on each tile (`⧉ Tab` in All) and ⧉ Open in new tab in the preview open the picture whole, read afresh, in a new browser tab; a picture with no chat has it too | 2026-11-18 |
 | [D428](#d428) | Manage → Image lists the pictures sent to a model too (`generate_image`'s references, noted in `.aida/images-used.json`), each tile tagged where it came from (Generated, Uploaded, Working folder), with a filter by tag; read through `/images/preview`, which reads only a recorded path | 2026-11-18 |
 | [D429](#d429) | `ready_images`: up to 100 pictures sent to the chat's own model to look at in that turn, each as it is, held to its backend's limits (Claude 3.75 MB of file, 5 MB encoded; OpenAI 20 MB; Gemini 14 MB in all); cards marked Model saw it, and each in Manage → Image; `show_files`' `see` held to the same limits | 2026-11-18 |
+| [D430](#d430) | D427–D429 tried live: `ready_images` on Claude, Codex and Antigravity CLI answered from the picture, a 4 MB picture refused on Claude with its reason, `generate_image`'s references in Manage → Image tagged Uploaded and Working folder, the filter, ⧉ and the preview; fixed: its cards named an upload by its stored name | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23888,5 +23889,75 @@ Checked:
   pictures on the result; `sent` counted as an error; `see` back to 5 MB;
   `see` not given the chat's limits, in the call and in the tool; no `ready`
   in the media route; the Tools row not drawn.
+- **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
+  skipped.
+
+## D430
+
+**D427–D429 tried live; `ready_images`' cards named as the pictures are.**
+2026-11-18.
+
+Asked: "done restart, can test now, no need to throw test result": the test
+conversations and pictures are kept.
+
+**How:** the second browser on 19223, headless (`cdp/start-aida.ps1 -Port 19223
+-NoAgent -Headless`), on the restarted agent (8787). The user's browser on
+19222 was not touched. The panel page was opened as a tab and driven through
+CDP, clicked as a person would, with screenshots at 400 px, light and dark.
+Pictures were attached as files (Attach → upload), so the model had only their
+paths and had to ask for them.
+- **Its worker was stale:** the first upload said the background worker was
+  an older build. Reloading the extension (`cdp/load-extension.mjs`) fixed it.
+
+**Test pictures:** three stripes (red, green, blue, 300×120), a yellow square
+with a black circle (200×200) put in a chat's working folder, and 4 MB of
+noise as a PNG (4,202,348 bytes, between Claude's 3.75 MB of file and 5 MB).
+
+**`ready_images` (D429):**
+- **Claude** (subscription, Sonnet 5.5): asked "what colours are the stripes",
+  it called `ready_images` with the upload's path and answered "red, green and
+  blue". The card under "Ready for the model" was marked **Model saw it**,
+  with the picture. Its Tools tab showed `ready_images` offered, once the chat
+  was saved (a new chat's isn't asked until then, as for the other rows).
+- **Claude, the 4 MB picture:** refused, "4.01 MB, over the 3.75 MB a picture
+  may be for this chat's model; it is sent as it is, never made smaller". The
+  model said so and offered to make a smaller copy.
+- **Codex** (GPT-6 Luna): the same question, "Red, green, blue."
+- **Antigravity CLI** (Gemini 3.8 Flash): the same, "red, green, and blue."
+  Codex's mid-turn picture message and Gemini's picture part beside a function
+  response, untried on the wire until now, both work.
+
+**`generate_image`'s references (D428):** in the Codex chat, with the stripes
+upload and `yellow-circle.png` from its working folder. The first call was
+refused (the model passed `output_compression` with PNG) before anything was
+sent, and nothing was noted. The next drew the poster (gpt-image-2, 1086×1448).
+
+**Manage → Image (D427, D428):**
+- **Tags:** the new picture Generated, the stripes Uploaded (two tiles, two
+  uploads), the yellow circle Working folder, each under its chat.
+- **Filter:** All 27; Uploaded 2 of 27; Generated 24 of 27; Working folder
+  1 of 27. Screenshots were taken with Uploaded and Working folder only, so the
+  person's own pictures were not looked at.
+- **⧉:** on a tile and in the preview, each opened the picture in a new tab
+  (a blob page). The preview's line said "Working folder · yellow-circle.png ·
+  200×200 · 1:1 · 1.0 KB".
+
+**Fixed:** `ready_images`' cards, and its line, named an upload by its stored
+name (`20261118-055344-….png`) where Manage → Image said `stripes.png`. They
+now use the name it is known by (`nameOf`, an upload's or a made picture's
+from its index), as the record does. Untried live, as the agent needs a
+restart for it.
+
+**Not tried:** an Anthropic, OpenAI or Google key, OpenRouter, Antigravity IDE;
+many pictures at once; Codex and Antigravity near their sizes (CHECKLIST).
+
+**Kept:** the three test conversations (titled from their first line, "File
+on this machine: …"), their uploads, the made poster and the working-folder
+picture. The headless browser on 19223 is left running.
+
+Checked:
+- **Tests:** an upload's card is named as it was uploaded, and a
+  working-folder picture by its file; the card's line says that name.
+- **Mutation check:** 1 mutant, killed: the stored name back on the card.
 - **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
   skipped.
