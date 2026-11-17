@@ -4,6 +4,7 @@ import { basename, extname, isAbsolute } from 'node:path';
 import { packGuard, packOffered } from './pack.js';
 import { previewType } from '../routes/files.js';
 import { imageDimensions } from './image-dims.js';
+import { pictureLimits, pictureTooLarge, sizeWords } from './picture-limits.js';
 
 /**
  * `show_files`: files on this machine, shown in the chat where they are (D392).
@@ -30,9 +31,12 @@ import { imageDimensions } from './image-dims.js';
 export const SHOW_TOOL = 'show_files';
 export { packOffered as showOffered };
 
-/** Pictures one call may see, and how large each (D418): Anthropic's own limit per picture. */
+/**
+ * Pictures one call may see (D418). How large each may be is the chat's
+ * model's own limit since D429 (`picture-limits.js`): it was 5 MB of file for
+ * all, which Claude refuses past about 3.75 MB, as it counts the encoded size.
+ */
 export const SEE_MAX = 4;
-export const SEE_MAX_BYTES = 5 * 1024 * 1024;
 /** The picture types every vendor that reads pictures takes. */
 const SEE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 /** Chat providers that read pictures whatever the model; another says so itself (`takesImages`). */
@@ -99,7 +103,7 @@ async function headOf(path, size = 8192) {
  * also look at the pictures it shows; `pictures`, the chat's own, are listed
  * by path so it can name the one the user means.
  */
-export function showTool({ see = false, pictures = [] } = {}) {
+export function showTool({ see = false, pictures = [], limits = pictureLimits(null) } = {}) {
   const listed = see && pictures.length
     ? [
       '\n\nPictures in this conversation, newest first:',
@@ -115,7 +119,7 @@ export function showTool({ see = false, pictures = [] } = {}) {
       ...(see
         ? [
           'Without `see` you are told what was shown, never its contents: showing costs you nothing, and you have not seen it.',
-          `Set \`see\` to true to look at the pictures yourself, in this turn: up to ${SEE_MAX}, ${SEE_MAX_BYTES / 1048576} MB each.`,
+          `Set \`see\` to true to look at the pictures yourself, in this turn: up to ${SEE_MAX}, ${sizeWords(limits.perPicture)} each.`,
           'Decide from what the user asks: when they want you to look at, describe, compare, check, read the text in,',
           'or work from a picture, show it with `see`; when they only want it shown, leave `see` out.',
           'A picture you saw is sent with this result only; later turns have its path, so ask again to look again.',
@@ -159,7 +163,7 @@ const NOTE_MAX = 500;
  * pictures, `{ path, mediaType, data }` in base64, for the tool's result
  * (D418): only when `see` was asked and `canSee` is true here. Never throws.
  */
-export async function showFiles({ input, home, canSee: seeing = false }) {
+export async function showFiles({ input, home, canSee: seeing = false, limits = pictureLimits(null) }) {
   const paths = input?.paths;
   if (!Array.isArray(paths) || !paths.length || paths.some((p) => typeof p !== 'string' || !p.trim())) {
     return { payload: { status: 'refused', detail: '`paths` is a list of absolute paths of files.' }, note: 'Nothing shown' };
@@ -232,7 +236,7 @@ export async function showFiles({ input, home, canSee: seeing = false }) {
       const why = !seeing ? 'this chat\'s model does not read pictures'
         : images.length >= SEE_MAX ? `at most ${SEE_MAX} pictures are sent at once`
           : !SEE_TYPES.has(f.mediaType) ? 'only PNG, JPEG, WebP and GIF are sent'
-            : f.bytes > SEE_MAX_BYTES ? `over ${SEE_MAX_BYTES / 1048576} MB` : null;
+            : pictureTooLarge(limits, f, { count: SEE_MAX });
       if (why) { notSeen.push({ path: f.path, reason: why }); continue; }
       try {
         const data = await readFile(f.real);

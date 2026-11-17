@@ -3,6 +3,7 @@ import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef } from '../sessions/store.js';
 import { canMakeImages, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
+import { readyOffered } from '../chat/ready.js';
 import { isStamp } from '../sessions/stamp.js';
 import { memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
@@ -602,6 +603,8 @@ export function sessionRoutes(ctx) {
       pack: packOffered(ctx, chatting),
       // `show_files` (D392), behind the same gate.
       show: packOffered(ctx, chatting),
+      // `ready_images` (D429): where the chat's model reads pictures.
+      ready: readyOffered(chatting),
     });
   });
 

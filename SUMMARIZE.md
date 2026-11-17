@@ -425,6 +425,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D426](#d426) | The two things D425 saw, fixed: a ping's or command's line shows one Reply (the aside's), the message's quote Reply hidden there by CSS; and a memory line longer than its box fades at the foot (`has-more`, a mask) until scrolled to the end, measured by one ResizeObserver and on scroll. Both seen live in the panel. |
 | [D427](#d427) | Manage → Image: ⧉ beside ↗ on each tile (`⧉ Tab` in All) and ⧉ Open in new tab in the preview open the picture whole, read afresh, in a new browser tab; a picture with no chat has it too | 2026-11-18 |
 | [D428](#d428) | Manage → Image lists the pictures sent to a model too (`generate_image`'s references, noted in `.aida/images-used.json`), each tile tagged where it came from (Generated, Uploaded, Working folder), with a filter by tag; read through `/images/preview`, which reads only a recorded path | 2026-11-18 |
+| [D429](#d429) | `ready_images`: up to 100 pictures sent to the chat's own model to look at in that turn, each as it is, held to its backend's limits (Claude 3.75 MB of file, 5 MB encoded; OpenAI 20 MB; Gemini 14 MB in all); cards marked Model saw it, and each in Manage → Image; `show_files`' `see` held to the same limits | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23805,4 +23806,87 @@ Checked:
   thirteenth found a guard that did nothing: writes were chained one after
   another, but each is synchronous already, so the chain was taken out.
 - **Full suite** on Windows: 2,515 total, 2,481 passing, 0 failing, 34
+  skipped.
+
+## D429
+
+**`ready_images`: up to 100 pictures sent to the chat's own model, each as it
+is.** 2026-11-18.
+
+Asked: "a new tool, ready to send to model", named `ready_images`, "no
+convert", "ready_images 100 picture in same turn", and "check only claude
+support 5mb only? codex, openrouter and antigravity key support how big
+upload?". Asked whether `show_files` keeps `see`: "Keep both".
+
+**What each backend takes** (looked up 2026-11-18, `chat/picture-limits.js`):
+- **Claude** (subscription, Anthropic key): 5 MB a picture counted once
+  base64-encoded, so 3,932,160 bytes of file; 8000 px a side, 2000 px when a
+  request has more than 20; 100 a request; 32 MB a request in all. 20 MB of
+  pictures together leaves room for the conversation.
+- **OpenAI** (Codex, OpenAI key): 20 MB a picture and 50 MB a request, the
+  documented figures before the larger current ones (512 MB, 1,500); the
+  Codex backend documents none, and its own client shrinks pictures.
+- **Gemini** (Antigravity, Google key): 20 MB for the whole request, text and
+  every picture once encoded, so 14 MB of pictures in all.
+- **Anything else** (an endpoint, an OpenRouter model): whoever serves the
+  model decides, so the strictest: Claude's per picture, Gemini's in all.
+
+**Found:** D418 held a picture to 5 MB of file, but Claude counts the encoded
+size, so a picture of 3.75–5 MB passed `see` and Claude refused it.
+
+**The tool** (`chat/ready.js`, new):
+- **`ready_images { paths }`**, up to 100 (Claude's own cap a request), in
+  the order named, each once. Its description gives the chat's model's limits
+  and lists the chat's pictures, newest first, as `generate_image`'s does.
+- **From where `generate_image` takes pictures:** uploads, downloads, the
+  chat's working folder, and pictures attached in the chat from anywhere.
+  `pictureFinder` is that rule taken out of `readReferences`, which now uses
+  it too. A path anywhere else is not sent, and is said.
+- **As it is:** nothing is made smaller or converted. Each is sized first and
+  read only if it can go; past its size, or a side too long, it is not sent;
+  in order, one that would take the call past the total is not read. Not a
+  PNG, JPEG, WebP or GIF by its bytes: not sent. The model gets `sent` and
+  `notSent`, each with its reason, never bytes in the text.
+- **Offered** wherever the chat's model reads pictures (`canSee`) and calls
+  tools: no tick, and with commands off too, since it reads only where
+  `generate_image` does. Not to a subagent's turn, as no house tool is.
+- **How they travel:** as `show_files`' `see` pictures do (D418): on the
+  call's result only, and each provider puts them its own way. The text before
+  pictures sent as a message of their own no longer names `show_files`.
+- **In the chat:** the shown files' cards (D392) under "Ready for the model",
+  each marked **Model saw it**, read back from where they are, as shown files
+  are. The card's line: "Sent 3 pictures to the model · 1 not sent".
+- **In Manage → Image:** each one sent is noted (D428), tagged where it came
+  from, under this chat.
+- **Tools tab:** a row saying whether it's offered, and why not ("does not
+  read pictures", "cannot call tools").
+
+**`show_files`' `see`:** kept, held to the chat's model's own size per
+picture, and its description says that size. Still 4 a call.
+
+**Not done:** resizing a picture past a limit (asked against: "no convert");
+how many pictures earlier turns already hold (Claude's 2000 px rule counts
+the whole request, and this counts the call's own); PDFs.
+
+Checked:
+- **Tests:** each backend's limits and each reason; offered and not, with
+  commands off, not to a subagent; the tool's description per backend and its
+  list; a call sending an upload, an attached picture and a working-folder
+  one whole in order, and refusing another folder's, a text file, the agent's
+  `config.json` and a repeat; the cards seen at real paths; each noted in the
+  record with its tag; past Claude's size and side but within Codex's;
+  nothing sendable refused; the total on Gemini; the 2000 px rule past 20 on
+  Claude; 100 at once and not 101; bad lists; nowhere to look; a house call
+  with pictures on the result, cards on the event and no bytes on any event;
+  a blind model refused; the media route's `ready`; a saved card read back;
+  the Tools row; `see` held to Claude's and to Codex's size through a house
+  call, and its description per backend.
+- **Mutation check:** 20 mutants, all killed: Claude by file size; no side
+  limit; the 20-picture rule ignored; Gemini as the strictest; no total; a
+  path anywhere read; a non-picture sent; past 100; not noted; cards not
+  marked seen; repeats sent twice; offered to a blind model; not offered; no
+  pictures on the result; `sent` counted as an error; `see` back to 5 MB;
+  `see` not given the chat's limits, in the call and in the tool; no `ready`
+  in the media route; the Tools row not drawn.
+- **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
   skipped.

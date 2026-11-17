@@ -524,27 +524,26 @@ export function imageTypeOf(head) {
 const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
 /**
- * The pictures a call names, read for the backend.
+ * Where a call's pictures may come from, and where each one did (D429, out of
+ * `readReferences`): `ready_images` reaches the same places `generate_image`
+ * does, by the same rules.
  *
  * Only from `.aida/uploads/` or `.aida/downloads/`, after following links:
  * the tool sends what it reads to the vendor, and a path the model writes must
  * not be a way to send any file on the machine there. Those two hold both
  * kinds a person means: a picture they attached, and one made here (D396).
- * Returns `{ refused }` with the reason instead of throwing, since a refusal
- * is the model's to read.
  *
  * Since D408 also the conversation's own working folder (`workdir`), where
  * its shell works, and any picture the person attached in it (`attached`,
  * the paths `conversationPictures` read from their lines) wherever it is:
  * attaching it was the person choosing it.
+ *
+ * Resolves to `{ none, find }`: `none` when there is nowhere to look yet;
+ * `find(asked)` to `{ real, origin }`, or `{ refused }` with the reason, the
+ * model's to read. `origin` is where it came from, its tag in Manage → Image
+ * (D428).
  */
-export async function readReferences(paths, home, { workdir = null, attached = [] } = {}) {
-  if (paths === undefined || paths === null) return { references: [] };
-  if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string' || !p.trim())) {
-    return { refused: '`reference_images` is a list of paths.' };
-  }
-  if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
-  const roots = [];
+export async function pictureFinder(home, { workdir = null, attached = [] } = {}) {
   const realOf = async (dir) => {
     try {
       return await realpath(dir);
@@ -552,40 +551,60 @@ export async function readReferences(paths, home, { workdir = null, attached = [
       return null; // not made yet
     }
   };
-  // Which is which, too: where each picture came from is its tag in Manage → Image (D428).
   const folders = { uploads: await realOf(join(home, UPLOADS_DIR)), downloads: await realOf(join(home, DOWNLOADS_DIR)) };
-  for (const dir of [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null]) if (dir) roots.push(dir);
+  const roots = [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null].filter(Boolean);
   const chosen = new Map();
   for (const p of attached) {
-    try {
-      chosen.set(await realpath(p), p);
-    } catch { /* gone since */ }
+    const real = await realOf(p);
+    if (real) chosen.set(real, p);
   }
-  if (!roots.length && !chosen.size) return { refused: 'There are no saved pictures to use yet.' };
+  const attachedReal = new Set(chosen.keys());
+  return {
+    none: !roots.length && !chosen.size,
+    async find(asked) {
+      // A path as written, or a bare file name (D408), looked for in the
+      // folders and among the attached pictures, nowhere else: a model often
+      // gives the name it saw.
+      const tries = isAbsolute(asked)
+        ? [asked]
+        : [
+          ...roots.map((root) => join(root, basename(asked))),
+          ...[...chosen.keys()].filter((p) => basename(p) === basename(asked)),
+        ];
+      let real = null;
+      for (const at of tries) {
+        real = await realOf(at);
+        if (real) break;
+      }
+      if (!real) return { refused: `${asked} is not on this machine.` };
+      if (!chosen.has(real) && !roots.some((root) => real.startsWith(`${root}${sep}`))) {
+        return { refused: `${asked} is not a picture attached in this chat, nor in the agent's uploads, downloads or this chat's working folder, so it cannot be used. Attach it in the chat first.` };
+      }
+      return { real, origin: originOf(real, { ...folders, attached: attachedReal }) };
+    },
+  };
+}
+
+/**
+ * The pictures a call names, read for the backend, from where
+ * `pictureFinder` allows. Returns `{ refused }` with the reason instead of
+ * throwing, since a refusal is the model's to read.
+ */
+export async function readReferences(paths, home, { workdir = null, attached = [] } = {}) {
+  if (paths === undefined || paths === null) return { references: [] };
+  if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string' || !p.trim())) {
+    return { refused: '`reference_images` is a list of paths.' };
+  }
+  if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
+  const finder = await pictureFinder(home, { workdir, attached });
+  if (finder.none) return { refused: 'There are no saved pictures to use yet.' };
   const references = [];
   let total = 0;
   for (const raw of paths) {
     const asked = raw.trim();
-    // A path as written, or a bare file name (D408), looked for in the
-    // folders and among the attached pictures, nowhere else: a model often
-    // gives the name it saw.
-    const tries = isAbsolute(asked)
-      ? [asked]
-      : [
-        ...roots.map((root) => join(root, basename(asked))),
-        ...[...chosen.keys()].filter((p) => basename(p) === basename(asked)),
-      ];
-    let real = null;
-    for (const at of tries) {
-      try {
-        real = await realpath(at);
-        break;
-      } catch { /* the next */ }
-    }
-    if (!real) return { refused: `${asked} is not on this machine.` };
-    if (!chosen.has(real) && !roots.some((root) => real.startsWith(`${root}${sep}`))) {
-      return { refused: `${asked} is not a picture attached in this chat, nor in the agent's uploads, downloads or this chat's working folder, so it cannot be used. Attach it in the chat first.` };
-    }
+    const found = await finder.find(asked);
+    if (found.refused) return { refused: found.refused };
+    const { real, origin } = found;
     const info = await stat(real);
     if (!info.isFile()) return { refused: `${asked} is not a file.` };
     if (info.size > REFERENCE_MAX_BYTES) return { refused: `${asked} is over ${REFERENCE_MAX_BYTES / 1048576} MB.` };
@@ -597,7 +616,6 @@ export async function readReferences(paths, home, { workdir = null, attached = [
     const mediaType = imageTypeOf(bytes.subarray(0, 16));
     if (!mediaType) return { refused: `${asked} is not a PNG, JPEG, WebP or GIF picture.` };
     // `real` and `origin` for the record of what was sent (D428); a backend reads the other three.
-    const origin = originOf(real, { ...folders, attached: new Set(chosen.keys()) });
     references.push({ path: asked, mediaType, data: bytes.toString('base64'), real, origin });
   }
   return { references };

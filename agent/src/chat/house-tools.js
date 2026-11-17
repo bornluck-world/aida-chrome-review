@@ -11,6 +11,8 @@ import { sessionWorkdir } from '../sessions/workdir.js';
 const ATTACHED_ALLOWED = 100;
 import { PACK_TOOL, packTool, packFiles, packOffered } from './pack.js';
 import { SHOW_TOOL, showTool, showFiles, rememberShown, canSee } from './show.js';
+import { READY_TOOL, readyOffered, readyTool, readyImages } from './ready.js';
+import { pictureLimits } from './picture-limits.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
 
 /**
@@ -52,7 +54,7 @@ export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
-  ...MEMORY_TOOLS,
+  READY_TOOL, ...MEMORY_TOOLS,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -452,7 +454,12 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // Files shown in the chat where they are, unread by the model (D392): the
   // same gate, since it reads the disk.
   // With `see` where this chat's model reads pictures (D418).
-  if (packOffered(ctx, provider).offered) out.push(packTool(), showTool({ see: canSee(provider), pictures: canSee(provider) ? conversationPictures(session) : [] }));
+  if (packOffered(ctx, provider).offered) {
+    out.push(packTool(), showTool({ see: canSee(provider), pictures: canSee(provider) ? conversationPictures(session) : [], limits: pictureLimits(provider) }));
+  }
+  // Pictures sent to the chat's own model to look at (D429): wherever it reads
+  // pictures. No tick, as for generate_image: it reads only where that does.
+  if (readyOffered(provider).offered) out.push(readyTool({ provider, pictures: conversationPictures(session) }));
   return out;
 }
 
@@ -498,7 +505,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     // `extra` rides on the end event: a picture's record (D378). `images`
     // ride on the result only, to the model, never on an event (D418).
     const done = (payload, note, extra = {}, images = null) => {
-      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown'].includes(payload.status);
+      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown', 'sent'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
@@ -916,10 +923,30 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (!packOffered(ctx, provider).offered) {
         return done({ status: 'refused', detail: 'Running commands is switched off in the Tools tab, so files are not read or shown.' }, 'Nothing shown');
       }
-      const { payload, shown, note, images } = await showFiles({ input, home: ctx.config.home, canSee: canSee(provider) });
+      const { payload, shown, note, images } = await showFiles({ input, home: ctx.config.home, canSee: canSee(provider), limits: pictureLimits(provider) });
       if (shown) {
         rememberShown(sessionId, shown.files);
         log.info('files_shown', { sessionId, files: shown.files.length, kinds: [...new Set(shown.files.map((f) => f.kind))], seen: images?.length ?? 0 });
+      }
+      return done(payload, note, shown ? { shown } : {}, images);
+    });
+  }
+
+  /** Pictures sent to the chat's own model to look at, in this turn (D429). */
+  async function ready(input) {
+    return call(READY_TOOL, input, async (done) => {
+      if (!readyOffered(provider).offered) {
+        return done({ status: 'refused', detail: 'This conversation\'s model does not read pictures.' }, 'No pictures sent');
+      }
+      const current = ctx.sessions?.get?.(sessionId);
+      const { payload, shown, note, images } = await readyImages({
+        input, home: ctx.config.home, provider, sessionId,
+        workdir: sessionWorkdir(ctx.config, sessionId),
+        attached: conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path),
+      });
+      if (shown) {
+        rememberShown(sessionId, shown.files);
+        log.info('pictures_ready', { sessionId, sent: images?.length ?? 0, notSent: payload.notSent?.length ?? 0 });
       }
       return done(payload, note, shown ? { shown } : {}, images);
     });
@@ -933,6 +960,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       const remembered = memory.run(name, input);
       if (remembered) return remembered;
       if (name === SHOW_TOOL) return show(input);
+      if (name === READY_TOOL) return ready(input);
       if (name === IMAGE_TOOL) return generateImage(input);
       if (name === PACK_TOOL) return pack(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);

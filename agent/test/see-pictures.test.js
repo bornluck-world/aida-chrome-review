@@ -6,7 +6,8 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { SEE_MAX, SEE_MAX_BYTES, SHOW_TOOL, canSee, showFiles, showTool } from '../src/chat/show.js';
+import { SEE_MAX, SHOW_TOOL, canSee, showFiles, showTool } from '../src/chat/show.js';
+import { pictureLimits } from '../src/chat/picture-limits.js';
 import { createHouseCalls, houseTools } from '../src/chat/house-tools.js';
 import { anthropicToolResult, seenPicturesText } from '../src/providers/content.js';
 import { toContents } from '../src/providers/antigravity.js';
@@ -59,7 +60,8 @@ test('see is offered where the chat\'s model reads pictures: the hosted vendors,
 test('the tool offers `see` and lists the chat\'s pictures only where the model can see; else it says it cannot (D418)', () => {
   const seeing = showTool({ see: true, pictures: [{ path: '/d/a.png', name: 'a.png', from: 'made' }] });
   assert.equal(seeing.input_schema.properties.see.type, 'boolean');
-  assert.match(seeing.description, /Set `see` to true to look at the pictures yourself, in this turn: up to 4, 5 MB each/);
+  assert.match(seeing.description, /Set `see` to true to look at the pictures yourself, in this turn: up to 4, 3\.75 MB each/, 'the strictest, with no model said');
+  assert.match(showTool({ see: true, limits: pictureLimits({ type: 'codex' }) }).description, /up to 4, 20 MB each/, 'the chat\'s model\'s own (D429)');
   assert.match(seeing.description, /Decide from what the user asks/);
   assert.match(seeing.description, /\n- \/d\/a\.png \(a\.png\) — made by generate_image/);
   const blind = showTool();
@@ -87,17 +89,22 @@ test('with see, the pictures among the files are read whole and returned for the
   assert.equal(r.note, 'Showed 3 files · saw 2');
 });
 
-test('see is said when it cannot be done: the model cannot read pictures, past four, or past 5 MB (D418)', async (t) => {
+test('see is said when it cannot be done: the model cannot read pictures, past four, or past its model\'s size (D418, D429)', async (t) => {
   const { home, dir, paths } = pictures(t, SEE_MAX + 1);
   const many = await showFiles({ input: { paths, see: true }, home, canSee: true });
   assert.equal(many.images.length, SEE_MAX);
   assert.deepEqual(many.payload.notSeen, [{ path: paths[SEE_MAX], reason: 'at most 4 pictures are sent at once' }]);
 
+  // 4 MB of file: past Claude's 5 MB once encoded, which D418's 5 MB of file let through.
   const big = join(dir, 'big.png');
-  writeFileSync(big, Buffer.concat([png(2, 2), Buffer.alloc(SEE_MAX_BYTES)]));
-  const large = await showFiles({ input: { paths: [big], see: true }, home, canSee: true });
+  writeFileSync(big, Buffer.concat([png(2, 2), Buffer.alloc(4 * 1024 * 1024)]));
+  const claude = pictureLimits({ type: 'claude' });
+  const large = await showFiles({ input: { paths: [big], see: true }, home, canSee: true, limits: claude });
   assert.equal(large.images, undefined);
-  assert.deepEqual(large.payload.notSeen, [{ path: big, reason: 'over 5 MB' }]);
+  assert.equal(large.payload.notSeen.length, 1);
+  assert.match(large.payload.notSeen[0].reason, /^4 MB, over the 3\.75 MB a picture may be for this chat's model; it is sent as it is, never made smaller$/);
+  const codex = await showFiles({ input: { paths: [big], see: true }, home, canSee: true, limits: pictureLimits({ type: 'codex' }) });
+  assert.equal(codex.images.length, 1, 'within what OpenAI takes');
   assert.match(large.payload.detail, /You have not seen their contents/);
 
   const blind = await showFiles({ input: { paths: [paths[0]], see: true }, home, canSee: false });
@@ -125,6 +132,20 @@ test('a house call returns the pictures on its result, never on an event (D418)'
   assert.equal((await local.run(SHOW_TOOL, { paths, see: true })).images, undefined, 'a local model is not sent pictures');
 });
 
+test('a house call holds see to the chat\'s own model\'s limits, and its tool says them (D429)', async (t) => {
+  const { home, dir } = pictures(t, 1);
+  const big = join(dir, 'big.png');
+  writeFileSync(big, Buffer.concat([png(2, 2), Buffer.alloc(4 * 1024 * 1024)]));
+  const turn = { id: 'n-1', emit: () => {}, signal: new AbortController().signal };
+  const ctx = { config: { home, shellMode: 'auto', hostedShellMode: 'auto' }, sessions: { get: () => ({ id: 's-1', messages: [] }) } };
+  const run = (type) => createHouseCalls(ctx, { turn, sessionId: 's-1', provider: { name: type, type, supportsTools: true } }).run(SHOW_TOOL, { paths: [big], see: true });
+  assert.equal((await run('codex')).images.length, 1, 'OpenAI takes 4 MB');
+  assert.equal((await run('claude')).images, undefined, 'Claude does not, once encoded');
+  const described = (type) => houseTools({ config: ctx.config }, { id: 's1' }, { provider: { name: type, type, supportsTools: true } }).find((x) => x.name === SHOW_TOOL).description;
+  assert.match(described('codex'), /up to 4, 20 MB each/);
+  assert.match(described('claude'), /up to 4, 3\.75 MB each/);
+});
+
 /* ---------- each provider ---------- */
 
 test('Anthropic\'s shape: the text, then each picture, inside the tool_result (D418)', () => {
@@ -137,7 +158,7 @@ test('Anthropic\'s shape: the text, then each picture, inside the tool_result (D
     ],
   });
   assert.deepEqual(anthropicToolResult({ type: 'tool_result', tool_use_id: 't1', content: 'x', images: [] }), { type: 'tool_result', tool_use_id: 't1', content: 'x' });
-  assert.equal(seenPicturesText([IMAGE, { ...IMAGE, path: '/w/p2.png' }]), 'The pictures you asked show_files to let you see, in order: /w/p1.png, /w/p2.png');
+  assert.equal(seenPicturesText([IMAGE, { ...IMAGE, path: '/w/p2.png' }]), 'The pictures your tool call sent you to look at, in order: /w/p1.png, /w/p2.png');
 });
 
 test('Claude: a seen picture goes inside its tool_result on the wire (D418)', async (t) => {

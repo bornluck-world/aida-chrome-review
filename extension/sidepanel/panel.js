@@ -6115,7 +6115,7 @@ function shownCard(file, id, { covered = false } = {}) {
     const seen = document.createElement('span');
     seen.className = 'shown-seen';
     seen.textContent = 'Model saw it';
-    seen.title = 'The model asked to look at this picture and was sent it with show_files, for that turn only.';
+    seen.title = 'The model asked to look at this picture and was sent it, for that turn only.';
     head.append(seen);
   }
 
@@ -14013,6 +14013,38 @@ function renderTools() {
   host.append(pictureToolRow());
   host.append(packToolRow());
   host.append(showToolRow());
+  host.append(readyToolRow());
+}
+
+/**
+ * `ready_images` in the Tools tab (D429): not a choice. Offered wherever this
+ * chat's model reads pictures; it sends the model only the pictures it names,
+ * from the places `generate_image` takes them from.
+ */
+function readyToolRow() {
+  const media = chatMedia?.id && chatMedia.id === session?.id ? chatMedia : null;
+  const row = document.createElement('div');
+  row.className = 'section-item tool-info';
+  row.dataset.info = 'ready_images';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.disabled = true;
+  box.checked = media?.ready?.offered === true;
+  box.setAttribute('aria-label', 'ready_images: offered wherever this chat’s model reads pictures');
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const label = document.createElement('strong');
+  label.textContent = 'ready_images';
+  const note = document.createElement('span');
+  note.className = 'section-item-note';
+  note.textContent = media && media.ready?.offered !== true
+    ? (media.ready?.reason === 'blind'
+      ? 'Not offered: this chat’s model does not read pictures.'
+      : 'Not offered: this chat’s model cannot call tools.')
+    : 'Sends the model pictures to look at in this turn, up to 100, each as it is: your uploads and attached pictures, pictures made here, and this chat’s working folder.';
+  text.append(label, note);
+  row.append(box, text);
+  return row;
 }
 
 /**

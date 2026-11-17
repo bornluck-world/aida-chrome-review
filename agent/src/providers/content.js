@@ -126,7 +126,10 @@ export function anthropicToolResult(block) {
   };
 }
 
-/** What goes before seen pictures sent as a message of their own (D418): which call, which files. */
+/**
+ * What goes before seen pictures sent as a message of their own (D418): which
+ * files. Not which tool since D429, as `ready_images` sends them too.
+ */
 export function seenPicturesText(images) {
-  return `The pictures you asked show_files to let you see, in order: ${images.map((i) => i.path).join(', ')}`;
+  return `The pictures your tool call sent you to look at, in order: ${images.map((i) => i.path).join(', ')}`;
 }

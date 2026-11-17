@@ -1214,12 +1214,33 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   these two", "read the label in the photo" — it shows the picture with
   `see`, and the picture is sent to it in the same turn, so it answers
   having seen it. It chooses which: the chat's own pictures (attached or made)
-  are listed in the tool for it to pick by path. Up to 4 pictures a call, 5 MB
-  each, PNG, JPEG, WebP or GIF; for that turn only, as later turns have only
-  the path. The card says **Model saw it**. Offered where the chat's model reads
-  pictures: Claude, Codex, Gemini/Antigravity, OpenAI and Google keys, and an
-  endpoint or OpenRouter model that takes pictures; not a local model. Other
-  files are never sent this way; it reads a text file with a command.
+  are listed in the tool for it to pick by path. Up to 4 pictures a call, each
+  within the chat's model's own size (below), PNG, JPEG, WebP or GIF; for that
+  turn only, as later turns have only the path. The card says **Model saw
+  it**. Offered where the chat's model reads pictures: Claude, Codex,
+  Gemini/Antigravity, OpenAI and Google keys, and an endpoint or OpenRouter
+  model that takes pictures; not a local model. Other files are never sent
+  this way; it reads a text file with a command.
+- **`ready_images`: up to 100 pictures to the model at once**
+  ([D429](SUMMARIZE.md#d429)). The same thing as a tool of its own, without
+  showing files first: the model names the pictures it needs to look at and
+  they're sent to it in that turn. From your uploads and attached pictures,
+  pictures made here, and the chat's working folder, never anywhere else;
+  offered wherever the chat's model reads pictures, with no tick and with
+  commands off too. Each goes **as it is, never made smaller or converted**,
+  so a picture past the model's limits isn't sent, and the model is told the
+  limit and the picture's size:
+
+  | Chat's model | Each picture | Together |
+  |---|---|---|
+  | Claude, Anthropic key | about 3.75 MB (5 MB once encoded); 8000 px a side, 2000 px when more than 20 go | 20 MB |
+  | Codex, OpenAI key | 20 MB | 50 MB |
+  | Antigravity, Google key | 14 MB | 14 MB |
+  | Anything else (an endpoint, OpenRouter) | about 3.75 MB; 8000 px a side | 14 MB |
+
+  The chat shows them as cards marked **Model saw it**, under "Ready for the
+  model", and Manage → Image lists each, tagged where it came from. The
+  Tools tab says whether it's offered.
 - Over 10 MB, a card offers Download instead of a view.
 - Offered where the chat can run commands, as `pack_files` is, and never for
   the agent's own folder.
@@ -1550,7 +1571,8 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 - **What's listed:** pictures `generate_image` made, still in
   `.aida/downloads`, and every picture sent to a model
   ([D428](SUMMARIZE.md#d428)): the pictures given to `generate_image` to work
-  from. An upload never sent anywhere isn't listed (it's in Files), nor are
+  from, and those sent with `ready_images` ([D429](SUMMARIZE.md#d429)). An
+  upload never sent anywhere isn't listed (it's in Files), nor are
   packs.
 - **Tags:** each tile says where its picture came from, before the model or
   name under it: **Generated** (an image model made it), **Uploaded**
