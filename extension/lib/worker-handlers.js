@@ -81,6 +81,7 @@ export function createHandlers(extras = {}) {
     [MSG.DOWNLOADS]: () => agent.listDownloads(),
     [MSG.DOWNLOAD_PREVIEW]: ({ stored }) => agent.previewDownload(stored),
     [MSG.IMAGES]: () => agent.listImages(),
+    [MSG.IMAGE_PREVIEW]: ({ path }) => agent.previewImage(path),
     [MSG.DOWNLOAD_LINK]: ({ stored }) => agent.downloadLink(stored),
     [MSG.DOWNLOAD_DELETE]: ({ stored }) => agent.deleteDownload(stored),
     [MSG.SHOWN_PREVIEW]: ({ id, path }) => agent.shownPreview(id, path),

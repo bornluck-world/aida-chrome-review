@@ -853,6 +853,11 @@ export async function listImages() {
   return request('/images');
 }
 
+/** A picture sent to a model, by the path the agent recorded (D428): Manage → Image draws it from here. */
+export async function previewImage(path) {
+  return request('/images/preview', { method: 'POST', body: { path } });
+}
+
 /** A download's bytes for a preview, as an upload's (D396): a made picture is drawn from here. */
 export async function previewDownload(stored) {
   return request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });

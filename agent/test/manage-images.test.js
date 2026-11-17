@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { readDownloads } from '../src/downloads.js';
 import { makeImage } from '../src/chat/images.js';
+import { USED_FILE, originOf, readUsedImages, recordUsedImages } from '../src/images-used.js';
 import { createHandlers } from '../../extension/lib/worker-handlers.js';
 import { MSG } from '../../extension/lib/messages.js';
 
@@ -93,7 +94,7 @@ test('/images lists only made pictures still on the disk, newest first, with the
   assert.deepEqual(images.map((i) => i.stored), ['new.png', 'mid.webp', 'old.png', 'before.png'], 'pictures only, on the disk, newest first');
   const by = Object.fromEntries(images.map((i) => [i.stored, i]));
   assert.deepEqual(by['old.png'], {
-    stored: 'old.png', name: 'old one.png', model: 'gpt-image-1', mediaType: 'image/png', bytes: 4,
+    stored: 'old.png', origin: 'generated', name: 'old one.png', model: 'gpt-image-1', mediaType: 'image/png', bytes: 4,
     width: 1024, height: 1024, at: 1_000, conversation: { id: chat.id, title: 'Kyoto trip' },
   });
   assert.equal(by['new.png'].conversation, null, 'its conversation is gone');
@@ -109,12 +110,137 @@ test('/images lists only made pictures still on the disk, newest first, with the
   assert.equal((await agent.fetch('/images')).status, 401, 'the list needs the token');
 });
 
+/* ---------- D428: the pictures sent to a model ---------- */
+
+/** A picture's bytes for a reference: a PNG header with its size, then filler. */
+const png = (w, h, extra = 64) => Buffer.concat([pngHeader(w, h), Buffer.alloc(extra)]);
+
+test('where a sent picture came from: uploads or attached, a made one, else the working folder (D428)', () => {
+  const roots = { uploads: join('/h', 'uploads'), downloads: join('/h', 'downloads') };
+  assert.equal(originOf(join('/h', 'uploads', 'a.png'), roots), 'uploaded');
+  assert.equal(originOf(join('/h', 'downloads', 'a.png'), roots), 'generated');
+  assert.equal(originOf(join('/w', 'shot.png'), roots), 'folder');
+  assert.equal(originOf(join('/d', 'photo.jpg'), { ...roots, attached: new Set([join('/d', 'photo.jpg')]) }), 'uploaded', 'attached from anywhere');
+  assert.equal(originOf(join('/h', 'uploads-old', 'a.png'), roots), 'folder', 'a folder by the same start is not it');
+});
+
+test('generate_image records each reference it sends, by real path, with its origin, chat and size (D428)', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-images-used-'));
+  const work = mkdtempSync(join(tmpdir(), 'aida-images-work-'));
+  t.after(() => { rmSync(home, { recursive: true, force: true }); rmSync(work, { recursive: true, force: true }); });
+  mkdirSync(join(home, 'uploads'), { recursive: true });
+  writeFileSync(join(home, 'uploads', '20261118-1-abc.png'), png(640, 480));
+  writeFileSync(join(home, 'uploads', 'index.json'), JSON.stringify({ '20261118-1-abc.png': 'holiday photo.png' }));
+  writeFileSync(join(work, 'shot.png'), png(300, 200));
+  const sent = [];
+  const provider = {
+    name: 'codex', type: 'codex', supportsTools: true,
+    generateImage: async ({ references }) => { sent.push(references); return { data: pngHeader(1024, 1024), mediaType: 'image/png', model: 'gpt-image-1' }; },
+  };
+  const made = await makeImage({
+    provider, home, sessionId: 's-1', workdir: work,
+    input: { prompt: 'Put them together', reference_images: [join(home, 'uploads', '20261118-1-abc.png'), 'shot.png'] },
+  });
+  assert.equal(made.payload.status, 'created');
+  const used = readUsedImages(home);
+  const upload = realpathSync(join(home, 'uploads', '20261118-1-abc.png'));
+  const shot = realpathSync(join(work, 'shot.png'));
+  assert.deepEqual(Object.keys(used).sort(), [upload, shot].sort());
+  const { at, ...rest } = used[upload];
+  assert.ok(Number.isFinite(at));
+  assert.deepEqual(rest, { origin: 'uploaded', name: 'holiday photo.png', mediaType: 'image/png', bytes: 97, width: 640, height: 480, sessionId: 's-1' });
+  assert.equal(used[shot].origin, 'folder');
+  assert.equal(used[shot].name, 'shot.png');
+
+  // The made picture, sent back to change it, is noted as generated; the latest sending wins.
+  await makeImage({ provider, home, sessionId: 's-2', input: { prompt: 'Brighter', reference_images: [made.payload.path] } });
+  const again = readUsedImages(home)[realpathSync(made.payload.path)];
+  assert.equal(again.origin, 'generated');
+  assert.equal(again.name, made.image.name);
+  assert.equal(again.sessionId, 's-2');
+  // What a backend is given is unchanged in what it reads.
+  assert.deepEqual(Object.keys(sent[0][0]).sort(), ['data', 'mediaType', 'origin', 'path', 'real']);
+
+  // A call refused before anything is sent records nothing.
+  rmSync(join(home, USED_FILE));
+  await makeImage({ provider, home, sessionId: 's-3', input: { prompt: 'x', reference_images: [join(work, 'nope.png')] } });
+  assert.deepEqual(readUsedImages(home), {});
+});
+
+test('two recordings keep both; a record that cannot be written is let go (D428)', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-images-used-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  recordUsedImages(home, [{ real: join(home, 'a.png'), origin: 'folder', mediaType: 'image/png', bytes: 1 }], { sessionId: 's' });
+  recordUsedImages(home, [{ real: join(home, 'b.png'), origin: 'folder', mediaType: 'image/png', bytes: 2 }], { sessionId: 's' });
+  assert.deepEqual(Object.keys(readUsedImages(home)).sort(), [join(home, 'a.png'), join(home, 'b.png')].sort());
+  writeFileSync(join(home, USED_FILE), 'not json');
+  assert.deepEqual(readUsedImages(home), {});
+  // A home that is a file: nothing thrown.
+  recordUsedImages(join(home, USED_FILE, 'x'), [{ real: '/x.png', origin: 'folder' }]);
+});
+
+test('/images lists the pictures sent to a model beside the made ones, tagged, each once (D428)', async (t) => {
+  const agent = await startTestAgent();
+  const work = mkdtempSync(join(tmpdir(), 'aida-images-work-'));
+  t.after(async () => { await agent.close(); rmSync(work, { recursive: true, force: true }); });
+  const home = agent.ctx.config.home;
+  const auth = { authorization: `Bearer ${agent.token}` };
+  const chat = agent.ctx.sessions.create({ title: 'Logo' });
+  mkdirSync(join(home, 'downloads'), { recursive: true });
+  writeFileSync(join(home, 'downloads', 'made.png'), png(512, 512));
+  writeFileSync(join(home, 'downloads', 'index.json'), JSON.stringify({
+    'made.png': { name: 'made.png', at: 2_000, kind: 'image', sessionId: chat.id, mediaType: 'image/png', model: 'gpt-image-1', width: 512, height: 512 },
+  }));
+  mkdirSync(join(home, 'uploads'), { recursive: true });
+  writeFileSync(join(home, 'uploads', 'up.png'), png(640, 480));
+  writeFileSync(join(work, 'shot.png'), png(300, 200));
+  const real = (p) => realpathSync(p);
+  writeFileSync(join(home, USED_FILE), JSON.stringify({
+    [real(join(home, 'uploads', 'up.png'))]: { origin: 'uploaded', name: 'holiday.png', mediaType: 'image/png', bytes: 97, width: 640, height: 480, at: 3_000, sessionId: chat.id },
+    [real(join(work, 'shot.png'))]: { origin: 'folder', name: 'shot.png', mediaType: 'image/png', bytes: 97, at: 1_000, sessionId: 'gone' },
+    [real(join(home, 'downloads', 'made.png'))]: { origin: 'generated', name: 'made.png', at: 4_000, sessionId: chat.id },
+    [join(work, 'deleted.png')]: { origin: 'folder', name: 'deleted.png', at: 5_000, sessionId: chat.id },
+    [real(work)]: { origin: 'folder', name: 'a folder', at: 6_000, sessionId: chat.id },
+    [[real(work), 'sub', '..', 'shot.png'].join(sep)]: { origin: 'folder', name: 'roundabout', at: 7_000, sessionId: chat.id },
+  }));
+
+  const { images } = await (await agent.fetch('/images', { headers: auth })).json();
+  assert.deepEqual(images.map((i) => [i.stored ?? i.name, i.origin]), [['holiday.png', 'uploaded'], ['made.png', 'generated'], ['shot.png', 'folder']],
+    'newest first; the made picture once, as made; a gone file, a folder and a path not as the record wrote it left out');
+  assert.deepEqual(images[0], {
+    path: real(join(home, 'uploads', 'up.png')), origin: 'uploaded', name: 'holiday.png', model: null, mediaType: 'image/png', bytes: 97,
+    width: 640, height: 480, at: 3_000, conversation: { id: chat.id, title: 'Logo' },
+  });
+  assert.equal(images[2].conversation, null);
+  assert.equal(images[2].width, 300, 'no size kept: measured from the file');
+  assert.equal(images[1].at, 2_000, 'when it was made, not when it was sent');
+
+  // Its picture, by the path the record holds, and no other.
+  const ask = (path, headers = auth) => agent.fetch('/images/preview', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+  const ok = await ask(images[2].path);
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.mediaType, 'image/png');
+  assert.equal(Buffer.from(body.data, 'base64').length, 97);
+  writeFileSync(join(work, 'other.png'), png(10, 10));
+  assert.equal((await ask(real(join(work, 'other.png')))).status, 404, 'a picture never sent is not read');
+  assert.equal((await ask(join(home, 'config.json'))).status, 404);
+  assert.equal((await ask(undefined)).status, 404);
+  assert.equal((await ask([real(work), 'sub', '..', 'shot.png'].join(sep))).status, 404, 'in the record, but not its own real path');
+  assert.equal((await ask(images[2].path, {})).status, 401, 'it needs the token');
+  rmSync(join(work, 'shot.png'));
+  assert.equal((await ask(images[2].path)).status, 404, 'gone since');
+});
+
 test('the worker asks the agent for /images', () => {
   assert.equal(typeof createHandlers()[MSG.IMAGES], 'function', 'MSG.IMAGES is handled');
+  assert.equal(typeof createHandlers()[MSG.IMAGE_PREVIEW], 'function', 'MSG.IMAGE_PREVIEW is handled (D428)');
   const worker = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   assert.match(worker, /\[MSG\.IMAGES\]: \(\) => agent\.listImages\(\),/);
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
   assert.match(client, /export async function listImages\(\) \{\n {2}return request\('\/images'\);/);
+  assert.match(worker, /\[MSG\.IMAGE_PREVIEW\]: \(\{ path \}\) => agent\.previewImage\(path\),/);
+  assert.match(client, /export async function previewImage\(path\) \{\n {2}return request\('\/images\/preview', \{ method: 'POST', body: \{ path \} \}\);/);
 });
 
 /* ---------- the panel ---------- */
@@ -154,7 +280,8 @@ const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r
 
 function lift({ images = [], preview = null } = {}) {
   const ids = {};
-  for (const id of ['manageImageList', 'manageImageCount', 'manageImagesPanel', 'manageImageByChat', 'manageImageAll']) ids[id] = new Node('div');
+  for (const id of ['manageImageList', 'manageImageCount', 'manageImagesPanel', 'manageImageByChat', 'manageImageAll',
+    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder']) ids[id] = new Node('div');
   ids.manageImageList.root = true;
   const body = new Node('body');
   body.root = true;
@@ -177,7 +304,7 @@ function lift({ images = [], preview = null } = {}) {
     send: async (kind, payload) => {
       sent.push([kind, payload]);
       if (kind === MSG.IMAGES) return { ok: true, data: { images } };
-      if (kind === MSG.DOWNLOAD_PREVIEW) return preview ? preview(payload) : { ok: true, data: { data: 'AAAA', mediaType: 'image/png' } };
+      if (kind === MSG.DOWNLOAD_PREVIEW || kind === MSG.IMAGE_PREVIEW) return preview ? preview(payload) : { ok: true, data: { data: 'AAAA', mediaType: 'image/png' } };
       return { ok: true, data: {} };
     },
     explainReply: (res) => res.detail ?? res.error ?? 'failed',
@@ -199,15 +326,16 @@ function lift({ images = [], preview = null } = {}) {
   };
   const code = [
     'let manageSearch = { images: "" };',
-    'let manageImages = []; let manageImageView = "bychat"; let manageImageThumbs = new Map(); let manageImageObserver = null; let imagePreview = null;',
+    'let manageImages = []; let manageImageView = "bychat"; let manageImageOrigin = "all"; let manageImageThumbs = new Map(); let manageImageObserver = null; let imagePreview = null;',
     panelJs.match(/^const IMAGE_THUMB_EDGE = \d+;$/m)[0],
+    panelJs.match(/^const IMAGE_ORIGINS = .*$/m)[0],
     panelJs.match(/^const NAMED_RATIOS = .*$/m)[0],
     ...['manageMatches', 'manageShown', 'manageCount', 'formatBytes', 'ratioWords', 'pictureShape',
-      'manageImageFields', 'manageImageGroups', 'manageImageFacts', 'loadManageImages', 'leaveManageImages', 'forgetManageImageThumbs',
-      'setManageImageView', 'renderManageImages', 'manageImageGroupHead', 'manageImageGrid', 'manageImageTile', 'watchManageImageTiles',
+      'manageImageOriginOf', 'manageImageKey', 'manageImageFields', 'manageImageGroups', 'manageImageFacts', 'loadManageImages', 'leaveManageImages', 'forgetManageImageThumbs',
+      'setManageImageView', 'setManageImageOrigin', 'renderManageImages', 'manageImageGroupHead', 'manageImageGrid', 'manageImageTile', 'watchManageImageTiles',
       'showManageImageThumb', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'openImagePreview', 'closeImagePreview'].map(source),
     `return {
-      loadManageImages, leaveManageImages, setManageImageView, renderManageImages, manageImageGroups, manageImageFacts, openImagePreview, closeImagePreview,
+      loadManageImages, leaveManageImages, setManageImageView, setManageImageOrigin, renderManageImages, manageImageGroups, manageImageFacts, openImagePreview, closeImagePreview,
       search: (q) => { manageSearch = { images: q }; },
       get preview() { return imagePreview; },
     };`,
@@ -241,7 +369,7 @@ test('By chat: the chat with the newest picture first, each one\'s pictures newe
   await p.loadManageImages();
   const list = p.ids.manageImageList;
   assert.deepEqual(heads(list), ['Logo2 pictures', 'Trip ideas for Kyoto2 pictures', 'A conversation no longer here1 picture']);
-  assert.deepEqual(tiles(list).map((t) => t.dataset.stored), ['p5', 'p2', 'p4', 'p1', 'p3']);
+  assert.deepEqual(tiles(list).map((t) => t.dataset.key), ['p5', 'p2', 'p4', 'p1', 'p3']);
   assert.equal(p.ids.manageImageCount.textContent, '5');
   // No chat name on a tile here: the heading says it. ↗ alone, top right.
   assert.equal(list.find((n) => n.className === 'image-tile-chat'), null);
@@ -259,7 +387,7 @@ test('All: every picture newest first, each tile naming its chat top left and �
   p.setManageImageView('all');
   const list = p.ids.manageImageList;
   assert.deepEqual(heads(list), []);
-  assert.deepEqual(tiles(list).map((t) => t.dataset.stored), ['p5', 'p4', 'p3', 'p2', 'p1']);
+  assert.deepEqual(tiles(list).map((t) => t.dataset.key), ['p5', 'p4', 'p3', 'p2', 'p1']);
   const names = tiles(list).map((t) => t.find((n) => n.className === 'image-tile-chat'));
   assert.deepEqual(names.map((n) => n.textContent), ['Logo', 'Trip ideas for Kyoto', 'No conversation', 'Logo', 'Trip ideas for Kyoto']);
   assert.equal(names[1].title, 'Trip ideas for Kyoto', 'the whole name on hover, as it may be cut short');
@@ -274,9 +402,9 @@ test('All: every picture newest first, each tile naming its chat top left and �
 
 test('the strip under each tile: the model, then w×h · ratio · size; no size when none was kept', async () => {
   const p = lift({ images: IMAGES });
-  assert.deepEqual(p.manageImageFacts(IMAGES[0]), { model: 'gpt-image-1', size: '1536×1024 · 3:2 · 1.8 MB' });
-  assert.deepEqual(p.manageImageFacts(IMAGES[1]), { model: 'gemini-3-pro-image', size: '1024×1536 · 2:3 · 1.8 MB' });
-  assert.deepEqual(p.manageImageFacts(IMAGES[3]), { model: 'gpt-image-1', size: '900 B' });
+  assert.deepEqual(p.manageImageFacts(IMAGES[0]), { tag: 'Generated', model: 'gpt-image-1', size: '1536×1024 · 3:2 · 1.8 MB' });
+  assert.deepEqual(p.manageImageFacts(IMAGES[1]), { tag: 'Generated', model: 'gemini-3-pro-image', size: '1024×1536 · 2:3 · 1.8 MB' });
+  assert.deepEqual(p.manageImageFacts(IMAGES[3]), { tag: 'Generated', model: 'gpt-image-1', size: '900 B' });
   assert.equal(p.manageImageFacts({ ...IMAGES[0], model: null }).model, 'Image model');
 
   await p.loadManageImages();
@@ -284,7 +412,7 @@ test('the strip under each tile: the model, then w×h · ratio · size; no size 
   // The square is the picture's area above, and the strip under it.
   assert.deepEqual(tile.children.map((c) => c.className), ['image-tile-pic image-checker', 'image-tile-strip']);
   assert.equal(tile.children[1].tag, 'figcaption');
-  assert.deepEqual(tile.children[1].children.map((c) => c.textContent), ['gpt-image-1', '1536×1024 · 3:2 · 1.8 MB']);
+  assert.deepEqual(tile.children[1].children.map((c) => c.textContent), ['Generatedgpt-image-1', '1536×1024 · 3:2 · 1.8 MB']);
   // No delete, anywhere in the tab.
   assert.equal(p.ids.manageImageList.find((n) => n.tag === 'button' && /delete/i.test(`${n.textContent} ${n.title}`)), null);
 });
@@ -350,7 +478,7 @@ test('clicking the picture shows it whole; ↗ Open chat top right; Esc, ✕ or 
   assert.equal(shade.attrs['aria-modal'], 'true');
   const top = shade.find((n) => n.className === 'image-preview-top');
   assert.deepEqual(top.children.map((c) => c.textContent), ['Trip ideas for Kyoto', '↗ Open chat', '⧉ Open in new tab', '✕']);
-  assert.equal(shade.find((n) => n.className === 'image-preview-facts').textContent, 'gemini-3-pro-image · 1024×1536 · 2:3 · 1.8 MB · p4.png');
+  assert.equal(shade.find((n) => n.className === 'image-preview-facts').textContent, 'Generated · gemini-3-pro-image · 1024×1536 · 2:3 · 1.8 MB · p4.png');
   const whole = shade.find((n) => n.tag === 'img');
   assert.ok(whole, 'the picture, read afresh');
   assert.deepEqual(p.sent.at(-1), [MSG.DOWNLOAD_PREVIEW, { stored: 'p4' }]);
@@ -439,12 +567,86 @@ test('a preview that cannot be read says why, where the picture would be', async
 test('nothing yet, and nothing found, are said', async () => {
   const empty = lift({ images: [] });
   await empty.loadManageImages();
-  assert.equal(empty.ids.manageImageList.textContent, 'No pictures yet. Pictures an image model makes in a chat appear here.');
+  assert.equal(empty.ids.manageImageList.textContent, 'No pictures yet. Pictures an image model makes, and pictures sent to a model, appear here.');
   const p = lift({ images: IMAGES });
   await p.loadManageImages();
   p.search('nothing like it');
   p.renderManageImages();
   assert.equal(p.ids.manageImageList.textContent, 'No picture matches “nothing like it”.');
+});
+
+/* ---------- D428 in the panel ---------- */
+
+const UP = { path: '/h/uploads/up.png', origin: 'uploaded', name: 'holiday.png', model: null, mediaType: 'image/png', bytes: 2048, width: 640, height: 480, at: 6, conversation: LOGO };
+const SHOT = { path: '/w/shot.png', origin: 'folder', name: 'shot.png', model: null, mediaType: 'image/png', bytes: 900, width: 300, height: 200, at: 0, conversation: KYOTO };
+const MIXED = [UP, ...IMAGES, SHOT];
+
+test('each tile says where its picture came from; one sent to a model is named, not given a model (D428)', async () => {
+  const p = lift({ images: MIXED });
+  assert.deepEqual(p.manageImageFacts(UP), { tag: 'Uploaded', model: 'holiday.png', size: '640×480 · 4:3 · 2.0 KB' });
+  assert.deepEqual(p.manageImageFacts(SHOT), { tag: 'Working folder', model: 'shot.png', size: '300×200 · 3:2 · 900 B' });
+  assert.equal(p.manageImageFacts({ ...IMAGES[0], origin: 'nonsense' }).tag, 'Generated', 'one listed before D428 was made');
+  await p.loadManageImages();
+  p.setManageImageView('all');
+  const all = tiles(p.ids.manageImageList);
+  assert.deepEqual(all.map((t) => t.dataset.key), ['/h/uploads/up.png', 'p5', 'p4', 'p3', 'p2', 'p1', '/w/shot.png'], 'by path when it has no stored name');
+  const tag = (t) => t.find((n) => n.className.startsWith('image-tile-tag'));
+  assert.deepEqual(all.map((t) => tag(t).textContent), ['Uploaded', 'Generated', 'Generated', 'Generated', 'Generated', 'Generated', 'Working folder']);
+  assert.equal(tag(all[0]).className, 'image-tile-tag is-uploaded');
+  assert.equal(tag(all[6]).className, 'image-tile-tag is-folder');
+  assert.equal(all[0].find((n) => n.className === 'image-tile-model').title, 'Uploaded · holiday.png');
+
+  // Its picture through the recorded path; a made one through its stored name.
+  p.observers.at(-1).show([all[0], all[1]]);
+  await settle();
+  assert.deepEqual(p.sent.filter(([k]) => k !== MSG.IMAGES), [[MSG.IMAGE_PREVIEW, { path: '/h/uploads/up.png' }], [MSG.DOWNLOAD_PREVIEW, { stored: 'p5' }]]);
+  assert.equal(all[0].find((n) => n.tag === 'img').alt, 'holiday.png');
+
+  // The preview and ⧉ read it the same way; its name is said once.
+  p.openImagePreview(UP);
+  await settle();
+  assert.equal(p.body.children[0].find((n) => n.className === 'image-preview-facts').textContent, 'Uploaded · holiday.png · 640×480 · 4:3 · 2.0 KB');
+  p.closeImagePreview();
+  await all[0].find((n) => n.className === 'image-tile-tab').handlers.click();
+  assert.deepEqual(p.sent.at(-1), [MSG.IMAGE_PREVIEW, { path: '/h/uploads/up.png' }]);
+  assert.equal(p.tabs.length, 1);
+});
+
+test('the origin filter lists one kind, with the views and search, and says when there is none (D428)', async () => {
+  const p = lift({ images: MIXED });
+  await p.loadManageImages();
+  const keys = () => tiles(p.ids.manageImageList).map((t) => t.dataset.key);
+  p.setManageImageOrigin('uploaded');
+  assert.deepEqual(keys(), ['/h/uploads/up.png']);
+  assert.equal(p.ids.manageImageCount.textContent, '1 of 7');
+  assert.equal(p.ids.manageImageOriginUploaded.attrs['aria-selected'], 'true');
+  assert.equal(p.ids.manageImageOriginAll.attrs['aria-selected'], 'false');
+  assert.ok(p.ids.manageImageOriginUploaded.classList.contains('active'));
+  p.setManageImageOrigin('folder');
+  assert.deepEqual(keys(), ['/w/shot.png']);
+  // By chat groups what the filter leaves.
+  assert.deepEqual(heads(p.ids.manageImageList), ['Trip ideas for Kyoto1 picture']);
+  p.setManageImageOrigin('generated');
+  assert.deepEqual(keys(), ['p5', 'p2', 'p4', 'p1', 'p3']);
+  p.search('kyoto');
+  p.renderManageImages();
+  assert.deepEqual(keys(), ['p4', 'p1']);
+  assert.equal(p.ids.manageImageCount.textContent, '2 of 7');
+  p.search('');
+  p.setManageImageOrigin('all');
+  assert.equal(keys().length, 7);
+  assert.equal(p.ids.manageImageCount.textContent, '7');
+  // The tag is searched too.
+  p.search('working folder');
+  p.renderManageImages();
+  assert.deepEqual(keys(), ['/w/shot.png']);
+
+  const only = lift({ images: IMAGES });
+  await only.loadManageImages();
+  only.setManageImageOrigin('uploaded');
+  assert.equal(only.ids.manageImageList.textContent, 'No uploaded pictures.');
+  only.setManageImageOrigin('folder');
+  assert.equal(only.ids.manageImageList.textContent, 'No working folder pictures.');
 });
 
 test('a thumbnail is the picture made small, as WebP, never larger than it was', async () => {
@@ -473,7 +675,8 @@ test('a thumbnail is the picture made small, as WebP, never larger than it was',
 
 test('the tab, its views, its search, and leaving it', () => {
   assert.match(panelHtml, /<button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image<\/button>/);
-  for (const id of ['manageImagesPanel', 'manageImageByChat', 'manageImageAll', 'manageImageSearch', 'manageImageList', 'manageImageCount', 'manageImageRefresh']) {
+  for (const id of ['manageImagesPanel', 'manageImageByChat', 'manageImageAll', 'manageImageSearch', 'manageImageList', 'manageImageCount', 'manageImageRefresh',
+    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder']) {
     assert.match(panelHtml, new RegExp(`id="${id}"`), id);
   }
   const section = source('setManageSection');
@@ -483,6 +686,9 @@ test('the tab, its views, its search, and leaving it', () => {
   assert.match(source('clearManageSearch'), /else if \(list === 'images'\) renderManageImages\(\);/);
   assert.match(panelJs, /\['manageImageSearch', 'images'\]/);
   assert.match(panelJs, /\['manageImageRefresh', \(\) => loadManageImages\(\)\]/);
+  for (const [id, origin] of [['All', 'all'], ['Uploaded', 'uploaded'], ['Generated', 'generated'], ['Folder', 'folder']]) {
+    assert.match(panelJs, new RegExp(`el\\('manageImageOrigin${id}'\\)\\?\\.addEventListener\\('click', \\(\\) => setManageImageOrigin\\('${origin}'\\)\\);`));
+  }
 
   // Square tiles across the width; the picture whole on the checkerboard.
   assert.match(panelCss, /\.image-grid \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(140px, 1fr\)\);/);

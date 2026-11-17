@@ -1453,7 +1453,9 @@
       <!--
         Image (D420): the pictures an image model made in a chat, as a grid of
         square tiles, by chat or all together, newest first. A tile reads its
-        picture when it comes into view; a click shows it whole.
+        picture when it comes into view; a click shows it whole. Since D428 also
+        the pictures sent to a model, each tagged by where it came from, with a
+        filter by that.
       -->
       <section class="chat-section" id="manageImagesPanel" hidden>
         <div class="models-head">
@@ -1461,13 +1463,19 @@
           <button type="button" class="icon-button manage-refresh" id="manageImageRefresh" title="Read the pictures again">Refresh</button>
         </div>
         <div class="manage-caption-row">
-          <span class="models-caption">Pictures an image model made in a chat, newest first. Click one to see it whole; ↗ opens its chat.</span>
+          <span class="models-caption">Pictures an image model made, and pictures sent to a model, newest first. Click one to see it whole; ↗ opens its chat, ⧉ the picture in a new tab.</span>
           <nav class="manage-views" aria-label="How the pictures are listed">
             <button class="models-tab active" id="manageImageByChat" type="button" aria-selected="true">By chat</button>
             <button class="models-tab" id="manageImageAll" type="button" aria-selected="false">All</button>
           </nav>
         </div>
-        <input type="search" class="manage-search" id="manageImageSearch" placeholder="Search chat, model or name" aria-label="Search pictures" spellcheck="false" autocomplete="off" />
+        <nav class="manage-views image-origins" aria-label="Where the pictures came from">
+          <button class="models-tab active" id="manageImageOriginAll" type="button" aria-selected="true">All</button>
+          <button class="models-tab" id="manageImageOriginUploaded" type="button" aria-selected="false">Uploaded</button>
+          <button class="models-tab" id="manageImageOriginGenerated" type="button" aria-selected="false">Generated</button>
+          <button class="models-tab" id="manageImageOriginFolder" type="button" aria-selected="false">Working folder</button>
+        </nav>
+        <input type="search" class="manage-search" id="manageImageSearch" placeholder="Search chat, model, name or tag" aria-label="Search pictures" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageImageNote" hidden></p>
         <div class="image-list" id="manageImageList"></div>
       </section>

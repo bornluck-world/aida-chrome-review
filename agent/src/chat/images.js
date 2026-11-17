@@ -10,6 +10,7 @@ import {
 import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
 import { decodePicture, keepOutsideMask } from './mask-paste.js';
+import { originOf, recordUsedImages } from '../images-used.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -544,11 +545,16 @@ export async function readReferences(paths, home, { workdir = null, attached = [
   }
   if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
   const roots = [];
-  for (const dir of [join(home, UPLOADS_DIR), join(home, DOWNLOADS_DIR), ...(workdir ? [workdir] : [])]) {
+  const realOf = async (dir) => {
     try {
-      roots.push(await realpath(dir));
-    } catch { /* not made yet */ }
-  }
+      return await realpath(dir);
+    } catch {
+      return null; // not made yet
+    }
+  };
+  // Which is which, too: where each picture came from is its tag in Manage → Image (D428).
+  const folders = { uploads: await realOf(join(home, UPLOADS_DIR)), downloads: await realOf(join(home, DOWNLOADS_DIR)) };
+  for (const dir of [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null]) if (dir) roots.push(dir);
   const chosen = new Map();
   for (const p of attached) {
     try {
@@ -590,7 +596,9 @@ export async function readReferences(paths, home, { workdir = null, attached = [
     const bytes = await readFile(real);
     const mediaType = imageTypeOf(bytes.subarray(0, 16));
     if (!mediaType) return { refused: `${asked} is not a PNG, JPEG, WebP or GIF picture.` };
-    references.push({ path: asked, mediaType, data: bytes.toString('base64') });
+    // `real` and `origin` for the record of what was sent (D428); a backend reads the other three.
+    const origin = originOf(real, { ...folders, attached: new Set(chosen.keys()) });
+    references.push({ path: asked, mediaType, data: bytes.toString('base64'), real, origin });
   }
   return { references };
 }
@@ -709,6 +717,12 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   // cut out below (D411); nor can an OpenRouter model that lists no
   // background (D416).
   const cutting = asked.cutting ?? (transparent && family === 'gemini');
+  // The pictures it is given, for Manage → Image (D428): sent once the call is made, whatever comes back.
+  recordUsedImages(home, references.map((r) => {
+    const bytes = Buffer.from(r.data, 'base64');
+    const dims = imageDimensions(bytes);
+    return { real: r.real, origin: r.origin, mediaType: r.mediaType, bytes: bytes.length, ...(dims ?? {}) };
+  }), { sessionId });
   const started = Date.now();
   let made;
   try {

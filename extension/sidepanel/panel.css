@@ -4609,6 +4609,20 @@ html[data-web] body.panel {
 .image-tile-model,
 .image-tile-size { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-tile-model { color: var(--fg); font-weight: 600; }
+/* Where it came from (D428), before the model or name. */
+.image-tile-tag {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--fg);
+  font-weight: 500;
+  font-size: 10px;
+}
+.image-tile-tag.is-uploaded { background: color-mix(in srgb, #2e9d5b 20%, transparent); }
+.image-tile-tag.is-folder { background: color-mix(in srgb, #c98a12 22%, transparent); }
+.image-origins { margin: 2px 0 6px; }
 .image-tile-size { color: var(--muted); }
 /* A picture whole, over the panel. */
 .image-preview {

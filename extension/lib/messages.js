@@ -102,6 +102,8 @@ export const MSG = {
   DOWNLOADS: 'aida/downloads',
   DOWNLOAD_PREVIEW: 'aida/downloadPreview',
   IMAGES: 'aida/images',
+  // A picture sent to a model (D428), read by the path the agent recorded.
+  IMAGE_PREVIEW: 'aida/imagePreview',
   DOWNLOAD_LINK: 'aida/downloadLink',
   DOWNLOAD_DELETE: 'aida/downloadDelete',
   // A file `show_files` put in a chat (D392), read from where it is.

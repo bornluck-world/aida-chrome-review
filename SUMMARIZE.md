@@ -424,6 +424,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D425](#d425) | D394, D412 and D413 checked live in the panel, in a headless second Chrome (19223) on the live agent: all pass, and their CHECKLIST items are closed. Found and fixed: a ping written beside a watched conversation rebuilt it in place, and the rebuild reset the context line to a dash; a rebuild of the same conversation now keeps the last figure. |
 | [D426](#d426) | The two things D425 saw, fixed: a ping's or command's line shows one Reply (the aside's), the message's quote Reply hidden there by CSS; and a memory line longer than its box fades at the foot (`has-more`, a mask) until scrolled to the end, measured by one ResizeObserver and on scroll. Both seen live in the panel. |
 | [D427](#d427) | Manage → Image: ⧉ beside ↗ on each tile (`⧉ Tab` in All) and ⧉ Open in new tab in the preview open the picture whole, read afresh, in a new browser tab; a picture with no chat has it too | 2026-11-18 |
+| [D428](#d428) | Manage → Image lists the pictures sent to a model too (`generate_image`'s references, noted in `.aida/images-used.json`), each tile tagged where it came from (Generated, Uploaded, Working folder), with a filter by tag; read through `/images/preview`, which reads only a recorded path | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23724,3 +23725,84 @@ Checked:
 - **Full suite** on Windows: 2,509 total, 2,474 passing, 1 failing, 34
   skipped. The one failing (`conversation-keys`) was Windows refusing to remove
   a test's temporary folder; it passes on its own, three runs of three.
+
+## D428
+
+**Manage → Image lists the pictures sent to a model, tagged by where each came
+from.** 2026-11-18.
+
+Asked: "if the image send to image model also need to appear in image", "the
+images give tag showing upload and generated", then "ready_images ->
+Uploaded, Generated or Working folder" and "sent and ready no need": the tags
+say where a picture came from, not what it was used for.
+
+**The record** (`agent/src/images-used.js`, new):
+- `.aida/images-used.json`, one line per picture by its real path:
+  `{ origin, name, mediaType, bytes, width, height, at, sessionId }`. `at` and
+  `sessionId` are its latest sending.
+- **`origin`:** `uploaded` when under `uploads/` or among the chat's attached
+  pictures (attached from anywhere is still the person bringing it);
+  `generated` under `downloads/`; otherwise `folder`, the chat's working
+  folder. `readReferences` already resolved each path against those places,
+  and now says which (`real`, `origin` on each reference).
+- **The name:** an upload's original name, or a made picture's, from their
+  indexes; else the file's.
+- **Written by `generate_image`** for its `reference_images`, once the call
+  goes to the image model, whatever comes back. A refused call (a path it
+  can't use, a mask it can't take) writes nothing. The mask isn't noted.
+- Read, changed and written with nothing awaited between, so two calls keep
+  each other's lines. A record that can't be written is let go: the tab loses
+  a tile, the call loses nothing.
+
+**`GET /images`:** the made pictures as before, each now `origin:
+'generated'`, then the recorded ones. A recorded picture that is a made one
+stays one tile, the made one, with its own time and chat. The others have a
+`path` and no `stored`, `model: null`, the chat that last sent them, and
+their size measured from the file when none was kept. Left out: a gone file,
+a folder, and a path that is no longer its own real path.
+
+**`POST /images/preview { path }`:** a recorded picture's bytes, through the
+same `sendPreview` as an upload's (10 MB, base64). Only a path the record
+holds as a key, and only while it is still that real file: no other path is
+read, so it is not a way to read a file on the machine.
+
+**The panel:**
+- **Tag:** a chip before the model under each tile: Generated, Uploaded
+  (green), Working folder (amber). A picture sent to a model has no model, so
+  its name is shown there. The preview's line starts with the tag.
+- **Filter:** All · Uploaded · Generated · Working folder above the search
+  (`setManageImageOrigin`), with By chat or All. The count says "n of m" when
+  it narrows. One kind with none says so ("No uploaded pictures.").
+- **Search** finds the tag too.
+- **Read by its key:** a tile is known by its stored name, or by its path when
+  it has none (`manageImageKey`); `readManageImage` reads a made one through
+  `/downloads/:stored/preview` and a sent one through `/images/preview`, for
+  the thumbnail, the preview and ⧉ alike.
+- Plumbing: `MSG.IMAGE_PREVIEW`, `previewImage(path)`.
+
+**Not done:** pictures sent before this aren't listed (nothing was noted);
+an upload never sent anywhere stays out (it's in Manage → Files); the mask
+isn't listed.
+
+Checked:
+- **Tests:** where a picture came from, for each place and an attached one, and
+  a folder whose name only starts the same; `generate_image` noting an upload
+  and a working-folder picture with name, size and chat, a made picture sent
+  back as generated with the latest chat, a refused call noting nothing, what
+  a backend gets unchanged; two recordings keeping both, a bad file read as
+  empty, an unwritable home not throwing; the route merging made and sent
+  pictures, newest first, one tile for a made one, a gone file, a folder and a
+  roundabout path left out, a size measured; the preview reading a recorded
+  path, and not one never sent, `config.json`, nothing, a roundabout path, one
+  gone since, or without the token; tags on tiles and in the preview, a tile's
+  picture read by path or stored name, ⧉ by path; the filter with By chat,
+  search and count, and its empty lines; the tag found by search.
+- **Mutation check:** 12 mutants, all killed: nothing noted; an attached
+  picture not uploaded; a made picture listed twice; the preview reading any
+  path; the preview not checking the real path; a folder listed; a roundabout
+  path listed; the panel reading by stored name only; the filter ignored; the
+  tag not searched; no tag drawn; the file's name kept over an upload's. A
+  thirteenth found a guard that did nothing: writes were chained one after
+  another, but each is synchronous already, so the chain was taken out.
+- **Full suite** on Windows: 2,515 total, 2,481 passing, 0 failing, 34
+  skipped.

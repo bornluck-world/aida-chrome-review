@@ -17614,10 +17614,15 @@ el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bycha
 
 /* ---------- Manage → Image (D420) ---------- */
 
-/** What `/images` last said: the pictures an image model made, newest first. */
+/**
+ * What `/images` last said: the pictures an image model made, newest first,
+ * and since D428 the pictures sent to a model, each with its `origin`.
+ */
 let manageImages = [];
 /** `bychat` or `all`. */
 let manageImageView = 'bychat';
+/** Which origin is listed (D428): `all`, `uploaded`, `generated` or `folder`. */
+let manageImageOrigin = 'all';
 /**
  * This visit's thumbnails, by stored name: a promise of an object URL, or of
  * null when the picture could not be read. Nothing is kept past the visit —
@@ -17629,9 +17634,24 @@ let manageImageObserver = null;
 /** How large a thumbnail is drawn, on its longer side, in CSS pixels. */
 const IMAGE_THUMB_EDGE = 256;
 
-/** What a picture is found by: its conversation, the model that made it, and its names. */
+/** Where a picture came from, as its tag says it (D428). One listed before then was made. */
+const IMAGE_ORIGINS = { uploaded: 'Uploaded', generated: 'Generated', folder: 'Working folder' };
+
+function manageImageOriginOf(image) {
+  return Object.hasOwn(IMAGE_ORIGINS, image.origin ?? '') ? image.origin : 'generated';
+}
+
+/**
+ * What a tile is known by this visit: a made picture's stored name, or the
+ * path of one sent to a model (D428), which has none.
+ */
+function manageImageKey(image) {
+  return image.stored ?? image.path;
+}
+
+/** What a picture is found by: its conversation, the model that made it, its names and its tag. */
 function manageImageFields(image) {
-  return [image.conversation?.title || 'Untitled conversation', image.model, image.name, image.stored];
+  return [image.conversation?.title || 'Untitled conversation', image.model, image.name, image.stored, IMAGE_ORIGINS[manageImageOriginOf(image)]];
 }
 
 /**
@@ -17649,10 +17669,15 @@ function manageImageGroups(images) {
   return [...groups.values()];
 }
 
-/** The strip under a tile: the model, then `1536×1024 · 3:2 · 1.8 MB`. */
+/**
+ * The strip under a tile: its tag and the model that made it (a picture sent
+ * to a model, not made by one, its name), then `1536×1024 · 3:2 · 1.8 MB`.
+ */
 function manageImageFacts(image) {
+  const origin = manageImageOriginOf(image);
   return {
-    model: image.model || 'Image model',
+    tag: IMAGE_ORIGINS[origin],
+    model: image.model || (origin === 'generated' ? 'Image model' : image.name),
     size: [pictureShape(image.width, image.height), formatBytes(image.bytes)].filter(Boolean).join(' · '),
   };
 }
@@ -17690,17 +17715,31 @@ function setManageImageView(view) {
   renderManageImages();
 }
 
+/** The origin filter (D428): which tiles are listed, the button that says so lit. */
+function setManageImageOrigin(origin) {
+  manageImageOrigin = origin;
+  for (const [id, btn] of [['all', 'manageImageOriginAll'], ['uploaded', 'manageImageOriginUploaded'], ['generated', 'manageImageOriginGenerated'], ['folder', 'manageImageOriginFolder']]) {
+    el(btn)?.classList.toggle('active', id === origin);
+    el(btn)?.setAttribute('aria-selected', String(id === origin));
+  }
+  renderManageImages();
+}
+
 function renderManageImages() {
   const list = el('manageImageList');
   if (!list) return;
-  const found = manageImages.filter((image) => manageMatches(manageSearch.images, manageImageFields(image)));
+  const shown = manageImageOrigin === 'all' ? manageImages : manageImages.filter((image) => manageImageOriginOf(image) === manageImageOrigin);
+  const found = shown.filter((image) => manageMatches(manageSearch.images, manageImageFields(image)));
   if (list.classList.contains('has-error')) showError(list, '');
   list.replaceChildren();
-  if (!manageImages.length) list.textContent = 'No pictures yet. Pictures an image model makes in a chat appear here.';
+  if (!manageImages.length) list.textContent = 'No pictures yet. Pictures an image model makes, and pictures sent to a model, appear here.';
+  else if (!shown.length) list.textContent = `No ${IMAGE_ORIGINS[manageImageOrigin].toLowerCase()} pictures.`;
   else if (!found.length) list.textContent = `No picture matches “${manageSearch.images.trim()}”.`;
   else if (manageImageView === 'all') list.append(manageImageGrid(found, { showChat: true }));
   else for (const group of manageImageGroups(found)) list.append(manageImageGroupHead(group), manageImageGrid(group, { showChat: false }));
-  if (el('manageImageCount')) el('manageImageCount').textContent = manageShown(found.length, manageImages.length, manageSearch.images);
+  if (el('manageImageCount')) {
+    el('manageImageCount').textContent = manageImageOrigin === 'all' ? manageShown(found.length, manageImages.length, manageSearch.images) : `${found.length} of ${manageImages.length}`;
+  }
   watchManageImageTiles(list);
 }
 
@@ -17740,7 +17779,7 @@ function manageImageGrid(images, opts) {
 function manageImageTile(image, { showChat }) {
   const tile = document.createElement('figure');
   tile.className = 'image-tile';
-  tile.dataset.stored = image.stored;
+  tile.dataset.key = manageImageKey(image);
 
   const pic = document.createElement('div');
   pic.className = 'image-tile-pic image-checker';
@@ -17791,8 +17830,13 @@ function manageImageTile(image, { showChat }) {
   strip.className = 'image-tile-strip';
   const model = document.createElement('span');
   model.className = 'image-tile-model';
-  model.textContent = facts.model;
-  model.title = facts.model;
+  const tag = document.createElement('span');
+  tag.className = `image-tile-tag is-${manageImageOriginOf(image)}`;
+  tag.textContent = facts.tag;
+  const label = document.createElement('span');
+  label.textContent = facts.model;
+  model.append(tag, label);
+  model.title = `${facts.tag} · ${facts.model}`;
   const size = document.createElement('span');
   size.className = 'image-tile-size';
   size.textContent = facts.size;
@@ -17823,11 +17867,11 @@ function watchManageImageTiles(list) {
 
 /** A tile's thumbnail: read once this visit, then drawn whole in its square. */
 async function showManageImageThumb(tile) {
-  const stored = tile.dataset.stored;
-  const image = manageImages.find((i) => i.stored === stored);
+  const key = tile.dataset.key;
+  const image = manageImages.find((i) => manageImageKey(i) === key);
   if (!image) return;
-  if (!manageImageThumbs.has(stored)) manageImageThumbs.set(stored, readManageImageThumb(image));
-  const url = await manageImageThumbs.get(stored);
+  if (!manageImageThumbs.has(key)) manageImageThumbs.set(key, readManageImageThumb(image));
+  const url = await manageImageThumbs.get(key);
   const frame = tile.querySelector('.image-tile-frame');
   if (!frame || !tile.isConnected) return;
   if (!url) {
@@ -17848,7 +17892,8 @@ async function showManageImageThumb(tile) {
  * its thumbnail, its preview and a new tab.
  */
 async function readManageImage(image) {
-  const res = await send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored });
+  // A made picture by its stored name; one sent to a model by its recorded path (D428).
+  const res = image.stored ? await send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored }) : await send(MSG.IMAGE_PREVIEW, { path: image.path });
   if (!res.ok || typeof res.data?.data !== 'string') return { res };
   return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
 }
@@ -17952,7 +17997,7 @@ function openImagePreview(image) {
   const facts = manageImageFacts(image);
   const foot = document.createElement('div');
   foot.className = 'image-preview-facts';
-  foot.textContent = [facts.model, facts.size, image.name].filter(Boolean).join(' · ');
+  foot.textContent = [facts.tag, ...new Set([facts.model, facts.size, image.name])].filter(Boolean).join(' · ');
 
   box.append(top, pic, foot);
   shade.append(box);
@@ -17991,6 +18036,10 @@ function closeImagePreview() {
 el('manageTabImages')?.addEventListener('click', () => setManageSection('images'));
 el('manageImageByChat')?.addEventListener('click', () => setManageImageView('bychat'));
 el('manageImageAll')?.addEventListener('click', () => setManageImageView('all'));
+el('manageImageOriginAll')?.addEventListener('click', () => setManageImageOrigin('all'));
+el('manageImageOriginUploaded')?.addEventListener('click', () => setManageImageOrigin('uploaded'));
+el('manageImageOriginGenerated')?.addEventListener('click', () => setManageImageOrigin('generated'));
+el('manageImageOriginFolder')?.addEventListener('click', () => setManageImageOrigin('folder'));
 
 /* ---------- Manage → Memory (D399) ---------- */
 

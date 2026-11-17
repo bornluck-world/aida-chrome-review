@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { open, stat } from 'node:fs/promises';
+import { open, realpath, stat } from 'node:fs/promises';
 import { extname } from 'node:path';
 
 import { readIndex, readHidden, uploadPath, hideUpload } from '../uploads.js';
@@ -10,6 +10,7 @@ import { PREVIEW_MAX_BYTES, previewType } from './files.js';
 import { shownRecord, reachShown, kindOf } from '../chat/show.js';
 import { isSessionId } from '../sessions/store.js';
 import { imageDimensions } from '../chat/image-dims.js';
+import { readUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
 
 /**
@@ -208,6 +209,12 @@ export function uploadRoutes(ctx) {
    * was kept is measured from its file. Facts only: each tile reads its
    * picture through the preview below, when it comes into view. A picture whose
    * file is gone is left out; Manage → Files → Downloads still lists it.
+   *
+   * Since D428 also the pictures sent to a model (`images-used.json`), each
+   * once, tagged by where it came from (`origin`: `generated`, `uploaded` or
+   * `folder`), under the chat that last sent it. A made picture sent again
+   * stays one tile, the made one. These have a `path` and no `stored`, and are
+   * read through `/images/preview`.
    */
   /**
    * A picture's width and height from the head of its file (D420), for one
@@ -246,6 +253,8 @@ export function uploadRoutes(ctx) {
       const kept = pixels(line.width) && pixels(line.height) ? { width: line.width, height: line.height } : await measure(path);
       return {
         stored,
+        origin: 'generated',
+        real: await realpath(path).catch(() => path),
         name: typeof line.name === 'string' && line.name ? line.name : stored,
         model: typeof line.model === 'string' && line.model ? line.model : null,
         mediaType: typeof line.mediaType === 'string' ? line.mediaType : null,
@@ -256,8 +265,51 @@ export function uploadRoutes(ctx) {
         conversation: session ? { id: session.id, title: session.title } : null,
       };
     }))).filter(Boolean);
-    images.sort((a, b) => b.at - a.at || a.stored.localeCompare(b.stored));
-    res.json({ images });
+    const made = new Set(images.map((i) => i.real));
+    for (const image of images) delete image.real;
+    const used = (await Promise.all(Object.entries(readUsedImages(home())).map(async ([path, line]) => {
+      if (made.has(path)) return null;
+      let info;
+      try {
+        info = await stat(path);
+      } catch {
+        return null;
+      }
+      // Only a file at its own real path, as recorded: what the preview will read.
+      if (!info.isFile() || (await realpath(path).catch(() => null)) !== path) return null;
+      const session = typeof line.sessionId === 'string' ? ctx.sessions.get(line.sessionId) : null;
+      const kept = pixels(line.width) && pixels(line.height) ? { width: line.width, height: line.height } : await measure(path);
+      return {
+        path,
+        origin: ['generated', 'uploaded', 'folder'].includes(line.origin) ? line.origin : 'folder',
+        name: typeof line.name === 'string' && line.name ? line.name : path,
+        model: null,
+        mediaType: typeof line.mediaType === 'string' ? line.mediaType : null,
+        bytes: info.size,
+        width: kept?.width ?? null,
+        height: kept?.height ?? null,
+        at: Number.isFinite(line.at) ? line.at : Math.round(info.mtimeMs),
+        conversation: session ? { id: session.id, title: session.title } : null,
+      };
+    }))).filter(Boolean);
+    const all = [...images, ...used];
+    all.sort((a, b) => b.at - a.at || (a.stored ?? a.path).localeCompare(b.stored ?? b.path));
+    res.json({ images: all });
+  });
+
+  /**
+   * A picture sent to a model, for its tile (D428): only a path the record
+   * holds, and only while it is still that same real file. No other path is
+   * read, so this is not a way to read a file on the machine.
+   */
+  router.post('/images/preview', async (req, res) => {
+    const path = req.body?.path;
+    const index = readUsedImages(home());
+    const line = typeof path === 'string' && Object.hasOwn(index, path) ? index[path] : null;
+    if (!line) return res.status(404).json({ error: 'not_found', detail: 'No picture sent to a model at that path.' });
+    const real = await realpath(path).catch(() => null);
+    if (real !== path) return res.status(404).json({ error: 'missing', detail: `${line.name || 'The picture'} is no longer there.` });
+    return sendPreview(res, path, line.name || path, 'image_preview');
   });
 
   /** A download's preview (D396): a picture `generate_image` made is drawn from here. */

@@ -1547,8 +1547,19 @@ everything. The views inside a tab (Uploads/Downloads, Long-term/Short-term,
 Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 
 **Image** ([D420](SUMMARIZE.md#d420)):
-- **What's listed:** only pictures `generate_image` made, still in
-  `.aida/downloads`. Uploads and packs aren't listed.
+- **What's listed:** pictures `generate_image` made, still in
+  `.aida/downloads`, and every picture sent to a model
+  ([D428](SUMMARIZE.md#d428)): the pictures given to `generate_image` to work
+  from. An upload never sent anywhere isn't listed (it's in Files), nor are
+  packs.
+- **Tags:** each tile says where its picture came from, before the model or
+  name under it: **Generated** (an image model made it), **Uploaded**
+  (attached in a chat) or **Working folder** (from the chat's working
+  folder). A picture made here and sent back to change it is one tile, the
+  made one. A picture sent to a model sits under the chat that last sent it.
+  **All · Uploaded · Generated · Working folder** above the search lists one
+  kind; the search finds tags too. Pictures sent before this change aren't
+  listed.
 - **By chat** groups them under each chat's name, the chat with the newest
   picture first; **All** is one grid, newest first.
 - **Square tiles,** as many across as the panel is wide. The picture is drawn
