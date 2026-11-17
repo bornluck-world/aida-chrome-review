@@ -416,7 +416,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D417](#d417) | A picture's card in the chat (made by `generate_image` or shown by `show_files`) says its width×height and ratio beside its model and bytes; both tools tell the model the width and height | 2026-11-17 |
 | [D418](#d418) | The model looks at a picture when it decides to: `show_files` with `see: true` sends the pictures among the files to it with the result, in the same turn (up to 4, 5 MB each), its card says "Model saw it"; each provider takes them its own way; a saved record now keeps a picture's size (D417's gap) | 2026-11-17 |
 | [D419](#d419) | A conversation opens on its last 10 turns (was 40 messages); reaching the top loads 10 more; while you are up in turns you loaded, nothing scrolls you back to the end (a reply, another device, a sync's rebuild) until you scroll down, press the end dot, send or open another chat | 2026-11-17 |
-| [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a white and black checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height | 2026-11-17 |
+| [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a grey and white checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height, older ones are measured from the file | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23199,6 +23199,10 @@ before building:
   picture. A width or height that isn't a positive integer is null. A
   conversation the store doesn't have is null. A picture whose file is gone is
   left out (Downloads still lists it, to clear).
+- **A picture made before the size was kept** is measured from the first 256 KB
+  of its file (`imageDimensions`, enough for a JPEG past a large EXIF block),
+  so every tile has w×h and ratio. Asked after the first build: "wxh and
+  ratio?".
 - The model's note after a picture now names Manage → Image too.
 
 **Panel** (`MSG.IMAGES` → `listImages()` → `/images`):
@@ -23213,7 +23217,7 @@ before building:
 - **The grid:** `repeat(auto-fill, minmax(140px, 1fr))`. Each tile is a
   `figure` with `aspect-ratio: 1`:
   - **the picture's area,** a button that previews, with the picture
-    `object-fit: contain` on a 16px white/black checkerboard
+    `object-fit: contain` on a 16px grey (#ccc) and white checkerboard
     (`.image-checker`);
   - **the chat's name** top left, in All only, cut with … and whole on hover;
   - **↗ top right** (`↗ Chat` in All), which opens the chat;
@@ -23264,4 +23268,8 @@ before building:
   left listening; any click closing; the strip without w×h; leaving the tab
   not let go; the search not emptied; a thumbnail larger than the picture; PNG
   thumbnails; the preview's URL kept; and ↗ for a gone chat.
+- **After the first build:** the checkerboard became grey and white (the user:
+  "the transparent (black white) is grey white"), and older pictures are
+  measured from their files. Two more mutants (never measure, always measure)
+  were killed.
 - **Full suite** on macOS: 2,497 total, 2,483 passing, 0 failing, 14 skipped.

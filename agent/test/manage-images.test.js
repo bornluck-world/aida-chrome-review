@@ -74,6 +74,7 @@ test('/images lists only made pictures still on the disk, newest first, with the
     'old.png': 'aaaa',
     'new.png': 'bbbbbbbb',
     'mid.webp': 'cc',
+    'before.png': pngHeader(1248, 528),
     'pack.zip': 'zip',
   };
   for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
@@ -82,13 +83,14 @@ test('/images lists only made pictures still on the disk, newest first, with the
     'new.png': { name: 'new one.png', at: 3_000, kind: 'image', sessionId: 'gone', mediaType: 'image/png', model: 'gemini-3-pro-image', width: 1536, height: 1024 },
     'mid.webp': { name: 'mid.webp', at: 2_000, kind: 'image', sessionId: chat.id, mediaType: 'image/webp', model: null, width: -4, height: 'x' },
     'pack.zip': { name: 'pack.zip', at: 4_000, kind: 'zip', sessionId: chat.id },
+    'before.png': { name: 'before.png', at: 500, kind: 'image', sessionId: chat.id, mediaType: 'image/png', model: 'gpt-image-1' },
     'lost.png': { name: 'lost.png', at: 5_000, kind: 'image', sessionId: chat.id, model: 'm' },
   }));
 
   const res = await agent.fetch('/images', { headers: auth });
   assert.equal(res.status, 200);
   const { images } = await res.json();
-  assert.deepEqual(images.map((i) => i.stored), ['new.png', 'mid.webp', 'old.png'], 'pictures only, on the disk, newest first');
+  assert.deepEqual(images.map((i) => i.stored), ['new.png', 'mid.webp', 'old.png', 'before.png'], 'pictures only, on the disk, newest first');
   const by = Object.fromEntries(images.map((i) => [i.stored, i]));
   assert.deepEqual(by['old.png'], {
     stored: 'old.png', name: 'old one.png', model: 'gpt-image-1', mediaType: 'image/png', bytes: 4,
@@ -96,8 +98,11 @@ test('/images lists only made pictures still on the disk, newest first, with the
   });
   assert.equal(by['new.png'].conversation, null, 'its conversation is gone');
   assert.equal(by['new.png'].bytes, 8);
-  assert.equal(by['mid.webp'].width, null, 'a size that is not one is none');
+  assert.equal(by['mid.webp'].width, null, 'a size that is not one, and bytes that say none, are none');
   assert.equal(by['mid.webp'].height, null);
+  // Made before the size was kept: measured from the file.
+  assert.equal(by['before.png'].width, 1248);
+  assert.equal(by['before.png'].height, 528);
   assert.equal(by['mid.webp'].model, null);
   assert.ok(!JSON.stringify(images).includes('YWFh'), 'facts only, no picture');
 
@@ -434,5 +439,5 @@ test('the tab, its views, its search, and leaving it', () => {
   assert.match(panelCss, /\.image-grid \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(140px, 1fr\)\);/);
   assert.match(panelCss, /\.image-tile \{[^}]*aspect-ratio: 1;/);
   assert.match(panelCss, /\.image-tile-frame img \{[^}]*object-fit: contain;/);
-  assert.match(panelCss, /\.image-checker \{[^}]*#fff[^}]*conic-gradient\(#000/);
+  assert.match(panelCss, /\.image-checker \{[^}]*#fff[^}]*conic-gradient\(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0\)/);
 });

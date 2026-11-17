@@ -1532,7 +1532,7 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 - **By chat** groups them under each chat's name, the chat with the newest
   picture first; **All** is one grid, newest first.
 - **Square tiles,** as many across as the panel is wide. The picture is drawn
-  whole, with a white and black checkerboard where it doesn't reach and
+  whole, with a grey and white checkerboard where it doesn't reach and
   through anything transparent. Under it: the model, then
   `1536×1024 · 3:2 · 1.8 MB`. In All, the chat's name sits top left. **↗**
   top right opens the chat.
@@ -1542,8 +1542,8 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 - **Click a picture** to see it whole, with **↗ Open chat** top right. Esc, ✕
   or a click outside closes it.
 - **No Delete here.** Manage → Files → Downloads still has it.
-- **Size:** width and height are saved with each new picture. One made before
-  that shows only its file size.
+- **Size:** width and height are saved with each new picture; one made before
+  that is measured from its file.
 
 - **Order.** Conversations with a turn running come first, then the one chatted
   in most recently. That is the time of its last message, not of its last

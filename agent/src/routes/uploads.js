@@ -9,6 +9,7 @@ import { readDownloads, downloadPath, removeDownload } from '../downloads.js';
 import { PREVIEW_MAX_BYTES, previewType } from './files.js';
 import { shownRecord, reachShown, kindOf } from '../chat/show.js';
 import { isSessionId } from '../sessions/store.js';
+import { imageDimensions } from '../chat/image-dims.js';
 import { log } from '../logger.js';
 
 /**
@@ -203,10 +204,31 @@ export function uploadRoutes(ctx) {
   /**
    * Manage → Image (D420): the pictures an image model made (`generate_image`,
    * `kind: 'image'` in the downloads index), newest first, with what made each,
-   * its size and the conversation that asked. Facts only: each tile reads its
+   * its size and the conversation that asked. A picture made before its size
+   * was kept is measured from its file. Facts only: each tile reads its
    * picture through the preview below, when it comes into view. A picture whose
    * file is gone is left out; Manage → Files → Downloads still lists it.
    */
+  /**
+   * A picture's width and height from the head of its file (D420), for one
+   * made before they were kept in the index. 256 KB reaches a JPEG's frame
+   * header past a large EXIF block; null when it says none.
+   */
+  const measure = async (path) => {
+    try {
+      const handle = await open(path, 'r');
+      try {
+        const head = Buffer.alloc(256 * 1024);
+        const { bytesRead } = await handle.read(head, 0, head.length, 0);
+        return imageDimensions(head.subarray(0, bytesRead));
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      return null;
+    }
+  };
+
   router.get('/images', async (_req, res) => {
     const index = readDownloads(home());
     const pixels = (n) => (Number.isInteger(n) && n > 0 ? n : null);
@@ -221,14 +243,15 @@ export function uploadRoutes(ctx) {
         return null;
       }
       const session = typeof line.sessionId === 'string' ? ctx.sessions.get(line.sessionId) : null;
+      const kept = pixels(line.width) && pixels(line.height) ? { width: line.width, height: line.height } : await measure(path);
       return {
         stored,
         name: typeof line.name === 'string' && line.name ? line.name : stored,
         model: typeof line.model === 'string' && line.model ? line.model : null,
         mediaType: typeof line.mediaType === 'string' ? line.mediaType : null,
         bytes: info.size,
-        width: pixels(line.width),
-        height: pixels(line.height),
+        width: kept?.width ?? null,
+        height: kept?.height ?? null,
         at: Number.isFinite(line.at) ? line.at : Math.round(info.mtimeMs),
         conversation: session ? { id: session.id, title: session.title } : null,
       };

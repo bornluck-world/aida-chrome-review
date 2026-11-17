@@ -4515,7 +4515,7 @@ html[data-web] body.panel {
 /*
   Manage → Image (D420): square tiles, as many across as the panel's width
   takes. The picture is drawn whole in the space above the strip; what it
-  leaves, and anything transparent in it, shows a white and black checkerboard.
+  leaves, and anything transparent in it, shows a grey and white checkerboard.
 */
 .image-list { display: flex; flex-direction: column; gap: 6px; }
 .image-grid {
@@ -4523,9 +4523,10 @@ html[data-web] body.panel {
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   gap: 6px;
 }
+/* Grey and white, the usual mark of transparency. */
 .image-checker {
   background-color: #fff;
-  background-image: conic-gradient(#000 25%, #fff 0 50%, #000 0 75%, #fff 0);
+  background-image: conic-gradient(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0);
   background-size: 16px 16px;
 }
 .image-tile {
