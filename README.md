@@ -1134,9 +1134,11 @@ drawn ([D417](SUMMARIZE.md#d417)).
   there's no mask setting, so the agent sends the mask as one more picture,
   black and white (white = redraw), and tells the model what it means
   ([D421](SUMMARIZE.md#d421)). Measured on Antigravity, it changed exactly the
-  marked one of two identical squares. It's a guide, not a pixel mask. On a
-  Codex sign-in and OpenRouter there's no mask: say in the prompt what to
-  change and what to keep. Usable: a picture attached in this conversation, wherever
+  marked one of two identical squares. It's a guide, not a pixel mask. The
+  same goes for **OpenRouter's Gemini models** (`google/gemini-…`), measured
+  the same way ([D422](SUMMARIZE.md#d422)); the mask counts as one of the
+  model's pictures. On a Codex sign-in and OpenRouter's other models there's
+  no mask: say in the prompt what to change and what to keep. Usable: a picture attached in this conversation, wherever
   it is; anything in `.aida/uploads/` or `.aida/downloads/` (made here); and
   pictures in the conversation's working folder. Any other path is refused, so
   the model can't send another file on the machine to the vendor. A new picture

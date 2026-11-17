@@ -488,6 +488,63 @@ test('D421: on Gemini the mask goes as a black-and-white picture after the other
   assert.match(no.payload.detail, /takes no mask/);
 });
 
+test('D421: through OpenRouter, only Google\'s Gemini models take the guide mask, with room for it among their pictures', async (t) => {
+  const home = tempHome(t);
+  const uploads = join(home, 'uploads');
+  mkdirSync(uploads, { recursive: true });
+  writeFileSync(join(uploads, 'photo.png'), encodePng(rgba(4, 2, () => [0, 0, 255, 255])));
+  writeFileSync(join(uploads, 'mask.png'), encodePng(rgba(4, 2, (x) => [0, 0, 0, x >= 2 ? 0 : 255])));
+  const refs = (max) => ({ input_references: { type: 'range', min: 0, max }, aspect_ratio: { type: 'enum', values: ['1:1'] } });
+  const PARAMS = { 'google/gemini-3.1-flash-image': refs(3), 'google/gemini-tiny': refs(1), 'acme/draw-1': refs(4) };
+  const router = (first = 'google/gemini-3.1-flash-image') => ({
+    ...fakeMaker(),
+    type: 'openrouter-key',
+    pictureModels: () => [first],
+    imageParamsOf: (m) => PARAMS[m] ?? null,
+  });
+
+  assert.equal(maskKind(router(), 'google/gemini-3.1-flash-image'), 'guide');
+  assert.equal(maskKind(router()), 'guide', 'the key\'s first ticked, when none is named');
+  assert.equal(maskKind(router(), 'acme/draw-1'), null, 'not Gemini: untried, so none');
+  assert.equal(maskKind(router(), 'google/gemini-tiny'), null, 'no room for a second picture');
+
+  const tool = imageTool(router(), { model: 'google/gemini-3.1-flash-image' }).input_schema.properties;
+  assert.match(tool.mask_image.description, /shown the mask as one more picture/);
+  assert.match(tool.reference_images.description, /^Up to 3 pictures.*With a mask, up to 2: the mask is sent as one more\.$/);
+  const plain = imageTool(router(), { model: 'acme/draw-1' }).input_schema.properties;
+  assert.equal(plain.mask_image, undefined);
+  assert.doesNotMatch(plain.reference_images.description, /mask/);
+
+  const p = router();
+  const made = await makeImage({ provider: p, model: 'google/gemini-3.1-flash-image', input: { prompt: 'make it green', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(made.payload.status, 'created');
+  assert.equal(p.asked[0].references.length, 2);
+  assert.equal(p.asked[0].prompt, `make it green\n\n${MASK_GUIDE_PROMPT}`);
+  assert.equal('mask' in p.asked[0], false);
+  assert.equal(p.asked[0].model, 'google/gemini-3.1-flash-image');
+
+  // The chat's Settings chose the Gemini model, though the key's first ticked is another: still the guide.
+  const chosen = router('acme/draw-1');
+  await makeImage({ provider: chosen, model: 'google/gemini-3.1-flash-image', input: { prompt: 'x', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(chosen.asked[0].references.length, 2, 'the mask was not dropped');
+
+  // Three pictures and a mask is four, and this model takes three.
+  const full = router();
+  const over = await makeImage({ provider: full, model: 'google/gemini-3.1-flash-image', input: { prompt: 'x', reference_images: ['photo.png', 'photo.png', 'photo.png'], mask_image: 'mask.png' }, home });
+  assert.equal(over.payload.detail, 'This image model takes at most 3 pictures, and the mask is sent as one of them: pass at most 2 in reference_images.');
+  assert.equal(full.asked.length, 0);
+
+  const other = await makeImage({ provider: router(), model: 'acme/draw-1', input: { prompt: 'x', reference_images: ['photo.png'], mask_image: 'mask.png' }, home });
+  assert.match(other.payload.detail, /takes no mask/);
+
+  // Settings → Image's OpenRouter column says it for the model that draws.
+  const cell = (model) => pictureParams({ offered: true, type: 'openrouter-key', imageProvider: router(), model }).params.find((r) => r.name === 'mask_image').openrouter;
+  assert.match(cell('google/gemini-3.1-flash-image').note, /guide picture/);
+  assert.equal(cell('acme/draw-1'), null);
+  const none = pictureParams({ offered: true, type: 'codex-key', imageProvider: { type: 'codex-key' } }, { openrouterKeys: true });
+  assert.match(none.params.find((r) => r.name === 'mask_image').openrouter.note, /^Gemini models only/);
+});
+
 test('D421: Settings → Image says Gemini takes a mask as a guide', () => {
   const row = imageParamsTable().find((r) => r.name === 'mask_image');
   assert.deepEqual(row.gemini.values, ['a PNG']);

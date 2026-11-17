@@ -418,6 +418,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D419](#d419) | A conversation opens on its last 10 turns (was 40 messages); reaching the top loads 10 more; while you are up in turns you loaded, nothing scrolls you back to the end (a reply, another device, a sync's rebuild) until you scroll down, press the end dot, send or open another chat | 2026-11-17 |
 | [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a grey and white checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height, older ones are measured from the file | 2026-11-17 |
 | [D421](#d421) | `mask_image` on Gemini (Antigravity IDE and CLI, a Google key): no mask setting exists, so the mask goes as a black-and-white picture after the references (white = redraw) with words saying what it means; measured on Antigravity, 4 of 4. OpenRouter documents no mask (none of its 68 picture models lists one), so it gets none | 2026-11-17 |
+| [D422](#d422) | The guide mask (D421) on OpenRouter's Gemini models too: measured on `google/gemini-3.1-flash-image` with the user's key, 2 of 2, $0.068 a picture; offered on `google/gemini…` models that take at least two pictures, the mask counted as one of them; OpenRouter's other models still none | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23353,3 +23354,58 @@ OpenRouter reading; README's mask bullet says where each works.
   description unchanged; the Settings cell gone; and the guide listed as
   edited.
 - **Full suite** on macOS: 2,499 total, 2,485 passing, 0 failing, 14 skipped.
+
+## D422
+
+**The guide mask on OpenRouter's Gemini models.** 2026-11-17.
+
+Asked, after D421 left it open because a try is billed: "Testing it would
+charge your OpenRouter key, can test".
+
+**Measured** with the user's OpenRouter key (found by vendor; the key was
+never printed):
+- **Model:** `google/gemini-3.1-flash-image`, the model Antigravity drew with.
+- **Test:** the same two identical squares and a mask over one, sent with
+  exactly what `makeImage` sends: the picture, `maskGuide`'s black-and-white
+  picture, and `MASK_GUIDE_PROMPT` after the words.
+- **Result:** the marked square changed and the other didn't, both ways
+  round (2 of 2). The background moved by 0.1 on 255. Each picture took
+  8–11 s and cost $0.068, $0.137 in all.
+
+**Built** (`chat/images.js`):
+- **`maskKind(provider, model)`:** now `guide` for an OpenRouter key when the
+  drawing model is `google/gemini…` and takes at least two pictures
+  (`openrouterGuide`). The drawing model is the one named, else the key's
+  first ticked. Every other OpenRouter model is untried and still gets none.
+- **`takesMask(provider, model)` and `makeImage`** pass the chat's chosen
+  model through. Without it, a chat that chose a Gemini model on a key whose
+  first ticked model is another would be offered the mask and then drop it.
+- **Room for the guide:** it is one of the model's pictures, so with a mask
+  the call may name at most the model's count less one. More is refused in
+  words ("…the mask is sent as one of them: pass at most 2 in
+  reference_images").
+- **The OpenRouter tool** offers `mask_image` with the guide's description
+  (shared with Gemini's as `maskProperty`). Its `reference_images` description
+  adds "With a mask, up to N−1".
+- **Settings → Image, OpenRouter column:**
+  - **The drawing model is Gemini:** "as a black-and-white guide picture".
+  - **No model draws:** "Gemini models only".
+  - **Any other model:** none.
+
+**Tests** (`image-generation.test.js`, one more), with a fake key listing a
+Gemini model with room for 3, a Gemini model with room for 1, and another
+model:
+- **Who gets the mask:** guide for Gemini, named or first ticked; none for the
+  other model or the Gemini with room for 1.
+- **The tool:** `mask_image` and the reference note present, or absent.
+- **The guide is sent:** 2 pictures and the words, with no `mask` field. This
+  holds when the key's first ticked model is another, too.
+- **Refused:** three pictures plus a mask, refused in words; the other model
+  "takes no mask".
+- **Settings:** the OpenRouter column's cell.
+- **Mutation check:** 10 mutants, all killed. They covered: any OpenRouter
+  model; room for 1 enough; OpenRouter dropped; the room check off by one; the
+  tool's mask or note gone; the Settings cell gone, either way; the chosen
+  model ignored, at the offer and at the guide. The last one survived until
+  the "first ticked is another" case was added.
+- **Full suite** on macOS: 2,500 total, 2,486 passing, 0 failing, 14 skipped.

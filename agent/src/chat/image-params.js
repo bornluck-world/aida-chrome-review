@@ -158,7 +158,10 @@ function openrouterColumn(spec) {
     reference_images: any
       ? { default: 'none', values: ['as the model lists'], note: 'up to 16 on most' }
       : (spec.maxReferences > 0 ? { default: 'none', values: [`up to ${spec.maxReferences}`] } : null),
-    mask_image: null,
+    // Gemini models only, shown the mask as a guide picture (D421).
+    mask_image: any || spec.guideMask
+      ? { default: 'none', values: ['a PNG'], note: any ? 'Gemini models only, as a black-and-white guide picture' : 'as a black-and-white guide picture; followed closely, not to the pixel' }
+      : null,
   };
 }
 

@@ -224,9 +224,16 @@ Bearer token. One body for every picture model:
 inpainting field, and on 2026-11-17 none of the 68 models' `supported_parameters`
 listed one. The nearest is `markup`, an overlay marking where an edit applies,
 which the schema says only OpenAI gpt-image-2.6 honours; no model listed it that
-day. AIDA offers no mask through OpenRouter. The guide picture Gemini follows
-(D421) might work through OpenRouter's Gemini models, which take
-`input_references`, but it is untried there, and a try is billed to the key.
+day.
+
+**The guide mask on OpenRouter's Gemini models (D422):** measured on
+2026-11-17 with the user's key, on `google/gemini-3.1-flash-image`. It was the
+same test as on Antigravity: two identical squares, a mask over one, and the
+guide picture and words AIDA sends. The marked square changed and the other
+didn't, with the left marked and with the right (2 of 2). The background moved
+by 0.1 on 255. Each picture took 8–11 s and cost $0.068. AIDA offers the mask
+on Google's Gemini models there when the model takes at least two pictures.
+OpenRouter's other models are untried and get none.
 
 **The answer:** `{ "created", "data": [{ "b64_json", "media_type" }], "usage": { …, "cost" } }`.
 The picture is raw base64, not a data URL; `usage.cost` is in dollars. A failed

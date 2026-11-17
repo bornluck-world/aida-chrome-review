@@ -103,7 +103,8 @@ export function pictureStatus(route) {
 export function pictureParams(route, { openrouterKeys = false } = {}) {
   const family = route.offered ? imageFamily(route.imageProvider ?? route.type) : null;
   if (family === 'openrouter') {
-    return { family, model: route.model ?? null, params: imageParamsTable(openrouterSpec(route.imageProvider?.imageParamsOf?.(route.model))) };
+    const spec = openrouterSpec(route.imageProvider?.imageParamsOf?.(route.model));
+    return { family, model: route.model ?? null, params: imageParamsTable({ ...spec, guideMask: openrouterGuide(route.imageProvider, route.model) }) };
   }
   return { family, params: imageParamsTable(openrouterKeys ? null : undefined) };
 }
@@ -230,22 +231,23 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
             },
           }
           : {}),
-        ...(takesMask(provider)
-          ? {
-            mask_image: {
-              type: 'string',
-              description: 'Optional: a PNG the size of the first reference picture, transparent where that picture is to be redrawn'
-                + ' and opaque where it is kept, by path or file name. Needs `reference_images`.'
-                + (maskKind(provider) === 'guide'
-                  ? ' This image model has no mask of its own: it is shown the mask as one more picture, black and white, with words'
-                    + ' saying what it means. It follows it closely, but not to the pixel.'
-                  : ''),
-            },
-          }
-          : {}),
+        ...(takesMask(provider) ? { mask_image: maskProperty(maskKind(provider)) } : {}),
       },
       required: ['prompt'],
     },
+  };
+}
+
+/** `mask_image` as the model is told it: natively (D410), or shown as a guide picture (D421). */
+function maskProperty(kind) {
+  return {
+    type: 'string',
+    description: 'Optional: a PNG the size of the first reference picture, transparent where that picture is to be redrawn'
+      + ' and opaque where it is kept, by path or file name. Needs `reference_images`.'
+      + (kind === 'guide'
+        ? ' This image model has no mask of its own: it is shown the mask as one more picture, black and white, with words'
+          + ' saying what it means. It follows it closely, but not to the pixel.'
+        : ''),
   };
 }
 
@@ -282,6 +284,7 @@ function imageToolDescription(pictures) {
 function openrouterImageTool(provider, { pictures, model }) {
   const spec = openrouterSpecOf(provider, model);
   const maxRefs = Math.min(MAX_REFERENCES, spec.maxReferences);
+  const guide = maskKind(provider, model) === 'guide';
   return {
     name: IMAGE_TOOL,
     description: imageToolDescription(pictures) + (maxRefs ? '' : '\n\nThis image model takes no reference pictures: it draws from the prompt alone.'),
@@ -299,10 +302,12 @@ function openrouterImageTool(provider, { pictures, model }) {
           ? {
             reference_images: {
               type: 'array', items: { type: 'string' }, maxItems: maxRefs,
-              description: `Up to ${maxRefs} pictures to change or to take after, by path or file name.`,
+              description: `Up to ${maxRefs} pictures to change or to take after, by path or file name.`
+                + (guide ? ` With a mask, up to ${maxRefs - 1}: the mask is sent as one more.` : ''),
             },
           }
           : {}),
+        ...(guide ? { mask_image: maskProperty('guide') } : {}),
         transparent_background: {
           type: 'boolean',
           description: spec.transparent === 'native'
@@ -374,19 +379,32 @@ function checkOpenRouterParams(provider, input, model) {
  * and CLI, a Google key), which has no mask setting, so the mask goes as one
  * more picture, black and white, with words saying what it means (D421) —
  * measured on Antigravity, where gemini-3.1-flash-image changed the marked one
- * of two identical squares and left the rest, both ways round. Null elsewhere:
- * the Codex sign-in's endpoint is unmeasured, and OpenRouter documents no
- * mask.
+ * of two identical squares and left the rest, both ways round; and the same on
+ * OpenRouter's Gemini models (`openrouterGuide`). Null elsewhere: the Codex
+ * sign-in's endpoint is unmeasured, and OpenRouter documents no mask for its
+ * other models.
  */
-export function maskKind(provider) {
+export function maskKind(provider, model = null) {
   if (provider?.type === 'codex-key') return 'native';
   if (imageFamily(provider) === 'gemini') return 'guide';
+  if (provider?.type === 'openrouter-key' && openrouterGuide(provider, model)) return 'guide';
   return null;
 }
 
+/**
+ * Whether an OpenRouter picture model is shown a mask as a guide (D421):
+ * Google's Gemini models, which followed it there as on Antigravity
+ * (google/gemini-3.1-flash-image, 2 of 2), and only where the model takes a
+ * second picture for it. OpenRouter's other models are untried and get none.
+ */
+function openrouterGuide(provider, model = null) {
+  const drawing = model ?? provider?.pictureModels?.()[0] ?? null;
+  return typeof drawing === 'string' && drawing.startsWith('google/gemini') && openrouterSpecOf(provider, drawing).maxReferences >= 2;
+}
+
 /** Whether the drawing provider takes a mask, natively or as a guide. */
-export function takesMask(provider) {
-  return maskKind(provider) !== null;
+export function takesMask(provider, model = null) {
+  return maskKind(provider, model) !== null;
 }
 
 /** What a model shown a mask as a guide picture is told (D421): the words measured on Antigravity. */
@@ -615,7 +633,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (refused) return { payload: { status: 'refused', detail: refused }, note: 'No picture' };
   // A mask only where the backend takes one (D410), said rather than dropped.
   const askedMask = input?.mask_image ?? null;
-  if (askedMask !== null && !takesMask(provider)) {
+  if (askedMask !== null && !takesMask(provider, model)) {
     return { payload: { status: 'refused', detail: 'This image model takes no mask: say in the prompt what to change and what to keep.' }, note: 'No picture' };
   }
   const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
@@ -623,7 +641,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   // Gemini is shown the mask as a picture after the others, and told what it means (D421).
   let shown = references;
   let maskWords = null;
-  if (mask && maskKind(provider) === 'guide') {
+  if (mask && maskKind(provider, model) === 'guide') {
+    // The guide is one more picture, so it needs room among the model's (OpenRouter lists how many).
+    const room = provider?.type === 'openrouter-key' ? openrouterSpecOf(provider, model).maxReferences : Infinity;
+    if (references.length + 1 > room) {
+      return {
+        payload: { status: 'refused', detail: `This image model takes at most ${room} pictures, and the mask is sent as one of them: pass at most ${room - 1} in reference_images.` },
+        note: 'No picture',
+      };
+    }
     const guide = maskGuide(Buffer.from(mask.data, 'base64'), mask.path);
     if (guide.refused) return { payload: { status: 'refused', detail: guide.refused }, note: 'No picture' };
     shown = [...references, guide.reference];
@@ -646,7 +672,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       ...(outputFormat ? { outputFormat } : {}),
       ...(compression !== null ? { compression } : {}),
       references: shown,
-      ...(mask && maskKind(provider) === 'native' ? { mask } : {}),
+      ...(mask && maskKind(provider, model) === 'native' ? { mask } : {}),
       signal,
       // The picture model a chat's Settings chose, or the key's first ticked (D385).
       ...(model ? { model } : {}),
