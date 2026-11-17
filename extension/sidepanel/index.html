@@ -1361,6 +1361,7 @@
         <button class="chat-tab" id="manageTabTasks" type="button" aria-selected="false">Scheduler List</button>
         <button class="chat-tab" id="manageTabFiles" type="button" aria-selected="false">Files</button>
         <button class="chat-tab" id="manageTabMemory" type="button" aria-selected="false">Memory</button>
+        <button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1447,6 +1448,28 @@
         <input type="search" class="manage-search" id="manageMemorySearch" placeholder="Search memory or conversation" aria-label="Search memory" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageMemoryNote" hidden></p>
         <div class="section-list" id="manageMemoryList"></div>
+      </section>
+
+      <!--
+        Image (D420): the pictures an image model made in a chat, as a grid of
+        square tiles, by chat or all together, newest first. A tile reads its
+        picture when it comes into view; a click shows it whole.
+      -->
+      <section class="chat-section" id="manageImagesPanel" hidden>
+        <div class="models-head">
+          <strong>Images <span class="section-count" id="manageImageCount"></span></strong>
+          <button type="button" class="icon-button manage-refresh" id="manageImageRefresh" title="Read the pictures again">Refresh</button>
+        </div>
+        <div class="manage-caption-row">
+          <span class="models-caption">Pictures an image model made in a chat, newest first. Click one to see it whole; ↗ opens its chat.</span>
+          <nav class="manage-views" aria-label="How the pictures are listed">
+            <button class="models-tab active" id="manageImageByChat" type="button" aria-selected="true">By chat</button>
+            <button class="models-tab" id="manageImageAll" type="button" aria-selected="false">All</button>
+          </nav>
+        </div>
+        <input type="search" class="manage-search" id="manageImageSearch" placeholder="Search chat, model or name" aria-label="Search pictures" spellcheck="false" autocomplete="off" />
+        <p class="task-error" id="manageImageNote" hidden></p>
+        <div class="image-list" id="manageImageList"></div>
       </section>
     </section>
 

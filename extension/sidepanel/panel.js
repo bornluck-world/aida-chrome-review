@@ -16612,7 +16612,7 @@ let manageTimer = null;
 let managePoll = null;
 const MANAGE_POLL_MS = 30_000;
 /** What is typed in each list's search box; filtered here, so a read keeps it. */
-let manageSearch = { chats: '', tasks: '', files: '', memory: '' };
+let manageSearch = { chats: '', tasks: '', files: '', memory: '', images: '' };
 /** Which Manage tab is showing; Files is read only while it is. */
 let manageSection = 'chats';
 /** `.aida/uploads/`, as `/uploads` last said. */
@@ -17144,7 +17144,7 @@ function refreshManageSoon() {
 }
 
 /** Each Manage list's search box (D412). */
-const MANAGE_SEARCH_BOXES = { chats: 'manageChatSearch', tasks: 'manageTaskSearch', files: 'manageFileSearch', memory: 'manageMemorySearch' };
+const MANAGE_SEARCH_BOXES = { chats: 'manageChatSearch', tasks: 'manageTaskSearch', files: 'manageFileSearch', memory: 'manageMemorySearch', images: 'manageImageSearch' };
 
 /**
  * A tab left keeps no search (D412): its box is emptied and its list drawn
@@ -17159,6 +17159,7 @@ function clearManageSearch(list) {
   manageSearch = { ...manageSearch, [list]: '' };
   if (list === 'memory') renderManageMemory();
   else if (list === 'files') renderManageFiles();
+  else if (list === 'images') renderManageImages();
   else renderManage();
 }
 
@@ -17171,6 +17172,7 @@ function setManageSection(name) {
     ['tasks', 'manageTabTasks', 'manageTasksPanel'],
     ['files', 'manageTabFiles', 'manageFilesPanel'],
     ['memory', 'manageTabMemory', 'manageMemoryPanel'],
+    ['images', 'manageTabImages', 'manageImagesPanel'],
   ]) {
     const selected = id === name;
     if (!el(panel)) continue;
@@ -17180,6 +17182,8 @@ function setManageSection(name) {
   }
   if (name === 'files') loadManageFileView();
   if (name === 'memory') loadManageMemory();
+  if (name === 'images') loadManageImages();
+  else if (left === 'images') leaveManageImages();
 }
 
 function setManageTaskView(view) {
@@ -17550,6 +17554,347 @@ el('manageFilesDownloads')?.addEventListener('click', () => setManageFileView('d
 el('manageViewQueue')?.addEventListener('click', () => setManageTaskView('queue'));
 el('manageViewByChat')?.addEventListener('click', () => setManageTaskView('bychat'));
 
+/* ---------- Manage → Image (D420) ---------- */
+
+/** What `/images` last said: the pictures an image model made, newest first. */
+let manageImages = [];
+/** `bychat` or `all`. */
+let manageImageView = 'bychat';
+/**
+ * This visit's thumbnails, by stored name: a promise of an object URL, or of
+ * null when the picture could not be read. Nothing is kept past the visit —
+ * opening the tab or Refresh reads every picture afresh.
+ */
+let manageImageThumbs = new Map();
+let manageImageObserver = null;
+
+/** How large a thumbnail is drawn, on its longer side, in CSS pixels. */
+const IMAGE_THUMB_EDGE = 256;
+
+/** What a picture is found by: its conversation, the model that made it, and its names. */
+function manageImageFields(image) {
+  return [image.conversation?.title || 'Untitled conversation', image.model, image.name, image.stored];
+}
+
+/**
+ * By chat: one group a conversation, the one with the newest picture first,
+ * and each group's pictures newest first. A picture whose conversation is gone
+ * is grouped with the others like it.
+ */
+function manageImageGroups(images) {
+  const groups = new Map();
+  for (const image of [...images].sort((a, b) => (b.at ?? 0) - (a.at ?? 0))) {
+    const key = image.conversation?.id ?? '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(image);
+  }
+  return [...groups.values()];
+}
+
+/** The strip under a tile: the model, then `1536×1024 · 3:2 · 1.8 MB`. */
+function manageImageFacts(image) {
+  return {
+    model: image.model || 'Image model',
+    size: [pictureShape(image.width, image.height), formatBytes(image.bytes)].filter(Boolean).join(' · '),
+  };
+}
+
+async function loadManageImages() {
+  const res = await send(MSG.IMAGES);
+  if (!res.ok) {
+    showError(el('manageImageList'), `Could not read the pictures: ${explainReply(res)}`);
+    return;
+  }
+  manageImages = Array.isArray(res.data?.images) ? res.data.images : [];
+  forgetManageImageThumbs();
+  renderManageImages();
+}
+
+/** Off the tab: stop watching tiles, and let this visit's thumbnails go. */
+function leaveManageImages() {
+  manageImageObserver?.disconnect();
+  manageImageObserver = null;
+  forgetManageImageThumbs();
+  closeImagePreview();
+}
+
+function forgetManageImageThumbs() {
+  for (const url of manageImageThumbs.values()) url.then((u) => { if (u) URL.revokeObjectURL(u); });
+  manageImageThumbs = new Map();
+}
+
+function setManageImageView(view) {
+  manageImageView = view;
+  for (const [id, btn] of [['bychat', 'manageImageByChat'], ['all', 'manageImageAll']]) {
+    el(btn)?.classList.toggle('active', id === view);
+    el(btn)?.setAttribute('aria-selected', String(id === view));
+  }
+  renderManageImages();
+}
+
+function renderManageImages() {
+  const list = el('manageImageList');
+  if (!list) return;
+  const found = manageImages.filter((image) => manageMatches(manageSearch.images, manageImageFields(image)));
+  if (list.classList.contains('has-error')) showError(list, '');
+  list.replaceChildren();
+  if (!manageImages.length) list.textContent = 'No pictures yet. Pictures an image model makes in a chat appear here.';
+  else if (!found.length) list.textContent = `No picture matches “${manageSearch.images.trim()}”.`;
+  else if (manageImageView === 'all') list.append(manageImageGrid(found, { showChat: true }));
+  else for (const group of manageImageGroups(found)) list.append(manageImageGroupHead(group), manageImageGrid(group, { showChat: false }));
+  if (el('manageImageCount')) el('manageImageCount').textContent = manageShown(found.length, manageImages.length, manageSearch.images);
+  watchManageImageTiles(list);
+}
+
+/** By chat's heading: the conversation, which opens it, and how many pictures. */
+function manageImageGroupHead(group) {
+  const chat = group[0].conversation;
+  const head = document.createElement('div');
+  head.className = 'manage-group';
+  const title = document.createElement(chat ? 'button' : 'span');
+  title.className = chat ? 'linky manage-group-title' : 'manage-group-title';
+  title.textContent = chat ? (chat.title || 'Untitled conversation') : 'A conversation no longer here';
+  if (chat) {
+    title.type = 'button';
+    title.title = 'Open this conversation';
+    title.addEventListener('click', () => openFromManage(chat.id, 'conversation'));
+  }
+  const count = document.createElement('span');
+  count.className = 'manage-group-count';
+  count.textContent = manageCount(group.length, 'picture');
+  head.append(title, count);
+  return head;
+}
+
+function manageImageGrid(images, opts) {
+  const grid = document.createElement('div');
+  grid.className = 'image-grid';
+  grid.append(...images.map((image) => manageImageTile(image, opts)));
+  return grid;
+}
+
+/**
+ * One picture as a square: the picture whole on a checkerboard, with the
+ * conversation's name top left in All and ↗ to it top right; under it, what
+ * made it and its size. The picture comes later, when the tile is in view.
+ */
+function manageImageTile(image, { showChat }) {
+  const tile = document.createElement('figure');
+  tile.className = 'image-tile';
+  tile.dataset.stored = image.stored;
+
+  const pic = document.createElement('div');
+  pic.className = 'image-tile-pic image-checker';
+  const frame = document.createElement('button');
+  frame.type = 'button';
+  frame.className = 'image-tile-frame';
+  frame.title = 'See it whole';
+  frame.setAttribute('aria-label', `See ${image.name} whole`);
+  const wait = document.createElement('span');
+  wait.className = 'image-tile-wait';
+  wait.textContent = 'loading…';
+  frame.append(wait);
+  frame.addEventListener('click', () => openImagePreview(image));
+  pic.append(frame);
+
+  const chat = image.conversation;
+  if (showChat) {
+    const name = document.createElement('span');
+    name.className = 'image-tile-chat';
+    name.textContent = chat ? (chat.title || 'Untitled conversation') : 'No conversation';
+    name.title = name.textContent;
+    pic.append(name);
+  }
+  if (chat) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'image-tile-open';
+    open.textContent = showChat ? '↗ Chat' : '↗';
+    open.title = 'Open chat';
+    open.setAttribute('aria-label', `Open ${chat.title || 'the conversation'}`);
+    open.addEventListener('click', () => openFromManage(chat.id, 'conversation'));
+    pic.append(open);
+  }
+
+  const facts = manageImageFacts(image);
+  const strip = document.createElement('figcaption');
+  strip.className = 'image-tile-strip';
+  const model = document.createElement('span');
+  model.className = 'image-tile-model';
+  model.textContent = facts.model;
+  model.title = facts.model;
+  const size = document.createElement('span');
+  size.className = 'image-tile-size';
+  size.textContent = facts.size;
+  strip.append(model, size);
+
+  tile.append(pic, strip);
+  return tile;
+}
+
+/**
+ * Read each tile's picture as it comes within a screen of the view, once.
+ * Watched within the section that scrolls, so the margin reaches below it.
+ */
+function watchManageImageTiles(list) {
+  manageImageObserver?.disconnect();
+  manageImageObserver = null;
+  const tiles = [...list.querySelectorAll('.image-tile')];
+  if (!tiles.length || typeof IntersectionObserver !== 'function') return;
+  manageImageObserver = new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      showManageImageThumb(entry.target);
+    }
+  }, { root: el('manageImagesPanel'), rootMargin: '100% 0px' });
+  for (const tile of tiles) manageImageObserver.observe(tile);
+}
+
+/** A tile's thumbnail: read once this visit, then drawn whole in its square. */
+async function showManageImageThumb(tile) {
+  const stored = tile.dataset.stored;
+  const image = manageImages.find((i) => i.stored === stored);
+  if (!image) return;
+  if (!manageImageThumbs.has(stored)) manageImageThumbs.set(stored, readManageImageThumb(image));
+  const url = await manageImageThumbs.get(stored);
+  const frame = tile.querySelector('.image-tile-frame');
+  if (!frame || !tile.isConnected) return;
+  if (!url) {
+    tile.classList.add('is-missing');
+    frame.querySelector('.image-tile-wait').textContent = 'could not be read';
+    return;
+  }
+  const img = document.createElement('img');
+  img.alt = image.name;
+  img.decoding = 'async';
+  img.src = url;
+  frame.replaceChildren(img);
+}
+
+async function readManageImageThumb(image) {
+  const res = await send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored });
+  if (!res.ok || typeof res.data?.data !== 'string') return null;
+  const blob = blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png');
+  const small = await imageThumb(blob).catch(() => null);
+  return URL.createObjectURL(small ?? blob);
+}
+
+/**
+ * A picture made small for its tile: at most IMAGE_THUMB_EDGE CSS pixels on its
+ * longer side (twice that on a sharp screen), as WebP so transparency stays.
+ * One already that small is used as it is.
+ */
+async function imageThumb(blob, edge = IMAGE_THUMB_EDGE * Math.min(2, globalThis.devicePixelRatio || 1)) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1) return blob;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = new OffscreenCanvas(width, height);
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, width, height);
+    return await canvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** The preview on screen, and how to put it away. */
+let imagePreview = null;
+
+/**
+ * A picture whole, over the panel, on the checkerboard: its conversation and
+ * ↗ Open chat along the top, ✕ to close, what made it and its size beneath.
+ * Read afresh; Esc, ✕ or a click outside it closes it.
+ */
+function openImagePreview(image) {
+  closeImagePreview();
+  const shade = document.createElement('div');
+  shade.className = 'image-preview';
+  shade.setAttribute('role', 'dialog');
+  shade.setAttribute('aria-modal', 'true');
+  shade.setAttribute('aria-label', image.name);
+  const box = document.createElement('div');
+  box.className = 'image-preview-box';
+
+  const top = document.createElement('div');
+  top.className = 'image-preview-top';
+  const chat = image.conversation;
+  const title = document.createElement('span');
+  title.className = 'image-preview-chat';
+  title.textContent = chat ? (chat.title || 'Untitled conversation') : 'No conversation';
+  top.append(title);
+  if (chat) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'linky image-preview-open';
+    open.textContent = '↗ Open chat';
+    open.addEventListener('click', () => {
+      closeImagePreview();
+      openFromManage(chat.id, 'conversation');
+    });
+    top.append(open);
+  }
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'icon-button image-preview-close';
+  close.textContent = '✕';
+  close.title = 'Close';
+  close.setAttribute('aria-label', 'Close');
+  close.addEventListener('click', () => closeImagePreview());
+  top.append(close);
+
+  const pic = document.createElement('div');
+  pic.className = 'image-preview-pic image-checker';
+  const wait = document.createElement('span');
+  wait.className = 'image-tile-wait';
+  wait.textContent = 'loading…';
+  pic.append(wait);
+
+  const facts = manageImageFacts(image);
+  const foot = document.createElement('div');
+  foot.className = 'image-preview-facts';
+  foot.textContent = [facts.model, facts.size, image.name].filter(Boolean).join(' · ');
+
+  box.append(top, pic, foot);
+  shade.append(box);
+  shade.addEventListener('click', (event) => { if (event.target === shade) closeImagePreview(); });
+  const onKey = (event) => { if (event.key === 'Escape') closeImagePreview(); };
+  document.addEventListener('keydown', onKey);
+  document.body.append(shade);
+  const state = { shade, onKey, url: null };
+  imagePreview = state;
+  close.focus();
+
+  send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored }).then((res) => {
+    if (imagePreview !== state) return;
+    if (!res.ok || typeof res.data?.data !== 'string') {
+      showError(pic, `Could not read it: ${explainReply(res)}`);
+      return;
+    }
+    state.url = URL.createObjectURL(blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png'));
+    const img = document.createElement('img');
+    img.alt = image.name;
+    img.src = state.url;
+    pic.replaceChildren(img);
+  });
+  return state;
+}
+
+function closeImagePreview() {
+  if (!imagePreview) return;
+  const { shade, onKey, url } = imagePreview;
+  imagePreview = null;
+  document.removeEventListener('keydown', onKey);
+  shade.remove();
+  if (url) URL.revokeObjectURL(url);
+}
+
+el('manageTabImages')?.addEventListener('click', () => setManageSection('images'));
+el('manageImageByChat')?.addEventListener('click', () => setManageImageView('bychat'));
+el('manageImageAll')?.addEventListener('click', () => setManageImageView('all'));
+
 /* ---------- Manage → Memory (D399) ---------- */
 
 /** What `/memory` last said: the long-term lines, and every chat's short-term list. */
@@ -17728,13 +18073,14 @@ async function refreshManageList(button, load) {
   }
 }
 
-for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()], ['manageMemoryRefresh', () => loadManageMemory()]]) {
+for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()], ['manageMemoryRefresh', () => loadManageMemory()], ['manageImageRefresh', () => loadManageImages()]]) {
   el(id)?.addEventListener('click', (e) => refreshManageList(e.currentTarget, load));
 }
-for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files'], ['manageMemorySearch', 'memory']]) {
+for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files'], ['manageMemorySearch', 'memory'], ['manageImageSearch', 'images']]) {
   el(id)?.addEventListener('input', (e) => {
     manageSearch = { ...manageSearch, [list]: e.target.value };
     if (list === 'memory') renderManageMemory();
+    else if (list === 'images') renderManageImages();
     else renderManage();
   });
 }

@@ -1507,7 +1507,7 @@ to plan something and remind you, or to move a reminder to Friday.
 
 ### Manage
 
-**Manage**, beside Chat, lists everything at once in four tabs: **Chat List**
+**Manage**, beside Chat, lists everything at once in five tabs: **Chat List**
 (every conversation), **Scheduler List** (every task), **Files**, with
 **Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
 or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)),
@@ -1516,7 +1516,8 @@ with how many chats leave it out and the chat a line came from; or
 **Short-term**, every chat's lines **By chat** or **All** together, newest
 first, where **Make long-term** moves a line to the shared list and **Copy to
 long-term** copies a summary. In By chat a chat's lines can be dragged into
-order. Each list redraws when something changes on any device, and
+order. **Image** shows the pictures an image model made ([D420](SUMMARIZE.md#d420)).
+Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,
 soonest first) or **By chat** (every task, by conversation) sits at the right
@@ -1524,6 +1525,25 @@ of the line under the heading ([D372](SUMMARIZE.md#d372)). Each tab has its
 own search box; leaving a tab empties its box, so a tab comes back listing
 everything. The views inside a tab (Uploads/Downloads, Long-term/Short-term,
 Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
+
+**Image** ([D420](SUMMARIZE.md#d420)):
+- **What's listed:** only pictures `generate_image` made, still in
+  `.aida/downloads`. Uploads and packs aren't listed.
+- **By chat** groups them under each chat's name, the chat with the newest
+  picture first; **All** is one grid, newest first.
+- **Square tiles,** as many across as the panel is wide. The picture is drawn
+  whole, with a white and black checkerboard where it doesn't reach and
+  through anything transparent. Under it: the model, then
+  `1536×1024 · 3:2 · 1.8 MB`. In All, the chat's name sits top left. **↗**
+  top right opens the chat.
+- **Pictures load as you scroll:** a tile reads its picture when it comes
+  within a screen of the view, as a small thumbnail. Nothing is kept, so
+  opening the tab or Refresh reads them again.
+- **Click a picture** to see it whole, with **↗ Open chat** top right. Esc, ✕
+  or a click outside closes it.
+- **No Delete here.** Manage → Files → Downloads still has it.
+- **Size:** width and height are saved with each new picture. One made before
+  that shows only its file size.
 
 - **Order.** Conversations with a turn running come first, then the one chatted
   in most recently. That is the time of its last message, not of its last

@@ -416,6 +416,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D417](#d417) | A picture's card in the chat (made by `generate_image` or shown by `show_files`) says its width×height and ratio beside its model and bytes; both tools tell the model the width and height | 2026-11-17 |
 | [D418](#d418) | The model looks at a picture when it decides to: `show_files` with `see: true` sends the pictures among the files to it with the result, in the same turn (up to 4, 5 MB each), its card says "Model saw it"; each provider takes them its own way; a saved record now keeps a picture's size (D417's gap) | 2026-11-17 |
 | [D419](#d419) | A conversation opens on its last 10 turns (was 40 messages); reaching the top loads 10 more; while you are up in turns you loaded, nothing scrolls you back to the end (a reply, another device, a sync's rebuild) until you scroll down, press the end dot, send or open another chat | 2026-11-17 |
+| [D420](#d420) | Manage → Image: the pictures `generate_image` made, By chat (newest chat first) or All (newest first), as square tiles: the picture whole on a white and black checkerboard, the strip under it saying model and `w×h · ratio · size`, the chat's name top left in All, ↗ to the chat top right; tiles read a thumbnail as they come into view, nothing cached; a click shows it whole; no Delete; new pictures keep their width and height | 2026-11-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23168,3 +23169,99 @@ expect `rebuildInPlace`.
   clears removed; a rebuild at the end keeping place; the start not searched
   past a removed line; loading 40 messages; the start forgotten.
 - **Full suite** on macOS: 2,484 total, 2,470 passing, 0 failing, 14 skipped.
+
+## D420
+
+**Manage → Image.** 2026-11-17.
+
+Asked: "Manage -> Image; only handle the image generate by image model; by
+chat -> latest chat first; all -> latest image; show image using grid system/
+flex based on width, 1x1 but content fit full, those whitespace use
+transparent(white black box), load list, preview use thumb, load observation
+intersection, show which model, size, wxh within 1x1". Settled with the user
+before building:
+- only new pictures matter (no search of `uploads/` for older ones);
+- size is the file's size, with w×h and the ratio;
+- a click on the picture previews it, and ↗ Open chat sits top right;
+- no Delete;
+- no thumbnail cache, always read afresh;
+- the strip goes under the picture, so the picture's area is the square less
+  the strip, and it's always shown;
+- in All, the chat's name sits top left.
+
+**Agent:**
+- `generate_image` writes `width` and `height` into its downloads index line,
+  measured from the bytes as the card's were (D417). Bytes whose size can't be
+  read get neither.
+- **`GET /images`** (`routes/uploads.js`) lists the `kind: 'image'` lines whose
+  file is still there, newest first, as `{ stored, name, model, mediaType,
+  bytes, width, height, at, conversation }`. It carries facts only, never the
+  picture. A width or height that isn't a positive integer is null. A
+  conversation the store doesn't have is null. A picture whose file is gone is
+  left out (Downloads still lists it, to clear).
+- The model's note after a picture now names Manage → Image too.
+
+**Panel** (`MSG.IMAGES` → `listImages()` → `/images`):
+- **The tab:** a fifth Manage tab, Image, with By chat | All, a search (chat,
+  model, name) emptied on leaving as the others are (D412), and Refresh.
+- **By chat** (`manageImageGroups`): pictures sorted newest first, then grouped
+  by conversation in that order. So the chat with the newest picture comes
+  first, and each group is newest first. The heading is the chat's name, which
+  opens it, and how many pictures; a gone chat's pictures go under "A
+  conversation no longer here".
+- **All:** one grid, newest first.
+- **The grid:** `repeat(auto-fill, minmax(140px, 1fr))`. Each tile is a
+  `figure` with `aspect-ratio: 1`:
+  - **the picture's area,** a button that previews, with the picture
+    `object-fit: contain` on a 16px white/black checkerboard
+    (`.image-checker`);
+  - **the chat's name** top left, in All only, cut with … and whole on hover;
+  - **↗ top right** (`↗ Chat` in All), which opens the chat;
+  - **a `figcaption` strip under it,** with the model (or "Image model") and
+    `pictureShape(w, h) · formatBytes(bytes)`: `1536×1024 · 3:2 · 1.8 MB`,
+    just the size when w×h wasn't kept.
+- **Thumbnails** (`watchManageImageTiles`, `showManageImageThumb`):
+  - An IntersectionObserver rooted on the scrolling section with
+    `rootMargin: '100% 0px'` reads a tile's picture once, the first time it
+    comes within a screen, and stops watching it.
+  - The picture comes through the download preview and is made small by
+    `imageThumb`: at most 256 CSS px on its longer side (×2 on a sharp screen),
+    WebP at 0.85 so transparency stays. A picture already that small is used
+    as it is.
+  - Thumbnails are kept only for the visit, so a search's redraw doesn't read
+    them again. Opening the tab, Refresh and leaving let them all go (object
+    URLs revoked).
+  - A picture that can't be read says "could not be read" on its tile.
+- **The preview** (`openImagePreview`): an overlay with the chat's name, ↗ Open
+  chat and ✕ along the top, the picture whole on the checkerboard, read
+  afresh, and `model · w×h · ratio · size · name` under it. Esc, ✕ or a click
+  outside the box closes it and revokes its URL. A failed read is shown
+  dismissably, where the picture would be.
+- **No Delete** in the tab or the preview.
+
+**Tests** (`manage-images.test.js`, 13):
+- **Agent:** the index keeps w×h, and unreadable bytes get none. `/images`
+  returns pictures only, on the disk, newest first, every field, a gone chat
+  as null, a bad size as null, no bytes, and needs the token. The worker
+  handler is wired.
+- **Panel, over a small DOM:**
+  - By chat order and headings, with no chat name on tiles and ↗ alone; All
+    order, names top left, ↗ Chat;
+  - the strip and the square's two parts; no delete anywhere;
+  - the observer's root and margin, each tile read once, unwatched, kept
+    across a search, and let go on a load or leaving;
+  - an unreadable tile;
+  - the preview: its top row, facts, Esc (stops listening and revokes), ✕, a
+    click inside vs outside, Open chat, a gone chat, and a failed read;
+  - the empty and no-match words;
+  - `imageThumb` at 256 and 512 px, WebP, and a small picture kept;
+  - the markup, the wiring and the CSS.
+- `manage-ui` now expects five tabs.
+- **Mutation check:** 22 mutants, all killed. They covered the route's
+  filter, missing file, order and size check; the index's w×h; the grouping's
+  sort; the chat name in By chat; ↗'s label; the margin; the unwatch; the
+  visit's thumbnails; Refresh forgetting them; leaving not disconnecting; Esc
+  left listening; any click closing; the strip without w×h; leaving the tab
+  not let go; the search not emptied; a thumbnail larger than the picture; PNG
+  thumbnails; the preview's URL kept; and ↗ for a gone chat.
+- **Full suite** on macOS: 2,497 total, 2,483 passing, 0 failing, 14 skipped.

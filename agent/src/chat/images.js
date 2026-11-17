@@ -621,7 +621,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     home,
     name: imageFileName(prompt, mediaType),
     data: made.data,
-    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null },
+    // Its size too (D420), so Manage → Image can say it without reading the file.
+    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null, ...(dims ? { width: dims.width, height: dims.height } : {}) },
   });
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const image = {
@@ -654,7 +655,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       seconds,
       detail: [
         cutoutNote,
-        'The user can see the picture in the chat, and finds it later in Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+        'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
       ].filter(Boolean).join(' '),
     },
     image,

@@ -200,6 +200,43 @@ export function uploadRoutes(ctx) {
     res.json({ files, totalBytes: files.reduce((sum, f) => sum + (f.bytes ?? 0), 0) });
   });
 
+  /**
+   * Manage → Image (D420): the pictures an image model made (`generate_image`,
+   * `kind: 'image'` in the downloads index), newest first, with what made each,
+   * its size and the conversation that asked. Facts only: each tile reads its
+   * picture through the preview below, when it comes into view. A picture whose
+   * file is gone is left out; Manage → Files → Downloads still lists it.
+   */
+  router.get('/images', async (_req, res) => {
+    const index = readDownloads(home());
+    const pixels = (n) => (Number.isInteger(n) && n > 0 ? n : null);
+    const images = (await Promise.all(Object.entries(index).map(async ([stored, line]) => {
+      if (line.kind !== 'image') return null;
+      const path = downloadPath(stored, home());
+      if (!path) return null;
+      let info;
+      try {
+        info = await stat(path);
+      } catch {
+        return null;
+      }
+      const session = typeof line.sessionId === 'string' ? ctx.sessions.get(line.sessionId) : null;
+      return {
+        stored,
+        name: typeof line.name === 'string' && line.name ? line.name : stored,
+        model: typeof line.model === 'string' && line.model ? line.model : null,
+        mediaType: typeof line.mediaType === 'string' ? line.mediaType : null,
+        bytes: info.size,
+        width: pixels(line.width),
+        height: pixels(line.height),
+        at: Number.isFinite(line.at) ? line.at : Math.round(info.mtimeMs),
+        conversation: session ? { id: session.id, title: session.title } : null,
+      };
+    }))).filter(Boolean);
+    images.sort((a, b) => b.at - a.at || a.stored.localeCompare(b.stored));
+    res.json({ images });
+  });
+
   /** A download's preview (D396): a picture `generate_image` made is drawn from here. */
   router.post('/downloads/:stored/preview', async (req, res) => {
     const path = downloadPath(req.params.stored, home());

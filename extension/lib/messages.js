@@ -101,6 +101,7 @@ export const MSG = {
   // What `pack_files` and `generate_image` made (D390, D396): Manage → Files → Downloads.
   DOWNLOADS: 'aida/downloads',
   DOWNLOAD_PREVIEW: 'aida/downloadPreview',
+  IMAGES: 'aida/images',
   DOWNLOAD_LINK: 'aida/downloadLink',
   DOWNLOAD_DELETE: 'aida/downloadDelete',
   // A file `show_files` put in a chat (D392), read from where it is.

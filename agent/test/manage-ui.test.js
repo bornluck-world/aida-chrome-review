@@ -443,7 +443,7 @@ test('both lists are searchable: every word typed, any case, any order; the coun
 
   assert.match(panelHtml, /id="manageChatSearch"/);
   assert.match(panelHtml, /id="manageTaskSearch"/);
-  assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,320}?renderManage\(\)/, 'typing filters at once, without a read');
+  assert.match(panelJs, /\['manageChatSearch', 'chats'\], \['manageTaskSearch', 'tasks'\][\s\S]{0,420}?renderManage\(\)/, 'typing filters at once, without a read');
 });
 
 test('a dot on each task, in Queue and By chat, green while it runs and grey otherwise', async () => {
@@ -535,7 +535,7 @@ const button = (row, label) => {
 
 test('Files is the third Manage tab, before Memory (D399); it is read when opened, and with every Manage read while it shows', async () => {
   const nav = panelHtml.slice(panelHtml.indexOf('aria-label="Manage sections"'), panelHtml.indexOf('</nav>', panelHtml.indexOf('aria-label="Manage sections"')));
-  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageTabMemory']);
+  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageTabMemory', 'manageTabImages'], 'Image last (D420)');
   assert.match(panelHtml, /id="manageFilesPanel" hidden/);
 
   const t = tab({ uploads: { files: [upload()], totalBytes: 2048 } });

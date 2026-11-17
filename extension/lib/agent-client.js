@@ -848,6 +848,11 @@ export async function listDownloads() {
   return request('/downloads');
 }
 
+/** The pictures an image model made, newest first (D420): Manage → Image. */
+export async function listImages() {
+  return request('/images');
+}
+
 /** A download's bytes for a preview, as an upload's (D396): a made picture is drawn from here. */
 export async function previewDownload(stored) {
   return request(`/downloads/${encodeURIComponent(stored)}/preview`, { method: 'POST' });
