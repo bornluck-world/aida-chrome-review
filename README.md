@@ -1216,11 +1216,11 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   having seen it. It chooses which: the chat's own pictures (attached or made)
   are listed in the tool for it to pick by path. Up to 4 pictures a call, each
   within the chat's model's own size (below), PNG, JPEG, WebP or GIF; for that
-  turn only, as later turns have only the path. The card says **Model saw
-  it**. Offered where the chat's model reads pictures: Claude, Codex,
-  Gemini/Antigravity, OpenAI and Google keys, and an endpoint or OpenRouter
-  model that takes pictures; not a local model. Other files are never sent
-  this way; it reads a text file with a command.
+  turn only, as later turns have only the path. The card says **Sent for 1
+  turn** ([D431](SUMMARIZE.md#d431)). Offered where the chat's model reads
+  pictures: Claude, Codex, Gemini/Antigravity, OpenAI and Google keys, and an
+  endpoint or OpenRouter model that takes pictures; not a local model. Other
+  files are never sent this way; it reads a text file with a command.
 - **`ready_images`: up to 100 pictures to the model at once**
   ([D429](SUMMARIZE.md#d429)). The same thing as a tool of its own, without
   showing files first: the model names the pictures it needs to look at and
@@ -1238,7 +1238,7 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   | Antigravity, Google key | 14 MB | 14 MB |
   | Anything else (an endpoint, OpenRouter) | about 3.75 MB; 8000 px a side | 14 MB |
 
-  The chat shows them as cards marked **Model saw it**, under "Ready for the
+  The chat shows them as cards marked **Sent for 1 turn**, under "Ready for the
   model", each by its own name (an upload's original one,
   [D430](SUMMARIZE.md#d430)), and Manage → Image lists each, tagged where it came from. The
   Tools tab says whether it's offered.

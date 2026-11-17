@@ -20,7 +20,7 @@ import { nameOf, recordUsedImages } from '../images-used.js';
  * user's uploads and attached pictures, pictures made here, and the chat's
  * working folder. Never any other file on the machine.
  *
- * The chat shows them as a strip of cards marked "Model saw it" (the shown
+ * The chat shows them as a strip of cards marked "Sent for 1 turn" (the shown
  * files' cards, D392), and Manage → Image lists each, tagged where it came
  * from (D428).
  */

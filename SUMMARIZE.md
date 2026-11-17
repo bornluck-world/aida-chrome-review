@@ -427,6 +427,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D428](#d428) | Manage → Image lists the pictures sent to a model too (`generate_image`'s references, noted in `.aida/images-used.json`), each tile tagged where it came from (Generated, Uploaded, Working folder), with a filter by tag; read through `/images/preview`, which reads only a recorded path | 2026-11-18 |
 | [D429](#d429) | `ready_images`: up to 100 pictures sent to the chat's own model to look at in that turn, each as it is, held to its backend's limits (Claude 3.75 MB of file, 5 MB encoded; OpenAI 20 MB; Gemini 14 MB in all); cards marked Model saw it, and each in Manage → Image; `show_files`' `see` held to the same limits | 2026-11-18 |
 | [D430](#d430) | D427–D429 tried live: `ready_images` on Claude, Codex and Antigravity CLI answered from the picture, a 4 MB picture refused on Claude with its reason, `generate_image`'s references in Manage → Image tagged Uploaded and Working folder, the filter, ⧉ and the preview; fixed: its cards named an upload by its stored name | 2026-11-18 |
+| [D431](#d431) | A picture sent to the model (`ready_images`, `show_files`' `see`) is marked "Sent for 1 turn" on its card, not "Model saw it", which read as if the model still had it; the hover says later turns have only its path | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23959,5 +23960,31 @@ Checked:
 - **Tests:** an upload's card is named as it was uploaded, and a
   working-folder picture by its file; the card's line says that name.
 - **Mutation check:** 1 mutant, killed: the stored name back on the card.
+- **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
+  skipped.
+
+## D431
+
+**A picture sent to the model says "Sent for 1 turn".** 2026-11-18.
+
+Asked, after "ready_images after 1 turn the model will not see, but still
+exists under image": "but model saw it is confusing". Of three wordings, chosen:
+"Sent for 1 turn".
+
+**Before:** a card for a picture sent with `ready_images` or `show_files`'
+`see` (D418, D429) was marked **Model saw it**. It stays on the card for good,
+and read as if the model still had the picture. It has it only in the turn
+that sent it; later turns have only its path.
+
+**Now** (`sidepanel/panel.js`, `shownCard`): the mark says **Sent for 1 turn**.
+Its hover: "Sent to the model with this tool call, for that turn only. Later
+turns have just its path; ask again, or tick Let model see, to send it
+again." The mark's look and the record (`seen: true`) are as they were, so a
+saved conversation shows the new words.
+
+Checked:
+- **Tests:** the mark's words and hover on a card sent, none on one not.
+- **Mutation check:** not run: the change is two strings, each asserted
+  whole.
 - **Full suite** on Windows: 2,526 total, 2,492 passing, 0 failing, 34
   skipped.

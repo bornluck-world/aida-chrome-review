@@ -395,13 +395,13 @@ test('a shown picture\'s facts say its size and shape; one shown before that was
   assert.equal(facts.textContent, 'image · 816×1024 · ≈4:5 · 2048 B');
 });
 
-test('a picture the model asked to see says "Model saw it" on its card; one it did not, nothing (D418)', () => {
+test('a picture the model asked to see says "Sent for 1 turn" on its card; one it did not, nothing (D418, D431)', () => {
   const h = lift();
   const seen = h.shownCard(file({ path: '/work/p.png', name: 'p.png', kind: 'image', seen: true }), 's1');
   assert.equal(seen.className, 'shown-file is-seen');
   const mark = seen.find((n) => n.className === 'shown-seen');
-  assert.equal(mark.textContent, 'Model saw it');
-  assert.match(mark.title, /asked to look at this picture/);
+  assert.equal(mark.textContent, 'Sent for 1 turn', 'what lasts, not "Model saw it", which read as if it still had it');
+  assert.equal(mark.title, 'Sent to the model with this tool call, for that turn only. Later turns have just its path; ask again, or tick Let model see, to send it again.');
   const plain = h.shownCard(file({ path: '/work/q.png', name: 'q.png', kind: 'image' }), 's1');
   assert.equal(plain.find((n) => n.className === 'shown-seen'), null);
   assert.equal(plain.className, 'shown-file');

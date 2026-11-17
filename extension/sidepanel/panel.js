@@ -6109,13 +6109,14 @@ function shownCard(file, id, { covered = false } = {}) {
   facts.className = 'shown-facts';
   facts.textContent = shownFacts(file);
   head.append(name, facts);
-  // The model asked to see it, and was sent it in that turn (D418).
+  // The model asked to see it, and was sent it in that turn (D418). Said as
+  // what lasts (D431): "Model saw it" read as if it still had the picture.
   if (file.seen === true) {
     card.className = 'shown-file is-seen';
     const seen = document.createElement('span');
     seen.className = 'shown-seen';
-    seen.textContent = 'Model saw it';
-    seen.title = 'The model asked to look at this picture and was sent it, for that turn only.';
+    seen.textContent = 'Sent for 1 turn';
+    seen.title = 'Sent to the model with this tool call, for that turn only. Later turns have just its path; ask again, or tick Let model see, to send it again.';
     head.append(seen);
   }
 

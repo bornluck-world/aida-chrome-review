@@ -276,5 +276,5 @@ test('the Tools tab says whether ready_images is offered, and why not; the card\
   assert.equal(text(row({ id: 's', ready: { offered: false, reason: 'no_tools' } }))[1], 'Not offered: this chat’s model cannot call tools.');
   assert.equal(row({ id: 'other', ready: { offered: true } }).children[0].checked, false, 'another chat\'s answer is not this one\'s');
   assert.match(panelJs, /host\.append\(showToolRow\(\)\);\n {2}host\.append\(readyToolRow\(\)\);/);
-  assert.match(panelJs, /seen\.title = 'The model asked to look at this picture and was sent it, for that turn only\.';/);
+  assert.match(panelJs, /seen\.title = 'Sent to the model with this tool call, for that turn only\./);
 });
