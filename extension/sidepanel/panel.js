@@ -17733,8 +17733,9 @@ function manageImageGrid(images, opts) {
 
 /**
  * One picture as a square: the picture whole on a checkerboard, with the
- * conversation's name top left in All and ↗ to it top right; under it, what
- * made it and its size. The picture comes later, when the tile is in view.
+ * conversation's name top left in All, and top right ↗ to it and ⧉ to open the
+ * picture in a new tab (D427); under it, what made it and its size. The
+ * picture comes later, when the tile is in view.
  */
 function manageImageTile(image, { showChat }) {
   const tile = document.createElement('figure');
@@ -17763,6 +17764,8 @@ function manageImageTile(image, { showChat }) {
     name.title = name.textContent;
     pic.append(name);
   }
+  const acts = document.createElement('span');
+  acts.className = 'image-tile-acts';
   if (chat) {
     const open = document.createElement('button');
     open.type = 'button';
@@ -17771,8 +17774,17 @@ function manageImageTile(image, { showChat }) {
     open.title = 'Open chat';
     open.setAttribute('aria-label', `Open ${chat.title || 'the conversation'}`);
     open.addEventListener('click', () => openFromManage(chat.id, 'conversation'));
-    pic.append(open);
+    acts.append(open);
   }
+  const tab = document.createElement('button');
+  tab.type = 'button';
+  tab.className = 'image-tile-tab';
+  tab.textContent = showChat ? '⧉ Tab' : '⧉';
+  tab.title = 'Open in new tab';
+  tab.setAttribute('aria-label', `Open ${image.name} in a new tab`);
+  tab.addEventListener('click', () => openManageImageTab(image));
+  acts.append(tab);
+  pic.append(acts);
 
   const facts = manageImageFacts(image);
   const strip = document.createElement('figcaption');
@@ -17830,12 +17842,32 @@ async function showManageImageThumb(tile) {
   frame.replaceChildren(img);
 }
 
-async function readManageImageThumb(image) {
+/**
+ * A picture whole, read afresh from the agent: `{ blob }`, or `{ res }`, the
+ * reply that says why not. The one way the tab reads a picture's bytes, for
+ * its thumbnail, its preview and a new tab.
+ */
+async function readManageImage(image) {
   const res = await send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored });
-  if (!res.ok || typeof res.data?.data !== 'string') return null;
-  const blob = blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png');
+  if (!res.ok || typeof res.data?.data !== 'string') return { res };
+  return { blob: blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png') };
+}
+
+async function readManageImageThumb(image) {
+  const { blob } = await readManageImage(image);
+  if (!blob) return null;
   const small = await imageThumb(blob).catch(() => null);
   return URL.createObjectURL(small ?? blob);
+}
+
+/**
+ * ⧉ (D427): the picture whole in a new browser tab, read afresh rather than
+ * the tile's thumbnail, opened as the attachments' Preview opens a file.
+ */
+async function openManageImageTab(image) {
+  const { blob, res } = await readManageImage(image);
+  if (blob) openBlob(blob);
+  else notice(`Could not open the picture: ${explainReply(res)}`);
 }
 
 /**
@@ -17862,9 +17894,10 @@ async function imageThumb(blob, edge = IMAGE_THUMB_EDGE * Math.min(2, globalThis
 let imagePreview = null;
 
 /**
- * A picture whole, over the panel, on the checkerboard: its conversation and
- * ↗ Open chat along the top, ✕ to close, what made it and its size beneath.
- * Read afresh; Esc, ✕ or a click outside it closes it.
+ * A picture whole, over the panel, on the checkerboard: its conversation,
+ * ↗ Open chat and ⧉ Open in new tab (D427) along the top, ✕ to close, what
+ * made it and its size beneath. Read afresh; Esc, ✕ or a click outside it
+ * closes it.
  */
 function openImagePreview(image) {
   closeImagePreview();
@@ -17894,6 +17927,12 @@ function openImagePreview(image) {
     });
     top.append(open);
   }
+  const tab = document.createElement('button');
+  tab.type = 'button';
+  tab.className = 'linky image-preview-tab';
+  tab.textContent = '⧉ Open in new tab';
+  tab.addEventListener('click', () => openManageImageTab(image));
+  top.append(tab);
   const close = document.createElement('button');
   close.type = 'button';
   close.className = 'icon-button image-preview-close';
@@ -17925,13 +17964,13 @@ function openImagePreview(image) {
   imagePreview = state;
   close.focus();
 
-  send(MSG.DOWNLOAD_PREVIEW, { stored: image.stored }).then((res) => {
+  readManageImage(image).then(({ blob, res }) => {
     if (imagePreview !== state) return;
-    if (!res.ok || typeof res.data?.data !== 'string') {
+    if (!blob) {
       showError(pic, `Could not read it: ${explainReply(res)}`);
       return;
     }
-    state.url = URL.createObjectURL(blobFromBase64(res.data.data, res.data.mediaType || image.mediaType || 'image/png'));
+    state.url = URL.createObjectURL(blob);
     const img = document.createElement('img');
     img.alt = image.name;
     img.src = state.url;

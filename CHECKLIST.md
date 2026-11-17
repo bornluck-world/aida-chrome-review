@@ -55,6 +55,7 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · Try D427 live: ⧉ on a tile (By chat and All) and ⧉ Open in new tab in the preview open the picture whole in a new tab — D427
 - **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
 - **easy** · Shrink a large picture before it is sent with `see` (a phone photo is 3–5 MB, about 1,600 tokens on Claude after its own resize; past 5 MB it is refused today) — D418

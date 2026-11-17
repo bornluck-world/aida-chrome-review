@@ -423,6 +423,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D424](#d424) | Scheduled pings and commands don't count toward the 10-turn window (D419): they are drawn where they happened, and a window holds at most 100 questions and scheduled lines. Item 99 of the checklist (aside lines after Compact) dropped: they stay covered. D394 tried live on the running agent: lines marked, the model blind to them, counts and list order untouched. |
 | [D425](#d425) | D394, D412 and D413 checked live in the panel, in a headless second Chrome (19223) on the live agent: all pass, and their CHECKLIST items are closed. Found and fixed: a ping written beside a watched conversation rebuilt it in place, and the rebuild reset the context line to a dash; a rebuild of the same conversation now keeps the last figure. |
 | [D426](#d426) | The two things D425 saw, fixed: a ping's or command's line shows one Reply (the aside's), the message's quote Reply hidden there by CSS; and a memory line longer than its box fades at the foot (`has-more`, a mask) until scrolled to the end, measured by one ResizeObserver and on scroll. Both seen live in the panel. |
+| [D427](#d427) | Manage → Image: ⧉ beside ↗ on each tile (`⧉ Tab` in All) and ⧉ Open in new tab in the preview open the picture whole, read afresh, in a new browser tab; a picture with no chat has it too | 2026-11-18 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -23688,3 +23689,38 @@ test conversation with one Antigravity ping and a 15-line memory, at 360px:
   hiding the quote everywhere; scroll position ignored; no unobserve; no
   scroll listener; rows not watched; a removed box still measured; no mask.
 - **Full suite** on macOS: 2,507 total, 2,493 passing, 0 failing, 14 skipped.
+
+## D427
+
+**A picture in Manage → Image opens in a new browser tab.** 2026-11-18.
+
+Asked: "manage -> image -> open chat beside add open in new browser tab".
+Planned with the two items after it (D428, D429): the pictures sent to the
+image model and with a new `ready_images` tool in Image, tagged by where each
+came from.
+
+**The panel** (`sidepanel/panel.js`, `panel.css`):
+- **On a tile:** ↗ and a new **⧉** sit together top right (`image-tile-acts`),
+  `↗ Chat` `⧉ Tab` in All. A picture whose conversation is gone has ⧉ alone.
+- **In the preview:** **⧉ Open in new tab** between ↗ Open chat and ✕. The
+  preview stays open.
+- **What opens:** the picture whole, read afresh from the agent, never the
+  tile's thumbnail, opened by `openBlob` as an attachment's Preview is (a blob
+  URL, let go after 60 s). One that can't be read opens nothing and says why
+  in a notice.
+- **One reader:** `readManageImage` now reads a picture's bytes for the
+  thumbnail, the preview and the new tab alike, so D428 changes where they
+  come from in one place.
+- In All, the chat's name top left leaves room for both chips (it is cut
+  short sooner, its whole name on hover).
+
+Checked:
+- **Tests:** the chips on a tile in By chat and All, and on a gone chat's tile;
+  a click reading the picture whole and opening it; the preview's button
+  opening it and the preview staying; one that can't be read opening nothing,
+  with a notice; the CSS for the chips.
+- **Mutation check:** 5 mutants, all killed: ⧉ only with a chat; nothing
+  opened; no preview button; no notice; another picture's bytes opened.
+- **Full suite** on Windows: 2,509 total, 2,474 passing, 1 failing, 34
+  skipped. The one failing (`conversation-keys`) was Windows refusing to remove
+  a test's temporary folder; it passes on its own, three runs of three.

@@ -160,6 +160,8 @@ function lift({ images = [], preview = null } = {}) {
   body.root = true;
   const sent = [];
   const opened = [];
+  const tabs = [];
+  const notices = [];
   const observers = [];
   const urls = { made: 0, revoked: [] };
   const docKeys = {};
@@ -181,6 +183,8 @@ function lift({ images = [], preview = null } = {}) {
     explainReply: (res) => res.detail ?? res.error ?? 'failed',
     showError: (host, text) => { host.textContent = text ?? ''; },
     openFromManage: (id, section) => opened.push([id, section]),
+    openBlob: (blob) => tabs.push(blob),
+    notice: (text) => notices.push(text),
     blobFromBase64: (data, type) => ({ data, type }),
     imageThumb: async (blob) => ({ thumbOf: blob }),
     URL: { createObjectURL: () => `blob:${(urls.made += 1)}`, revokeObjectURL: (u) => urls.revoked.push(u) },
@@ -201,7 +205,7 @@ function lift({ images = [], preview = null } = {}) {
     ...['manageMatches', 'manageShown', 'manageCount', 'formatBytes', 'ratioWords', 'pictureShape',
       'manageImageFields', 'manageImageGroups', 'manageImageFacts', 'loadManageImages', 'leaveManageImages', 'forgetManageImageThumbs',
       'setManageImageView', 'renderManageImages', 'manageImageGroupHead', 'manageImageGrid', 'manageImageTile', 'watchManageImageTiles',
-      'showManageImageThumb', 'readManageImageThumb', 'openImagePreview', 'closeImagePreview'].map(source),
+      'showManageImageThumb', 'readManageImage', 'readManageImageThumb', 'openManageImageTab', 'openImagePreview', 'closeImagePreview'].map(source),
     `return {
       loadManageImages, leaveManageImages, setManageImageView, renderManageImages, manageImageGroups, manageImageFacts, openImagePreview, closeImagePreview,
       search: (q) => { manageSearch = { images: q }; },
@@ -209,7 +213,7 @@ function lift({ images = [], preview = null } = {}) {
     };`,
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
-  return { ...api, ids, body, sent, opened, observers, urls, docKeys };
+  return { ...api, ids, body, sent, opened, tabs, notices, observers, urls, docKeys };
 }
 
 const pic = (stored, at, conversation, extra = {}) => ({
@@ -345,7 +349,7 @@ test('clicking the picture shows it whole; ↗ Open chat top right; Esc, ✕ or 
   assert.equal(shade.className, 'image-preview');
   assert.equal(shade.attrs['aria-modal'], 'true');
   const top = shade.find((n) => n.className === 'image-preview-top');
-  assert.deepEqual(top.children.map((c) => c.textContent), ['Trip ideas for Kyoto', '↗ Open chat', '✕']);
+  assert.deepEqual(top.children.map((c) => c.textContent), ['Trip ideas for Kyoto', '↗ Open chat', '⧉ Open in new tab', '✕']);
   assert.equal(shade.find((n) => n.className === 'image-preview-facts').textContent, 'gemini-3-pro-image · 1024×1536 · 2:3 · 1.8 MB · p4.png');
   const whole = shade.find((n) => n.tag === 'img');
   assert.ok(whole, 'the picture, read afresh');
@@ -373,10 +377,55 @@ test('clicking the picture shows it whole; ↗ Open chat top right; Esc, ✕ or 
   again.handlers.click({ target: again });
   assert.equal(p.body.children.length, 0, 'a click outside closes');
 
-  // A gone conversation: nothing to open.
+  // A gone conversation: nothing to open, but the picture still opens in a tab.
   p.openImagePreview(IMAGES[2]);
   assert.equal(p.body.children[0].find((n) => n.textContent === '↗ Open chat'), null);
+  assert.ok(p.body.children[0].find((n) => n.textContent === '⧉ Open in new tab'));
   p.closeImagePreview();
+});
+
+test('⧉ opens the picture whole in a new tab, from a tile or the preview, chat or none (D427)', async () => {
+  const p = lift({ images: IMAGES, preview: ({ stored }) => ({ ok: true, data: { data: `whole-${stored}`, mediaType: 'image/webp' } }) });
+  await p.loadManageImages();
+  const tab = (t) => t.find((n) => n.className === 'image-tile-tab');
+
+  // By chat: ⧉ beside ↗, top right; on a gone chat's tile too, alone.
+  let all = tiles(p.ids.manageImageList);
+  const acts = all[0].find((n) => n.className === 'image-tile-acts');
+  assert.deepEqual(acts.children.map((c) => [c.className, c.textContent]), [['image-tile-open', '↗'], ['image-tile-tab', '⧉']]);
+  assert.equal(tab(all[0]).title, 'Open in new tab');
+  assert.equal(tab(all[0]).attrs['aria-label'], 'Open p5.png in a new tab');
+  const gone = all[4].find((n) => n.className === 'image-tile-acts');
+  assert.deepEqual(gone.children.map((c) => c.textContent), ['⧉']);
+
+  await tab(all[0]).handlers.click();
+  // Read afresh, whole: never the thumbnail.
+  assert.deepEqual(p.sent.at(-1), [MSG.DOWNLOAD_PREVIEW, { stored: 'p5' }]);
+  assert.deepEqual(p.tabs, [{ data: 'whole-p5', type: 'image/webp' }]);
+  await tab(all[4]).handlers.click();
+  assert.deepEqual(p.tabs.at(-1), { data: 'whole-p3', type: 'image/webp' });
+
+  // All: ↗ Chat and ⧉ Tab.
+  p.setManageImageView('all');
+  all = tiles(p.ids.manageImageList);
+  assert.deepEqual(all[1].find((n) => n.className === 'image-tile-acts').children.map((c) => c.textContent), ['↗ Chat', '⧉ Tab']);
+
+  // The preview's button: the same, and the preview stays open.
+  p.openImagePreview(IMAGES[1]);
+  await settle();
+  await p.body.children[0].find((n) => n.textContent === '⧉ Open in new tab').handlers.click();
+  assert.deepEqual(p.tabs.at(-1), { data: 'whole-p4', type: 'image/webp' });
+  assert.equal(p.body.children.length, 1);
+  p.closeImagePreview();
+  assert.deepEqual(p.notices, []);
+});
+
+test('⧉ on a picture that cannot be read says why, and opens nothing (D427)', async () => {
+  const p = lift({ images: [IMAGES[0]], preview: () => ({ ok: false, detail: 'No download by that name.' }) });
+  await p.loadManageImages();
+  await tiles(p.ids.manageImageList)[0].find((n) => n.className === 'image-tile-tab').handlers.click();
+  assert.deepEqual(p.tabs, []);
+  assert.deepEqual(p.notices, ['Could not open the picture: No download by that name.']);
 });
 
 test('a preview that cannot be read says why, where the picture would be', async () => {
@@ -439,5 +488,7 @@ test('the tab, its views, its search, and leaving it', () => {
   assert.match(panelCss, /\.image-grid \{[^}]*grid-template-columns: repeat\(auto-fill, minmax\(140px, 1fr\)\);/);
   assert.match(panelCss, /\.image-tile \{[^}]*aspect-ratio: 1;/);
   assert.match(panelCss, /\.image-tile-frame img \{[^}]*object-fit: contain;/);
+  // ↗ and ⧉ side by side, top right, as chips (D427).
+  assert.match(panelCss, /\.image-tile-acts \{ position: absolute; top: 4px; right: 4px; display: flex; gap: 3px; \}/);
   assert.match(panelCss, /\.image-checker \{[^}]*#fff[^}]*conic-gradient\(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0\)/);
 });
