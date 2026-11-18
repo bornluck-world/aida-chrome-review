@@ -130,6 +130,8 @@ export function runRecord(run, output) {
     // A picture it made (D378): where it is kept, so a reopened transcript
     // draws it again.
     ...(run.image ? { image: imageRecord(run.image) } : {}),
+    // Every one, when it made several (D436).
+    ...(Array.isArray(run.madeImages) && run.madeImages.length ? { madeImages: run.madeImages.map(imageRecord) } : {}),
     // Files it made into a download (D390), so a reopened transcript offers it again.
     ...(run.pack ? { pack: packRecord(run.pack) } : {}),
     // Files it showed in the chat (D392), so a reopened transcript shows them again.

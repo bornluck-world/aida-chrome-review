@@ -5,7 +5,7 @@ import { UPLOADS_DIR } from '../uploads.js';
 import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES } from '../providers/api-keys.js';
 import {
-  BASIC_RATIOS, CUTOUT_PROMPT, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
+  BASIC_RATIOS, CUTOUT_PROMPT, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
@@ -154,8 +154,9 @@ export function conversationPictures(session, limit = LISTED_PICTURES) {
     if (m?.role === 'assistant') {
       const tools = Array.isArray(m.tools) ? m.tools : [];
       for (let j = tools.length - 1; j >= 0; j -= 1) {
-        const image = tools[j]?.image;
-        if (image?.path) add(image.path, image.name ?? null, 'made');
+        // Every picture a call made (D436), else the one.
+        const made = Array.isArray(tools[j]?.madeImages) ? tools[j].madeImages : [tools[j]?.image];
+        for (const image of [...made].reverse()) if (image?.path) add(image.path, image.name ?? null, 'made');
       }
     } else if (m?.role === 'user') {
       const lines = wordsOf(m.content).split(/\r?\n/).reverse();
@@ -191,6 +192,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to draw, or what to change in the reference pictures.' },
+        count: COUNT_PROPERTY,
         aspect_ratio: {
           type: 'string',
           enum: ratiosFor(family),
@@ -240,6 +242,15 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
   };
 }
 
+/** `count` as the model is told it (D436), the same for every image model. */
+const COUNT_PROPERTY = {
+  type: 'integer',
+  minimum: 1,
+  maximum: IMAGE_COUNT_MAX,
+  description: `How many versions of this picture to make at once, 1–${IMAGE_COUNT_MAX}. Leave it out for 1. Only when the user`
+    + ' asks for several ("4 versions", "a few options"); each is billed as one picture.',
+};
+
 /** `mask_image` as the model is told it: natively (D410), or shown as a guide picture (D421). */
 function maskProperty(kind) {
   return {
@@ -274,8 +285,9 @@ function imageToolDescription(pictures) {
     'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
     'not the picture itself, so describe what you asked for rather than what you see.',
     'Write the prompt in full: subject, style, composition, colours, any text to show; with a reference, say what to keep and what to change.',
-    'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same',
-    'picture unless the user asks for another try.',
+    'It takes up to about two minutes. Make one call per picture asked for; for several versions of the same picture,',
+    `set count (up to ${IMAGE_COUNT_MAX}) in one call rather than calling again. Do not call again for the same picture`,
+    'unless the user asks for another try.',
   ].join(' ') + listed;
 }
 
@@ -295,6 +307,7 @@ function openrouterImageTool(provider, { pictures, model }) {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to draw, or what to change in the reference pictures.' },
+        count: COUNT_PROPERTY,
         ...(spec.ratios.length
           ? { aspect_ratio: { type: 'string', enum: spec.ratios, description: 'The shape. Leave it out to let the image model choose.' } }
           : {}),
@@ -670,10 +683,68 @@ export function checkParams(provider, input, model = null) {
 }
 
 /**
- * Make one picture for a call, save it, and say what happened.
+ * One picture as it came back, kept: its bytes checked, cut out from green
+ * where asked, the area outside a mask copied back, saved as a download.
+ */
+async function keepPicture(made, { prompt, cutting, kept, references, sessionId, home }) {
+  // What came back is checked, not trusted: a body that says image/png must be one.
+  let mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
+  let cutoutNote = null;
+  if (cutting) {
+    const cut = cutOut(made.data, mediaType);
+    if (cut.failed) {
+      cutoutNote = `The background was not made transparent: ${cut.failed}. The picture is kept as it came.`;
+    } else {
+      made = { ...made, data: cut.data };
+      mediaType = cut.mediaType;
+    }
+  }
+  // Outside the mask, the picture that was edited, pixel for pixel (D423).
+  let keptNote = null;
+  let pasted = false;
+  if (kept) {
+    try {
+      const drawn = decodePicture(made.data, mediaType);
+      made = { ...made, data: encodePng(keepOutsideMask({ source: kept.source, mask: kept.mask, made: drawn })) };
+      mediaType = 'image/png';
+      pasted = true;
+    } catch (err) {
+      keptNote = `The area outside the mask was not copied back (${err.message}); the picture is kept as the model drew it.`;
+    }
+  }
+  // Its width and height, from the file as saved (D417): what the card shows and the model is told.
+  const dims = imageDimensions(made.data);
+  // A download, not an upload (D396): the agent made it, and its line names the conversation.
+  const saved = await saveDownload({
+    home,
+    name: imageFileName(prompt, mediaType),
+    data: made.data,
+    // Its size too (D420), so Manage → Image can say it without reading the file.
+    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null, ...(dims ? { width: dims.width, height: dims.height } : {}) },
+  });
+  const image = {
+    stored: saved.stored,
+    // Which folder `stored` names (D396). Absent on a picture made before,
+    // which is in `uploads/` and is read from there.
+    folder: 'downloads',
+    path: saved.path,
+    name: saved.name,
+    mediaType,
+    bytes: saved.bytes,
+    ...(dims ? { width: dims.width, height: dims.height } : {}),
+    model: made.model ?? null,
+    ...(references.length ? { edited: references.map((r) => r.path) } : {}),
+  };
+  return { image, model: made.model ?? null, size: made.size ?? null, cost: made.cost, cutoutNote, keptNote, pasted };
+}
+
+/**
+ * Make the pictures a call asks for (one, or up to four: D436), save them,
+ * and say what happened.
  *
- * Returns `{ payload, image, note }`: `payload` is what the model reads,
- * `image` what the run carries for the panel to draw, `note` the card's line.
+ * Returns `{ payload, image, madeImages, note }`: `payload` is what the model
+ * reads, `image` (the first) and `madeImages` (all, when more than one was
+ * asked for) what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
 export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [] }) {
@@ -684,6 +755,11 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (!prompt) return { payload: { status: 'refused', detail: 'Say what to draw in `prompt`.' }, note: 'No picture' };
   if (prompt.length > PROMPT_MAX) {
     return { payload: { status: 'refused', detail: `The prompt is over ${PROMPT_MAX} characters.` }, note: 'No picture' };
+  }
+  // How many (D436): the same request, sent that many times at once.
+  const count = input?.count ?? 1;
+  if (!Number.isInteger(count) || count < 1 || count > IMAGE_COUNT_MAX) {
+    return { payload: { status: 'refused', detail: `count is a whole number from 1 to ${IMAGE_COUNT_MAX}.` }, note: 'No picture' };
   }
   const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
@@ -742,23 +818,25 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     return { real: r.real, origin: r.origin, mediaType: r.mediaType, bytes: bytes.length, ...(dims ?? {}) };
   }), { sessionId });
   const started = Date.now();
-  let made;
-  try {
-    made = await provider.generateImage({
-      prompt: [prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
-      aspectRatio,
-      transparent: transparent && !cutting,
-      ...(resolution ? { resolution } : {}),
-      ...(quality ? { quality } : {}),
-      ...(outputFormat ? { outputFormat } : {}),
-      ...(compression !== null ? { compression } : {}),
-      references: shown,
-      ...(mask && maskKind(provider, model) === 'native' ? { mask } : {}),
-      signal,
-      // The picture model a chat's Settings chose, or the key's first ticked (D385).
-      ...(model ? { model } : {}),
-    });
-  } catch (err) {
+  const request = async () => provider.generateImage({
+    prompt: [prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
+    aspectRatio,
+    transparent: transparent && !cutting,
+    ...(resolution ? { resolution } : {}),
+    ...(quality ? { quality } : {}),
+    ...(outputFormat ? { outputFormat } : {}),
+    ...(compression !== null ? { compression } : {}),
+    references: shown,
+    ...(mask && maskKind(provider, model) === 'native' ? { mask } : {}),
+    signal,
+    // The picture model a chat's Settings chose, or the key's first ticked (D385).
+    ...(model ? { model } : {}),
+  });
+  // All at once (D436): each its own request, so one that fails costs only itself.
+  const tries = await Promise.allSettled(Array.from({ length: count }, request));
+  const failures = tries.filter((t) => t.status === 'rejected').map((t) => t.reason);
+  if (failures.length === count) {
+    const err = failures[0];
     const stopped = signal?.aborted || err?.code === 'aborted';
     return {
       payload: { status: stopped ? 'stopped' : 'failed', detail: stopped ? 'Stopped before the picture was made.' : (err?.message ?? String(err)) },
@@ -766,80 +844,77 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     };
   }
 
-  // What came back is checked, not trusted: a body that says image/png must be one.
-  let mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
-  let cutoutNote = null;
-  if (cutting) {
-    const cut = cutOut(made.data, mediaType);
-    if (cut.failed) {
-      cutoutNote = `The background was not made transparent: ${cut.failed}. The picture is kept as it came.`;
-    } else {
-      made = { ...made, data: cut.data };
-      mediaType = cut.mediaType;
-    }
+  // Each kept as one picture is: checked, cut out, pasted, saved, in the order asked.
+  const pictures = [];
+  for (const t of tries) {
+    if (t.status === 'fulfilled') pictures.push(await keepPicture(t.value, { prompt, cutting, kept, references, sessionId, home }));
   }
-  // Outside the mask, the picture that was edited, pixel for pixel (D423).
-  let keptNote = null;
-  let pasted = false;
-  if (kept) {
-    try {
-      const drawn = decodePicture(made.data, mediaType);
-      made = { ...made, data: encodePng(keepOutsideMask({ source: kept.source, mask: kept.mask, made: drawn })) };
-      mediaType = 'image/png';
-      pasted = true;
-    } catch (err) {
-      keptNote = `The area outside the mask was not copied back (${err.message}); the picture is kept as the model drew it.`;
-    }
-  }
-  // Its width and height, from the file as saved (D417): what the card shows and the model is told.
-  const dims = imageDimensions(made.data);
-  // A download, not an upload (D396): the agent made it, and its line names the conversation.
-  const saved = await saveDownload({
-    home,
-    name: imageFileName(prompt, mediaType),
-    data: made.data,
-    // Its size too (D420), so Manage → Image can say it without reading the file.
-    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null, ...(dims ? { width: dims.width, height: dims.height } : {}) },
-  });
   const seconds = Math.round((Date.now() - started) / 100) / 10;
-  const image = {
-    stored: saved.stored,
-    // Which folder `stored` names (D396). Absent on a picture made before,
-    // which is in `uploads/` and is read from there.
-    folder: 'downloads',
-    path: saved.path,
-    name: saved.name,
-    mediaType,
-    bytes: saved.bytes,
-    ...(dims ? { width: dims.width, height: dims.height } : {}),
-    model: made.model ?? null,
-    ...(references.length ? { edited: references.map((r) => r.path) } : {}),
-  };
+  const first = pictures[0];
+  const madeBy = first.model;
+  // What OpenRouter says the pictures cost, in dollars (D416), all of them.
+  const costs = pictures.map((p) => p.cost).filter(Number.isFinite);
+  const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
+  const cutDone = cutting && pictures.every((p) => !p.cutoutNote);
+  const changed = references.length ? 'Changed' : 'Made';
+  const note = (made) => `${made} · ${madeBy ?? 'image model'}${cutDone ? ' · cut out' : ''}`
+    + `${cost !== null ? ` · $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''} · ${seconds} s`;
+  const transparentOf = (p) => (cutting ? (p.cutoutNote ? 'not done' : 'emulated') : 'native');
+  const facts = (p) => ({
+    path: p.image.path,
+    mediaType: p.image.mediaType,
+    bytes: p.image.bytes,
+    // The size asked of the model; not the picture's once it is pasted to the original's (D423).
+    ...(p.size && !p.pasted ? { size: p.size } : {}),
+    ...(p.image.width ? { width: p.image.width, height: p.image.height } : {}),
+  });
+
+  if (count === 1) {
+    return {
+      payload: {
+        status: 'created',
+        ...facts(first),
+        model: madeBy,
+        ...(mask ? { masked: true } : {}),
+        ...(resolution ? { resolution } : {}),
+        ...(transparent ? { transparent: transparentOf(first) } : {}),
+        ...(cost !== null ? { cost } : {}),
+        seconds,
+        detail: [
+          first.cutoutNote,
+          first.keptNote,
+          first.pasted ? `Outside the mask it is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
+          'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+        ].filter(Boolean).join(' '),
+      },
+      image: first.image,
+      note: note(`${changed} a picture`),
+    };
+  }
+
+  // Several (D436): each picture's facts, and what went wrong with any, said once.
+  const notes = [...new Set(pictures.flatMap((p) => [p.cutoutNote, p.keptNote]).filter(Boolean))];
+  const why = [...new Set(failures.map((err) => (err?.code === 'aborted' ? 'stopped' : (err?.message ?? String(err)))))];
   return {
     payload: {
       status: 'created',
-      path: saved.path,
-      mediaType,
-      bytes: saved.bytes,
-      model: made.model ?? null,
-      // The size asked of the model; not the picture's once it is pasted to the original's (D423).
-      ...(made.size && !pasted ? { size: made.size } : {}),
-      ...(dims ? { width: dims.width, height: dims.height } : {}),
+      pictures: pictures.map((p) => ({ ...facts(p), ...(transparent ? { transparent: transparentOf(p) } : {}) })),
+      ...(failures.length ? { asked: count } : {}),
+      model: madeBy,
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
-      ...(transparent ? { transparent: cutting ? (cutoutNote ? 'not done' : 'emulated') : 'native' } : {}),
-      // What OpenRouter says the picture cost, in dollars (D416).
-      ...(Number.isFinite(made.cost) ? { cost: made.cost } : {}),
+      ...(cost !== null ? { cost } : {}),
       seconds,
       detail: [
-        cutoutNote,
-        keptNote,
-        pasted ? `Outside the mask it is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
-        'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+        failures.length ? `${failures.length} of ${count} could not be made: ${why.join('; ')}.` : null,
+        ...notes,
+        first.pasted ? `Outside the mask each is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
+        `The user can see the ${pictures.length} pictures in the chat, side by side, and finds them later in Manage → Image and Manage → Files → Downloads.`
+          + ' To change one, call generate_image again with its path in reference_images.',
       ].filter(Boolean).join(' '),
     },
-    image,
-    note: `${references.length ? 'Changed' : 'Made'} a picture · ${made.model ?? 'image model'}${cutting && !cutoutNote ? ' · cut out' : ''}`
-      + `${Number.isFinite(made.cost) ? ` · $${made.cost.toFixed(made.cost < 0.01 ? 4 : 2)}` : ''} · ${seconds} s`,
+    image: first.image,
+    madeImages: pictures.map((p) => p.image),
+    note: note(`${changed} ${failures.length ? `${pictures.length} of ${count}` : count} pictures`),
   };
 }

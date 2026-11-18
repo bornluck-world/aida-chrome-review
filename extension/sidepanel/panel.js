@@ -1377,6 +1377,8 @@ function condenseRun(run) {
     ...(run.background ? { background: true } : {}),
     // A picture it made (D378): where it is kept, so a reread draws it again.
     ...(run.image ? { image: run.image } : {}),
+    // Every one, when it made several (D436).
+    ...(Array.isArray(run.madeImages) ? { madeImages: run.madeImages } : {}),
     // Files it made into a download (D390): the card's Download, again on reopen.
     ...(run.pack?.stored ? { pack: run.pack } : {}),
     // Files it showed (D392): where they are, drawn again on reopen.
@@ -3425,7 +3427,9 @@ function runTurn({ followId = null } = {}) {
           const madeImage = run.image ?? kept?.image;
           if (madeImage?.stored) {
             runFor(run.jobId).image = madeImage;
-            addMadeImage(first.wrap, madeImage);
+            const all = run.madeImages ?? kept?.madeImages;
+            if (Array.isArray(all)) runFor(run.jobId).madeImages = all;
+            for (const image of madeImagesOf({ image: madeImage, madeImages: all })) addMadeImage(first.wrap, image);
           }
           // A download it already packed (D390).
           const madePack = run.pack ?? kept?.pack;
@@ -3905,7 +3909,8 @@ function runTurn({ followId = null } = {}) {
         // box, which folds when the turn ends.
         if (event.image?.stored) {
           run.image = event.image;
-          addMadeImage(first.wrap, event.image);
+          if (Array.isArray(event.madeImages)) run.madeImages = event.madeImages;
+          for (const image of madeImagesOf(event)) addMadeImage(first.wrap, image);
         }
         // Files `pack_files` made into a download (D390): offered at once,
         // beside the box as a picture is.
@@ -5877,6 +5882,12 @@ function ratioWords(width, height) {
 /** `1536×1024 · 3:2`, or nothing when the size is not known (D417). */
 function pictureShape(width, height) {
   return width > 0 && height > 0 ? `${width}×${height} · ${ratioWords(width, height)}` : '';
+}
+
+/** The pictures one call made (D436): all of them when it made several, else its one. */
+function madeImagesOf(run) {
+  const all = Array.isArray(run?.madeImages) && run.madeImages.length ? run.madeImages : [run?.image];
+  return all.filter((image) => image?.stored);
 }
 
 function addMadeImage(wrap, image) {
@@ -9207,7 +9218,7 @@ function drawRuns(t, runs) {
 
   // Pictures the turn made (D378), every one, beside the box rather than in
   // it: the box folds, and a picture is what the turn was for.
-  for (const run of runs) if (run.image?.stored) addMadeImage(t.wrap, run.image);
+  for (const run of runs) for (const image of madeImagesOf(run)) addMadeImage(t.wrap, image);
   // And its downloads (D390).
   for (const run of runs) if (run.pack?.stored) addPackCard(t.wrap, run.pack);
   // And the files it showed (D392), behind an eye until pressed (D393).

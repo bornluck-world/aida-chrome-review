@@ -30,6 +30,11 @@ export const OPENAI_QUALITIES = ['low', 'medium', 'high', 'auto'];
 export const OPENAI_FORMATS = ['png', 'jpeg', 'webp'];
 
 /** gpt-image-2's size limits. */
+/** How many pictures one `generate_image` call may make (D436): the same request, sent that many times at once. */
+export const IMAGE_COUNT_MAX = 4;
+const COUNTS = Array.from({ length: IMAGE_COUNT_MAX }, (_, i) => String(i + 1));
+const COUNT_NOTE = 'one request per picture, sent at the same time; each is billed as one';
+
 export const OPENAI_MAX_EDGE = 3840;
 export const OPENAI_MIN_PIXELS = 655_360;
 export const OPENAI_MAX_PIXELS = 8_294_400;
@@ -141,6 +146,7 @@ function openrouterColumn(spec) {
   const cell = (list, all, extra = {}) => (any || list.length ? { default: 'model’s choice', values: values(list, all), ...extra } : null);
   const some = any ? { note: 'each model takes some of these; its own show when it draws' } : {};
   return {
+    count: { default: '1', values: COUNTS, note: COUNT_NOTE },
     resolution: cell(spec?.resolutions ?? [], OPENROUTER_RESOLUTIONS, some),
     aspect_ratio: cell(spec?.ratios ?? [], OPENROUTER_RATIOS, some),
     transparent_background: {
@@ -180,6 +186,12 @@ export function imageParamsTable(openrouter = undefined) {
 
 function imageParamsRows() {
   return [
+    {
+      name: 'count',
+      label: 'Pictures',
+      gemini: { default: '1', values: COUNTS, note: COUNT_NOTE },
+      openai: { default: '1', values: COUNTS, note: COUNT_NOTE },
+    },
     {
       name: 'resolution',
       label: 'Resolution',

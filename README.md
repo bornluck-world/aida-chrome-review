@@ -1154,6 +1154,15 @@ drawn ([D417](SUMMARIZE.md#d417)).
   words. Settings → Image shows both backends side by side, read-only: every
   parameter, its default, and every value, with the one that draws in this
   chat marked.
+  - **Every backend:** `count`, **up to 4 versions in one call**
+    ([D436](SUMMARIZE.md#d436)). Left out it's 1, so ask for "4 versions" or
+    "a few options" to get more. The same request goes out that many times at
+    once, so 4 take about as long as 1. Each is billed as one picture and
+    counts against a subscription's limits. All of them appear side by side
+    under the turn, each with its own **Let model see**, and are saved and
+    listed like any other picture. If some fail, the rest are kept and the
+    model is told how many failed and why. Tried live on Antigravity: 2
+    different pictures in 13.9 s.
   - **Gemini** (Antigravity, Google key):
     - `resolution`: `512` (3.1 Flash Image only), `1K` (the default), `2K`,
       `4K`;

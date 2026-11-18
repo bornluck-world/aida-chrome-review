@@ -205,9 +205,10 @@ test('a picture is kept with its run, and drawn live, on a reread, and on joinin
   const condenseRun = new Function('condense', 'KEPT_THINKING_CHARS', `${source('condenseRun')}\nreturn condenseRun;`)((t) => ({ text: t }), 100);
   assert.deepEqual(condenseRun({ jobId: 'h-1', command: 'generate_image {}', image: IMAGE }).image, IMAGE);
   const live = panelJs.slice(panelJs.indexOf("      case 'tool_finished': {"), panelJs.indexOf("      case 'tool_finished': {") + 4000);
-  assert.match(live, /if \(event\.image\?\.stored\) \{\s+run\.image = event\.image;\s+addMadeImage\(first\.wrap, event\.image\);/);
-  assert.match(source('drawRuns'), /for \(const run of runs\) if \(run\.image\?\.stored\) addMadeImage\(t\.wrap, run\.image\);/);
-  assert.match(panelJs, /const madeImage = run\.image \?\? kept\?\.image;\s+if \(madeImage\?\.stored\) \{\s+runFor\(run\.jobId\)\.image = madeImage;\s+addMadeImage\(first\.wrap, madeImage\);/);
+  // Every picture the call made (D436), through `madeImagesOf`.
+  assert.match(live, /if \(event\.image\?\.stored\) \{\s+run\.image = event\.image;[\s\S]{0,120}for \(const image of madeImagesOf\(event\)\) addMadeImage\(first\.wrap, image\);/);
+  assert.match(source('drawRuns'), /for \(const run of runs\) for \(const image of madeImagesOf\(run\)\) addMadeImage\(t\.wrap, image\);/);
+  assert.match(panelJs, /const madeImage = run\.image \?\? kept\?\.image;\s+if \(madeImage\?\.stored\) \{\s+runFor\(run\.jobId\)\.image = madeImage;[\s\S]{0,200}for \(const image of madeImagesOf\(\{ image: madeImage, madeImages: all \}\)\) addMadeImage\(first\.wrap, image\);/);
   assert.match(source('updateAttachmentUI'), /^function updateAttachmentUI\(\) \{\n  syncMadeImageTicks\(\);/);
   assert.match(panelCss, /\.made-image-frame img \{[^}]*max-height: 360px/);
 });

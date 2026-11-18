@@ -176,7 +176,7 @@ function drawn(runs) {
   };
   const api = runInNewContext(`
     const RUNS_DRAWN = 50;
-    ${['thinkingDetails', 'toolGroup', 'addToGroup', 'placeGroupSummarize', 'refreshGroupSummary', 'drawRuns', 'reasoningFor'].map(source).join('\n')}
+    ${['thinkingDetails', 'toolGroup', 'addToGroup', 'placeGroupSummarize', 'refreshGroupSummary', 'drawRuns', 'reasoningFor', 'madeImagesOf'].map(source).join('\n')}
     ({ drawRuns, reasoningFor });
   `, {
     document,

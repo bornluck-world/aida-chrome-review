@@ -887,13 +887,14 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       // A picture plus a prompt (D408): the chat's own folder and the
       // pictures attached in it are usable references, as well as uploads
       // and downloads.
-      const { payload, image, note } = await makeImage({
+      const { payload, image, madeImages, note } = await makeImage({
         provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home, sessionId,
         workdir: sessionWorkdir(ctx.config, sessionId),
         attached: conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path),
       });
-      if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited) });
-      return done(payload, note, image ? { image } : {});
+      if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited), count: madeImages?.length ?? 1 });
+      // Several (D436): every one rides on the run, the first as `image` too.
+      return done(payload, note, image ? { image, ...(madeImages ? { madeImages } : {}) } : {});
     });
   }
 

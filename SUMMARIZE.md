@@ -432,6 +432,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D433](#d433) | Previews of any size: the 10 MB cap gone from every preview; up to 32 MB inline as before, past it a one-use link the panel fetches itself (Chrome holds a worker's message to 64 MB); a shown card past 32 MB waits behind its eye even live | 2026-11-18 |
 | [D434](#d434) | Compaction in parts: a conversation past the model's window is divided in two at the turn nearest the middle and compacted twice (the first part, then its summary with the second), a part still too big divided again, neighbours that fit joined, one huge message cut at a line; a part refused as too long (each vendor's words) is divided and asked again; nothing kept unless every part is done, at most 32. Codex now reports a response that fails mid-stream. Tried live on Antigravity with a 20,000 window: 4 parts, all 8 facts kept. |
 | [D435](#d435) | A picture known by its bytes, not its name: a JPEG (or WebP, GIF…) saved as `.png` was a `show_files` card saying "No view for this kind of file"; a file named as one picture type and holding another is now shown as what its bytes are, in `show_files` and every preview. Named a picture and holding none is still only Download. |
+| [D436](#d436) | Up to 4 pictures in one `generate_image` call: `count`, 1–4, default 1, on every backend (Codex, OpenAI key, Antigravity, Google key, OpenRouter). The same request is sent that many times at once, each picture kept, saved and drawn as one is; some failing keeps the rest and says why. A Pictures row in Settings → Image. Tried live on Antigravity: 2 different pictures in 13.9 s. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24248,3 +24249,86 @@ with a throwaway home, and the real Antigravity provider
   image, `image/jpeg`, 8×4.
 - **Mutation check:** with the fallback removed, 3 tests fail.
 - **Full suite** on macOS: 2,543 total, 2,529 passing, 0 failing, 14 skipped.
+
+## D436
+
+**Up to 4 pictures in one `generate_image` call.** 2026-11-18.
+
+- **Asked:** a count setting for every backend: several pictures from one
+  request, 1 when the user doesn't mention a number.
+- **Before:** one picture a call on every route. The OpenAI key and OpenRouter
+  sent `n: 1`; the Codex sign-in sent no `n`; Gemini (Antigravity, Google key)
+  has no count field for its image models. Several pictures took several
+  calls, one after another.
+- **How:** the agent sends the same request `count` times at once,
+  rather than passing `n` to each backend.
+  - **Why not `n`:**
+    - Gemini's `generateContent` has no count for image models.
+    - The Codex sign-in's endpoint is undocumented.
+    - OpenRouter's models honour `n` unevenly.
+  - **Why parallel works:** one way for all, and each picture goes through
+    the same keeping as one does: its bytes checked, a cut-out from green, the
+    area outside a mask pasted back (D423), and saving as a download.
+  - **Failures:** one that fails costs only itself.
+  - **Billing:** each picture is billed as one, as it would be with `n`.
+- **The tool:** `count`, an integer 1–4 (`IMAGE_COUNT_MAX`), on both tool
+  shapes (Gemini/OpenAI and OpenRouter's per-model one).
+  - **Told:** leave it out for 1, and use it only when the user asks for
+    several. The tool's text says to set `count` for versions of the same
+    picture rather than calling again.
+  - **Refused:** a value outside 1–4, or not a whole number, before anything
+    is asked of the backend.
+- **The result:**
+  - **Count 1:** exactly as before (`path`, `size`, `width`…; "Made a
+    picture").
+  - **More than 1:** `pictures` (each one's path, type, bytes, size and
+    transparency), the model, the total OpenRouter cost, and the time. The
+    note reads "Made 4 pictures", or "Made 3 of 4 pictures" with the reason
+    for the missing one said once.
+  - **All failing:** failed (or stopped) as a single picture does, and
+    nothing is saved.
+- **Carried:** the run gets `madeImages` (every picture) beside `image` (the
+  first, so older readers keep working).
+  - It passes through the turn (`turns.js`), the transcript (`scribe.js`,
+    without bytes) and the panel's own save.
+  - The panel's three drawing places (live, a late opener, a reread) all go
+    through `madeImagesOf`, so every picture lands in the strip under the
+    turn, each with its own **Let model see**.
+  - `conversationPictures` offers each one back as a reference.
+  - Manage → Image and Downloads list each one, since each is saved as its
+    own download.
+- **Not named `images`:** on a house tool's result, `images` already means
+  pictures sent to the model (D418).
+- **Settings → Image:** a **Pictures** row, default 1, values 1–4, for
+  Gemini, Codex and OpenRouter alike. Read-only like the rest: the model
+  picks per call.
+- **Tried live** on Antigravity, `count: 2`: two different pictures
+  (gemini-3.1-flash-image, 1024×1024 JPEG each) in 13.9 s, about the time
+  of one.
+- **Tests:** `agent/test/image-count.test.js` (12).
+  - The schema on every backend, and the table row.
+  - Four requests sent at once (at most four open together) and four files
+    saved.
+  - Count 1 or left out unchanged; values outside 1–4 refused.
+  - Some failing, and all failing or stopped.
+  - Cut-outs per picture; OpenRouter's costs added up.
+  - The house call's end event, the run record and the saved transcript.
+  - References offered back, and the panel's `madeImagesOf` with its three
+    callers.
+- **Mutation check:** 13 mutants, all caught:
+  - sequential instead of at once;
+  - count ignored;
+  - always the single shape;
+  - no range check;
+  - only the first cost;
+  - no `count` in the schema;
+  - only the first offered back;
+  - the house call, the turn or the transcript dropping `madeImages`;
+  - the table row dropped;
+  - the panel's reread drawing only the first;
+  - `madeImagesOf` ignoring the list.
+- **Older tests updated** to the new shape: the OpenRouter schema's key lists
+  (`openrouter-key.test.js`), the panel's drawing places
+  (`made-image-ui.test.js`), and `madeImagesOf` lifted with `drawRuns`
+  (`thinking-rounds.test.js`).
+- **Full suite** on macOS: 2,555 total, 2,541 passing, 0 failing, 14 skipped.

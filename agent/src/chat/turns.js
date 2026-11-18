@@ -288,6 +288,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
             ...(typeof event.status === 'string' ? { status: event.status } : {}),
             // A picture `generate_image` made (D378), for the card to draw.
             ...(event.image && typeof event.image === 'object' ? { image: event.image } : {}),
+            // And all of them, when it made several (D436).
+            ...(Array.isArray(event.madeImages) ? { madeImages: event.madeImages } : {}),
             // Files `pack_files` made into a download (D390), for its card.
             ...(event.pack && typeof event.pack === 'object' ? { pack: event.pack } : {}),
             // Files `show_files` put in the chat (D392): where they are, never their bytes.

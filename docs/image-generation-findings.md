@@ -112,6 +112,12 @@ AIDA's own list is `agent/src/chat/image-params.js`. The `generate_image`
 schema, the request each provider sends, and the table in a chat's
 Settings → Image are all read from it.
 
+**How many pictures** ([D436](../SUMMARIZE.md#d436)): `count`, 1–4, the same
+on every backend. Gemini's `generateContent` has no count for its image
+models, so AIDA sends the request `count` times at once everywhere, rather
+than passing `n` where it exists. Measured on Antigravity: two at once, two
+different pictures, in the time of one.
+
 ### Gemini: Antigravity (IDE, CLI) and a Google key
 
 Sent in `generationConfig.imageConfig`.
@@ -181,7 +187,7 @@ original.
 | `output_format` | `png` `jpeg` `webp`; the generations reference also lists `gif` and `svg` | `png` | documented; Codex sends `gif` for animations; **untried on Codex** for the others |
 | `output_compression` | 0–100, for JPEG and WebP only | 100 | documented; **untried on Codex** |
 | `moderation` | `auto` `low` | `auto` | documented; not sent by AIDA |
-| `n` | how many | 1 | documented; the Codex client leaves it out |
+| `n` | how many | 1 | documented; the Codex client leaves it out. AIDA sends `n: 1` and makes several by sending the request several times (D436) |
 | `image[]` / `images` | reference pictures, for edits | — | documented (key, multipart); measured (Codex, JSON data URLs, at most 5 from its client) |
 | `mask` | a PNG with transparency, the first picture's size | — | documented (key, D410); **unmeasured on Codex** |
 | `input_fidelity` | must be left out: gpt-image-2 always uses high fidelity | — | documented |

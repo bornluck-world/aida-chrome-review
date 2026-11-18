@@ -295,7 +295,7 @@ test('generate_image on an OpenRouter model offers only what that model lists, e
   const { provider } = await keyOnDisk(t, ['acme/chat-1', 'acme/draw-1', 'acme/sketch-1']);
   assert.equal(imageFamily(provider), 'openrouter');
   const draw = imageTool(provider, { model: 'acme/draw-1' }).input_schema.properties;
-  assert.deepEqual(Object.keys(draw), ['prompt', 'aspect_ratio', 'resolution', 'reference_images', 'transparent_background', 'quality', 'output_format', 'output_compression']);
+  assert.deepEqual(Object.keys(draw), ['prompt', 'count', 'aspect_ratio', 'resolution', 'reference_images', 'transparent_background', 'quality', 'output_format', 'output_compression']);
   assert.deepEqual(draw.aspect_ratio.enum, ['1:1', '16:9'], '`auto` is the same as leaving it out');
   assert.deepEqual(draw.resolution.enum, ['1K', '2K']);
   assert.equal(draw.reference_images.maxItems, 4);
@@ -303,7 +303,7 @@ test('generate_image on an OpenRouter model offers only what that model lists, e
   assert.deepEqual(draw.quality.enum, ['auto', 'high']);
 
   const sketch = imageTool(provider, { model: 'acme/sketch-1' });
-  assert.deepEqual(Object.keys(sketch.input_schema.properties), ['prompt', 'transparent_background']);
+  assert.deepEqual(Object.keys(sketch.input_schema.properties), ['prompt', 'count', 'transparent_background']);
   assert.match(sketch.input_schema.properties.transparent_background.description, /^A transparent background, for a cutout or an icon\. PNG or WebP only\.$/);
   assert.match(sketch.description, /This image model takes no reference pictures/);
   assert.equal(imageTool(provider).input_schema.properties.resolution.enum.length, 2, 'no model named: the key\'s first ticked');
