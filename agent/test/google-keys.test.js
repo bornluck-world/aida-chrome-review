@@ -670,3 +670,27 @@ test('every finish reason the reference lists ends as an ordinary end or with a 
     assert.match(stopDetailOf(reason), new RegExp(`^Google stopped the reply \\(${reason}\\): .+\\.$`), reason);
   }
 });
+
+test('several pictures through a Google key: candidateCount, a picture from each candidate; a model that refuses it says so (D437)', async (t) => {
+  const dir = home(t);
+  const provider = await googleKey(dir);
+  setSelectedModels('google-studio', ['gemini-3.1-flash-image'], { home: dir });
+  const pic = (n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, n]).toString('base64');
+  let refuse = false;
+  const seen = stubGoogle(t, (url, init) => {
+    if (!url.includes(':generateContent')) return null;
+    if (refuse) return Response.json({ error: { message: 'candidateCount must be 1 for this model.' } }, { status: 400 });
+    const count = JSON.parse(init.body).generationConfig.candidateCount ?? 1;
+    return Response.json({ candidates: Array.from({ length: count }, (_, i) => ({ content: { parts: [{ text: 'here' }, { inlineData: { mimeType: 'image/png', data: pic(i) } }] } })) });
+  });
+  assert.equal(provider.picturesPerRequest(), 4);
+  const made = await provider.generateImage({ prompt: 'a fox', count: 3 });
+  const body = JSON.parse(seen.at(-1).init.body);
+  assert.equal(body.generationConfig.candidateCount, 3);
+  assert.deepEqual([made.data[4], ...made.extra.map((p) => p.data[4])], [0, 1, 2]);
+  await provider.generateImage({ prompt: 'a fox' });
+  assert.equal(JSON.parse(seen.at(-1).init.body).generationConfig.candidateCount, undefined, 'one: as before');
+  refuse = true;
+  await assert.rejects(provider.generateImage({ prompt: 'a fox', count: 2 }), { code: 'count_unsupported', message: /makes one picture a request/ });
+  await assert.rejects(provider.generateImage({ prompt: 'a fox' }), (err) => err.code !== 'count_unsupported', 'asked for one, the same words are a refusal like any other');
+});

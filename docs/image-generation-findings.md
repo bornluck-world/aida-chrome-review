@@ -112,11 +112,17 @@ AIDA's own list is `agent/src/chat/image-params.js`. The `generate_image`
 schema, the request each provider sends, and the table in a chat's
 Settings → Image are all read from it.
 
-**How many pictures** ([D436](../SUMMARIZE.md#d436)): `count`, 1–4, the same
-on every backend. Gemini's `generateContent` has no count for its image
-models, so AIDA sends the request `count` times at once everywhere, rather
-than passing `n` where it exists. Measured on Antigravity: two at once, two
-different pictures, in the time of one.
+**How many pictures** ([D436](../SUMMARIZE.md#d436),
+[D437](../SUMMARIZE.md#d437)): `count`, 1–4, through an API key only.
+- **OpenAI key:** `n` in one request (documented 1–10, generations and edits).
+- **Google key:** `candidateCount`. It is documented, but Google's picture
+  examples all set it to 1, and nothing says the picture models take more.
+  A 400 naming it is taken as "one at a time".
+- **OpenRouter key:** `n` up to the model's own range (on 2026-11-17: 13
+  models to 10, 21 to 6, 1 to 4, 28 to 1, 5 not listed).
+- **Sign-ins:** a Codex sign-in and Antigravity make one.
+- **Before D437:** the request was sent `count` times at once on every
+  backend. Measured on Antigravity: two different pictures in the time of one.
 
 ### Gemini: Antigravity (IDE, CLI) and a Google key
 
@@ -187,7 +193,7 @@ original.
 | `output_format` | `png` `jpeg` `webp`; the generations reference also lists `gif` and `svg` | `png` | documented; Codex sends `gif` for animations; **untried on Codex** for the others |
 | `output_compression` | 0–100, for JPEG and WebP only | 100 | documented; **untried on Codex** |
 | `moderation` | `auto` `low` | `auto` | documented; not sent by AIDA |
-| `n` | how many | 1 | documented; the Codex client leaves it out. AIDA sends `n: 1` and makes several by sending the request several times (D436) |
+| `n` | how many, 1–10 | 1 | documented; the Codex client leaves it out. AIDA sends it on a key for several pictures (D437); a sign-in makes one |
 | `image[]` / `images` | reference pictures, for edits | — | documented (key, multipart); measured (Codex, JSON data URLs, at most 5 from its client) |
 | `mask` | a PNG with transparency, the first picture's size | — | documented (key, D410); **unmeasured on Codex** |
 | `input_fidelity` | must be left out: gpt-image-2 always uses high fidelity | — | documented |
@@ -224,7 +230,7 @@ Bearer token. One body for every picture model:
 | Field | Values in the docs | What decides |
 |---|---|---|
 | `model`, `prompt` | — | required |
-| `n` | 1–10 | AIDA sends 1 |
+| `n` | 1–10, as far as the model's own range goes | AIDA sends it for several pictures, never past the model's range; 1 otherwise (D437) |
 | `aspect_ratio` | `auto` `1:1` `16:9` `9:16` `4:3` `3:4` `3:2` `2:3` `4:5` `5:4` `1:2` `2:1` `1:4` `4:1` `1:8` `8:1` `9:21` `21:9` | the model's list |
 | `resolution` | `512` `768` `1K` `1.5K` `2K` `4K` | the model's list |
 | `size` | a tier or `WxH` | not sent by AIDA |

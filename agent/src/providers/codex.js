@@ -36,6 +36,8 @@ function toWireModel(id) {
  */
 export const CODEX_IMAGE_MODEL = 'gpt-image-2';
 export const CODEX_IMAGE_TIMEOUT_MS = 180_000;
+/** How many pictures the platform's Images API makes in one request: `n`, 1–10 (D437). */
+export const OPENAI_N_MAX = 10;
 const CODEX_IMAGES = 'https://chatgpt.com/backend-api/codex/images';
 
 /** A shape as one of the sizes the image model makes; `auto` lets it choose. */
@@ -916,7 +918,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * to the key's organization, so one try and no more, except a dropped
    * connection or a 5xx before anything was made.
    */
-  async function generatePlatformImage({ prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal, model = null } = {}) {
+  async function generatePlatformImage({ prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal, model = null, count = 1 } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
@@ -934,10 +936,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     };
     const request = () => {
       if (!edit) {
-        return { headers: { authorization: `Bearer ${record.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, n: 1 }) };
+        // Several in one request (D437): the Images API's `n`, 1–10.
+        return { headers: { authorization: `Bearer ${record.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, n: count }) };
       }
       const form = new FormData();
       for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      if (count > 1) form.append('n', String(count));
       for (const [i, r] of references.entries()) {
         const ext = r.mediaType.split('/')[1] === 'jpeg' ? 'jpg' : r.mediaType.split('/')[1];
         form.append('image[]', new Blob([Buffer.from(r.data, 'base64')], { type: r.mediaType }), `reference-${i + 1}.${ext}`);
@@ -976,10 +980,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       }
       let data;
       try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'OpenAI answered with something that is not JSON.'); }
-      const b64 = data?.data?.[0]?.b64_json;
-      if (typeof b64 !== 'string' || !b64) throw new ProviderError('image_failed', 'OpenAI answered with no picture.');
+      // Every picture it sent (D437), the first as before.
+      const all = (Array.isArray(data?.data) ? data.data : []).map((d) => d?.b64_json).filter((b) => typeof b === 'string' && b);
+      if (!all.length) throw new ProviderError('image_failed', 'OpenAI answered with no picture.');
       const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
-      return { data: Buffer.from(b64, 'base64'), mediaType: `image/${format}`, model: imageModel, size: data.size ?? null };
+      const mediaType = `image/${format}`;
+      return {
+        data: Buffer.from(all[0], 'base64'), mediaType, model: imageModel, size: data.size ?? null,
+        ...(all.length > 1 ? { extra: all.slice(1).map((b) => ({ data: Buffer.from(b, 'base64'), mediaType })) } : {}),
+      };
     }
     throw new ProviderError('image_failed', 'OpenAI made no picture.');
   }
@@ -1060,6 +1069,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     generateImage,
     // A key's ticked picture and speech models, for a chat's Settings (D385).
     ...(platform ? { pictureModels: () => keyTicks().image, speechModels: () => keyTicks().speech } : {}),
+    // How many pictures one request may ask for (D437): `n` goes to 10 on a key; a sign-in makes one.
+    ...(platform ? { picturesPerRequest: () => OPENAI_N_MAX } : {}),
     supportsTools: true,
     count,
     get model() { return currentModel(); },

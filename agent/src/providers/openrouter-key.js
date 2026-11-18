@@ -5,6 +5,7 @@ import { selectedModels } from './selection.js';
 import {
   OPENROUTER_API, OPENROUTER_HEADERS, OPENROUTER_KEY_TYPE, errorText, imageParamsOfModel, readKey, tickedByUse,
 } from './api-keys.js';
+import { openrouterSpec } from '../chat/image-params.js';
 
 /**
  * An OpenRouter key from Model → Keys (D416).
@@ -89,7 +90,7 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
    */
   async function generateImage({
     prompt, aspectRatio = null, resolution = null, transparent = false, quality = null, outputFormat = null, compression = null,
-    references = [], model = null, signal,
+    references = [], model = null, signal, count = 1,
   } = {}) {
     const rec = record();
     if (!rec) throw new ProviderError('not_connected', `The OpenRouter key "${name}" is gone.`);
@@ -98,7 +99,8 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
     const body = {
       model: drawing,
       prompt,
-      n: 1,
+      // Several in one request where the model lists `n` (D437); the agent never asks past its limit.
+      n: count,
       ...(aspectRatio ? { aspect_ratio: aspectRatio } : {}),
       ...(resolution ? { resolution } : {}),
       ...(quality ? { quality } : {}),
@@ -133,16 +135,19 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
     }
     let data;
     try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'OpenRouter answered with something that is not JSON.'); }
-    const first = Array.isArray(data?.data) ? data.data[0] : null;
-    const b64 = first?.b64_json;
-    if (typeof b64 !== 'string' || !b64) throw new ProviderError('image_failed', 'OpenRouter answered with no picture.');
+    // Every picture it sent (D437), the first as before.
+    const all = (Array.isArray(data?.data) ? data.data : []).filter((d) => typeof d?.b64_json === 'string' && d.b64_json);
+    const first = all[0];
+    if (!first) throw new ProviderError('image_failed', 'OpenRouter answered with no picture.');
     const cost = Number(data?.usage?.cost);
+    const asPicture = (d) => ({ data: Buffer.from(d.b64_json, 'base64'), mediaType: mediaTypeOf(d.media_type, outputFormat) });
     return {
-      data: Buffer.from(b64, 'base64'),
-      mediaType: mediaTypeOf(first.media_type, outputFormat),
+      ...asPicture(first),
       model: drawing,
       size: null,
+      // The request's cost, once, for all of its pictures.
       ...(Number.isFinite(cost) && cost >= 0 ? { cost } : {}),
+      ...(all.length > 1 ? { extra: all.slice(1).map(asPicture) } : {}),
     };
   }
 
@@ -151,6 +156,8 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
     type: OPENROUTER_KEY_TYPE,
     generateImage,
     imageParamsOf,
+    // How many pictures one request may ask for (D437): the model's own `n`, else one.
+    picturesPerRequest: (model) => openrouterSpec(imageParamsOf(model ?? ticks().image[0])).maxCount,
     // A key's ticked picture models, for a chat's Settings (D385); OpenRouter
     // offers no speech model that can be ticked here.
     pictureModels: () => ticks().image,

@@ -433,6 +433,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D434](#d434) | Compaction in parts: a conversation past the model's window is divided in two at the turn nearest the middle and compacted twice (the first part, then its summary with the second), a part still too big divided again, neighbours that fit joined, one huge message cut at a line; a part refused as too long (each vendor's words) is divided and asked again; nothing kept unless every part is done, at most 32. Codex now reports a response that fails mid-stream. Tried live on Antigravity with a 20,000 window: 4 parts, all 8 facts kept. |
 | [D435](#d435) | A picture known by its bytes, not its name: a JPEG (or WebP, GIF…) saved as `.png` was a `show_files` card saying "No view for this kind of file"; a file named as one picture type and holding another is now shown as what its bytes are, in `show_files` and every preview. Named a picture and holding none is still only Download. |
 | [D436](#d436) | Up to 4 pictures in one `generate_image` call: `count`, 1–4, default 1, on every backend (Codex, OpenAI key, Antigravity, Google key, OpenRouter). The same request is sent that many times at once, each picture kept, saved and drawn as one is; some failing keeps the rest and says why. A Pictures row in Settings → Image. Tried live on Antigravity: 2 different pictures in 13.9 s. |
+| [D437](#d437) | Several pictures through an API key only, each vendor's way: OpenAI's `n`, Google's `candidateCount` (one picture a request when a model refuses it), OpenRouter's `n` up to the model's own range (one request per picture for a model that makes one). A short answer is made up once, one picture a request. A Codex sign-in and Antigravity make one; asked for more, they refuse in words. Not yet tried live on the keys. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24332,3 +24333,81 @@ with a throwaway home, and the real Antigravity provider
   (`made-image-ui.test.js`), and `madeImagesOf` lifted with `drawRuns`
   (`thinking-rounds.test.js`).
 - **Full suite** on macOS: 2,555 total, 2,541 passing, 0 failing, 14 skipped.
+
+## D437
+
+**Several pictures through an API key only, each vendor's own way.** 2026-11-18.
+
+- **Asked:** "this count setting only apply on keys; check open ai and gemini,
+  and openrouter, handle differently". D436 sent the same request `count`
+  times on every backend, sign-ins included.
+- **What each API documents** (checked 2026-11-18):
+  - **OpenAI Images API:** `n`, 1–10, on generations and edits.
+  - **OpenRouter `/api/v1/images`:** `n`, 1–10, where a model lists it; a
+    model may send fewer, and a single-picture model refuses more than one.
+    The saved model list (2026-11-17, 68 picture models): `n` up to 10 on
+    13, up to 6 on 21, up to 4 on 1, up to 1 on 28, not listed on 5. So 35
+    make several in one request.
+  - **Gemini `generateContent`:** `candidateCount` exists, but Google's
+    picture examples all set it to 1, and nothing found says the picture
+    models take more.
+- **Now:**
+  - **Only a key takes `count`** (`takesCount`: `codex-key`, `gemini-key`,
+    `openrouter-key`). On a Codex sign-in or Antigravity, the tool has no
+    `count` and its text doesn't mention one.
+    - Asked for more than 1 anyway, the call is refused in words before
+      anything is sent: "Several pictures in one call are made through an API
+      key only…".
+    - `count: 1` is just one, anywhere.
+  - **Each provider says how many one request may ask for**
+    (`picturesPerRequest`):
+    - the OpenAI key 10 (`OPENAI_N_MAX`);
+    - the Google key 4 (`GEMINI_CANDIDATES_MAX`, the tool's own top);
+    - OpenRouter the model's own `n` (`openrouterSpec(...).maxCount`), else 1.
+    - A sign-in has none.
+  - **Grouping:** `makeImage` asks in as few requests as that allows, sent
+    together. On OpenRouter, 4 is one request on a model taking 6, `[3, 1]`
+    on one taking 3, and four single requests on one taking 1.
+  - **Each provider sends its own field:**
+    - OpenAI `n` (in the JSON, or as a multipart field on an edit);
+    - Google `generationConfig.candidateCount`;
+    - OpenRouter `n`.
+  - **Answers:** each provider reads every picture in its answer, the first
+    as before and the rest as `extra`, which `makeImage` keeps one by one
+    (checked, cut out, pasted to a mask, saved).
+  - **Cost:** OpenRouter's cost is the request's, counted once whatever it
+    carried.
+- **Short or refused:**
+  - **Short:** a request that sent fewer pictures than asked, or (on Google)
+    a 400 naming the candidate count (`count_unsupported`), is made up once,
+    one picture a request. Each of those either sends its picture or fails,
+    so there is no third round.
+  - **Failed:** a failure of any other kind isn't retried. The rest are kept,
+    and "k of n could not be made: why" is said.
+  - **Asked for one:** the same 400 is an ordinary refusal.
+- **Settings → Image:** the Pictures row says each column's way:
+  - "Google key only, in one request (candidateCount); Antigravity makes
+    one";
+  - "OpenAI key only, in one request (n); a Codex sign-in makes one";
+  - OpenRouter: "in one request (n, up to 6 on this model)", or "one request
+    per picture, sent at once: this model makes one at a time".
+- **Unchanged:** count 1 sends what it always did (`n: 1` on OpenAI's and
+  OpenRouter's JSON, no `n` on an OpenAI edit, no candidate count on Google).
+- **Not tried live.** A probe of `candidateCount: 2` on the Google key was
+  written, and blocked before it ran: it read the key from its file directly,
+  which this session's permissions refuse. A live check of all three keys
+  through the agent's own providers is waiting for the user's word, since
+  each costs a few pictures on that key.
+- **Tests:**
+  - `image-count.test.js`, reworked (17): where `count` is offered, the
+    sign-in refusal, the table's notes, OpenRouter's `maxCount`, one request
+    for all, grouping by `picturesPerRequest`, made up when short, asked
+    again when refused for its count, some and all failing, cut-outs, costs
+    per request, and carrying to the chat (as in D436).
+  - One provider test each in `api-keys.test.js`, `google-keys.test.js` and
+    `openrouter-key.test.js`: the field sent, every picture read back, and
+    one picture unchanged.
+- **Mutation check:** 24 mutants, 23 caught. The survivor makes the make-up
+  round repeat until nothing is short. That changes nothing, since a
+  one-picture request is never short.
+- **Full suite** on macOS: 2,563 total, 2,549 passing, 0 failing, 14 skipped.

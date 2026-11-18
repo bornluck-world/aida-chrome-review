@@ -30,10 +30,12 @@ export const OPENAI_QUALITIES = ['low', 'medium', 'high', 'auto'];
 export const OPENAI_FORMATS = ['png', 'jpeg', 'webp'];
 
 /** gpt-image-2's size limits. */
-/** How many pictures one `generate_image` call may make (D436): the same request, sent that many times at once. */
+/**
+ * How many pictures one `generate_image` call may make (D436), through an API
+ * key only, each vendor's own way (D437). A sign-in makes one.
+ */
 export const IMAGE_COUNT_MAX = 4;
 const COUNTS = Array.from({ length: IMAGE_COUNT_MAX }, (_, i) => String(i + 1));
-const COUNT_NOTE = 'one request per picture, sent at the same time; each is billed as one';
 
 export const OPENAI_MAX_EDGE = 3840;
 export const OPENAI_MIN_PIXELS = 655_360;
@@ -81,6 +83,8 @@ export function openrouterSpec(params) {
     compression: range('output_compression'),
     transparent: enumOf('background').includes('transparent') ? 'native' : 'emulated',
     maxReferences: range('input_references')?.max ?? 0,
+    // How many pictures one request makes (D437): its `n`, else one.
+    maxCount: Math.max(1, range('n')?.max ?? 1),
   };
 }
 
@@ -146,7 +150,13 @@ function openrouterColumn(spec) {
   const cell = (list, all, extra = {}) => (any || list.length ? { default: 'model’s choice', values: values(list, all), ...extra } : null);
   const some = any ? { note: 'each model takes some of these; its own show when it draws' } : {};
   return {
-    count: { default: '1', values: COUNTS, note: COUNT_NOTE },
+    count: {
+      default: '1',
+      values: COUNTS,
+      note: any
+        ? 'in one request (n) where the model makes several; else one request per picture, sent at once'
+        : (spec.maxCount > 1 ? `in one request (n, up to ${spec.maxCount} on this model)` : 'one request per picture, sent at once: this model makes one at a time'),
+    },
     resolution: cell(spec?.resolutions ?? [], OPENROUTER_RESOLUTIONS, some),
     aspect_ratio: cell(spec?.ratios ?? [], OPENROUTER_RATIOS, some),
     transparent_background: {
@@ -189,8 +199,8 @@ function imageParamsRows() {
     {
       name: 'count',
       label: 'Pictures',
-      gemini: { default: '1', values: COUNTS, note: COUNT_NOTE },
-      openai: { default: '1', values: COUNTS, note: COUNT_NOTE },
+      gemini: { default: '1', values: COUNTS, note: 'Google key only, in one request (candidateCount); Antigravity makes one' },
+      openai: { default: '1', values: COUNTS, note: 'OpenAI key only, in one request (n); a Codex sign-in makes one' },
     },
     {
       name: 'resolution',

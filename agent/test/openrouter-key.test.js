@@ -368,5 +368,26 @@ test('Settings → Image: an OpenRouter column with the drawing model\'s values,
 
   const none = pictureParams({ offered: true, type: 'codex-key', imageProvider: { type: 'codex-key' } });
   assert.equal(none.params.some((r) => 'openrouter' in r), false, 'no OpenRouter key, no column');
-  assert.deepEqual(openrouterSpec(null), { ratios: [], resolutions: [], qualities: [], formats: [], compression: null, transparent: 'emulated', maxReferences: 0 });
+  assert.deepEqual(openrouterSpec(null), { ratios: [], resolutions: [], qualities: [], formats: [], compression: null, transparent: 'emulated', maxReferences: 0, maxCount: 1 });
+});
+
+test('several pictures through OpenRouter: one request with n where the model lists it, every picture read back (D437)', async (t) => {
+  const { provider } = await keyOnDisk(t);
+  const sent = [];
+  stubFetch(t, async (_url, opts) => {
+    const body = JSON.parse(opts.body);
+    sent.push(body);
+    const data = Array.from({ length: body.n }, (_, i) => ({ b64_json: Buffer.from(`PICTURE ${i}`).toString('base64'), media_type: 'image/png' }));
+    return new Response(JSON.stringify({ created: 1, data, usage: { cost: 0.08 } }), { status: 200 });
+  });
+  assert.equal(provider.picturesPerRequest('acme/draw-1'), 4, 'its own n');
+  assert.equal(provider.picturesPerRequest('acme/sketch-1'), 1, 'no n listed: one at a time');
+  const made = await provider.generateImage({ prompt: 'a fox', model: 'acme/draw-1', count: 3 });
+  assert.equal(sent[0].n, 3);
+  assert.equal(made.data.toString(), 'PICTURE 0');
+  assert.deepEqual(made.extra.map((p) => p.data.toString()), ['PICTURE 1', 'PICTURE 2']);
+  assert.equal(made.cost, 0.08, 'the request\'s cost, once');
+  const one = await provider.generateImage({ prompt: 'a fox', model: 'acme/draw-1' });
+  assert.equal(sent[1].n, 1);
+  assert.equal(one.extra, undefined);
 });

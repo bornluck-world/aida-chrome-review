@@ -453,6 +453,12 @@ const LEVEL_OF_EFFORT = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high
 
 /** A picture through a Google key: one call, which answers in seconds when it answers (D380). */
 export const KEY_IMAGE_TIMEOUT_MS = 120_000;
+/**
+ * How many candidates a key's picture request asks for at most (D437). Google
+ * documents `candidateCount` but shows it at 1 for its picture models; a model
+ * that refuses more says so, and is asked one picture at a time instead.
+ */
+export const GEMINI_CANDIDATES_MAX = 4;
 
 export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
   // The IDE, or the CLI on the same backend under its own header (D345).
@@ -1103,7 +1109,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * envelope. Billed to the key, so one more try only on a dropped
    * connection or a 5xx.
    */
-  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, references = [], signal, model: asked = null } = {}) {
+  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, references = [], signal, model: asked = null, count = 1 } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     // The model a chat's Settings chose, which the key must list, else the
@@ -1119,6 +1125,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       }],
       generationConfig: {
         responseModalities: ['IMAGE'],
+        // Several in one request (D437): a candidate each.
+        ...(count > 1 ? { candidateCount: count } : {}),
         // The shape and the size (D411): `imageSize` is 512, 1K, 2K or 4K.
         ...imageConfigOf(aspectRatio, resolution),
       },
@@ -1152,6 +1160,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         if (res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail))) {
           throw new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys.`);
         }
+        // A model that takes one candidate only (D437): said by its own code, and asked one at a time instead.
+        if (count > 1 && res.status === 400 && /candidate/i.test(detail)) {
+          throw new ProviderError('count_unsupported', `${model} makes one picture a request: ${detail}`);
+        }
         if (res.status >= 400 && res.status < 500 && /no longer available/i.test(detail)) {
           rememberStatus(model, { modelStage: 'UNAVAILABLE', message: detail });
           throw new ProviderError('model_unavailable', `${who()}: ${model} is no longer available to this key — choose another picture model on Model → Keys.`);
@@ -1162,16 +1174,20 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Google answered with something that is not JSON.'); }
       rememberStatus(model, data?.modelStatus);
       const parts = data?.candidates?.[0]?.content?.parts ?? [];
-      const picture = parts.find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      // A picture from every candidate (D437), the first as before.
+      const pictureOf = (c) => (c?.content?.parts ?? []).find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      const pictures = (data?.candidates ?? []).map(pictureOf).filter(Boolean);
+      const picture = pictures[0];
       if (!picture) {
         const said = parts.map((p) => (typeof p?.text === 'string' ? p.text : '')).join(' ').trim();
         const why = said || data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason;
         throw new ProviderError('image_failed', why ? `No picture: ${String(why).slice(0, 300)}` : 'Google answered with no picture.');
       }
+      const asPicture = (p) => ({ data: Buffer.from(p.inlineData.data, 'base64'), mediaType: p.inlineData.mimeType || 'image/png' });
       return {
-        data: Buffer.from(picture.inlineData.data, 'base64'),
-        mediaType: picture.inlineData.mimeType || 'image/png',
+        ...asPicture(picture),
         model: data?.modelVersion || model,
+        ...(pictures.length > 1 ? { extra: pictures.slice(1).map(asPicture) } : {}),
       };
     }
     throw new ProviderError('image_failed', 'Google made no picture.');
@@ -1254,6 +1270,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     generateImage,
     // A key's ticked picture and speech models, for a chat's Settings (D385).
     ...(platform ? { pictureModels: () => keyTicks().image, speechModels: () => keyTicks().speech } : {}),
+    // How many pictures one request may ask for (D437): candidates, on a key; a sign-in makes one.
+    ...(platform ? { picturesPerRequest: () => GEMINI_CANDIDATES_MAX } : {}),
     get model() {
       return currentModel();
     },

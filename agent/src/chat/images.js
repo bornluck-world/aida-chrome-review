@@ -187,12 +187,12 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
   const resolutions = resolutionsFor(family);
   return {
     name: IMAGE_TOOL,
-    description: imageToolDescription(pictures),
+    description: imageToolDescription(pictures, { count: takesCount(provider) }),
     input_schema: {
       type: 'object',
       properties: {
         prompt: { type: 'string', description: 'What to draw, or what to change in the reference pictures.' },
-        count: COUNT_PROPERTY,
+        ...(takesCount(provider) ? { count: COUNT_PROPERTY } : {}),
         aspect_ratio: {
           type: 'string',
           enum: ratiosFor(family),
@@ -266,7 +266,7 @@ function maskProperty(kind) {
 }
 
 /** The tool's opening, the same whatever draws. */
-function imageToolDescription(pictures) {
+function imageToolDescription(pictures, { count = false } = {}) {
   const listed = pictures.length
     ? [
       '\n\nPictures in this conversation, newest first. Pass a path in `reference_images` to use it:',
@@ -285,10 +285,11 @@ function imageToolDescription(pictures) {
     'The picture is shown to the user in the chat as soon as it is made; you get back its path on this machine,',
     'not the picture itself, so describe what you asked for rather than what you see.',
     'Write the prompt in full: subject, style, composition, colours, any text to show; with a reference, say what to keep and what to change.',
-    'It takes up to about two minutes. Make one call per picture asked for; for several versions of the same picture,',
-    `set count (up to ${IMAGE_COUNT_MAX}) in one call rather than calling again. Do not call again for the same picture`,
+    'It takes up to about two minutes. Make one call per picture asked for; do not call again for the same picture',
     'unless the user asks for another try.',
-  ].join(' ') + listed;
+    // Only where a key draws (D437).
+    count ? `For several versions of the same picture, set count (up to ${IMAGE_COUNT_MAX}) in one call rather than calling again.` : null,
+  ].filter(Boolean).join(' ') + listed;
 }
 
 /**
@@ -302,7 +303,7 @@ function openrouterImageTool(provider, { pictures, model }) {
   const guide = maskKind(provider, model) === 'guide';
   return {
     name: IMAGE_TOOL,
-    description: imageToolDescription(pictures) + (maxRefs ? '' : '\n\nThis image model takes no reference pictures: it draws from the prompt alone.'),
+    description: imageToolDescription(pictures, { count: true }) + (maxRefs ? '' : '\n\nThis image model takes no reference pictures: it draws from the prompt alone.'),
     input_schema: {
       type: 'object',
       properties: {
@@ -682,6 +683,52 @@ export function checkParams(provider, input, model = null) {
   return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent };
 }
 
+/** Whether pictures are drawn through an API key, the only route that takes a count (D437). */
+export function takesCount(provider) {
+  return KEY_TYPES.has(provider?.type);
+}
+
+const COUNT_REFUSED = 'Several pictures in one call are made through an API key only (OpenAI, Google or OpenRouter);'
+  + ' a sign-in makes one picture a call. Leave count out, or call again for another version.';
+
+/** The pictures one answer carries (D437): its own, then any more it sent, each with the answer's model. */
+function picturesOf(answer) {
+  const { extra, ...first } = answer;
+  return [first, ...(Array.isArray(extra) ? extra : []).map((more) => ({ ...first, ...more, cost: undefined }))];
+}
+
+/**
+ * `count` pictures from `ask(n)`, `perRequest` at most in one request (D437):
+ * the requests sent at once, then once more, one picture each, for any a
+ * request was short of or refused for its count. Returns `{ made, failures }`.
+ */
+async function requestPictures(ask, count, perRequest) {
+  const made = [];
+  const failures = [];
+  const round = async (sizes) => {
+    const again = [];
+    const tries = await Promise.allSettled(sizes.map((n) => ask(n)));
+    tries.forEach((t, i) => {
+      if (t.status === 'fulfilled') {
+        const got = picturesOf(t.value).slice(0, sizes[i]);
+        made.push(...got);
+        again.push(...Array(sizes[i] - got.length).fill(1));
+      } else if (t.reason?.code === 'count_unsupported' && sizes[i] > 1) {
+        again.push(...Array(sizes[i]).fill(1));
+      } else {
+        failures.push(t.reason);
+      }
+    });
+    return again;
+  };
+  const sizes = [];
+  for (let left = count; left > 0; left -= perRequest) sizes.push(Math.min(perRequest, left));
+  const short = await round(sizes);
+  // Each make-up request is for one picture, which a request sends or fails: no third round.
+  if (short.length) await round(short);
+  return { made, failures };
+}
+
 /**
  * One picture as it came back, kept: its bytes checked, cut out from green
  * where asked, the area outside a mask copied back, saved as a download.
@@ -756,10 +803,13 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (prompt.length > PROMPT_MAX) {
     return { payload: { status: 'refused', detail: `The prompt is over ${PROMPT_MAX} characters.` }, note: 'No picture' };
   }
-  // How many (D436): the same request, sent that many times at once.
+  // How many (D436), through an API key only (D437): each vendor's own way.
   const count = input?.count ?? 1;
   if (!Number.isInteger(count) || count < 1 || count > IMAGE_COUNT_MAX) {
     return { payload: { status: 'refused', detail: `count is a whole number from 1 to ${IMAGE_COUNT_MAX}.` }, note: 'No picture' };
+  }
+  if (count > 1 && !takesCount(provider)) {
+    return { payload: { status: 'refused', detail: COUNT_REFUSED }, note: 'No picture' };
   }
   const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
@@ -818,7 +868,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     return { real: r.real, origin: r.origin, mediaType: r.mediaType, bytes: bytes.length, ...(dims ?? {}) };
   }), { sessionId });
   const started = Date.now();
-  const request = async () => provider.generateImage({
+  const request = async (n = 1) => provider.generateImage({
     prompt: [prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
     aspectRatio,
     transparent: transparent && !cutting,
@@ -831,11 +881,13 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     signal,
     // The picture model a chat's Settings chose, or the key's first ticked (D385).
     ...(model ? { model } : {}),
+    // Several in one request, as the vendor's API takes them (D437).
+    ...(n > 1 ? { count: n } : {}),
   });
-  // All at once (D436): each its own request, so one that fails costs only itself.
-  const tries = await Promise.allSettled(Array.from({ length: count }, request));
-  const failures = tries.filter((t) => t.status === 'rejected').map((t) => t.reason);
-  if (failures.length === count) {
+  const perRequest = count > 1 ? Math.max(1, Math.min(count, provider.picturesPerRequest?.(model) ?? 1)) : 1;
+  const { made, failures } = await requestPictures(request, count, perRequest);
+  const missing = count - made.length;
+  if (!made.length) {
     const err = failures[0];
     const stopped = signal?.aborted || err?.code === 'aborted';
     return {
@@ -846,9 +898,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
 
   // Each kept as one picture is: checked, cut out, pasted, saved, in the order asked.
   const pictures = [];
-  for (const t of tries) {
-    if (t.status === 'fulfilled') pictures.push(await keepPicture(t.value, { prompt, cutting, kept, references, sessionId, home }));
-  }
+  for (const one of made) pictures.push(await keepPicture(one, { prompt, cutting, kept, references, sessionId, home }));
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const first = pictures[0];
   const madeBy = first.model;
@@ -895,18 +945,19 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   // Several (D436): each picture's facts, and what went wrong with any, said once.
   const notes = [...new Set(pictures.flatMap((p) => [p.cutoutNote, p.keptNote]).filter(Boolean))];
   const why = [...new Set(failures.map((err) => (err?.code === 'aborted' ? 'stopped' : (err?.message ?? String(err)))))];
+  if (missing && !why.length) why.push('the image model sent fewer than asked for');
   return {
     payload: {
       status: 'created',
       pictures: pictures.map((p) => ({ ...facts(p), ...(transparent ? { transparent: transparentOf(p) } : {}) })),
-      ...(failures.length ? { asked: count } : {}),
+      ...(missing ? { asked: count } : {}),
       model: madeBy,
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
       ...(cost !== null ? { cost } : {}),
       seconds,
       detail: [
-        failures.length ? `${failures.length} of ${count} could not be made: ${why.join('; ')}.` : null,
+        missing ? `${missing} of ${count} could not be made: ${why.join('; ')}.` : null,
         ...notes,
         first.pasted ? `Outside the mask each is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
         `The user can see the ${pictures.length} pictures in the chat, side by side, and finds them later in Manage → Image and Manage → Files → Downloads.`
@@ -915,6 +966,6 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     },
     image: first.image,
     madeImages: pictures.map((p) => p.image),
-    note: note(`${changed} ${failures.length ? `${pictures.length} of ${count}` : count} pictures`),
+    note: note(`${changed} ${missing ? `${pictures.length} of ${count}` : count} pictures`),
   };
 }

@@ -494,3 +494,25 @@ test('an endpoint may not take a key\'s id, so a provider name is never both', a
   assert.equal(added.status, 200);
   assert.equal(added.body.name, 'openai-gateway-2', 'numbered past the key that holds it');
 });
+
+test('several pictures through an OpenAI key: n in one request, on generations and edits, every picture read back (D437)', async (t) => {
+  const dir = home(t);
+  const pic = (n) => Buffer.from([0x89, 0x50, 0x4e, 0x47, n]).toString('base64');
+  const seen = stubOpenAi(t, (_url, init) => {
+    const n = init.body instanceof FormData ? Number(init.body.get('n') ?? 1) : JSON.parse(init.body).n;
+    return Response.json({ data: Array.from({ length: n }, (_, i) => ({ b64_json: pic(i) })), output_format: 'png', size: '1024x1024' });
+  });
+  const provider = keyed(dir);
+  setSelectedModels('openai-personal', ['gpt-image-2'], { home: dir });
+  assert.equal(provider.picturesPerRequest(), 10, 'the Images API\'s n');
+  const made = await provider.generateImage({ prompt: 'a fox', count: 4 });
+  assert.equal(JSON.parse(seen[0].init.body).n, 4);
+  assert.deepEqual([made.data[4], ...made.extra.map((p) => p.data[4])], [0, 1, 2, 3]);
+  assert.ok(made.extra.every((p) => p.mediaType === 'image/png'));
+  const edited = await provider.generateImage({ prompt: 'bluer', count: 2, references: [{ path: '/x.png', mediaType: 'image/png', data: pic(9) }] });
+  assert.equal(seen[1].init.body.get('n'), '2');
+  assert.equal(edited.extra.length, 1);
+  await provider.generateImage({ prompt: 'bluer', references: [{ path: '/x.png', mediaType: 'image/png', data: pic(9) }] });
+  assert.equal(seen[2].init.body.get('n'), null, 'one: the edit as before');
+  assert.equal(createCodexProvider({ name: 'codex', config: { home: dir } }).picturesPerRequest, undefined, 'a sign-in makes one');
+});
