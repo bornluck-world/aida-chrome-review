@@ -434,6 +434,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D435](#d435) | A picture known by its bytes, not its name: a JPEG (or WebP, GIF…) saved as `.png` was a `show_files` card saying "No view for this kind of file"; a file named as one picture type and holding another is now shown as what its bytes are, in `show_files` and every preview. Named a picture and holding none is still only Download. |
 | [D436](#d436) | Up to 4 pictures in one `generate_image` call: `count`, 1–4, default 1, on every backend (Codex, OpenAI key, Antigravity, Google key, OpenRouter). The same request is sent that many times at once, each picture kept, saved and drawn as one is; some failing keeps the rest and says why. A Pictures row in Settings → Image. Tried live on Antigravity: 2 different pictures in 13.9 s. |
 | [D437](#d437) | Several pictures through an API key only, each vendor's way: OpenAI's `n`, Google's `candidateCount` (one picture a request when a model refuses it), OpenRouter's `n` up to the model's own range (one request per picture for a model that makes one). A short answer is made up once, one picture a request. A Codex sign-in and Antigravity make one; asked for more, they refuse in words. Not yet tried live on the keys. |
+| [D438](#d438) | Several pictures on a Google key, measured: every picture model tried refuses `candidateCount` (400 "Multiple candidates is not enabled"), so a Google key makes pictures one a request, at once; 4 in one answer only by the prompt, with text on, on `gemini-2.5-flash-image` and `gemini-3-pro-image`, slower at the same cost; 4 single requests at once in 11.8 s. D437 tried live on the OpenAI, Google and OpenRouter keys. The top stays 4; no code changed | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24411,3 +24412,52 @@ with a throwaway home, and the real Antigravity provider
   round repeat until nothing is short. That changes nothing, since a
   one-picture request is never short.
 - **Full suite** on macOS: 2,563 total, 2,549 passing, 0 failing, 14 skipped.
+
+## D438
+
+**Several pictures on a Google key, measured; D437 tried live.** 2026-11-19.
+
+- **Asked:** "test on live key" (D437), then "check on google key first; see
+  how many picture at once they can generate", then "if most of the tools
+  work 4, then max 4 enough; but in future might change this, so record in
+  docs first; if current max is 4 then no need edit any code".
+- **D437 live,** each in its own chat, `count: 2`:
+  - **OpenAI key,** `gpt-image-2`: 2 pictures, 1024×1024, 12.4 s, one request.
+  - **Google key,** `gemini-nano-banana-2.1`: 2 pictures, 17.8 s, after the
+    `candidateCount` request was refused and the two were asked one each.
+    (`gemini-3.1-flash-image` answered 503 "high demand" first.)
+  - **OpenRouter,** `bytedance-seed/seedream-5-5`, which lists no `n`: the
+    Settings note said one request per picture; 2 pictures, 2048×2048,
+    17.3 s, $0.07, the two requests' costs added.
+  - **An Antigravity sign-in:** its `generate_image` has no `count`, and its
+    description says nothing of one. (The Codex sign-in had expired.)
+- **A Google key, measured** through AIDA's own Google-key provider, a script
+  logging only the request's `generationConfig`, the answer's status and its
+  pictures' sizes:
+  - **`candidateCount: 2`:** 400 "Multiple candidates is not enabled for this
+    model" on `gemini-nano-banana-2.1`, `gemini-3.1-flash-image` and
+    `gemini-3-pro-image`. Google's forum calls it a platform limit.
+  - **One request, the prompt asking for 4:** with `["IMAGE"]`, 1 picture
+    (`gemini-nano-banana-2.1`, `gemini-2.5-flash-image`). With
+    `["TEXT","IMAGE"]`, 4 on `gemini-2.5-flash-image` (34 s) and
+    `gemini-3-pro-image` (72 s), each with a line of text, all in the first
+    candidate's parts; 1 on `gemini-3.1-flash-image`,
+    `gemini-3.1-flash-lite-image` and `gemini-nano-banana-2.1`. The picture
+    tokens grow with the pictures (1,120 each on `gemini-3-pro-image`), so
+    it costs what four requests do.
+  - **4 single requests at once,** `gemini-nano-banana-2.1`: all 4 in 11.8 s,
+    no rate limit.
+- **Kept as it is:**
+  - **The top stays 4**, enough on every route. A sign-in chooses its own
+    picture model, so one a call is enough there.
+  - **No code changed.** A Google key's `count` call sends one refused
+    request first (it makes no picture), then one a request, at once, which
+    is the fastest route measured.
+  - **The prompt route is not used:** two models of eight, a number the model
+    may not keep, 3 to 7 times the wait, no saving.
+- **Recorded** in `docs/image-generation-findings.md` ("Several pictures on a
+  Google key"), and in CHECKLIST for when the top goes past 4.
+- **Settings → Image** still says "Google key only, in one request
+  (candidateCount)" for the Gemini column, which these models refuse; left
+  with the code, for the same change.
+- **Tests:** none run; documents only.

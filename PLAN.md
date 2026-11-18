@@ -16,13 +16,21 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Several pictures on a Google key, measured — 2026-11-19
+
+Settled in [D438](SUMMARIZE.md#d438). D437 tried live on all three keys. Every
+Google picture model tried refuses `candidateCount`, so a Google key makes its
+pictures one a request, all at once, after one refused request. A prompt can
+get 4 in one answer on two models, but slower and at the same cost. The top
+stays 4; no code changed. Should it go past 4, see CHECKLIST.
+
 ### Several pictures through a key only, each vendor's way — 2026-11-18
 
 Settled in [D437](SUMMARIZE.md#d437). `count` is offered only where an API key
 draws: OpenAI's `n`, Google's `candidateCount`, and OpenRouter's `n` as far as
-the model lists it. A sign-in makes one. **Not yet tried live on the keys**:
-whether Google's picture models take `candidateCount` above 1 is undocumented;
-if one refuses, it is asked one picture per request.
+the model lists it. A sign-in makes one. Tried live in
+[D438](SUMMARIZE.md#d438): Google's picture models refuse `candidateCount`, and
+are asked one picture per request.
 
 ### Up to 4 pictures in one `generate_image` call — 2026-11-18
 

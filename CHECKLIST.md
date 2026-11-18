@@ -55,6 +55,8 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · If `count` goes past 4 (`IMAGE_COUNT_MAX`): ask a Google key one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`, which every picture model tried refuses), say so in Settings → Image's Pictures row, and measure the key's per-minute limit with 8 at once — D438
+- **easy** · Try `count` on the Google key's other picture models (`gemini-2.5-flash-image`, `gemini-3.1-flash-lite-image`, the previews): whether any takes `candidateCount` — D438
 - **easy** · Try D433 live after an agent restart: a 60 MB picture in Manage → Image (tile, preview, ⧉) and a 60 MB video shown by show_files (behind its eye, then plays) — D433
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
 - **easy** · After an agent restart, ↓ on a picture sent to a model (Uploaded or Working folder) in Manage → Image saves it under its own name — D432

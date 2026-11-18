@@ -115,14 +115,49 @@ Settings → Image are all read from it.
 **How many pictures** ([D436](../SUMMARIZE.md#d436),
 [D437](../SUMMARIZE.md#d437)): `count`, 1–4, through an API key only.
 - **OpenAI key:** `n` in one request (documented 1–10, generations and edits).
-- **Google key:** `candidateCount`. It is documented, but Google's picture
-  examples all set it to 1, and nothing says the picture models take more.
-  A 400 naming it is taken as "one at a time".
+- **Google key:** `candidateCount` is sent first, and **every picture model
+  tried refuses it** (measured 2026-11-19, [D438](../SUMMARIZE.md#d438)):
+  `gemini-nano-banana-2.1`, `gemini-3.1-flash-image` and `gemini-3-pro-image`
+  answer 400 "Multiple candidates is not enabled for this model" (Google's
+  forum calls it a platform limit). That 400 is taken as "one at a time": the
+  pictures are then asked one a request, all at once, so a Google key always
+  makes its pictures that way, one refused request later. See "Several
+  pictures on a Google key" below.
 - **OpenRouter key:** `n` up to the model's own range (on 2026-11-17: 13
   models to 10, 21 to 6, 1 to 4, 28 to 1, 5 not listed).
 - **Sign-ins:** a Codex sign-in and Antigravity make one.
 - **Before D437:** the request was sent `count` times at once on every
   backend. Measured on Antigravity: two different pictures in the time of one.
+- **Tried live** (2026-11-19, D438), `count: 2`: the OpenAI key on
+  `gpt-image-2`, 2 pictures in 12.4 s (one request); a Google key on
+  `gemini-nano-banana-2.1`, 2 in 17.8 s (refused, then one a request);
+  OpenRouter on `bytedance-seed/seedream-5-5`, which lists no `n`, 2 in
+  17.3 s for $0.07, the two requests' costs added. An Antigravity sign-in's
+  tool has no `count`.
+- **The top stays 4** (the user, 2026-11-19): enough on every route. A sign-in
+  chooses its own picture model, so one a call is enough there.
+
+#### Several pictures on a Google key
+
+Measured 2026-11-19 ([D438](../SUMMARIZE.md#d438)) through AIDA's own
+Google-key provider, a flat red apple icon at `1:1`:
+
+| Route | `gemini-nano-banana-2.1` | `gemini-3.1-flash-image` | `gemini-3.1-flash-lite-image` | `gemini-2.5-flash-image` | `gemini-3-pro-image` |
+|---|---|---|---|---|---|
+| `candidateCount: 2` | 400 | 400 | — | — | 400 |
+| One request, the prompt asking for 4, `["IMAGE"]` | 1 picture | — | — | 1 picture | — |
+| One request, the prompt asking for 4, `["TEXT","IMAGE"]` | 1 picture | 1 picture | 1 picture | **4 pictures, 34 s** | **4 pictures, 72 s** |
+| 4 single requests at once | **4 pictures, 11.8 s** | — | — | — | — |
+
+- **Several in one answer** come only as the prompt asks, only with text on,
+  and only on two of the key's eight picture models; all sit in the first
+  candidate's `parts`, which AIDA reads only the first picture of. The picture
+  tokens grow with the pictures (1,120 each on `gemini-3-pro-image`), so it
+  costs what separate requests do, at 3 to 7 times the wait. Not used.
+- **Single requests at once** are the fastest, and 4 met no rate limit. Past
+  4 the ceiling is the key's per-minute limit for that model, set by its
+  billing tier; untried.
+- `gemini-3.1-flash-image` once answered 503 "high demand", Google's side.
 
 ### Gemini: Antigravity (IDE, CLI) and a Google key
 
