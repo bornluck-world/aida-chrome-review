@@ -292,7 +292,7 @@ export function uploadRoutes(ctx) {
       const kept = pixels(line.width) && pixels(line.height) ? { width: line.width, height: line.height } : await measure(path);
       return {
         path,
-        origin: ['generated', 'uploaded', 'folder'].includes(line.origin) ? line.origin : 'folder',
+        origin: ['generated', 'uploaded', 'folder', 'layer'].includes(line.origin) ? line.origin : 'folder',
         name: typeof line.name === 'string' && line.name ? line.name : path,
         model: null,
         mediaType: typeof line.mediaType === 'string' ? line.mediaType : null,

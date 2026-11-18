@@ -22,6 +22,7 @@ import { createDesktopCapture } from './desktop/capture.js';
 import { createFilePicker } from './desktop/pick.js';
 import { browserRoutes } from './routes/browser.js';
 import { fileRoutes } from './routes/files.js';
+import { boardRoutes } from './routes/boards.js';
 import { uploadRoutes } from './routes/uploads.js';
 import { desktopRoutes } from './routes/desktop.js';
 import { policyRoutes } from './routes/policy.js';
@@ -299,6 +300,7 @@ export function createApp(ctx) {
   app.use(manageRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
+  app.use(boardRoutes(ctx));
   app.use(uploads.router);
   app.use(desktopRoutes(ctx));
   app.use(policyRoutes(ctx));

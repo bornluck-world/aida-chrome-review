@@ -1,0 +1,300 @@
+import { randomBytes } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+
+import { aidaHome } from './config.js';
+import { isSessionId } from './sessions/store.js';
+
+/**
+ * Drawboards (D440): one board a conversation, under
+ * `.aida/drawboards/<conversation id>/`:
+ *   - `board.json`, the board: its size, the next layer id, its layers
+ *     (bottom first) and, later, its Generator sections and Tray;
+ *   - `layers/<layer id>.png`, each layer's pixels;
+ *   - `exports/`, what was downloaded from it (listed in Manage → Image).
+ * `.aida/drawboards/last.json` names the board last saved, for `/drawboard`
+ * opened with none chosen. Uploaded fonts are `.aida/fonts/`, on every board.
+ *
+ * The page is the one that knows what a board looks like; this keeps it, and
+ * checks only what would be unsafe or unreadable to keep: ids, kinds,
+ * numbers, lengths. A board removed with its conversation is kept (D439).
+ */
+
+export const BOARDS_DIR = 'drawboards';
+export const FONTS_DIR = 'fonts';
+export const LAYER_KINDS = ['paint', 'image', 'text', 'mask', 'placement'];
+/** A layer's pixels, as one PNG: past this, refused (an 8K board is 256 MB raw, far less as PNG). */
+export const LAYER_MAX_BYTES = 512 * 1024 * 1024;
+export const FONT_MAX_BYTES = 20 * 1024 * 1024;
+export const NEW_BOARD_SIZE = 1024;
+
+const LAYER_ID = /^l\d{3,7}$/;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const FONT_TYPES = { woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf', otf: 'font/otf' };
+
+export class BoardError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const boardsDir = (home = aidaHome()) => join(home, BOARDS_DIR);
+const boardDir = (id, home) => join(boardsDir(home), id);
+const fontsDir = (home = aidaHome()) => join(home, FONTS_DIR);
+
+/** A board is named by its conversation's id, and nothing else reaches the disk. */
+export function checkBoardId(id) {
+  if (!isSessionId(id)) throw new BoardError(400, 'invalid_board', 'A board is named by its conversation id.');
+  return id;
+}
+
+export function checkLayerId(id) {
+  if (typeof id !== 'string' || !LAYER_ID.test(id)) throw new BoardError(400, 'invalid_layer', 'A layer id is l and three or more digits, as l001.');
+  return id;
+}
+
+/** A layer's id from its number: `l001`, …, `l999`, `l1000`. */
+export function layerId(n) {
+  return `l${String(n).padStart(3, '0')}`;
+}
+
+/** An empty board: the starting size, nothing drawn, ids from l001. */
+export function newBoard() {
+  return { version: 1, width: NEW_BOARD_SIZE, height: NEW_BOARD_SIZE, sized: false, nextId: 1, layers: [], sections: [], tray: [] };
+}
+
+const finite = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+const COLOUR = /^#[0-9a-f]{6}$/i;
+
+/** One layer as kept: what the page sent, its fields checked and bounded. */
+function cleanLayer(layer) {
+  if (!layer || typeof layer !== 'object') throw new BoardError(400, 'invalid_board', 'Each layer is an object.');
+  const id = checkLayerId(layer.id);
+  if (!LAYER_KINDS.includes(layer.kind)) throw new BoardError(400, 'invalid_board', `A layer's kind is one of ${LAYER_KINDS.join(', ')}.`);
+  const out = {
+    id,
+    kind: layer.kind,
+    name: text(layer.name, 200),
+    visible: layer.visible !== false,
+    tick: layer.tick === true,
+    opacity: Math.min(1, Math.max(0, finite(layer.opacity, 1))),
+    x: finite(layer.x),
+    y: finite(layer.y),
+    scale: Math.min(1000, Math.max(0.001, finite(layer.scale, 1))),
+    rotation: finite(layer.rotation),
+    w: Math.max(0, Math.round(finite(layer.w))),
+    h: Math.max(0, Math.round(finite(layer.h))),
+  };
+  if (layer.kind === 'mask') {
+    out.color = COLOUR.test(layer.color ?? '') ? layer.color : '#ff3b30';
+    out.description = text(layer.description, 2000);
+  }
+  if (layer.kind === 'text' && layer.text && typeof layer.text === 'object') {
+    out.text = {
+      value: text(layer.text.value, 20_000),
+      font: text(layer.text.font, 200),
+      size: Math.min(4000, Math.max(1, finite(layer.text.size, 48))),
+      color: COLOUR.test(layer.text.color ?? '') ? layer.text.color : '#000000',
+    };
+  }
+  return out;
+}
+
+/** The board the page sent, checked: refused with why if it cannot be kept. */
+export function cleanBoard(board) {
+  if (!board || typeof board !== 'object' || Array.isArray(board)) throw new BoardError(400, 'invalid_board', 'A board is an object.');
+  const width = Math.round(finite(board.width));
+  const height = Math.round(finite(board.height));
+  if (width < 1 || height < 1) throw new BoardError(400, 'invalid_board', 'A board is at least 1 × 1.');
+  if (!Array.isArray(board.layers)) throw new BoardError(400, 'invalid_board', 'layers is a list.');
+  const layers = board.layers.map(cleanLayer);
+  const ids = new Set(layers.map((l) => l.id));
+  if (ids.size !== layers.length) throw new BoardError(400, 'invalid_board', 'Two layers have the same id.');
+  if (layers.filter((l) => l.kind === 'placement').length > 1) throw new BoardError(400, 'invalid_board', 'A board has one placement mask.');
+  const highest = Math.max(0, ...layers.map((l) => Number(l.id.slice(1))));
+  return {
+    version: 1,
+    width,
+    height,
+    sized: board.sized === true,
+    // Never reused (D439): at least one past every id the board holds.
+    nextId: Math.max(highest + 1, Math.round(finite(board.nextId, 1))),
+    layers,
+    sections: Array.isArray(board.sections) ? board.sections : [],
+    tray: Array.isArray(board.tray) ? board.tray : [],
+  };
+}
+
+async function writeAtomic(path, data) {
+  const temp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
+  await writeFile(temp, data, { mode: 0o600 });
+  await rename(temp, path);
+}
+
+/** The board, or an empty one when it has never been saved. */
+export async function readBoard(id, home = aidaHome()) {
+  checkBoardId(id);
+  try {
+    const kept = JSON.parse(await readFile(join(boardDir(id, home), 'board.json'), 'utf8'));
+    return { ...cleanBoard(kept), saved: true };
+  } catch (err) {
+    if (err?.code === 'ENOENT') return { ...newBoard(), saved: false };
+    if (err instanceof BoardError || err instanceof SyntaxError) return { ...newBoard(), saved: false, unreadable: true };
+    throw err;
+  }
+}
+
+/**
+ * Keep the board, and drop the pixels of any layer it no longer has. The page
+ * saves the board before a new layer's pixels, so a layer just made is never
+ * one dropped.
+ */
+export async function saveBoard(id, board, home = aidaHome()) {
+  checkBoardId(id);
+  const clean = cleanBoard(board);
+  const dir = boardDir(id, home);
+  await mkdir(join(dir, 'layers'), { recursive: true, mode: 0o700 });
+  await writeAtomic(join(dir, 'board.json'), `${JSON.stringify({ ...clean, savedAt: Date.now() }, null, 2)}\n`);
+  const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
+  for (const file of await readdir(join(dir, 'layers'))) {
+    if (file.endsWith('.png') && !kept.has(file)) await rm(join(dir, 'layers', file), { force: true });
+  }
+  await writeAtomic(join(boardsDir(home), 'last.json'), `${JSON.stringify({ id })}\n`);
+  return clean;
+}
+
+/** The board last saved, or null. */
+export async function lastBoard(home = aidaHome()) {
+  try {
+    const { id } = JSON.parse(await readFile(join(boardsDir(home), 'last.json'), 'utf8'));
+    return isSessionId(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export const layerPath = (id, layer, home = aidaHome()) => join(boardDir(checkBoardId(id), home), 'layers', `${checkLayerId(layer)}.png`);
+
+/**
+ * Save a stream as a file, refused past `max` bytes or when its first bytes
+ * are not what `check` wants. Written beside, then moved into place, so a
+ * failed upload leaves what was there.
+ */
+async function saveStream(stream, path, { max, check }) {
+  const temp = `${path}.${randomBytes(4).toString('hex')}.part`;
+  let bytes = 0;
+  let head = Buffer.alloc(0);
+  const counter = async function* count(source) {
+    for await (const chunk of source) {
+      bytes += chunk.length;
+      if (bytes > max) throw new BoardError(413, 'too_large', `Past ${Math.round(max / 1048576)} MB.`);
+      if (head.length < 24) {
+        head = Buffer.concat([head, chunk]).subarray(0, 24);
+        // Refused as soon as its first bytes say what it is not.
+        const why = head.length >= 24 ? check(head) : null;
+        if (why) throw new BoardError(415, 'unsupported_type', why);
+      }
+      yield chunk;
+    }
+  };
+  try {
+    await pipeline(stream, counter, createWriteStream(temp, { mode: 0o600 }));
+    const why = check(head);
+    if (why) throw new BoardError(415, 'unsupported_type', why);
+    await rename(temp, path);
+    return { bytes, head };
+  } catch (err) {
+    await rm(temp, { force: true });
+    throw err;
+  }
+}
+
+const notPng = (head) => (head.subarray(0, 8).equals(PNG_MAGIC) ? null : 'A layer is sent as a PNG.');
+
+/** A layer's pixels, as a PNG. Its board must be saved first, so the layer is one it has. */
+export async function saveLayer(id, layer, stream, home = aidaHome()) {
+  const path = layerPath(id, layer, home);
+  await mkdir(join(boardDir(id, home), 'layers'), { recursive: true, mode: 0o700 });
+  return (await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng })).bytes;
+}
+
+/**
+ * Something downloaded from the board (D440), kept in its `exports/` for
+ * Manage → Image: `{ path, bytes }`.
+ */
+export async function saveExport(id, stream, home = aidaHome()) {
+  checkBoardId(id);
+  const dir = join(boardDir(id, home), 'exports');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const path = join(dir, `${stamp}-${randomBytes(6).toString('hex')}.png`);
+  const { bytes, head } = await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng });
+  return { path, bytes, ...(pngSize(head) ?? {}) };
+}
+
+/** A PNG's width and height from its header, or null. */
+export function pngSize(head) {
+  if (!Buffer.isBuffer(head) || head.length < 24 || !head.subarray(0, 8).equals(PNG_MAGIC)) return null;
+  return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
+}
+
+/** What a font file is by its first bytes: `woff2`, `woff`, `ttf`, `otf`, or null. */
+export function fontKind(head) {
+  const tag = head.subarray(0, 4).toString('latin1');
+  if (tag === 'wOF2') return 'woff2';
+  if (tag === 'wOFF') return 'woff';
+  if (tag === 'OTTO') return 'otf';
+  if (tag === 'true' || head.subarray(0, 4).equals(Buffer.from([0, 1, 0, 0]))) return 'ttf';
+  return null;
+}
+
+/** A font's name for the list, from its file name: letters, digits, spaces, dashes. */
+export function fontName(name) {
+  const base = String(name ?? '').replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N} _-]+/gu, ' ').trim().slice(0, 80);
+  return base || 'Font';
+}
+
+/** The uploaded fonts: `[{ file, name, mediaType }]`, by name. */
+export async function listFonts(home = aidaHome()) {
+  let files;
+  try {
+    files = await readdir(fontsDir(home));
+  } catch {
+    return [];
+  }
+  return files
+    .map((file) => {
+      const m = /^(.+)\.([0-9a-f]{8})\.(woff2|woff|ttf|otf)$/.exec(file);
+      return m ? { file, name: m[1], mediaType: FONT_TYPES[m[3]] } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Save an uploaded font, refused unless its bytes are a font. */
+export async function saveFont(name, stream, home = aidaHome()) {
+  await mkdir(fontsDir(home), { recursive: true, mode: 0o700 });
+  const temp = join(fontsDir(home), `upload.${randomBytes(4).toString('hex')}.tmp`);
+  const { head } = await saveStream(stream, temp, { max: FONT_MAX_BYTES, check: (h) => (fontKind(h) ? null : 'Not a font file: TTF, OTF, WOFF or WOFF2.') });
+  const kind = fontKind(head);
+  const file = `${fontName(name)}.${randomBytes(4).toString('hex')}.${kind}`;
+  await rename(temp, join(fontsDir(home), file));
+  return { file, name: fontName(name), mediaType: FONT_TYPES[kind] };
+}
+
+/** An uploaded font's path and type, if `file` is one of them; else null. */
+export async function fontFile(file, home = aidaHome()) {
+  const found = (await listFonts(home)).find((f) => f.file === file);
+  if (!found) return null;
+  const path = join(fontsDir(home), found.file);
+  try {
+    return (await stat(path)).isFile() ? { path, mediaType: found.mediaType } : null;
+  } catch {
+    return null;
+  }
+}

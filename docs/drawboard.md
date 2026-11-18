@@ -1,8 +1,10 @@
 # Drawboard — `/drawboard`
 
-**Planned, not built.** Agreed with the user on 2026-11-19
-([D439](../SUMMARIZE.md#d439)). This is the design to build from; what is
-still open is at the end.
+**Step 1 of 3 built** ([D440](../SUMMARIZE.md#d440)): the page, the board,
+its tools, pens and layers, saving and export. Steps 2 (Conversation) and 3
+(Generator and Tray) are not built. Agreed with the user on 2026-11-19
+([D439](../SUMMARIZE.md#d439)); what step 1 does differently from the design
+below is in "Step 1, as built", at the end.
 
 A drawing page served by the agent: tools on the left, the canvas in the
 centre, a conversation on the right whose model draws through
@@ -504,6 +506,47 @@ layers and masks) are tagged Layer there too.
 ## Open
 
 Nothing: every question asked so far has its answer above.
+
+## Step 1, as built
+
+[D440](../SUMMARIZE.md#d440), 2026-11-19. Where it differs from the design
+above, or settles what the design left open:
+
+- **Files:** `agent/src/boards.js` (the store), `agent/src/routes/boards.js`
+  (`/boards/...`), the page in `agent/src/web/routes.js` (`/drawboard`);
+  `extension/drawboard/`: `index.html`, `board.css`, `board.js` (the page),
+  and pure `geometry.js`, `paint.js`, `history.js`, `api.js`.
+- **The calls:** `GET /boards/last`; `GET`/`PUT /boards/:id`;
+  `GET`/`PUT /boards/:id/layers/:layer` (a PNG as the body, only for a layer
+  the saved board has); `POST /boards/:id/exports?name=` (a PNG, kept in the
+  board's `exports/`, recorded with origin `layer`); `GET`/`POST
+  /boards/fonts`, `GET /boards/fonts/:file`. All behind the token or the web
+  session with its CSRF token.
+- **A finger draws until a pen is seen** on that device (remembered in the
+  browser); after that a finger only pans, pinches and taps. Without a pen
+  (a phone, a finger on a tablet), one finger draws and two move the view.
+- **Fingers don't turn the view:** two fingers pan and zoom it. A twist
+  turns the chosen layer, with object placement, when the fingers start on it.
+- **Corners size a layer evenly** (its ratio kept); there is no edge handle
+  to stretch it.
+- **The board grows from its right and bottom** (W × H, or dragging the
+  right edge, bottom edge or their corner). Picture layers and masks that lie
+  flat on the board grow with it, so its new area can be drawn on; a moved,
+  sized or turned layer keeps its own size.
+- **The first picture sets the board's size** only while nothing has been
+  drawn; before that, an empty board is 1024 × 1024, and while it is still
+  empty W × H may also be made smaller.
+- **Placing a picture** in step 1 is from the device: **+ Picture** in
+  Layering, or with object placement. From the Tray, Manage → Image or the
+  history comes with steps 2 and 3.
+- **↓ PNG** (the visible layers flattened, masks and the placement mask left
+  out) and **↓ Download this layer** (a row's ⋯: the layer at the board's
+  size, as it sits on it).
+- **Zoom** is also a tool (tap to zoom in, Alt-tap out), and buttons: −,
+  Fit, 100%, +. The board stays fitted to the window until it is zoomed or
+  panned by hand.
+- **Not yet tried on a real iPad or Samsung tablet;** tried in headless Chrome
+  with emulated pen (pressure), touch and mouse input.
 
 ## Not in v1
 

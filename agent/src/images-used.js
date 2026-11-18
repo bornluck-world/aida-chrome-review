@@ -16,7 +16,8 @@ import { readDownloads } from './downloads.js';
  * `{ "<real path>": { origin, name, mediaType, bytes, width, height, at, sessionId } }`.
  * `origin` is where it came from, the tile's tag: `uploaded` (in uploads/, or
  * attached in the chat from anywhere), `generated` (a picture an image model
- * made, in downloads/), or `folder` (the chat's working folder). `at` and
+ * made, in downloads/), `folder` (the chat's working folder), or `layer`
+ * (downloaded from a drawboard, D440; `sessionId` its board's). `at` and
  * `sessionId` are its latest sending. A path is written here only by the agent,
  * after it read that file as a picture; the preview reads nothing else.
  */
@@ -81,7 +82,8 @@ export function recordUsedImages(home, pictures, { sessionId = null, at = Date.n
       if (typeof p?.real !== 'string' || !p.real) continue;
       index[p.real] = {
         origin: p.origin,
-        name: nameOf(p.real, p.origin, home),
+        // A name given (a drawboard's export, D440), else the one it is known by.
+        name: typeof p.name === 'string' && p.name ? p.name : nameOf(p.real, p.origin, home),
         mediaType: p.mediaType ?? null,
         bytes: Number.isFinite(p.bytes) ? p.bytes : null,
         ...(Number.isInteger(p.width) && Number.isInteger(p.height) ? { width: p.width, height: p.height } : {}),

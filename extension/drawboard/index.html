@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AIDA Drawboard</title>
+    <link rel="stylesheet" href="../ui.css" />
+    <link rel="stylesheet" href="board.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <!-- Left: the tools (D439). Each says its key in its title. -->
+      <nav class="rail" id="rail" aria-label="Tools">
+        <button class="tool" type="button" data-tool="brush" title="Brush (B)" aria-label="Brush">✎</button>
+        <button class="tool" type="button" data-tool="eraser" title="Eraser (E)" aria-label="Eraser">⌫</button>
+        <button class="tool" type="button" data-tool="lasso" title="Lasso: its area becomes a new mask (L)" aria-label="Lasso">➰</button>
+        <button class="tool" type="button" data-tool="object" title="Object placement (V)" aria-label="Object placement">⬚</button>
+        <button class="tool" type="button" data-tool="fill" title="Fill (F)" aria-label="Fill">◪</button>
+        <button class="tool" type="button" data-tool="shapes" title="Shapes (S)" aria-label="Shapes">△</button>
+        <button class="tool" type="button" data-tool="text" title="Text (T)" aria-label="Text">T</button>
+        <button class="tool" type="button" data-tool="eyedropper" title="Eyedropper (I)" aria-label="Eyedropper">⌖</button>
+        <button class="tool" type="button" data-tool="zoom" title="Zoom: tap to zoom in, Alt-tap to zoom out (Z)" aria-label="Zoom">⌕</button>
+        <span class="rail-gap"></span>
+        <button class="colour-chip" type="button" id="colourChip" title="Colour" aria-label="Colour"></button>
+        <button class="tool" type="button" id="undo" title="Undo (Ctrl+Z, two-finger tap)" aria-label="Undo" disabled>↶</button>
+        <button class="tool" type="button" id="redo" title="Redo (Ctrl+Shift+Z, three-finger tap)" aria-label="Redo" disabled>↷</button>
+      </nav>
+
+      <main class="centre">
+        <header class="topbar">
+          <label class="size-field">W <input id="boardW" type="number" min="1" step="1" inputmode="numeric" /></label>
+          <span class="times">×</span>
+          <label class="size-field">H <input id="boardH" type="number" min="1" step="1" inputmode="numeric" /></label>
+          <select id="boardRatio" title="Keep a ratio">
+            <option value="free">Free</option>
+            <option value="1:1">1:1</option>
+            <option value="4:3">4:3</option>
+            <option value="3:4">3:4</option>
+            <option value="3:2">3:2</option>
+            <option value="2:3">2:3</option>
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+          </select>
+          <button type="button" id="boardApply" class="small" disabled>Apply</button>
+          <span class="topbar-gap"></span>
+          <button type="button" id="zoomOut" class="small" title="Zoom out" aria-label="Zoom out">−</button>
+          <button type="button" id="zoomFit" class="small" title="Fit to screen">Fit</button>
+          <button type="button" id="zoomOne" class="small" title="100%">100%</button>
+          <button type="button" id="zoomIn" class="small" title="Zoom in" aria-label="Zoom in">+</button>
+          <span class="zoom-said" id="zoomSaid"></span>
+          <button type="button" id="exportBoard" class="small" title="Download the visible layers as one PNG">↓ PNG</button>
+          <span class="save-status" id="saveStatus" role="status"></span>
+          <button type="button" id="sideToggle" class="small" title="Show or hide the side" aria-label="Show or hide the side">☰</button>
+        </header>
+        <div class="options" id="options"></div>
+        <div class="stage" id="stage">
+          <div class="board" id="board">
+            <div class="checker" id="checker"></div>
+            <div class="layers" id="layers"></div>
+            <svg class="placement" id="placement" aria-hidden="true"></svg>
+          </div>
+          <svg class="frame" id="frame" aria-hidden="true"></svg>
+          <div class="tags" id="tags"></div>
+          <div class="edge edge-r" id="edgeR" title="Drag to make the board wider"></div>
+          <div class="edge edge-b" id="edgeB" title="Drag to make the board taller"></div>
+          <div class="edge edge-rb" id="edgeRB" title="Drag to make the board larger"></div>
+          <div class="stage-note" id="stageNote" hidden></div>
+        </div>
+      </main>
+
+      <!-- Right: Conversation · Generator · Tray · Layering (D439). -->
+      <aside class="side" id="side">
+        <div class="tabs" role="tablist">
+          <button type="button" class="tab" data-tab="conversation" role="tab">Conversation</button>
+          <button type="button" class="tab" data-tab="generator" role="tab">Generator</button>
+          <button type="button" class="tab" data-tab="tray" role="tab">Tray</button>
+          <button type="button" class="tab" data-tab="layering" role="tab">Layering</button>
+          <button type="button" class="side-close" id="sideClose" title="Close" aria-label="Close">✕</button>
+        </div>
+        <section class="pane" data-pane="conversation">
+          <label class="field">Conversation
+            <select id="boardSession"></select>
+          </label>
+          <p class="note" id="sessionNote">Each conversation has its own board. The chat itself comes here in the next step.</p>
+        </section>
+        <section class="pane" data-pane="generator">
+          <p class="note">Generator sections come in a later step: each its own image model, prompt, parameters and number of pictures.</p>
+        </section>
+        <section class="pane" data-pane="tray">
+          <p class="note">Every picture made for this board will be kept here, to add to the layers.</p>
+        </section>
+        <section class="pane" data-pane="layering">
+          <div class="layer-acts">
+            <button type="button" id="addLayer" class="small">+ Layer</button>
+            <button type="button" id="addMask" class="small">+ Mask</button>
+            <button type="button" id="placePicture" class="small">+ Picture</button>
+          </div>
+          <p class="note">Tick a layer to send it to the model. Drag ≡ to change the order.</p>
+          <ol class="layer-list" id="layerList"></ol>
+        </section>
+      </aside>
+    </div>
+
+    <input type="file" id="pictureInput" accept="image/*" hidden />
+    <input type="file" id="fontInput" accept=".ttf,.otf,.woff,.woff2" hidden />
+
+    <!-- The colour picker: palette and recent, a full picker with hex, the eyedropper. -->
+    <div class="popover colour-pop" id="colourPop" hidden>
+      <div class="swatches" id="palette"></div>
+      <div class="recent-row"><span class="note">Recent</span><div class="swatches" id="recent"></div></div>
+      <canvas class="sv" id="svSquare" width="200" height="140"></canvas>
+      <canvas class="hue" id="hueBar" width="200" height="16"></canvas>
+      <div class="hex-row">
+        <input id="hexInput" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour" />
+        <button type="button" class="small" id="pickFromBoard" title="Eyedropper (I)">⌖</button>
+        <button type="button" class="small" id="colourDone">Done</button>
+      </div>
+    </div>
+
+    <!-- A text layer's words, size, colour and font. -->
+    <div class="popover text-pop" id="textPop" hidden>
+      <textarea id="textValue" rows="3" placeholder="Text"></textarea>
+      <div class="text-row">
+        <select id="textFont"></select>
+        <input id="textSize" type="number" min="1" max="4000" step="1" title="Size" />
+        <input id="textColour" type="color" title="Colour" />
+      </div>
+      <div class="text-row">
+        <button type="button" class="small" id="fontUpload" title="Upload a font (TTF, OTF, WOFF, WOFF2)">+ Font</button>
+        <span class="text-gap"></span>
+        <button type="button" class="small" id="textCancel">Cancel</button>
+        <button type="button" class="small" id="textOk">OK</button>
+      </div>
+    </div>
+
+    <script type="module" src="board.js"></script>
+  </body>
+</html>

@@ -31,3 +31,4 @@
 *.jpg binary
 *.ico binary
 *.gguf binary
+*.woff2 binary

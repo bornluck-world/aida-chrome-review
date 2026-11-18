@@ -24,7 +24,7 @@ const SESSION_TTL_MS = 12 * 60 * 60_000;
  * manifest, not the worker, not the options page: the served copy is the side
  * panel alone, and a directory listing of the whole extension is not a feature.
  */
-const EXTENSION_DIRS = ['sidepanel', 'lib', 'vendor', 'web'];
+const EXTENSION_DIRS = ['sidepanel', 'lib', 'vendor', 'web', 'drawboard'];
 /** The diagram frame's files, served to a frame that has no session (D327). */
 export const DIAGRAM_FILES = {
   '/ext/sidepanel/mermaid-frame.html': 'sidepanel/mermaid-frame.html',
@@ -82,6 +82,25 @@ export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepan
     throw Object.assign(new Error('side panel markup changed; the shim could not be injected'), {
       code: 'panel_unservable',
     });
+  }
+  return out;
+}
+
+/**
+ * The drawboard (D440), `extension/drawboard/index.html` served as the panel
+ * is: a `<base>` under `/ext/drawboard/`, the viewport, and the session's
+ * CSRF token for the page's own calls.
+ */
+export function drawboardHtml({ csrf, source = readFileSync(join(EXTENSION, 'drawboard', 'index.html'), 'utf8') }) {
+  // Zoom is the board's own (pinch on the canvas), so the page itself never zooms.
+  const viewport = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content';
+  const head = `<head>
+    <base href="/ext/drawboard/" />
+    <meta name="viewport" content="${viewport}" />
+    <meta name="aida-csrf" content="${attr(csrf)}" />`;
+  const out = source.replace(/<head>/i, head);
+  if (!out.includes('name="aida-csrf"')) {
+    throw Object.assign(new Error('drawboard markup changed; the session could not be injected'), { code: 'board_unservable' });
   }
   return out;
 }
@@ -168,6 +187,20 @@ export function createWeb(ctx) {
    * Sessions already signed in are deliberately left alone. Five guesses from a
    * stranger should not be a way to throw the owner off their own panel.
    */
+  // The drawboard (D440): behind the same login as the panel. Signed out, the
+  // login page, which reloads this address once signed in.
+  router.get('/drawboard', (req, res, next) => {
+    noStore(res);
+    if (!hasPassword(home())) return res.status(503).sendFile(page('unset.html'));
+    const session = sessionOf(req);
+    if (!session) return res.sendFile(page('login.html'));
+    try {
+      res.type('html').send(drawboardHtml({ csrf: session.csrf }));
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/web/login', (req, res) => {
     if (!hasPassword(home())) return res.status(503).json({ error: 'password_not_set' });
 

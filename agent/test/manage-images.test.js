@@ -309,7 +309,7 @@ const settle = async () => { for (let i = 0; i < 8; i += 1) await new Promise((r
 function lift({ images = [], preview = null, link = null } = {}) {
   const ids = {};
   for (const id of ['manageImageList', 'manageImageCount', 'manageImagesPanel', 'manageImageByChat', 'manageImageAll',
-    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder']) ids[id] = new Node('div');
+    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder', 'manageImageOriginLayer']) ids[id] = new Node('div');
   ids.manageImageList.root = true;
   const body = new Node('body');
   body.root = true;
@@ -788,7 +788,7 @@ test('a thumbnail is the picture made small, as WebP, never larger than it was',
 test('the tab, its views, its search, and leaving it', () => {
   assert.match(panelHtml, /<button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image<\/button>/);
   for (const id of ['manageImagesPanel', 'manageImageByChat', 'manageImageAll', 'manageImageSearch', 'manageImageList', 'manageImageCount', 'manageImageRefresh',
-    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder']) {
+    'manageImageOriginAll', 'manageImageOriginUploaded', 'manageImageOriginGenerated', 'manageImageOriginFolder', 'manageImageOriginLayer', 'manageImageDrawboard']) {
     assert.match(panelHtml, new RegExp(`id="${id}"`), id);
   }
   const section = source('setManageSection');
@@ -798,7 +798,7 @@ test('the tab, its views, its search, and leaving it', () => {
   assert.match(source('clearManageSearch'), /else if \(list === 'images'\) renderManageImages\(\);/);
   assert.match(panelJs, /\['manageImageSearch', 'images'\]/);
   assert.match(panelJs, /\['manageImageRefresh', \(\) => loadManageImages\(\)\]/);
-  for (const [id, origin] of [['All', 'all'], ['Uploaded', 'uploaded'], ['Generated', 'generated'], ['Folder', 'folder']]) {
+  for (const [id, origin] of [['All', 'all'], ['Uploaded', 'uploaded'], ['Generated', 'generated'], ['Folder', 'folder'], ['Layer', 'layer']]) {
     assert.match(panelJs, new RegExp(`el\\('manageImageOrigin${id}'\\)\\?\\.addEventListener\\('click', \\(\\) => setManageImageOrigin\\('${origin}'\\)\\);`));
   }
 
@@ -809,4 +809,33 @@ test('the tab, its views, its search, and leaving it', () => {
   // ↗ and ⧉ side by side, top right, as chips (D427).
   assert.match(panelCss, /\.image-tile-acts \{ position: absolute; top: 4px; right: 4px; display: flex; gap: 3px; \}/);
   assert.match(panelCss, /\.image-checker \{[^}]*#fff[^}]*conic-gradient\(#ccc 25%, #fff 0 50%, #ccc 0 75%, #fff 0\)/);
+});
+
+/* ---------- D440: the drawboard's ---------- */
+
+test('a picture downloaded from a drawboard is tagged Layer, and has a filter of its own (D440)', async () => {
+  const BOARDED = { path: '/h/drawboards/c-1/exports/x.png', origin: 'layer', name: 'Poster.png', model: null, mediaType: 'image/png', bytes: 4096, width: 800, height: 600, at: 9, conversation: LOGO };
+  const p = lift({ images: [BOARDED, ...MIXED] });
+  assert.deepEqual(p.manageImageFacts(BOARDED), { tag: 'Layer', model: 'Poster.png', size: '800×600 · 4:3 · 4.0 KB' });
+  await p.loadManageImages();
+  p.setManageImageView('all');
+  p.setManageImageOrigin('layer');
+  const shown = tiles(p.ids.manageImageList);
+  assert.deepEqual(shown.map((t) => t.dataset.key), ['/h/drawboards/c-1/exports/x.png']);
+  assert.equal(shown[0].find((n) => n.className.startsWith('image-tile-tag')).className, 'image-tile-tag is-layer');
+  assert.equal(p.ids.manageImageOriginLayer.attrs['aria-selected'], 'true');
+  assert.match(panelCss, /\.image-tile-tag\.is-layer \{/);
+});
+
+test('Manage → Image → Drawboard, beside Refresh, opens the agent’s page in a new tab (D440)', async () => {
+  assert.match(panelHtml, /id="manageImageDrawboard"[^>]*>Drawboard<\/button>\n\s*<button[^>]*id="manageImageRefresh"/);
+  assert.match(panelJs, /el\('manageImageDrawboard'\)\?\.addEventListener\('click', \(\) => openDrawboard\(\)\);/);
+  const url = (web) => new Function('document', 'getSettings', 'agentBase', `${source('drawboardUrl')}\nreturn drawboardUrl;`)(
+    { documentElement: { dataset: web ? { web: '1' } : {} } },
+    async () => ({ port: 8787 }),
+    ({ port }) => `http://127.0.0.1:${port}`,
+  );
+  assert.equal(await url(true)(), '/drawboard', 'the web panel: its own origin');
+  assert.equal(await url(true)('c-a1-b2'), '/drawboard?c=c-a1-b2');
+  assert.equal(await url(false)(), 'http://127.0.0.1:8787/drawboard', 'the extension: the agent');
 });

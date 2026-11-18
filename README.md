@@ -1602,11 +1602,12 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
   packs.
 - **Tags:** each tile says where its picture came from, before the model or
   name under it: **Generated** (an image model made it), **Uploaded**
-  (attached in a chat) or **Working folder** (from the chat's working
-  folder). A picture made here and sent back to change it is one tile, the
+  (attached in a chat), **Working folder** (from the chat's working
+  folder) or **Layer** (downloaded from a drawboard,
+  [D440](SUMMARIZE.md#d440)). A picture made here and sent back to change it is one tile, the
   made one. A picture sent to a model sits under the chat that last sent it.
-  **All · Uploaded · Generated · Working folder** above the search lists one
-  kind; the search finds tags too. Pictures sent before this change aren't
+  **All · Uploaded · Generated · Working folder · Layer** above the search
+  lists one kind; the search finds tags too. Pictures sent before this change aren't
   listed.
 - **By chat** groups them under each chat's name, the chat with the newest
   picture first; **All** is one grid, newest first.
@@ -1626,6 +1627,8 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
   new tab** and **↓ Download** top right. Esc, ✕ or a click outside closes
   it.
 - **No Delete here.** Manage → Files → Downloads still has it.
+- **Drawboard,** beside Refresh, opens the drawboard in a new tab
+  ([D440](SUMMARIZE.md#d440)): see Drawboard below.
 - **Size:** width and height are saved with each new picture; one made before
   that is measured from its file.
 
@@ -1674,6 +1677,62 @@ serves models that differ — and is recorded from what the vendor's API reports
 not from a card. A model with no `tools: true` in the catalogue is offered none,
 because a model handed tools by an adapter that drops them describes commands in
 prose instead of calling anything.
+
+### Drawboard
+
+A drawing page on the agent, at **`http://<agent>/drawboard`**, or **Manage →
+Image → Drawboard** ([D440](SUMMARIZE.md#d440); the design is
+[docs/drawboard.md](docs/drawboard.md)). Behind the web password, as the web
+panel is, so set one first (Options); from the extension it asks for it once
+in that browser. Made for a pen and fingers first: an iPad in Chrome with an
+Apple Pencil, a Samsung tablet in Chrome with an S Pen. A mouse works too.
+
+**Built so far (step 1 of 3):** the board, its tools and its layers. The
+Conversation, Generator and Tray tabs are there, empty, until steps 2 and 3
+bring the chat and pictures made for the board.
+
+- **One board per conversation,** chosen in Conversation (every conversation
+  is listed; one without a board starts one). It opens the board last used.
+  Saved on the agent as you draw (`.aida/drawboards/<conversation id>/`): a
+  small status says Saved, Saving… or Not saved and why. A board stays when
+  its conversation is deleted.
+- **Tools,** left (on a phone, along the bottom), each with its key in its
+  hover text: brushes (**round pen**, **pencil**, **marker**, **airbrush**;
+  what the pen's pressure changes, width, opacity or both, is set per brush;
+  a smoothing slider), **eraser**, **lasso** (its area becomes a new mask),
+  **object placement**, **fill** (the chosen layer's own area), **shapes**
+  (line, rectangle, ellipse, arrow; outline or filled), **text**, the
+  **eyedropper**, **zoom**, undo and redo. Size goes from 1 px to the chosen
+  layer's width. The colour: a palette, recent colours, a full picker with a
+  hex box, the eyedropper.
+- **Pens and fingers:** once a pen has touched the board on a device, a
+  finger never draws there: one finger pans, two pinch to zoom, a two-finger
+  tap undoes, a three-finger tap redoes. Until then a finger draws. A palm
+  resting while the pen draws is ignored.
+- **Layers** (Layering): each has an id, `#l001`, `#l002`…, never given
+  again. A row shows its picture, id and name (tap the name to rename), its
+  eye, its tick (what will go to the model, from step 2), and its opacity.
+  Drag **≡** to change the order. **+ Layer**, **+ Mask**, **+ Picture**.
+- **Masks:** a mask is a layer drawn on with the same tools, shown half
+  see-through in its own colour (changeable on its row), with a name and a
+  description of what is to happen there.
+- **Object placement:** each layer shows its number on the board; tap one
+  to choose that layer, drag it to move, a corner to size, the knob above to
+  turn, or two fingers on it. A picture placed (**+ Picture**) is fitted
+  inside the board, centred; the first one on an empty board sets the
+  board's size. A placement mask outlines every placed picture and text with
+  its number.
+- **Text** is a layer of its own, changed by tapping it with the text tool:
+  words, size, colour and font (four built in, and fonts you upload, kept in
+  `.aida/fonts/` for every board).
+- **The board's size:** W × H at the top, with a ratio to keep, or drag the
+  right or bottom edge or the corner. It only grows; cropping isn't in this
+  version. Zoom and pan are the view only.
+- **Undo** has no limit, for the board, while the page is open; a reload
+  starts with none.
+- **↓ PNG** downloads the visible layers (not the masks) as one picture, and
+  **↓ Download this layer** (a row's ⋯) one layer. Both are kept in Manage →
+  Image under **Layer**.
 
 ### Known hosted endpoints
 
@@ -2014,6 +2073,14 @@ Runtime state in the repository's gitignored `.aida/`: `token` (bearer token),
 Set `AIDA_HOME` to override this location.
 
 ## Third-party assets
+
+The drawboard ([D440](SUMMARIZE.md#d440)) vendors
+[perfect-freehand](https://github.com/steveruizok/perfect-freehand) 1.2.2 (MIT,
+© 2021 Stephen Ruiz Ltd) for its pressure strokes, at
+`extension/vendor/perfect-freehand.js`, and four fonts from
+[Fontsource](https://fontsource.org) 5.3.0, each under the SIL Open Font
+Licence 1.1 with its licence beside it in `extension/vendor/fonts/`: Inter,
+Lora, JetBrains Mono and Caveat (Latin, regular).
 
 [balloon.css](https://kazzkiq.github.io/balloon.css/) 1.2.0 (MIT, © 2016 Claudio
 Holanda) provides the hover tooltips in both front-ends. It is **vendored, never

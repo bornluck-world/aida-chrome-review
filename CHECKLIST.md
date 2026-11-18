@@ -53,6 +53,10 @@ Difficulty, on each point:
 - **hard** · `ask_agent` for an MCP peer, outside → AIDA: Claude Code or Codex, connected to AIDA's `/mcp` server, gets a tool to ask one of AIDA's conversations and get its answer back. Today a peer gets only shell and browser tools (`agent/src/mcp/server.js`), set per peer in `config.mcp.peers`, so it needs its own per-peer switch, and a say in which conversations a peer may ask — D265
 - **hard** · `ask_agent` for an MCP peer, AIDA → outside: an outside MCP server or agent attached as one of a conversation's agents (`#aN`), asked the way a conversation is. AIDA has no MCP client yet, so this starts with one: connecting, listing what the server offers, and what an answer is when it is not a chat reply — D265
 
+## feat(drawboard)
+
+- **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
+
 ## feat(images)
 
 - **easy** · If `count` goes past 4 (`IMAGE_COUNT_MAX`): ask a Google key one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`, which every picture model tried refuses), say so in Settings → Image's Pictures row, and measure the key's per-minute limit with 8 at once — D438

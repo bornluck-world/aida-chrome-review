@@ -4626,6 +4626,7 @@ html[data-web] body.panel {
 }
 .image-tile-tag.is-uploaded { background: color-mix(in srgb, #2e9d5b 20%, transparent); }
 .image-tile-tag.is-folder { background: color-mix(in srgb, #c98a12 22%, transparent); }
+.image-tile-tag.is-layer { background: color-mix(in srgb, #2f7cf6 20%, transparent); }
 .image-origins { margin: 2px 0 6px; }
 .image-tile-size { color: var(--muted); }
 /* A picture whole, over the panel. */

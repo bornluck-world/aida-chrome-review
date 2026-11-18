@@ -436,6 +436,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D437](#d437) | Several pictures through an API key only, each vendor's way: OpenAI's `n`, Google's `candidateCount` (one picture a request when a model refuses it), OpenRouter's `n` up to the model's own range (one request per picture for a model that makes one). A short answer is made up once, one picture a request. A Codex sign-in and Antigravity make one; asked for more, they refuse in words. Not yet tried live on the keys. |
 | [D438](#d438) | Several pictures on a Google key, measured: every picture model tried refuses `candidateCount` (400 "Multiple candidates is not enabled"), so a Google key makes pictures one a request, at once; 4 in one answer only by the prompt, with text on, on `gemini-2.5-flash-image` and `gemini-3-pro-image`, slower at the same cost; 4 single requests at once in 11.8 s. D437 tried live on the OpenAI, Google and OpenRouter keys. The top stays 4; no code changed | 2026-11-19 |
 | [D439](#d439) | Drawboard planned (`/drawboard`, not built): a page on the agent behind the web login; tools left, a layered canvas centre, Conversation · Generator · Tray · Layering right; Send as in a chat, the text model deciding whether to draw, `generate_image` taking a Generator section; pictures go to the Tray, added to the canvas as layers; ticked layers sent to the model each as its own picture; the board seen by the model only when it asks; touch and pen first. Design in docs/drawboard.md | 2026-11-19 |
+| [D440](#d440) | Drawboard step 1: `/drawboard` behind the web login, and Manage → Image → Drawboard; a board per conversation saved on the agent (`.aida/drawboards/`); four brushes with pressure set per brush and smoothing, eraser, lasso to a mask, object placement with ids, tags and handles, fill, shapes, text with built-in and uploaded fonts, colour picker and eyedropper, zoom; layers and masks, a placement mask, unlimited undo; a pen silences fingers; ↓ PNG and a layer's download kept in Manage → Image under a new Layer filter | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24613,3 +24614,117 @@ with a throwaway home, and the real Antigravity provider
 - **Build order:** the page, canvas, pens and layers; then Conversation; then
   Generator. Each its own commit.
 - **Tests:** none; documents only.
+
+## D440
+
+**Drawboard, step 1: the board, its tools, pens and layers.** 2026-11-19.
+
+Asked: "yes and build and push", after the plan (D439). Step 1 of its three:
+the page, the board, its tools and layers, saving and export. Conversation,
+Generator and the Tray come in steps 2 and 3; their tabs are there, empty.
+What step 1 settled beyond the design is in docs/drawboard.md, "Step 1, as
+built".
+
+**The agent:**
+- **`/drawboard`** is served as the web panel is: signed out, the login page
+  (which reloads to it); no password set, the page saying how to set one;
+  signed in, `extension/drawboard/index.html` with a `<base>` under
+  `/ext/drawboard/`, the viewport, and the session's CSRF token. Its files
+  are served behind the session (`drawboard` joins the served folders).
+- **The store** (`agent/src/boards.js`): `.aida/drawboards/<conversation
+  id>/board.json` and `layers/<id>.png`; `last.json` names the board last
+  saved. A board is named by its conversation's id and nothing else reaches
+  the disk; a layer id is `l` and three or more digits. A board is checked
+  before it is kept: kinds (`paint`, `image`, `text`, `mask`, `placement`),
+  one placement mask, ids unique, numbers bounded, colours checked, text
+  kept; `nextId` never at or below an id the board holds, so an id is never
+  given again. Saving drops the pixels of layers the board no longer has.
+  A board outlives its conversation (D439).
+- **Layers' pixels** go as a PNG body, refused unless the board already has
+  the layer (the page saves the board first) or the bytes are not a PNG.
+  Served as `image/png`, no-store, nosniff.
+- **Exports:** a PNG body kept in the board's `exports/`, recorded in
+  `images-used.json` by its real path with origin `layer`, its name as given
+  (`recordUsedImages` now keeps a given name), its size from the PNG's
+  header. `/images` lists origin `layer`.
+- **Fonts:** uploaded to `.aida/fonts/`, refused unless their first bytes
+  are a font (WOFF2, WOFF, TTF, OTF); named from the file's name; served by
+  name only from that list.
+
+**The page** (plain HTML, CSS and JavaScript, and `perfect-freehand`):
+- **Layers** are canvases of their own sizes, each placed by a CSS matrix
+  (position, size, turn); the view (zoom, pan) places the board. A stroke is
+  drawn on a scratch canvas over its layer, with the same matrix, and
+  pressed in when the pen lifts: one step, keeping only the rectangle it
+  changed, before and after. Undo has no limit, for the visit.
+- **Brushes:** round pen (`perfect-freehand`'s outline; smoothing as its
+  streamline), pencil (grainy dots), marker (drawn whole, laid on at its
+  opacity, so even where it crosses itself), airbrush (soft dots). Pressure
+  changes width, opacity or both, set per brush. The eraser, fill (this
+  layer's area, a tolerance of 32), shapes (outline or filled; an arrow's
+  filled head), the lasso (a new mask of its area), text (a layer of its
+  own, rendered from its words, size, colour and font, changed by tapping
+  it), the eyedropper (the visible picture layers, not masks), zoom.
+- **Pointer Events only:** every coalesced point, and predicted points for
+  the round pen's line. A pen seen once on a device silences fingers for
+  drawing there; a touch while a pen is down, or for 0.6 s after, is not
+  seen at all. One finger pans, two pinch, a two-finger tap undoes, three
+  redo; a second finger turns a finger's stroke into a gesture.
+- **Object placement:** tags with each layer's number; a tap chooses; drag
+  inside to move; corners size evenly about the centre; the knob above
+  turns; two fingers on the chosen layer size and turn it. The placement
+  mask (an SVG over the board) outlines every placed picture and text with
+  its number, following each change.
+- **Layering:** rows with a thumbnail, `#id` (in JetBrains Mono, where `l`
+  and `1` differ) and name, eye, tick, opacity (not on masks), a mask's
+  description and colour swatch, ⋯ (download, delete); ≡ drags the order.
+- **Saving:** the board a moment after each change, then each changed
+  layer's PNG; "Saved", "Saving…", "Not saved: why". Opening another board,
+  or the page hidden, saves first.
+- **The phone form:** tools along the bottom, the side a drawer (✕, or a
+  touch on the board, folds it), everything there.
+
+**Manage → Image:** **Drawboard** beside Refresh opens it in a new tab (the
+agent's address from the extension, the page's own in the web panel); a
+**Layer** filter and tag for what a drawboard downloaded.
+
+**Vendored:** `perfect-freehand` 1.2.2 (MIT) and four Fontsource 5.3.0 fonts
+(OFL 1.1, each with its licence): Inter, Lora, JetBrains Mono, Caveat.
+`.gitattributes` marks `*.woff2` binary.
+
+Checked:
+- **Tests:** `drawboard.test.js` (11): a new board; ids that reach no disk;
+  saved and read back, the last board; the board's checks (kinds, one
+  placement mask, ids unique and never given again, bounds); a layer's
+  pixels only once listed, PNG only, served typed and nosniff, dropped with
+  the layer; a board outlives its conversation; an export kept and listed
+  as Layer by its name, a non-PNG refused; fonts kept, listed, served, a
+  non-font refused, names cleaned; `/drawboard` locked, the login, the page
+  with its token and never the bearer, its files behind the session, its
+  calls needing CSRF. `drawboard-geometry.test.js` (14): matrices and their
+  inverse, hits, fitting (never larger), sizing about the centre, ratios,
+  bounds, zooming about a point, two fingers across ±180°, the fill (a wall,
+  tolerance, round a bend), smoothing and pressure, colours, undo with no
+  limit. `manage-images.test.js` (+2): the Layer tag and filter, Drawboard's
+  place and address in the extension and the web panel.
+- **Mutation check:** 19 mutants, all killed: board and layer ids unchecked,
+  pixels for an unlisted layer, any bytes as a layer, a deleted layer kept,
+  ids given again, two placement masks, an export as `folder`, `layer` not
+  listed, an export's name ignored, any file as a font, the page without a
+  session, the drawboard's files not served, the fill past a wall, a picture
+  fitted larger, pressure ignored, undo limited to 50, no Layer filter, the
+  web panel sent to the agent's address.
+- **Tried live** in headless Chrome against a second agent on its own home
+  (port 18799, nothing of the user's): signed in; a pen stroke thickening
+  with pressure, pencil, marker; a two-finger tap undoing, a pinch zooming,
+  one finger panning; a picture placed and centred, its tags and handles,
+  moved, turned, sized, with the placement mask following; Ctrl+Z; text in
+  Caveat; a lasso mask with a description; a filled ellipse; the eyedropper;
+  fill; the eraser; delete and undo; ↓ PNG listed in the web panel's
+  Manage → Image under Layer, masks left out; a reload bringing back every
+  layer, transform and description; the board grown by its corner and W × H,
+  smaller refused, undone; two fingers on the chosen picture sizing and
+  turning it, one step; the phone form and its drawer, light and dark.
+  **Not yet on a real iPad or Samsung tablet.**
+- **Full suite** on Windows: 2,590 total, 2,556 passing, 0 failing, 34
+  skipped.

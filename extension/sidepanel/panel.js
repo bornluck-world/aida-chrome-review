@@ -1,5 +1,5 @@
 import { MSG, PORT_AWAKE, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
-import { getSettings, setSettings } from '../lib/storage.js';
+import { agentBase, getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
 import { copyText, renderMarkdown } from './markdown.js';
 
@@ -17724,7 +17724,7 @@ let manageImageObserver = null;
 const IMAGE_THUMB_EDGE = 256;
 
 /** Where a picture came from, as its tag says it (D428). One listed before then was made. */
-const IMAGE_ORIGINS = { uploaded: 'Uploaded', generated: 'Generated', folder: 'Working folder' };
+const IMAGE_ORIGINS = { uploaded: 'Uploaded', generated: 'Generated', folder: 'Working folder', layer: 'Layer' };
 
 function manageImageOriginOf(image) {
   return Object.hasOwn(IMAGE_ORIGINS, image.origin ?? '') ? image.origin : 'generated';
@@ -17807,7 +17807,7 @@ function setManageImageView(view) {
 /** The origin filter (D428): which tiles are listed, the button that says so lit. */
 function setManageImageOrigin(origin) {
   manageImageOrigin = origin;
-  for (const [id, btn] of [['all', 'manageImageOriginAll'], ['uploaded', 'manageImageOriginUploaded'], ['generated', 'manageImageOriginGenerated'], ['folder', 'manageImageOriginFolder']]) {
+  for (const [id, btn] of [['all', 'manageImageOriginAll'], ['uploaded', 'manageImageOriginUploaded'], ['generated', 'manageImageOriginGenerated'], ['folder', 'manageImageOriginFolder'], ['layer', 'manageImageOriginLayer']]) {
     el(btn)?.classList.toggle('active', id === origin);
     el(btn)?.setAttribute('aria-selected', String(id === origin));
   }
@@ -18167,6 +18167,26 @@ el('manageImageOriginAll')?.addEventListener('click', () => setManageImageOrigin
 el('manageImageOriginUploaded')?.addEventListener('click', () => setManageImageOrigin('uploaded'));
 el('manageImageOriginGenerated')?.addEventListener('click', () => setManageImageOrigin('generated'));
 el('manageImageOriginFolder')?.addEventListener('click', () => setManageImageOrigin('folder'));
+el('manageImageOriginLayer')?.addEventListener('click', () => setManageImageOrigin('layer'));
+el('manageImageDrawboard')?.addEventListener('click', () => openDrawboard());
+
+/**
+ * The drawboard (D440), in a new tab: the agent's own page, behind the web
+ * password, so it opens the same from the extension and the web panel. With
+ * a conversation, its board.
+ */
+async function drawboardUrl(id = null) {
+  const query = id ? `?c=${encodeURIComponent(id)}` : '';
+  if (document.documentElement.dataset.web === '1') return `/drawboard${query}`;
+  const settings = await getSettings();
+  return `${agentBase({ port: settings.port })}/drawboard${query}`;
+}
+
+async function openDrawboard(id = null) {
+  const tab = window.open(await drawboardUrl(id), '_blank');
+  if (tab) tab.opener = null;
+  else notice('The browser did not open a new tab for the drawboard.');
+}
 
 /* ---------- Manage → Memory (D399) ---------- */
 
