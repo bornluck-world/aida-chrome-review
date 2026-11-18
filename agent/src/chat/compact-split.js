@@ -1,0 +1,163 @@
+import { estimateTokens } from '../providers/tokenizer.js';
+import { flatten } from '../providers/content.js';
+
+/**
+ * A compaction too big for one request, done in parts (D434).
+ *
+ * A compaction sends the whole conversation to the model in one request. Past
+ * the model's window — one turn that read a large file can take a
+ * conversation from 60% to past a million tokens — that request is refused
+ * as too long, on Antigravity, Claude and GPT alike, and the conversation can
+ * neither be sent to nor compacted.
+ *
+ * So the conversation is divided in two at the turn nearest its middle, and
+ * compacted twice: the first part, then the first part's summary with the
+ * second part. A part still too big is divided the same way, so it is done in
+ * as many parts as it needs, in order, each written from the summary before
+ * it. One that fits is one request, as before.
+ */
+
+/** At most this many requests for one compaction; past it, it is refused in words. */
+export const SUMMARY_PARTS_MAX = 32;
+
+/** Room for the instruction and the request's own wrapping, in tokens. */
+const SYSTEM_ROOM = 4_096;
+
+/** The estimate is a count of the text, not the model's own: a margin for the difference. */
+const SAFETY = 0.85;
+
+/** No part is made smaller than this; a model that cannot take it says so. */
+const MIN_PART = 1_000;
+
+/**
+ * How many tokens one summarising request may carry in: the model's window,
+ * less the reply it is allowed, less the instruction, with the margin.
+ */
+export function inputBudget({ window, maxTokens }) {
+  return Math.max(MIN_PART, Math.floor((window - maxTokens - SYSTEM_ROOM) * SAFETY));
+}
+
+/**
+ * How big one part may be when it has to be split: the budget, less room for
+ * the summary it is written from — the earlier one, or a part's summary,
+ * which is at most a reply long.
+ */
+export function partLimit({ window, maxTokens, earlierTokens = 0 }) {
+  const input = inputBudget({ window, maxTokens });
+  const carry = Math.max(earlierTokens, Math.min(maxTokens, Math.floor(input / 2)));
+  return Math.max(MIN_PART, input - carry);
+}
+
+/** The conversation as the summariser reads it: one entry per message, with its size. */
+export function transcriptEntries(messages) {
+  return (messages ?? []).map((m) => {
+    const speaker = m.role === 'user' ? 'User' : 'Assistant';
+    // `flatten`, not the value: content may be parts rather than a string.
+    const text = flatten(m.content);
+    return { speaker, text, turn: m.role === 'user', tokens: estimateTokens(`${speaker}: ${text}`) };
+  });
+}
+
+/** The entries as one transcript. */
+export function entriesText(entries) {
+  return entries.map((e) => `${e.speaker}: ${e.text}`).join('\n\n');
+}
+
+export function entriesTokens(entries) {
+  return entries.reduce((sum, e) => sum + e.tokens, 0);
+}
+
+/**
+ * One message too big for a part on its own, cut in two at the line break
+ * nearest its middle (or at the middle, with none), each half saying it is
+ * one piece of a message.
+ */
+function cutMessage(entry) {
+  const middle = Math.floor(entry.text.length / 2);
+  const before = entry.text.lastIndexOf('\n', middle);
+  const after = entry.text.indexOf('\n', middle);
+  const near = [before, after].filter((i) => i > 0 && i < entry.text.length - 1)
+    .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
+  const at = near ?? middle;
+  const make = (speaker, text, turn) => ({ speaker, text, turn, tokens: estimateTokens(`${speaker}: ${text}`) });
+  return [
+    make(entry.speaker, `${entry.text.slice(0, at)}\n[This message continues in the next part.]`, entry.turn),
+    make(`${entry.speaker.replace(/ \(continued\)$/, '')} (continued)`, entry.text.slice(at).replace(/^\s+/, ''), false),
+  ];
+}
+
+/**
+ * Entries divided in two: at the start of the turn nearest the middle by size,
+ * so a turn stays whole; at any message when no turn starts inside; and one
+ * message on its own is cut in two. Null when there is nothing left to cut.
+ */
+export function splitInTwo(entries) {
+  if (entries.length === 0) return null;
+  if (entries.length === 1) {
+    if (entries[0].text.length < 2) return null;
+    const [first, second] = cutMessage(entries[0]);
+    return [[first], [second]];
+  }
+  const total = entriesTokens(entries);
+  const cuts = (onTurn) => {
+    let best = null;
+    let before = 0;
+    for (let i = 1; i < entries.length; i += 1) {
+      before += entries[i - 1].tokens;
+      if (onTurn && !entries[i].turn) continue;
+      const off = Math.abs(before - total / 2);
+      if (best === null || off < best.off) best = { at: i, off };
+    }
+    return best;
+  };
+  const best = cuts(true) ?? cuts(false);
+  return [entries.slice(0, best.at), entries.slice(best.at)];
+}
+
+/** Halved until each part fits; one that cannot be cut further is kept as it is. */
+function halveToFit(entries, limit) {
+  if (entriesTokens(entries) <= limit) return [entries];
+  const halves = splitInTwo(entries);
+  if (!halves) return [entries];
+  return [...halveToFit(halves[0], limit), ...halveToFit(halves[1], limit)];
+}
+
+/**
+ * The entries in parts no bigger than `limit`, in order: halved until each
+ * fits, then neighbours that fit together joined again, so a short question
+ * before one huge reply is not a request of its own. A part that cannot be
+ * cut further is kept as it is, for the model to take or refuse.
+ */
+export function fitParts(entries, limit) {
+  const parts = [];
+  for (const part of halveToFit(entries, limit)) {
+    const last = parts.at(-1);
+    if (last && entriesTokens(last) + entriesTokens(part) <= limit) parts[parts.length - 1] = [...last, ...part];
+    else parts.push(part);
+  }
+  return parts;
+}
+
+/**
+ * Whether a model refused a request as too long for its window. The words
+ * each vendor uses: Anthropic "prompt is too long: N tokens > M maximum",
+ * OpenAI `context_length_exceeded` / "exceeds the context window", Gemini
+ * "The input token count (N) exceeds the maximum number of tokens allowed",
+ * and a 413 from any of them.
+ */
+const TOO_LONG = new RegExp([
+  'prompt is too long',
+  'context[_ ]length[_ ]exceeded',
+  'exceeds? the context window',
+  'maximum context length',
+  'input token count.{0,40}exceeds',
+  'exceeds the maximum number of tokens',
+  'too many (?:input )?tokens',
+  'input is too long',
+  'request (?:entity )?too large',
+  'HTTP 413',
+].join('|'), 'i');
+
+export function tooLongForModel(answer) {
+  return Boolean(answer?.error) && TOO_LONG.test(`${answer.error} ${answer.detail ?? ''}`);
+}

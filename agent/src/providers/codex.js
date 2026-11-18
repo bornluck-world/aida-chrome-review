@@ -531,6 +531,14 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                       ...(Number.isFinite(details?.cache_write_tokens) ? { cache_creation_input_tokens: details.cache_write_tokens } : {}),
                     };
                   }
+                } else if (data.type === 'response.failed' || data.type === 'error') {
+                  // A response that failed after the stream opened (D434): too
+                  // long for the window (`context_length_exceeded`) arrives
+                  // here, and ignoring it read as a reply that said nothing.
+                  const failed = data.response?.error ?? data.error ?? {};
+                  const code = typeof failed.code === 'string' && failed.code ? failed.code : 'backend_error';
+                  yield errorEvent(new ProviderError(code, `${who()}: ${failed.message ?? 'the response failed'} (${code})`));
+                  return;
                 } else if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
                   yield thinkingEvent(data.delta);
                 } else if (data.type === 'response.output_text.delta' && data.delta) {

@@ -22,6 +22,9 @@ import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } f
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail } from '../chat/wire.js';
+import {
+  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
+} from '../chat/compact-split.js';
 import { log } from '../logger.js';
 
 /**
@@ -1432,23 +1435,19 @@ async function compactTranscript(ctx, body) {
    * keeping both was the only way not to lose it.
    */
   const earlier = (body.summary ?? '').trim();
-  const lines = body.messages
-    // `flatten`, not the value: content may be parts rather than a string,
-    // and interpolating an array of them gave `User: [object Object]` — the
-    // question's text lost from the summary, silently, on any turn that
-    // carried a picture. An image becomes a note that one was there, which
-    // is what stops "what does this say" reading as incoherence.
-    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${flatten(m.content)}`)
-    .join('\n\n');
-  const transcript = earlier
-    ? `Summary of earlier conversation:\n${earlier}\n\nConversation since:\n\n${lines}`
-    : lines;
+  const entries = transcriptEntries(body.messages);
+  // What the summariser reads: the summary it writes from, if any, then the
+  // conversation since. Every part after the first is written from the part
+  // before it (D434), so the same words carry a summary forward either way.
+  const transcriptOf = (from, part) => (from
+    ? `Summary of earlier conversation:\n${from}\n\nConversation since:\n\n${entriesText(part)}`
+    : entriesText(part));
 
   /*
    * The instruction, which is the only part of the call that differs
    * between summarising a conversation and describing one command.
    */
-  const system =
+  const systemFor = (from) =>
     'Summarise the conversation below so it can replace the full transcript. '
     + 'Keep decisions, facts established, file paths, names and numbers exactly. '
     + 'Drop pleasantries and repetition. Write it as notes, not prose, and do not '
@@ -1461,7 +1460,7 @@ async function compactTranscript(ctx, body) {
     + ' Where a turn records a command it ran, keep what the output'
     + ' established — the version, the path, the error — rather than'
     + ' noting that a command was run.'
-    + (earlier
+    + (from
       // Superseding, not describing. Without this the model writes "the
       // earlier summary covered setup", and one compaction later the
       // conversation has forgotten what setup was.
@@ -1497,16 +1496,56 @@ async function compactTranscript(ctx, body) {
   // names the model that wrote the summary, not whatever the shared provider
   // points at now.
   const model = namedModel(body, provider) ?? null;
+  const maxTokens = Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024);
+  /*
+   * In parts when it is too big for one request (D434): divided in two at the
+   * turn nearest the middle, the first part compacted, then its summary with
+   * the second, and a part still too big divided the same way. Measured
+   * first; and a model that refuses a part as too long all the same (the
+   * estimate is not its own count) has that part divided and asked again.
+   * Nothing is kept unless every part is done: a summary of half the
+   * conversation would stand for all of it.
+   */
+  const window = contextWindowFor(provider, model);
+  const earlierTokens = earlier ? estimateTokens(earlier) : 0;
+  const parts = earlierTokens + entriesTokens(entries) <= inputBudget({ window, maxTokens })
+    ? [entries]
+    : fitParts(entries, partLimit({ window, maxTokens, earlierTokens }));
   let answer;
+  let written = earlier;
+  let done = 0;
   try {
-    answer = await askForSummary(ctx, provider, {
-      text: transcript,
-      system,
-      advice: 'Compact a shorter conversation, or switch to a faster model for this.',
-      signal: control.signal,
-      model,
-      maxTokens: Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024),
-    });
+    while (parts.length) {
+      const part = parts[0];
+      const asked = await askForSummary(ctx, provider, {
+        text: transcriptOf(written, part),
+        system: systemFor(written),
+        advice: 'Compact a shorter conversation, or switch to a faster model for this.',
+        signal: control.signal,
+        model,
+        maxTokens,
+      });
+      if (asked.error) {
+        const halves = tooLongForModel(asked) && asked.error !== 'compact_stopped' ? splitInTwo(part) : null;
+        if (halves && done + parts.length + 1 <= SUMMARY_PARTS_MAX) {
+          parts.splice(0, 1, ...halves);
+          log.info('compact_part_split', { provider: provider.name, model, done, left: parts.length });
+          continue;
+        }
+        const more = done + parts.length > 1;
+        answer = {
+          ...asked,
+          detail: halves
+            ? `It is too long for ${model ?? provider.name} even in ${SUMMARY_PARTS_MAX} parts. ${asked.detail ?? ''}`.trim()
+            : more ? `Part ${done + 1} of ${done + parts.length}: ${asked.detail ?? ''}`.trim() : asked.detail,
+        };
+        break;
+      }
+      written = asked.summary;
+      done += 1;
+      parts.shift();
+    }
+    if (!answer) answer = { summary: written, parts: done };
   } finally {
     // Whatever happened — answered, stopped, threw — this one is no longer
     // running, and a registry that kept it would let a later stop abort a
@@ -1521,11 +1560,11 @@ async function compactTranscript(ctx, body) {
   }
   if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
 
-  log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length });
+  log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length, parts: answer.parts });
   // Which model wrote it, so the compaction record can say. A summary that
   // lost half a conversation is first of all a question about who produced
   // it, and the picker has usually moved on by the time anyone asks.
-  return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name };
+  return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name, parts: answer.parts };
 }
 
 /**
@@ -1576,6 +1615,8 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     summary: done.summary,
     provider: done.provider,
     ...(done.model ? { model: done.model } : {}),
+    // How many requests it took, when one was not enough (D434).
+    ...(done.parts > 1 ? { parts: done.parts } : {}),
   };
   const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
   await ctx.sessions.flush(sessionId);

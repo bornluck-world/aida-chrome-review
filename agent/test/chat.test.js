@@ -1134,8 +1134,11 @@ for (const [label, metadata, expected] of [
     let asked;
     withProvider(agent, {
       ...stubProvider([]), ...metadata,
-      // No context-window lookup or transcript tokenizing on this path.
-      get contextTokens() { throw Error('compaction read context window'); },
+      // The reply's budget is the output ceiling's, whatever the window (D192):
+      // the window is read since D434, to tell whether the transcript needs
+      // parts, and a small one changes nothing about the budget. The
+      // provider's own tokenizer is still never asked.
+      contextTokens: 50_000,
       count() { throw Error('compaction tokenized transcript'); },
       async *stream(request) {
         asked = request;

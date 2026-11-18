@@ -1618,6 +1618,14 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
   is already in the summary. Hover it to see how often and when it was last
   compacted, and how many messages came in since. While a summary is being
   written, the button is its Stop.
+- **A conversation too big for one request is compacted in parts**
+  ([D434](SUMMARIZE.md#d434)). Past the model's window (a turn that read a
+  large file can take it past a million tokens), it's divided in two at the
+  turn nearest the middle: the first part is compacted, then that summary
+  with the second part. A part still too big is divided again, and a model
+  that refuses a part as too long has that part divided and asked again.
+  It's kept only if every part is done, up to 32 parts. This applies to every
+  Compact: the button, this list, and the automatic one.
 - **× deletes** a conversation. It sits at the right end of the chips line,
   asks first, and is greyed out while a turn runs and for the last
   conversation.

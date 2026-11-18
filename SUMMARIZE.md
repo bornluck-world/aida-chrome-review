@@ -430,6 +430,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D431](#d431) | A picture sent to the model (`ready_images`, `show_files`' `see`) is marked "Sent for 1 turn" on its card, not "Model saw it", which read as if the model still had it; the hover says later turns have only its path | 2026-11-18 |
 | [D432](#d432) | Manage → Image downloads a picture: ↓ on each tile and ↓ Download in the preview, the file as it is under its own name by a one-use link; a sent picture's through `/images/link`, a recorded path only; the chips bare in All too | 2026-11-18 |
 | [D433](#d433) | Previews of any size: the 10 MB cap gone from every preview; up to 32 MB inline as before, past it a one-use link the panel fetches itself (Chrome holds a worker's message to 64 MB); a shown card past 32 MB waits behind its eye even live | 2026-11-18 |
+| [D434](#d434) | Compaction in parts: a conversation past the model's window is divided in two at the turn nearest the middle and compacted twice (the first part, then its summary with the second), a part still too big divided again, neighbours that fit joined, one huge message cut at a line; a part refused as too long (each vendor's words) is divided and asked again; nothing kept unless every part is done, at most 32. Codex now reports a response that fails mid-stream. Tried live on Antigravity with a 20,000 window: 4 parts, all 8 facts kept. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24107,3 +24108,112 @@ Checked:
   web panel.
 - **Full suite** on Windows: 2,532 total, 2,498 passing, 0 failing, 34
   skipped.
+
+## D434
+
+**Compaction in parts.** 2026-11-18.
+
+Asked: "now sometimes context will over 1m, and hit error; so if the compact
+need to split into half and compact". Answered on the plan: "1. only compact
+fix this; 2. compact divide 2 of the context; meaning compact twice, compact
+part 1 first; part 1 compacted result + part 2; 3. save nothing", and "it
+happen on antigravity and claude and gpt now in another pc".
+
+**The problem:** a compaction sent the whole conversation, with the earlier
+summary and the model's thinking, in one request. Auto-compaction at 70%
+normally keeps a conversation well under the window. But one turn that reads
+a large file can take it past a million tokens. Then the chat request is
+refused as too long, and so is Compact's, which is just as big: the
+conversation could neither be sent to nor compacted.
+
+**Built** (`chat/compact-split.js`, `routes/chat.js` `compactTranscript`):
+- **Measured first.** The earlier summary and the conversation are counted
+  with the same estimate as elsewhere (`estimateTokens`). The count is
+  compared with `inputBudget`: the window (`contextWindowFor`) less the
+  reply's budget, less 4,096 for the instruction, times 0.85 for the
+  estimate's error. Fits: one request, word for word as before.
+- **Divided in two** (`splitInTwo`):
+  - **Where:** at the start of the turn nearest the middle by size, so a turn
+    is never cut; at any message when no turn starts inside.
+  - **One message on its own** is cut at the line break nearest its middle.
+    The first half ends "[This message continues in the next part.]", and
+    the second is spoken as "User (continued)" / "Assistant (continued)".
+- **Fitting the parts** (`fitParts`): halved until each fits `partLimit`, the
+  budget less room for the summary a part is written from (the earlier one,
+  or a reply's worth). Then neighbours that fit together are joined again, so
+  a short question before one huge reply is not a request of its own.
+- **Compacted in order:** part 1 (with the earlier summary, if any), then part
+  1's summary with part 2, and so on. Each part after the first opens with
+  "Summary of earlier conversation:" and gets the instruction to carry its
+  facts forward. That is the wording a compaction already used to supersede
+  the one before it. The last summary stands for all of it, and is saved as
+  before.
+- **Refused as too long all the same** (the estimate is not the model's own
+  count): that part is divided in two and asked again (`tooLongForModel`).
+  The words recognised are each vendor's own:
+  - Anthropic: "prompt is too long: N tokens > M maximum";
+  - OpenAI: `context_length_exceeded`, "exceeds the context window", "maximum
+    context length";
+  - Gemini: "The input token count (N) exceeds the maximum number of tokens
+    allowed";
+  - "too many tokens", "request too large" and HTTP 413 from any of them.
+- **At most 32 parts.** Past that: "It is too long for <model> even in 32
+  parts", and the model's words.
+- **Nothing kept unless every part is done:** a failure in a part ("Part 2 of
+  4: …"), or Stop, saves nothing, as asked. A summary of half a conversation
+  would stand for all of it.
+- **The record:** a compaction that took more than one request records
+  `parts`, and the log line says how many.
+- **Everywhere it compacts:** it is all in `compactTranscript`, so the chat's
+  Compact, the Chat List's, auto-compaction at 70% (panel and scheduler) and
+  a subagent's after its task all get it. A normal turn that is too long is
+  not changed, as asked: Compact fixes it.
+- **Codex** (`providers/codex.js`): a response that fails after the stream
+  opened (`response.failed`, or an `error` event) was ignored, and read as a
+  reply that said nothing. `context_length_exceeded` can arrive that way. It
+  is now an error with the code and the words, and nothing after it is read.
+- **D192's guard reworded:** compaction's reply budget still comes from the
+  output ceiling alone, whatever the window. The window is now read, but only
+  to decide whether parts are needed. The test that made reading the window
+  throw now states a small window and checks the budget is unchanged.
+
+**Tried live** in-process, so the running agent was untouched: a test agent
+with a throwaway home, and the real Antigravity provider
+(`gemini-3.8-flash-high`) told its window is 20,000 tokens.
+- **The conversation:** 8 turns of about 3,700 tokens. Each recorded a
+  distinct code word (AMBER-17 … HAVEN-74) before a long log.
+- **The result:** 4 requests of about 37,500 characters, 30 s in all. The
+  final summary (599 characters) kept all 8 code words in order.
+- **Not tried live:** a real refusal past a million tokens, since sending one
+  costs a million tokens. The refusal words are each vendor's documented
+  ones, and the tests cover the path.
+- **Pulled first:** this was started without pulling. The 7 commits from
+  another PC (D427–D433, Manage → Image and previews) did not touch these
+  files, so this was renumbered from D427 to D434 and laid on top.
+
+**Tests:** `compact-split.test.js`, new, 10 tests.
+- **The budget and limits.**
+- **Where it divides:** at the turn nearest the middle, even when a reply is
+  nearer; at any message with no turn inside; one message cut at a line, with
+  its labels; halved and joined in order, nothing lost.
+- **The refusal wording:** each vendor's is recognised, and a 429 or an empty
+  reply is not.
+- **Through `/sessions/:id/compact`:**
+  - a conversation that fits is one request;
+  - 8 turns past the window take 4 parts, every turn once and in order, each
+    from the summary before it, with `parts: 4` recorded;
+  - a refusal is divided and asked again;
+  - a huge message is cut;
+  - a failed part or a Stop keeps nothing;
+  - a model refusing everything stops at 32.
+- **Codex:** a `response.failed` with `context_length_exceeded` becomes that
+  error, and nothing after it is read.
+- **Updated:** `chat.test.js`, the output-budget tests (D192, above).
+- **Mutation check:** 16 mutants.
+  - **13 killed at once.**
+  - **3 killed once a test was strengthened:** a turn's start not preferred,
+    twice (the fixture had a turn start exactly at the middle); and Codex
+    reading past the failure (nothing came after it in the stream).
+  - **Harmless survivor:** dropping the Gemini pattern, since Gemini's words
+    are also matched by "exceeds the maximum number of tokens".
+- **Full suite** on macOS: 2,542 total, 2,528 passing, 0 failing, 14 skipped.
