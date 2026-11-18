@@ -126,6 +126,10 @@ test('what a preview may show the bytes as', () => {
   assert.equal(previewType('/a/x.gif', Buffer.from('GIF89a')), 'image/gif');
   assert.equal(previewType('/a/x.svg', Buffer.from('<svg onload="x()"/>')), 'text/plain; charset=utf-8', 'an svg is text, never an image that runs');
   assert.equal(previewType('/a/README', Buffer.from('plain words')), 'text/plain; charset=utf-8');
+  assert.equal(previewType('/a/shot.png', Buffer.from([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg', 'a JPEG saved as .png is shown as the JPEG it is');
+  assert.equal(previewType('/a/x.jpg', PNG), 'image/png');
+  assert.equal(previewType('/a/x.png', Buffer.from('RIFF\0\0\0\0WEBPVP8 ')), 'image/webp');
+  assert.equal(previewType('/a/x.png', Buffer.from('not a picture')), null, 'named a picture and holding none is not shown as text either');
   assert.equal(previewType('/a/x.bin', Buffer.from([1, 0, 2])), null);
   assert.equal(previewType('/a/x.txt', Buffer.from([0xc3, 0x28])), null, 'not UTF-8');
   assert.equal(previewType('/a/x.txt', Buffer.from([0xe2, 0x82])), 'text/plain; charset=utf-8', 'a character cut at the 8 KB edge is not a reason to refuse');

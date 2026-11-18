@@ -83,14 +83,21 @@ const RASTER = {
 /**
  * What a preview may show the bytes as, or null.
  *
- * A raster image whose bytes agree with its name, or text: no NUL in it and
+ * A raster image whose bytes agree with its name (or name another picture
+ * type, then shown as what the bytes say), or text: no NUL in it and
  * valid UTF-8. Text goes as `text/plain` whatever its extension, so an `.html`
  * or `.svg` is shown as its source and never run — a page opened from a blob
  * runs with the panel's own origin.
  */
 export function previewType(path, head) {
   const ext = extname(path).replace(/^\./, '').toLowerCase();
-  if (RASTER[ext]) return RASTER[ext].magic(head) ? RASTER[ext].type : null;
+  if (RASTER[ext]) {
+    if (RASTER[ext].magic(head)) return RASTER[ext].type;
+    // Named one picture and holding another (D435) — a JPEG saved as `.png`,
+    // as chat apps and screenshot tools do: shown as what its bytes are,
+    // still only ever a picture.
+    return Object.values(RASTER).find((r) => r.magic(head))?.type ?? null;
+  }
   if (head.includes(0)) return null;
   try {
     new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true });

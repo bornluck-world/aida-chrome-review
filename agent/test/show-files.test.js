@@ -19,6 +19,8 @@ import { startTestAgent } from './helpers.js';
 
 const posix = process.platform !== 'win32';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+/** A real 8×4 JPEG. */
+const GREEN_JPEG = Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAACKADAAQAAAABAAAABAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgABAAIAwERAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYXGBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfIycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMRBAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/bAEMBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/dAAQAAf/aAAwDAQACEQMRAD8A8nr/AJ7z/lfP/9k=', 'base64');
 
 function temp(t) {
   const dir = mkdtempSync(join(tmpdir(), 'aida-show-'));
@@ -43,6 +45,7 @@ function files(t) {
 test('a file\'s kind comes from its name and its first bytes; text is always plain text', () => {
   assert.deepEqual(kindOf('/x/a.png', PNG), { kind: 'image', mediaType: 'image/png' });
   assert.deepEqual(kindOf('/x/a.png', Buffer.from('not a png')), { kind: 'file', mediaType: null }, 'a name the bytes deny');
+  assert.deepEqual(kindOf('/x/a.png', GREEN_JPEG), { kind: 'image', mediaType: 'image/jpeg' }, 'a JPEG saved as .png is the JPEG it is (D435)');
   assert.deepEqual(kindOf('/x/a.md', Buffer.from('# hi')), { kind: 'text', mediaType: 'text/plain; charset=utf-8' });
   assert.deepEqual(kindOf('/x/page.html', Buffer.from('<script>alert(1)</script>')), { kind: 'text', mediaType: 'text/plain; charset=utf-8' }, 'shown as source, never run');
   assert.deepEqual(kindOf('/x/r.pdf', Buffer.from('%PDF-1.7')), { kind: 'pdf', mediaType: 'application/pdf' });
@@ -55,6 +58,15 @@ test('a file\'s kind comes from its name and its first bytes; text is always pla
 });
 
 /* ---------- the call ---------- */
+
+test('a JPEG saved as .png is shown as a picture, with its size, as what it is (D435)', async (t) => {
+  const { home, dir } = files(t);
+  writeFileSync(join(dir, 'screenshot.png'), GREEN_JPEG);
+  const r = await showFiles({ input: { paths: [join(dir, 'screenshot.png')] }, home });
+  assert.equal(r.payload.status, 'shown');
+  const [file] = r.shown.files;
+  assert.deepEqual([file.kind, file.mediaType, file.width, file.height], ['image', 'image/jpeg', 8, 4]);
+});
 
 test('shown: the model is told name, kind and size, never what is in them, and nothing is copied', async (t) => {
   const { home, dir } = files(t);

@@ -431,6 +431,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D432](#d432) | Manage → Image downloads a picture: ↓ on each tile and ↓ Download in the preview, the file as it is under its own name by a one-use link; a sent picture's through `/images/link`, a recorded path only; the chips bare in All too | 2026-11-18 |
 | [D433](#d433) | Previews of any size: the 10 MB cap gone from every preview; up to 32 MB inline as before, past it a one-use link the panel fetches itself (Chrome holds a worker's message to 64 MB); a shown card past 32 MB waits behind its eye even live | 2026-11-18 |
 | [D434](#d434) | Compaction in parts: a conversation past the model's window is divided in two at the turn nearest the middle and compacted twice (the first part, then its summary with the second), a part still too big divided again, neighbours that fit joined, one huge message cut at a line; a part refused as too long (each vendor's words) is divided and asked again; nothing kept unless every part is done, at most 32. Codex now reports a response that fails mid-stream. Tried live on Antigravity with a 20,000 window: 4 parts, all 8 facts kept. |
+| [D435](#d435) | A picture known by its bytes, not its name: a JPEG (or WebP, GIF…) saved as `.png` was a `show_files` card saying "No view for this kind of file"; a file named as one picture type and holding another is now shown as what its bytes are, in `show_files` and every preview. Named a picture and holding none is still only Download. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24217,3 +24218,33 @@ with a throwaway home, and the real Antigravity provider
   - **Harmless survivor:** dropping the Gemini pattern, since Gemini's words
     are also matched by "exceeds the maximum number of tokens".
 - **Full suite** on macOS: 2,542 total, 2,528 passing, 0 failing, 14 skipped.
+
+## D435
+
+**A picture is known by its bytes, not its name.** 2026-11-18.
+
+- **What was seen:** on another PC, Codex showed a screenshot with
+  `show_files`, and the card for a 120 KB `.png` read "No view for this kind
+  of file", with only Download.
+- **Why:** `previewType` (`agent/src/routes/files.js`) takes a picture's type
+  from its extension and then checks its first bytes, and refused when they
+  disagreed. AIDA's own screenshots are real PNGs (`Page.captureScreenshot`
+  with `format: 'png'`), so this one came from elsewhere: chat apps and
+  screenshot tools often save a JPEG under a `.png` name.
+- **Now:** a file named as one raster type whose bytes are another is shown
+  as what the bytes are, with that media type. The card draws it with its
+  width and height, and `see` sends it to the model with its true type,
+  which a vendor checks.
+- **Unchanged:**
+  - A file named as a picture whose bytes are no picture is still a card with
+    Download, never shown as text.
+  - A picture is still only ever drawn as a picture; nothing is run.
+- **Reach:** `previewType` is shared, so this covers `show_files`, an
+  attachment's Preview and an upload's preview (Manage → Files, made
+  pictures).
+- **Tests:** `previewType` for a JPEG named `.png`, a PNG named `.jpg`, a WebP
+  named `.png` and a `.png` holding text; `kindOf` for the JPEG; and
+  `showFiles` on a real 8×4 JPEG named `screenshot.png`, which comes back an
+  image, `image/jpeg`, 8×4.
+- **Mutation check:** with the fallback removed, 3 tests fail.
+- **Full suite** on macOS: 2,543 total, 2,529 passing, 0 failing, 14 skipped.

@@ -1199,6 +1199,10 @@ config" — and it calls **`show_files`** ([D392](SUMMARIZE.md#d392)):
   open, audio and video to play, anything else with **Download**. A long line
   scrolls sideways inside the card, which never gets wider than the chat
   ([D397](SUMMARIZE.md#d397)).
+- **A picture is known by its bytes, not its name** ([D435](SUMMARIZE.md#d435)).
+  A JPEG saved as `.png`, as chat apps and screenshot tools often do, is drawn
+  as the JPEG it is, here and in every preview. A file named as a picture that
+  holds none is still only **Download**.
 - **Read from where it is.** Nothing is copied into `.aida`. A file moved,
   deleted or replaced by a link is an empty card saying "Not available", with
   **Refresh** to read it again once it's put back.
