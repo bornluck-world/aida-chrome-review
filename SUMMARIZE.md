@@ -435,6 +435,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D436](#d436) | Up to 4 pictures in one `generate_image` call: `count`, 1–4, default 1, on every backend (Codex, OpenAI key, Antigravity, Google key, OpenRouter). The same request is sent that many times at once, each picture kept, saved and drawn as one is; some failing keeps the rest and says why. A Pictures row in Settings → Image. Tried live on Antigravity: 2 different pictures in 13.9 s. |
 | [D437](#d437) | Several pictures through an API key only, each vendor's way: OpenAI's `n`, Google's `candidateCount` (one picture a request when a model refuses it), OpenRouter's `n` up to the model's own range (one request per picture for a model that makes one). A short answer is made up once, one picture a request. A Codex sign-in and Antigravity make one; asked for more, they refuse in words. Not yet tried live on the keys. |
 | [D438](#d438) | Several pictures on a Google key, measured: every picture model tried refuses `candidateCount` (400 "Multiple candidates is not enabled"), so a Google key makes pictures one a request, at once; 4 in one answer only by the prompt, with text on, on `gemini-2.5-flash-image` and `gemini-3-pro-image`, slower at the same cost; 4 single requests at once in 11.8 s. D437 tried live on the OpenAI, Google and OpenRouter keys. The top stays 4; no code changed | 2026-11-19 |
+| [D439](#d439) | Drawboard planned (`/drawboard`, not built): a page on the agent behind the web login; tools left, a layered canvas centre, Conversation · Generator · Tray · Layering right; Send as in a chat, the text model deciding whether to draw, `generate_image` taking a Generator section; pictures go to the Tray, added to the canvas as layers; ticked layers sent to the model each as its own picture; the board seen by the model only when it asks; touch and pen first. Design in docs/drawboard.md | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24461,3 +24462,154 @@ with a throwaway home, and the real Antigravity provider
   (candidateCount)" for the Gemini column, which these models refuse; left
   with the code, for the same change.
 - **Tests:** none run; documents only.
+
+## D439
+
+**Drawboard, planned.** 2026-11-19. Not built; the design is
+[docs/drawboard.md](docs/drawboard.md).
+
+- **Asked:** a drawboard at `/drawboard`: tools on the left, drawing in the
+  centre, chat on the right; touch important, an iPad in Chrome and a Samsung
+  S Pen; the chat as the chat tab, no New or Delete; a text model selector as
+  now; tabs Conversation, Generator, Layering; Generator's image model
+  selections addable, each section with its own prompt configuration;
+  Layering for mask layers and placing objects from pictures; the composer as
+  now (Attach files and images, Send, Compact) without page, tabs or
+  selector.
+- **Settled with the user:**
+  - **Boards:** chosen with the conversation selector only; New and Delete
+    stay in the side panel. One board per conversation.
+  - **Generating:** by Send, as in a conversation. The sections that are on go
+    with the text box's words as one message; the text model decides whether
+    to draw, and the user can discuss without a picture being made.
+  - **A section:** its own prompt configuration, an image model, a prompt and
+    that model's parameters, for every section added.
+  - **How many pictures:** the Generator tab says how many one Send makes.
+    Each section has its own number of pictures (1–4), and every section on
+    draws, all at once: four sections of 2 make 8 pictures.
+  - **Tabs:** Conversation · Generator · Tray · Layering.
+  - **A made picture:** goes to the Tray, never onto the canvas by itself;
+    **+ Add to layering** puts it there as a new layer.
+  - **Layering:** the sequence draggable; mask layers; a tick on each layer,
+    apart from show/hide, says what is sent to the model. Each ticked layer
+    goes as its own reference picture, not merged; a ticked mask as the
+    mask.
+  - **Some failing:** the rest are kept, nothing retried or queued. With 8
+    asked and one section's model rate-limited for its 2, 6 reach the Tray,
+    and the reply says why the 2 were not.
+  - **Pens:** ordinary pointer input in Chrome; nothing for the S Pen's
+    button or Apple Pencil hover.
+  - **Object placement:** a tool on the rail. Every layer has an id,
+    `#l001`, `#l002`…, never reused; with the tool, each shows its number as
+    a tag on the canvas, and tapping a tag chooses that layer to size, rotate
+    and move on its own. Placing a picture is done with it. The ids name
+    layers in the list, the composer and what is sent to the model.
+  - **Masks:** a drawn mask is a layer added for it, drawn on with the same
+    tools while it is chosen. Object placement keeps a mask of its own, one a
+    board: each placed layer's area and number tag, following every change;
+    ticked, it goes as a reference picture of where each numbered layer is.
+  - **The reference limit covers it all:** each ticked layer and the
+    placement mask are one reference each; a drawn mask is one more (its
+    guide picture), except one drawn mask alone on an OpenAI key, which goes
+    as the request's own `mask` field. Masks are never merged: each drawn
+    mask has its own name and description (what is to happen there), and
+    goes as its own picture labelled with its id, name and description; with
+    two or more on an OpenAI key, all go
+    as guides. The count is
+    shown against each Generator section's model before sending; a section
+    past its limit is refused and the others still draw.
+  - **Tools:** brushes (round pen, pencil, marker, airbrush), eraser, lasso
+    (its area becomes a new drawn mask, nothing else in v1), object
+    placement, fill, shapes (line, rectangle, ellipse, arrow; outline or
+    filled by a switch), text (an editable layer of its own), colour
+    (palette and recent, a full picker with hex, an eyedropper), a smoothing
+    slider for the pen, pencil and marker, zoom, undo and redo.
+  - **Opening it:** by its address, or **Manage → Image → Drawboard**, a
+    button beside Refresh; it opens the board last used.
+  - **A new board** is transparent underneath (no background layer).
+  - **+ Add to layering** places a Tray picture fitted inside the board,
+    centred.
+  - **Export:** Download PNG (the visible layers flattened), Download a
+    layer, and To the chat (attached to the composer). Kept in Manage →
+    Image only, under a new origin filter, **Layer**; the layers and masks
+    saved when a message is sent are tagged Layer too.
+  - **A section's prompt** is shown to the text model, which writes each
+    section's prompt itself (`generate_image`'s `sections`, one
+    `{ name, prompt }` each); the agent adds nothing.
+  - **A new board** starts with one section from the conversation's
+    Settings → Image: its model, 1 picture, no prompt.
+  - **The Tray** shows each picture's section and model, size, time and
+    cost, the prompt used, and the references used; **↪ Go to chat** scrolls
+    the conversation to the turn that made it. It keeps everything until a
+    picture is removed.
+  - **Phones:** everything works, compact. **No largest board size**; a layer
+    the browser cannot make is said.
+  - **Layer rows:** a thumbnail, the id and name, the eye and the tick side
+    by side, and an opacity slider. **Chips** under the text box: a
+    section's name, model and number of pictures.
+  - **Saving:** a small status ("Saved", "Saving…", "Not saved: why").
+    **Keys on the PC:** the common ones, each shown in its button's title.
+    **Pressure:** width, opacity or both, set per brush. **The placement
+    mask** is always shown, with its eye.
+  - **Sections** are kept per board.
+  - **The model may place and tick:** `board_place` puts a Tray picture on
+    the canvas as a new layer, `board_tick` ticks or unticks layers and masks
+    by id; both are undoable on the canvas. It does not draw or move layers.
+  - **Removing a conversation keeps its board** on disk; it is not opened
+    again, and what it made stays in Manage → Image.
+  - **From the side panel too:** the board goes with every message in its
+    conversation, from either place; its layers and masks are saved as they
+    change, so both see the same, and the pictures go to its Tray. A small
+    line under the side panel's text box says so ("Drawboard: 2 sections ·
+    2 ticked") in a conversation that has a board.
+  - **The conversation selector** lists all conversations; one without a
+    board starts one.
+  - **Two places at once:** no live sync; seen on reopening, the last save
+    wins.
+  - **`board_place` and `board_tick`** act without asking.
+  - **Fonts:** a few bundled (SIL Open Font Licence) and the user's own
+    uploaded to `.aida/fonts/`.
+  - **Fill** finds its area from the chosen layer alone. **Mask colours**
+    are given in turn and changeable on the mask's row. **Not in v1:**
+    flipping, cropping, merging, duplicating or grouping layers.
+  - **A mask's overlay** is half see-through, fixed. **Brush size:** 1 px up
+    to the chosen layer's width. **Arrows:** a filled triangle head. **The
+    Tray:** a grid under each Send, headed by its time and message.
+  - **Undo:** on the canvas only, with no limit, in the page for that visit
+    (each step keeps only the area it changed), never saved; the saved layers are the board; undo never takes back a made
+    picture, which the Tray keeps.
+  - **Libraries:** plain HTML, CSS and JavaScript, as the panel is, and
+    `perfect-freehand` (MIT, vendored) for pressure strokes; no Konva,
+    Fabric.js, tldraw or Excalidraw.
+  - **The board's size:** follows the first picture; shown as W × H, which
+    can be edited, with a ratio to keep; can be made larger; zoomed and
+    panned as a view only.
+  - **Placing:** a file, an upload or a made picture as a layer to move, scale
+    and rotate. No cutting out in v1.
+  - **The board to the model:** only when it asks (`ready_images` on the
+    canvas's path; the message carries paths, not pixels).
+  - **Input:** touch and pen first; a mouse only workable.
+- **Decided here, from that** (in docs/drawboard.md):
+  - served like the web panel, behind its password, session and CSRF;
+  - **the chat moved into shared modules** (the user's choice): the turns,
+    stream, composer and attachments out of `panel.js` into
+    `extension/chat/`, unchanged, imported by the side panel, the web panel
+    and the drawboard; not a board mode in `panel.js`, nor a chat rewritten
+    for the board. Step 2 is two commits: 2a the move (the 69 tests that
+    lift functions from `panel.js` reading the moved files too), 2b the
+    board's chat;
+  - one `generate_image` call in a board conversation draws with every
+    section on, at once: the model's prompt plus each section's, with that
+    section's image model, parameters and number of pictures; some failing
+    keeps the rest; with none on, the conversation's Settings → Image as
+    today;
+  - a mask layer goes as each backend takes one today: a PNG with a hole on an
+    OpenAI key, a guide picture on Gemini and OpenRouter's Google models;
+  - Pointer Events only, `touch-action: none`, coalesced and predicted points
+    where the browser has them, strokes by `perfect-freehand` (vendored), a
+    pen silencing touch, fingers to pan, zoom and undo;
+  - stored in `.aida/drawboards/<conversation id>/` (`board.json` and a PNG a
+    layer), saved after each change, last write wins.
+- **Build order:** the page, canvas, pens and layers; then Conversation; then
+  Generator. Each its own commit.
+- **Tests:** none; documents only.

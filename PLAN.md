@@ -16,6 +16,24 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Drawboard, `/drawboard`, planned — 2026-11-19
+
+Agreed in [D439](SUMMARIZE.md#d439); the design is
+[docs/drawboard.md](docs/drawboard.md). Not built. A page on the agent,
+behind the web login: tools on the left, a layered canvas in the centre, and
+on the right Conversation, Generator (picture sections, each with its own
+model, prompt and parameters), the Tray (every picture made, each addable to
+the canvas as a layer) and Layering (draggable order, mask layers, and a tick
+on each layer for what is sent to the model, each as its own picture).
+Made for an iPad's Apple Pencil and a Samsung S Pen first. The board's size
+follows the first picture, shown and editable as W × H with a ratio, and can
+be made larger. Every Generator section on draws at once, each its own
+number of pictures (four sections of 2 make 8), into the Tray. Plain HTML,
+CSS and JavaScript, and `perfect-freehand` for strokes. An object placement
+tool: every layer an id (`#l001`…) and a number tag to choose it by, sized
+and rotated on its own, with a placement mask of its own showing where each
+numbered layer is. Built in three steps.
+
 ### Several pictures on a Google key, measured — 2026-11-19
 
 Settled in [D438](SUMMARIZE.md#d438). D437 tried live on all three keys. Every
