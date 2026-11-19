@@ -438,6 +438,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D439](#d439) | Drawboard planned (`/drawboard`, not built): a page on the agent behind the web login; tools left, a layered canvas centre, Conversation · Generator · Tray · Layering right; Send as in a chat, the text model deciding whether to draw, `generate_image` taking a Generator section; pictures go to the Tray, added to the canvas as layers; ticked layers sent to the model each as its own picture; the board seen by the model only when it asks; touch and pen first. Design in docs/drawboard.md | 2026-11-19 |
 | [D440](#d440) | Drawboard step 1: `/drawboard` behind the web login, and Manage → Image → Drawboard; a board per conversation saved on the agent (`.aida/drawboards/`); four brushes with pressure set per brush and smoothing, eraser, lasso to a mask, object placement with ids, tags and handles, fill, shapes, text with built-in and uploaded fonts, colour picker and eyedropper, zoom; layers and masks, a placement mask, unlimited undo; a pen silences fingers; ↓ PNG and a layer's download kept in Manage → Image under a new Layer filter | 2026-11-19 |
 | [D441](#d441) | Drawboard steps 2 and 3: Conversation is the panel's chat framed alone (`/?embed=board`, framable by the agent's own pages only), chosen over moving ~10,000 lines out of `panel.js`; the agent adds the board to every turn of its conversation (ticked layers and masks by path, rendered by the page at the board's size; sections on), from the board or the side panel; `generate_image` with `sections` and `masks`, every section at once, one mask native else each a guide, never merged; the Tray (agent-kept); `board_place`, `board_tick` applied by the page; chips and the side panel's line | 2026-11-19 |
+| [D442](#d442) | The drawboard from another machine: a signed-out network caller asking for `/drawboard` got a JSON `sign_in_required` instead of the login page, since the remote guard let only `GET /` through; `GET /drawboard` is now public too (the route shows the login itself), its calls and files still behind the session | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24889,3 +24890,32 @@ Checked:
   actions; the side panel's line counted the pending untick at once. The
   drawboard page itself was not driven against this agent (its web password
   is the user's).
+
+## D442
+
+**The drawboard from another machine.** 2026-11-19.
+
+Asked: "why local ip cannot access?". The agent already listens on every
+address (`"host": "0.0.0.0"` in `config.json`). Measured over this machine's
+Tailscale address: `/` answered 200 with the login page, `/drawboard` 401
+`{"error":"sign_in_required"}`.
+
+**Why:** the guard for callers from another machine (D210,
+`agent/src/middleware/remote.js`) lets a signed-out caller reach the panel's
+page, its login and its files, and asks for the session for everything else.
+`/drawboard` (D440) was not among the public pages, so a tablet opening it
+signed out got the JSON refusal instead of the login page the route would
+have shown. Signed in through `/` first, it worked: the cookie is the same.
+
+**Now:** `GET /drawboard` is public in the guard, as `GET /` is; the route
+answers the login page signed out, and the board signed in. Its calls
+(`/boards/...`) and files (`/ext/drawboard/...`) still need the session.
+
+Checked:
+- **Test** (`drawboard.test.js`): from another machine, the login page
+  signed out, the board's calls and files 401; signed in through the login,
+  the page with its CSRF token and the board's calls.
+- **Mutation check:** dropping the line is caught. Making every `/drawboard`
+  and `/boards` path public in the guard is not, by this test: `requireAuth`
+  after it still refuses the calls, so the guard is one of two locks there.
+- The drawboard and web panel tests: 43 passing.

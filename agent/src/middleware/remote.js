@@ -36,6 +36,9 @@ const isApi = (req) => req.path.startsWith('/api/');
 /** Reachable without a session, by anyone. */
 function isPublic(req) {
   if (req.method === 'GET' && req.path === '/') return true;
+  // The drawboard (D440) is the panel's sibling: signed out, it answers with
+  // the same login page, and signed in, its own; its calls stay behind the session.
+  if (req.method === 'GET' && req.path === '/drawboard') return true;
   if (req.method === 'POST' && (req.path === '/web/login' || req.path === '/web/logout')) return true;
   // The extension files answer 401 without a session on their own.
   return req.path.startsWith('/ext/');

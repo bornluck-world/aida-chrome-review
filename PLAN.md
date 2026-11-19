@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard from another machine — 2026-11-19
+
+Settled in [D442](SUMMARIZE.md#d442). `/drawboard` opened from a tablet
+(another machine, over the LAN or Tailscale) answered `sign_in_required`
+instead of the login page: the guard for network callers let a signed-out
+caller reach `/` only. It now lets `GET /drawboard` through too, which shows
+the login itself; the board's calls still need the session. Needs an agent
+restart.
+
 ### Drawboard, steps 2 and 3 built — 2026-11-19
 
 Settled in [D441](SUMMARIZE.md#d441). Conversation is the panel's chat in a

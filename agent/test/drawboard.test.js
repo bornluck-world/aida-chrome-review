@@ -297,3 +297,20 @@ test('the chat alone may be framed by the agent’s own pages, and nothing else 
     assert.equal(res.headers.get('x-frame-options'), 'DENY', path);
   }
 });
+
+test('from another machine, /drawboard opens on the login page, as the panel does; its calls still need the session', async (t) => {
+  const agent = await startTestAgent({}, { peerAddress: (req) => req.get('x-test-peer') ?? req.socket.remoteAddress });
+  t.after(() => agent.close());
+  const REMOTE = { 'x-test-peer': '100.101.102.103' };
+  await agent.fetch('/web/password', { method: 'POST', headers: { ...json, ...bearer(agent) }, body: JSON.stringify({ password: PASSWORD }) });
+  const out = await agent.fetch('/drawboard', { headers: REMOTE });
+  assert.equal(out.status, 200);
+  assert.match(await out.text(), /type="password"/, 'the login page, not a JSON 401');
+  assert.equal((await agent.fetch(`/boards/${BOARD}`, { headers: REMOTE })).status, 401, 'its calls are not public');
+  assert.equal((await agent.fetch('/ext/drawboard/board.js', { headers: REMOTE })).status, 401);
+  const login = await agent.fetch('/web/login', { method: 'POST', headers: { ...json, ...REMOTE }, body: JSON.stringify({ password: PASSWORD }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const page = await agent.fetch('/drawboard', { headers: { ...REMOTE, cookie } });
+  assert.match(await page.text(), /<meta name="aida-csrf"/);
+  assert.equal((await agent.fetch(`/boards/${BOARD}`, { headers: { ...REMOTE, cookie } })).status, 200);
+});

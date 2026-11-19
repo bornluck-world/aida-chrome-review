@@ -1684,7 +1684,9 @@ A drawing page on the agent, at **`http://<agent>/drawboard`**, or **Manage →
 Image → Drawboard** ([D440](SUMMARIZE.md#d440); the design is
 [docs/drawboard.md](docs/drawboard.md)). Behind the web password, as the web
 panel is, so set one first (Options); from the extension it asks for it once
-in that browser. Made for a pen and fingers first: an iPad in Chrome with an
+in that browser. From a tablet, open `http://<agent's address>:8787/drawboard`
+(with `"host": "0.0.0.0"`): signed out, it shows the login
+([D442](SUMMARIZE.md#d442)). Made for a pen and fingers first: an iPad in Chrome with an
 Apple Pencil, a Samsung tablet in Chrome with an S Pen. A mouse works too.
 
 **All three steps are built** ([D440](SUMMARIZE.md#d440),
