@@ -24,8 +24,9 @@ that measured at ~10,000 lines. The agent adds each board conversation's
 context to its turns (ticked layers and masks by path, sections on), from
 the drawboard or the side panel alike. Generator sections draw at once,
 each its own model; every picture goes to the Tray; `board_place` and
-`board_tick` are applied by the page. Not yet tried with a real key on the
-board; needs an agent restart.
+`board_tick` are applied by the page. Tried live with real keys from the
+side panel (two sections at once, a native mask and a guide); the page with
+real keys is the user's to try.
 
 ### Drawboard, step 1 built — 2026-11-19
 

@@ -24875,3 +24875,17 @@ Checked:
   it empty.
 - **Full suite** on Windows: 2,609 total, 2,575 passing, 0 failing, 34
   skipped.
+- **Tried live with real keys** (2026-11-19, after a restart), from the side
+  panel, in a test conversation of mine given a board by the agent's own
+  store (two sections: OpenAI `gpt-image-2` at low quality, Google
+  `gemini-nano-banana-2.1`; a ticked sketch and a ticked mask "Leaf", "add a
+  green leaf here"): the side panel's line said "Drawboard: 2 sections · 2
+  ticked"; Claude Sonnet 5.5 called `generate_image` with `sections`, a
+  prompt each, the OpenAI one taking its section's prompt in; both drew at
+  once (9.8 s and 19.1 s), both in the chat and the Tray with their facts.
+  Then the sketch and the mask: the OpenAI key took the mask natively, Google
+  as a guide; both came back 1024×1024, a leaf just where the mask is and the
+  circle outside it untouched. `board_place` and `board_tick` queued both
+  actions; the side panel's line counted the pending untick at once. The
+  drawboard page itself was not driven against this agent (its web password
+  is the user's).
