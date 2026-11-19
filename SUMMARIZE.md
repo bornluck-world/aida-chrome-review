@@ -440,6 +440,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D441](#d441) | Drawboard steps 2 and 3: Conversation is the panel's chat framed alone (`/?embed=board`, framable by the agent's own pages only), chosen over moving ~10,000 lines out of `panel.js`; the agent adds the board to every turn of its conversation (ticked layers and masks by path, rendered by the page at the board's size; sections on), from the board or the side panel; `generate_image` with `sections` and `masks`, every section at once, one mask native else each a guide, never merged; the Tray (agent-kept); `board_place`, `board_tick` applied by the page; chips and the side panel's line | 2026-11-19 |
 | [D442](#d442) | The drawboard from another machine: a signed-out network caller asking for `/drawboard` got a JSON `sign_in_required` instead of the login page, since the remote guard let only `GET /` through; `GET /drawboard` is now public too (the route shows the login itself), its calls and files still behind the session | 2026-11-19 |
 | [D443](#d443) | An agent compacts without holding up its parent: the reply goes back and the parent goes on at once (reverses D374's wait); a later call to that agent waits for the summary, says so on its card (`settling`), and a stop ends the wait; a busy agent still answers `busy` at once, and the queue item is removed from CHECKLIST | 2026-11-19 |
+| [D444](#d444) | An agent belongs to its asker until its summary is written: an in-memory hold per agent, taken before the slot; any other conversation is `busy` (naming the one it works for), the asker's own calls wait, first in line (`queued`, then `settling`), and Stop ends the wait; two calls to one agent in a round now run one after the other | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24965,3 +24966,70 @@ Checked:
 - **Mutation checks:** 7 of 7 caught (awaiting the summary again, no
   `settling` phase, a plain wait, no `stopped` answer, no wait at all, and
   the two panel lines).
+
+## D444
+
+**An agent belongs to its asker until its summary is written.** 2026-11-19.
+
+Asked: "the indicator is inside pc memory only(variable) ... 2 status, main
+chat or subagent; (when parent call as agent + running state) in the
+meantime other chat cannot call as agent, reply other chat busy, the state
+hold until compact finish; if parent call the next turn but the busy/compact
+subagent (which cause from the parent of this subagent + message also
+belongs to the parent one) this parent can wait until finish, the priority
+is belong to this parent only".
+
+**Before:** since D365 any conversation's call waited for the summary after
+another's task (`settling`), and two calls to one agent in a round answered
+the second `busy`.
+
+**Now** (`agent/src/chat/delegate.js`):
+- **A hold per agent, in memory only** (`holds`, `holdFor`, `letGo`): which
+  parent it works for. It is taken when that parent's call goes for it,
+  before the slot (which can wait), and let go when the summary after the
+  task is written, or at once when the call ends with nothing to compact
+  (refused, failed, stopped). A restart starts with none.
+- **Another conversation** asking a held agent is answered `busy`: `"‹agent›"
+  is working as an agent for "‹parent›" until its summary is written`.
+- **Its own parent waits**, through the task (`agent_progress` phase
+  `queued`) and the summary (`settling`; the hold tells its waiters when the
+  summary starts). A stop ends the wait as `stopped`. On waking it takes the
+  next hold with nothing awaited between, so a request arriving later cannot
+  get in first.
+- **Unchanged:** a conversation running its own turn, held by a scheduled
+  task, or compacted from the Chat List still answers `busy` at once, to the
+  parent too.
+
+Taken out on the way: a first version kept a finished hold for a parent
+still waiting, and dropped it if that parent was stopped. The waiting call
+retakes the hold in the same few microtasks, so neither path could be
+reached; mutation checks showed both survived, and they were removed.
+
+The first version also took the hold at the claim, after the slot. A trace
+showed the gap: the parent's second call, waiting for a slot rather than for
+the hold, was not counted, and another conversation got in after the
+summary. The hold is now taken before the slot.
+
+**Panel** (`extension/sidepanel/panel.js`): `queued` sets the card's line to
+"Waiting for “‹title›” to finish its task for this conversation" and the line
+beside Stop to "Waiting for ‹agent›"; Overview's Now says "waiting for it to
+finish its task for this conversation".
+
+**README:** Agents, "Only a free conversation is asked" and "Compacted after
+each task".
+
+Checked:
+- **Tests:**
+  - `agent-parallel.test.js`: the same agent twice in one round runs one
+    after the other (`queued`, then `settling`), both `done`, one turn at a
+    time, two summaries. While the parent's next call waits for a slot its
+    own sibling holds, another conversation on a bucket with room is still
+    told `busy`, and the parent then takes it.
+  - `ask-agent.test.js`: another conversation is `busy` while the agent works
+    and while it writes the summary, naming the parent, and `done` once it is
+    written; a `busy` answer and a failed task leave no hold.
+  - `overview-now.test.js`: the panel's `queued` lines.
+- **Mutation checks:** 11 of 11 caught (others not refused, the parent not
+  waiting, no switch to `settling`, a hold left after a failed task or a
+  `busy` answer, never let go after the summary, a waiter never woken, a
+  stop ignored or not ending the wait, and the two panel lines).

@@ -1406,17 +1406,25 @@ final reply comes back.
     it has none.
   - The asking conversation gets its answer and goes on at once; the summary
     is written in the background.
-  - A call to the same agent made while the summary is being written, from
-    this conversation or another, waits for it rather than answering `busy`:
-    its card says "Waiting for ‹agent› to finish compacting", and Stop ends
-    the wait, not the summary.
+  - Until the summary is written, the agent still belongs to the
+    conversation that asked it (see "Only a free conversation is asked").
   - A task that stopped or failed isn't compacted.
 - **On or off.** The tick beside `#a1` decides whether the model may ask
   that row. Unticked, the row stays, greyed out with its settings, and the
   model isn't offered it. The other rows keep their numbers, so with `#a2` off
   the model is offered `#a1` and `#a3`.
 - **Only a free conversation is asked.** One that is running a turn or
-  compacting answers `busy` at once.
+  compacting answers `busy` at once, with one exception: its own asker.
+  - From the moment a conversation asks an agent until the summary after the
+    task is written, the agent works for that conversation. This is kept in
+    the agent's memory only, never saved.
+  - Any other conversation asking it then is answered `busy`, with the name
+    of the conversation it works for.
+  - Its own asker waits instead, and goes first: asking it twice in one
+    round runs the two one after the other, and asking it again while it
+    compacts sends the message once the summary is written. The card says
+    "Waiting for ‹agent› to finish its task for this conversation" or "…to
+    finish compacting", and Stop ends the wait, not the summary.
 - **One level.** A conversation answering as a subagent cannot ask its own.
 - **Never more than the asker.** It is offered only the tools the asking turn
   was offered.

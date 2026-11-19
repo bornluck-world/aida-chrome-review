@@ -29,7 +29,10 @@ import { accountHandle } from '../subs/accounts.js';
  *   - **Only a free conversation is asked.** One running a turn or compacting
  *     answers `busy` at once rather than queueing, so the parent's model is
  *     told and can decide; a queue would hold the parent's turn open on
- *     somebody else's work with nothing on screen saying why.
+ *     somebody else's work with nothing on screen saying why. The one
+ *     exception is its own parent (D444): a conversation working as an agent
+ *     is that parent's until the summary after its task is written, and only
+ *     that parent waits for it, first in line.
  *   - **Depth one.** A turn running as a child is never offered `ask_agent`,
  *     so A asking B asking A is not a thing that can be built.
  *   - **Never more than the parent.** The child's tools are cut to the ones
@@ -230,25 +233,51 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
  *
  * Started once the parent has been handed the reply (D374), in the same step,
  * so the lock is taken before anything can slip into the child. The parent
- * goes on at once (D443): only a later call to this child waits for it,
- * through `settling`. With the child's own model, or with the one that just
+ * goes on at once (D443). The child stays held for that parent until the
+ * summary is written (D444, `holdFor`): its next call waits for it, anyone
+ * else's is `busy`. With the child's own model, or with the one that just
  * answered when it has none.
  * A failure is logged and leaves the child as it was; "nothing to compact" is
  * not one. Answers the compaction, which never rejects.
  */
-function compactAfterTask(state, compact, child, { provider, model }) {
+function compactAfterTask(state, compact, child, held, { provider, model }) {
   const writer = child.provider ? {} : { provider: provider.name, model };
-  const going = Promise.resolve(compact(child.id, writer))
+  held.compacting = true;
+  for (const told of held.told) told();
+  return Promise.resolve(compact(child.id, writer))
     .then((done) => {
       if (done?.ok) log.info('agent_compacted', { sessionId: child.id, covers: done.replaced });
       else if (done?.error !== 'nothing_to_compact') log.warn('agent_compact_failed', { sessionId: child.id, error: done?.error ?? null, detail: done?.detail ?? null });
     })
     .catch((err) => log.warn('agent_compact_failed', { sessionId: child.id, message: err?.message }))
-    .finally(() => {
-      if (state.settling.get(child.id) === going) state.settling.delete(child.id);
-    });
-  state.settling.set(child.id, going);
-  return going;
+    .finally(() => letGo(state, child.id, held));
+}
+
+/**
+ * A conversation working as an agent for one parent (D444): taken when that
+ * parent's call goes for it, before the slot, kept through the task and the
+ * summary after it, and let go when that is written, or at once when the
+ * call ends with nothing to compact. In memory only: nothing of it is saved,
+ * and a restart starts with none.
+ *
+ * Another conversation asking it meanwhile is answered `busy`. Its own parent
+ * waits for it instead, and is first: a waiting call wakes when the hold
+ * ends and takes the next one within a few microtasks, with nothing awaited
+ * between, so a request arriving later cannot get in first. `told` is who
+ * to tell when the summary starts.
+ */
+function holdFor(state, childId, parent) {
+  let end;
+  const ended = new Promise((resolve) => { end = resolve; });
+  const held = { parent: parent.id, parentTitle: parent.title, ended, end, compacting: false, told: new Set() };
+  state.holds.set(childId, held);
+  return held;
+}
+
+/** End a hold, and wake whoever waits for it. */
+function letGo(state, childId, held) {
+  if (state.holds.get(childId) === held) state.holds.delete(childId);
+  held.end();
 }
 
 /** Until `promise` settles, or `signal` aborts, whichever is first. */
@@ -285,9 +314,9 @@ const runningByCtx = new WeakMap();
 function runningCalls(ctx) {
   let state = runningByCtx.get(ctx);
   if (!state) {
-    // `settling`: the compaction each child is having after its last task
-    // (D365), by conversation, so the next call waits for it.
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), settling: new Map() };
+    // `holds`: each conversation working as an agent, for which parent,
+    // until the summary after its task is written (D444, `holdFor`).
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map() };
     runningByCtx.set(ctx, state);
   }
   return state;
@@ -498,35 +527,56 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
 
   const bucket = runningBucket(provider, agentLimits(ctx.config));
   const state = runningCalls(ctx);
-  // The compaction that followed this child's last task is waited for, not
-  // answered busy (D365): it is the end of that task, and asking again
-  // straight after is the ordinary case. Said on the card, since the parent
-  // no longer waits for it when the task ends (D443); a stop ends the wait.
-  const settling = state.settling.get(child.id);
-  if (settling) {
-    parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: 'settling' });
-    await untilStopped(settling, parentTurn.signal);
-    if (parentTurn.stopped || parentTurn.signal?.aborted) {
-      return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while "${child.title}" finished its summary.` });
+  const me = parentSession?.id ?? null;
+  const someoneElse = (held) => finish({
+    status: 'busy',
+    agent: who.name,
+    detail: `"${child.title}" is working as an agent for "${held.parentTitle ?? 'another conversation'}" until its summary is written. Try again later, or do it another way.`,
+  });
+  // Working as an agent (D444): for another conversation it is `busy`; for
+  // this one, through its task and the summary after it, it is waited for,
+  // said on the card, and a stop ends the wait. Taken for this parent before
+  // the slot, which can wait, so a sibling asking it meanwhile waits behind
+  // this call and nobody else gets in.
+  let mine = null;
+  for (;;) {
+    const held = state.holds.get(child.id);
+    if (held && held.parent !== me) return someoneElse(held);
+    if (held) {
+      const say = () => parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: held.compacting ? 'settling' : 'queued' });
+      held.told.add(say);
+      say();
+      await untilStopped(held.ended, parentTurn.signal);
+      held.told.delete(say);
+      if (parentTurn.stopped || parentTurn.signal?.aborted) {
+        return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while waiting for "${child.title}".` });
+      }
+      continue;
     }
+    mine = holdFor(state, child.id, { id: me, title: parentSession?.title ?? null });
+    break;
   }
   const slot = await takeSlot(state, callId, parentTurn, bucket);
   if (slot === 'limit') {
+    letGo(state, child.id, mine);
     return finish({ status: 'limit', agent: who.name, detail: `${bucket.cap} subagents are already running on ${bucket.said}; at most ${bucket.cap} run there at once.` });
   }
   if (slot === 'stopped') {
+    letGo(state, child.id, mine);
     return finish({ status: 'stopped', agent: who.name, detail: 'This conversation was stopped before the call started.' });
   }
 
-  // The slot is held from here: every return before the `try` gives it back.
-  // And from here to the claim below nothing awaits, so the check and the
-  // claim are one step: no sibling call can slip between them.
+  // The slot is held from here: every return before the `try` gives it back,
+  // and the hold. And from here to the claim below nothing awaits, so the
+  // check and the claim are one step: no sibling call can slip between them.
   if (state.claimed.has(child.id)) {
     release(state, callId);
+    letGo(state, child.id, mine);
     return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is already answering another request. Ask it once with everything, or wait for that answer.` });
   }
   if (!isFree(ctx, child.id)) {
     release(state, callId);
+    letGo(state, child.id, mine);
     return finish({ status: 'busy', agent: who.name, detail: `"${child.title}" is busy with a turn or a compaction. Try again later, or do it another way.` });
   }
 
@@ -546,10 +596,12 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const invalid = validate(body);
   if (invalid) {
     release(state, callId);
+    letGo(state, child.id, mine);
     return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" could not be asked: ${invalid}.` });
   }
 
   state.claimed.add(child.id);
+  const held = mine;
   const started = Date.now();
   let childTurn = null;
   let mirrored = false;
@@ -648,9 +700,15 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     if (mirrored && childTurn) ctx.turns.detach(childTurn);
   }
 
-  if (!childTurn) return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" did not start.` });
+  if (!childTurn) {
+    letGo(state, child.id, held);
+    return finish({ status: 'failed', agent: who.name, detail: `"${child.title}" did not start.` });
+  }
   const snap = ctx.turns.snapshot(childTurn);
   const status = snap.state === 'done' ? 'done' : (snap.state === 'stopped' ? 'stopped' : 'failed');
+  // Nothing to compact after a task that did not finish: the hold ends here.
+  const compacting = status === 'done' && Boolean(compact);
+  if (!compacting) letGo(state, child.id, held);
   // The final answer, whole when it fits the room the asking turn has left
   // (D341, D342). When it does not, as much of its start and end as fits,
   // and the whole of it in a file the model can read with a command.
@@ -693,6 +751,6 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   });
   // The reply is the parent's before the summary starts (D374), and the
   // parent goes on without waiting for it (D443): a later call waits instead.
-  if (status === 'done' && compact) compactAfterTask(state, compact, child, { provider, model });
+  if (compacting) compactAfterTask(state, compact, child, held, { provider, model });
   return answered;
 }

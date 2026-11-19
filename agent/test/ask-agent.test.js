@@ -323,6 +323,14 @@ test('a busy conversation answers busy at once, whether it is running a turn or 
   await ask(agent, a.id);
   assert.equal(parent.seen.result.status, 'busy');
   agent.ctx.turns.finish(running, 'done');
+  // Answered busy, it keeps no hold (D444): another conversation is not
+  // told it works for this one.
+  const c = agent.ctx.sessions.create({ title: 'Budget' });
+  agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
+  const key0 = agent.ctx.compactions.start('k-0', { sessionId: b.id });
+  await ask(agent, c.id);
+  assert.doesNotMatch(parent.seen.result.detail, /working as an agent/);
+  agent.ctx.compactions.done(key0);
 
   const key = agent.ctx.compactions.start('k-1', { sessionId: b.id });
   await ask(agent, a.id);
@@ -794,6 +802,13 @@ test('a task that failed is not compacted', async (t) => {
   await wait(50);
   assert.equal(child.summaries.length, 0);
   assert.equal((agent.ctx.sessions.get(b.id).compactions ?? []).length, 0);
+  // Nothing to compact, so it is let go at once (D444): another conversation
+  // asking now reaches it rather than being told it works for this one.
+  const c = agent.ctx.sessions.create({ title: 'Budget' });
+  agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
+  await ask(agent, c.id);
+  assert.equal(parent.seen.result.status, 'failed', 'asked, and failed the same way');
+  assert.doesNotMatch(parent.seen.result.detail ?? '', /working as an agent/);
 });
 
 test('the parent is handed the reply first and goes on without waiting for the summary (D443)', async (t) => {
@@ -876,23 +891,22 @@ test('a call waiting for the last summary says so, and a stop ends the wait, not
   assert.equal(agent.ctx.sessions.get(b.id).compactions.length, 1);
 });
 
-test('asked from another conversation while that compaction is still being written, the call waits for it instead of answering busy', async (t) => {
+test('asked from another conversation while it works for its parent, or writes the summary after, it is busy; after, it is free (D444)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
-  const order = [];
+  let releaseTask = () => {};
   let releaseSummary = () => {};
+  let tasks = 0;
   let summaries = 0;
   const child = childProvider();
   const plain = child.stream;
   child.stream = async function* stream(args) {
     if (String(args.system).startsWith('Summarise the conversation')) {
       summaries += 1;
-      order.push('summary started');
-      // Only the first is held.
       if (summaries === 1) await new Promise((r) => { releaseSummary = r; });
-      order.push('summary done');
     } else {
-      order.push('task');
+      tasks += 1;
+      if (tasks === 1) await new Promise((r) => { releaseTask = r; });
     }
     yield* plain.call(this, args);
   };
@@ -902,16 +916,28 @@ test('asked from another conversation while that compaction is still being writt
   // A second asker with the same agent attached.
   const c = agent.ctx.sessions.create({ title: 'Budget' });
   agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
+  const parentTitle = agent.ctx.sessions.get(a.id).title;
+  const busyFor = new RegExp(`working as an agent for "${parentTitle}" until its summary is written`);
 
   const first = ask(agent, a.id);
+  await waitFor(() => tasks === 1);
+  await ask(agent, c.id);
+  assert.equal(parent.seen.result.status, 'busy', 'busy while it works for its parent');
+  assert.match(parent.seen.result.detail, busyFor);
+
+  releaseTask();
+  await first;
   await waitFor(() => summaries === 1);
-  const second = ask(agent, c.id);
-  await wait(50);
-  assert.deepEqual(order, ['task', 'summary started'], 'the second has not asked yet');
+  await ask(agent, c.id);
+  assert.equal(parent.seen.result.status, 'busy', 'still its parent\'s while the summary is written');
+  assert.match(parent.seen.result.detail, busyFor);
+  assert.equal(tasks, 1, 'neither reached it');
+
   releaseSummary();
-  await Promise.all([first, second]);
-  assert.equal(parent.seen.result.status, 'done', 'the second was not answered busy');
-  assert.deepEqual(order.slice(0, 4), ['task', 'summary started', 'summary done', 'task'], 'it waited for the summary');
+  await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
+  await waitFor(() => !agent.ctx.compactions?.busy?.(b.id));
+  await ask(agent, c.id);
+  assert.equal(parent.seen.result.status, 'done', 'let go once the summary is written');
 });
 
 test('a child with a model of its own is compacted with it, even when the attachment answered with another', async (t) => {

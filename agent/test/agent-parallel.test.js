@@ -17,6 +17,13 @@ import { agentLimits, runningBucket } from '../src/chat/delegate.js';
  */
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+async function waitFor(check, ms = 3_000) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('condition never held');
+    await wait(5);
+  }
+}
 
 /** A tool runner that records how many of each kind were running at once. */
 function tracked(delays) {
@@ -233,19 +240,20 @@ function conversations(agent, titles) {
   return parent;
 }
 
-async function ask(agent, sessionId) {
+async function ask(agent, sessionId, provider = null) {
   const res = await agent.fetch('/chat', {
     method: 'POST',
     headers: auth(agent),
     body: JSON.stringify({
       sessionId,
+      ...(provider ? { provider } : {}),
       messageId: `m-${Math.random().toString(36).slice(2)}`,
       question: { id: `m-${Math.random().toString(36).slice(2)}`, content: 'go' },
       messages: [{ role: 'user', content: 'go' }],
     }),
   });
   assert.equal(res.status, 200);
-  await res.text();
+  return res.text();
 }
 
 test('two conversations asked in one round answer at the same time, in the order asked', async (t) => {
@@ -268,9 +276,10 @@ test('two conversations asked in one round answer at the same time, in the order
   ]);
 });
 
-test('the same conversation named twice in one round runs once; the second is told it is busy', async (t) => {
+test('the same conversation named twice in one round runs one after the other: the second waits for the first and its summary (D444)', async (t) => {
   // Both calls passed the "is it free" check before either had started a turn,
-  // which would have run two turns in one conversation at once.
+  // which would have run two turns in one conversation at once. Since D444
+  // the second is this parent's own, so it waits rather than being refused.
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const children = slowChildren(60);
@@ -281,10 +290,59 @@ test('the same conversation named twice in one round runs once; the second is to
   withProviders(agent, [parent, children]);
   const a = conversations(agent, ['Price Scout']);
 
-  await ask(agent, a.id);
+  const stream = await ask(agent, a.id);
   assert.equal(children.live.peak, 1, 'one turn in that conversation, never two');
-  assert.deepEqual(parent.seen.results.map((r) => r.status), ['done', 'busy']);
-  assert.match(parent.seen.results[1].detail, /already answering another request/);
+  assert.deepEqual(parent.seen.results.map((r) => r.status), ['done', 'done']);
+  const childId = agent.ctx.sessions.get(a.id).agents[0].id;
+  await waitFor(() => (agent.ctx.sessions.get(childId).compactions ?? []).length === 2);
+  assert.match(stream, /"phase":"queued"/, 'the second said it was waiting for the task');
+  assert.match(stream, /"phase":"settling"/, 'and then for the summary');
+});
+
+test('while its own parent waits for a slot to take it again, another conversation is still told busy (D444)', async (t) => {
+  // The parent is first: let go after its summary with that parent still
+  // waiting, the hold is kept until the parent takes it again. Here the
+  // parent's next call waits for a slot its own sibling holds, and a call
+  // from another conversation, on a bucket with room, arrives in between.
+  const agent = await startTestAgent({ agents: { maxRunningOther: 1 } });
+  t.after(() => agent.close());
+  const children = {
+    name: 'child',
+    type: 'stub',
+    model: 'c-1',
+    supportsTools: true,
+    async *stream({ system, signal }) {
+      if (!String(system).startsWith('Summarise the conversation')) {
+        await wait(String(system).startsWith('Slow') ? 400 : 20);
+        if (signal?.aborted) return;
+      }
+      yield { type: 'text', text: 'answer' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  // A subscription's own bucket, so the other conversation is not held back
+  // by the cap and reaches the hold.
+  const sub = { ...children, name: 'sub', type: 'codex' };
+  const parent = askingParent([
+    { agent: '#a1', task: 'first' },
+    { agent: '#a2', task: 'slow' },
+    { agent: '#a1', task: 'second' },
+  ]);
+  const other = { ...askingParent([{ agent: '#a1', task: 'from elsewhere' }]), name: 'other-parent' };
+  withProviders(agent, [parent, children, sub, other]);
+  const a = conversations(agent, ['Price Scout', 'Slow Check']);
+  const scoutId = agent.ctx.sessions.get(a.id).agents[0].id;
+  const c = agent.ctx.sessions.create({ title: 'Budget' });
+  agent.ctx.sessions.update(c.id, { provider: 'other-parent', model: 'p-1', agents: [{ id: scoutId, provider: 'sub', model: 'c-1' }] });
+
+  const first = ask(agent, a.id);
+  await waitFor(() => (agent.ctx.sessions.get(scoutId).compactions ?? []).length === 1);
+  await ask(agent, c.id, 'other-parent');
+  assert.equal(other.seen.results[0].status, 'busy');
+  assert.match(other.seen.results[0].detail, /working as an agent for "Planning"/);
+  await first;
+  assert.deepEqual(parent.seen.results.map((r) => r.status), ['done', 'done', 'done'], 'its own parent took it again');
 });
 
 test('a round asking more than the cap waits for its own siblings instead of refusing itself', async (t) => {

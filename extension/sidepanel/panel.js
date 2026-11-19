@@ -3760,6 +3760,10 @@ function runTurn({ followId = null } = {}) {
           // Still compacting after its last task: this call goes once that is done (D443).
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish compacting`);
           working.set(`Waiting for ${name} to finish compacting`);
+        } else if (event.phase === 'queued') {
+          // Still on another task for this conversation; this call goes next (D444).
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
+          working.set(`Waiting for ${name}`);
         }
         follow();
         break;
@@ -12221,6 +12225,7 @@ function agentCallPhase(call) {
     case 'error': return 'hit an error';
     case 'started': return 'started';
     case 'settling': return 'waiting for it to finish compacting';
+    case 'queued': return 'waiting for it to finish its task for this conversation';
     default: return call.phase || 'starting';
   }
 }
