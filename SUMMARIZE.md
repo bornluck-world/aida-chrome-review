@@ -439,6 +439,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D440](#d440) | Drawboard step 1: `/drawboard` behind the web login, and Manage → Image → Drawboard; a board per conversation saved on the agent (`.aida/drawboards/`); four brushes with pressure set per brush and smoothing, eraser, lasso to a mask, object placement with ids, tags and handles, fill, shapes, text with built-in and uploaded fonts, colour picker and eyedropper, zoom; layers and masks, a placement mask, unlimited undo; a pen silences fingers; ↓ PNG and a layer's download kept in Manage → Image under a new Layer filter | 2026-11-19 |
 | [D441](#d441) | Drawboard steps 2 and 3: Conversation is the panel's chat framed alone (`/?embed=board`, framable by the agent's own pages only), chosen over moving ~10,000 lines out of `panel.js`; the agent adds the board to every turn of its conversation (ticked layers and masks by path, rendered by the page at the board's size; sections on), from the board or the side panel; `generate_image` with `sections` and `masks`, every section at once, one mask native else each a guide, never merged; the Tray (agent-kept); `board_place`, `board_tick` applied by the page; chips and the side panel's line | 2026-11-19 |
 | [D442](#d442) | The drawboard from another machine: a signed-out network caller asking for `/drawboard` got a JSON `sign_in_required` instead of the login page, since the remote guard let only `GET /` through; `GET /drawboard` is now public too (the route shows the login itself), its calls and files still behind the session | 2026-11-19 |
+| [D443](#d443) | An agent compacts without holding up its parent: the reply goes back and the parent goes on at once (reverses D374's wait); a later call to that agent waits for the summary, says so on its card (`settling`), and a stop ends the wait; a busy agent still answers `busy` at once, and the queue item is removed from CHECKLIST | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24919,3 +24920,48 @@ Checked:
   and `/boards` path public in the guard is not, by this test: `requireAuth`
   after it still refuses the calls, so the guard is one of two locks there.
 - The drawboard and web panel tests: 43 passing.
+
+## D443
+
+**An agent compacts without holding up its parent.** 2026-11-19.
+
+Asked: "parent have to wait compact finish then only receive the message
+summary?", then "let it be busy; remove from checklist; but only subagent
+case different; parent call child -> child finish turn, send back to parent
+first, child compact but parent do not wait until child compact finish; if
+parent send request again and child is compacting, parent need to wait until
+child compact finish and send in the message".
+
+**Why:** since D374 the reply reached the card before the agent compacted,
+but the call returned to the parent's model only once the summary was
+written, so the parent's next request waited for it. D374 chose that so the
+two requests would not share an account's limit at once; that is now
+accepted.
+
+**Now** (`agent/src/chat/delegate.js`):
+- After a `done` task, `askAgent` hands back the reply and starts
+  `compactAfterTask` without awaiting it. The `compacting` progress phase is
+  gone, since nothing waits for it.
+- A later call to the same agent, from this conversation or another, still
+  waits for that summary (`settling`, D365). It now says so with an
+  `agent_progress` phase `settling`, and the wait goes through
+  `untilStopped`: a stop answers the call `stopped`, and the summary goes on.
+- A busy agent (another call, a turn of its own, a compaction from the Chat
+  List) still answers `busy` at once. The CHECKLIST item to queue such calls
+  is declined again and removed.
+
+**Panel** (`extension/sidepanel/panel.js`): the `settling` phase sets the
+card's line to "Waiting for “‹title›” to finish compacting" and the line
+beside Stop to "Waiting for ‹agent› to finish compacting"; Overview's Now
+says "waiting for it to finish compacting".
+
+**README:** Agents, "Compacted after each task".
+
+Checked:
+- **Tests** (`ask-agent.test.js`, `overview-now.test.js`): the parent goes on
+  before the summary is done, and nothing says it waits; a second call while
+  the summary is held says `settling`, a stop ends it as `stopped` without
+  reaching the child, and the summary still lands; the panel's lines.
+- **Mutation checks:** 7 of 7 caught (awaiting the summary again, no
+  `settling` phase, a plain wait, no `stopped` answer, no wait at all, and
+  the two panel lines).

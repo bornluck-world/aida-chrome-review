@@ -230,9 +230,9 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
  *
  * Started once the parent has been handed the reply (D374), in the same step,
  * so the lock is taken before anything can slip into the child. The parent
- * then waits for it before going on, so its next request never races the
- * summary for the same account; a stop ends that wait, not the summary. With
- * the child's own model, or with the one that just answered when it has none.
+ * goes on at once (D443): only a later call to this child waits for it,
+ * through `settling`. With the child's own model, or with the one that just
+ * answered when it has none.
  * A failure is logged and leaves the child as it was; "nothing to compact" is
  * not one. Answers the compaction, which never rejects.
  */
@@ -500,9 +500,16 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const state = runningCalls(ctx);
   // The compaction that followed this child's last task is waited for, not
   // answered busy (D365): it is the end of that task, and asking again
-  // straight after is the ordinary case.
+  // straight after is the ordinary case. Said on the card, since the parent
+  // no longer waits for it when the task ends (D443); a stop ends the wait.
   const settling = state.settling.get(child.id);
-  if (settling) await settling;
+  if (settling) {
+    parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: 'settling' });
+    await untilStopped(settling, parentTurn.signal);
+    if (parentTurn.stopped || parentTurn.signal?.aborted) {
+      return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while "${child.title}" finished its summary.` });
+    }
+  }
   const slot = await takeSlot(state, callId, parentTurn, bucket);
   if (slot === 'limit') {
     return finish({ status: 'limit', agent: who.name, detail: `${bucket.cap} subagents are already running on ${bucket.said}; at most ${bucket.cap} run there at once.` });
@@ -684,11 +691,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     workdir: sessionWorkdir(ctx.config, child.id),
     usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
   });
-  // The reply is the parent's before the summary starts, and the parent goes
-  // on only once it is written (D374).
-  if (status === 'done' && compact) {
-    progress('compacting');
-    await untilStopped(compactAfterTask(state, compact, child, { provider, model }), parentTurn.signal);
-  }
+  // The reply is the parent's before the summary starts (D374), and the
+  // parent goes on without waiting for it (D443): a later call waits instead.
+  if (status === 'done' && compact) compactAfterTask(state, compact, child, { provider, model });
   return answered;
 }

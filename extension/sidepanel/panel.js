@@ -3756,9 +3756,10 @@ function runTurn({ followId = null } = {}) {
           if (event.state === 'started') working.set(`${name} is running a command`);
         } else if (event.phase === 'error') {
           setAgentLine(asked, event.message ? `Error: ${event.message}` : 'Error');
-        } else if (event.phase === 'compacting') {
-          // Its reply is in already; this turn goes on once it is summarised (D374).
-          working.set(`${name} is compacting`);
+        } else if (event.phase === 'settling') {
+          // Still compacting after its last task: this call goes once that is done (D443).
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish compacting`);
+          working.set(`Waiting for ${name} to finish compacting`);
         }
         follow();
         break;
@@ -12219,6 +12220,7 @@ function agentCallPhase(call) {
     case 'tool': return 'running a command';
     case 'error': return 'hit an error';
     case 'started': return 'started';
+    case 'settling': return 'waiting for it to finish compacting';
     default: return call.phase || 'starting';
   }
 }
