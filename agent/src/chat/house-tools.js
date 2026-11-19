@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 
-import { agentLimits, attachedAgents, agentName, hintOf } from './delegate.js';
+import {
+  agentLimits, attachedAgents, agentName, hintOf, LIST_AGENTS_TOOL, listAgentsTool, agentReads,
+} from './delegate.js';
 import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
@@ -23,6 +25,8 @@ import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js'
  *
  * Each is behind a tick on its own tab, off until the user turns it on:
  *
+ *   - **`list_agents`** (no tick, wherever `ask_agent` is offered): the
+ *     agents' whole instructions and memories, to choose one by (D446).
  *   - **`add_agent`**, **`update_agent`** and **`remove_agent`** (Agents tab,
  *     `session.autoAgents`): create a new conversation as an agent (the
  *     default, D350) or attach one the user names; point a row at another conversation
@@ -56,7 +60,7 @@ export const UPDATE_TOOL = 'update_task';
 export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
-  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, ...MEMORY_TOOLS,
 ]);
 
@@ -430,6 +434,10 @@ function cancelTool(ctx, session) {
 export function houseTools(ctx, session, { delegated = false, provider = null } = {}) {
   if (delegated || !session?.id || !provider?.supportsTools) return [];
   const out = [];
+  // Reading the agents in full (D446): wherever ask_agent is offered, no tick,
+  // as asking one needs none.
+  const readAgents = listAgentsTool(ctx, session, { delegated, provider });
+  if (readAgents) out.push(readAgents);
   if (session.autoAgents === true) {
     out.push(addAgentTool(ctx, session));
     // Change and remove only once there is something to.
@@ -654,6 +662,19 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
           ? { detail: 'Saved switched off. It runs only after the user turns it on in the Scheduler tab; you cannot run it.' }
           : {}),
       }, `Scheduled ${task.kind === 'command' ? 'command (off until you turn it on)' : task.kind} · ${where}`);
+    });
+  }
+
+  async function listAgents(input) {
+    return call(LIST_AGENTS_TOOL, input, async (done) => {
+      const session = ctx.sessions.get(sessionId);
+      if (!session) return done({ status: 'missing', detail: 'This conversation is gone.' }, 'Not listed');
+      const names = Array.isArray(input?.agents) ? input.agents.filter((n) => typeof n === 'string') : null;
+      const agents = agentReads(ctx, session, names);
+      if (!agents.length) {
+        return done({ status: 'missing', detail: names?.length ? `No agent ${names.join(', ')} is switched on here.` : 'This conversation has no agents switched on.' }, 'Not listed');
+      }
+      return done({ status: 'listed', count: agents.length, agents }, `Listed ${agents.length} agent${agents.length === 1 ? '' : 's'}`);
     });
   }
 
@@ -1003,6 +1024,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === UPDATE_AGENT_TOOL) return updateAgent(input);
       if (name === REMOVE_AGENT_TOOL) return removeAgent(input);
+      if (name === LIST_AGENTS_TOOL) return listAgents(input);
       if (name === SCHEDULE_TOOL) return scheduleTask(input);
       if (name === LIST_TOOL) return listTasks(input);
       if (name === UPDATE_TOOL) return updateTask(input);

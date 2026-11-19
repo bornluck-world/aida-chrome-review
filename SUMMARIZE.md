@@ -442,6 +442,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D443](#d443) | An agent compacts without holding up its parent: the reply goes back and the parent goes on at once (reverses D374's wait); a later call to that agent waits for the summary, says so on its card (`settling`), and a stop ends the wait; a busy agent still answers `busy` at once, and the queue item is removed from CHECKLIST | 2026-11-19 |
 | [D444](#d444) | An agent belongs to its asker until its summary is written: an in-memory hold per agent, taken before the slot; any other conversation is `busy` (naming the one it works for), the asker's own calls wait, first in line (`queued`, then `settling`), and Stop ends the wait; two calls to one agent in a round now run one after the other | 2026-11-19 |
 | [D445](#d445) | The Chat List says which conversation an agent works for: `/manage` carries `workingFor` from the in-memory hold, every device is told when a hold begins or ends (`activity`, `working`), and the row shows a blue dot and "working for ‹parent›" ("compacting for ‹parent›" while amber) | 2026-11-19 |
+| [D446](#d446) | Choosing an agent by its instruction and memory: a new tool `list_agents`, offered wherever `ask_agent` is, answers each agent's title, model, whole instruction, own memory, long-term memory where it differs from the asker's, and whether it is free; read on demand rather than put in `ask_agent`'s description, which would cost the parent its cache on every agent's compaction | 2026-11-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25066,3 +25067,47 @@ Checked (related tests only, at the user's word; the full suite was not run):
     compacting, a row running its own turn unchanged, and the CSS order
     (blue over green, amber over blue).
 - **Mutation checks:** 6 of 6 caught.
+
+## D446
+
+**Choosing an agent by its instruction and memory.** 2026-11-20.
+
+Asked: "now when list agent, need to show instruction, memories too, so
+parent can decide which agent to use".
+
+Before, the asking model saw each agent only in `ask_agent`'s description:
+its name, title, the first line of its instruction (160 characters) and its
+model.
+
+**Now:** a house tool, `list_agents` (`delegate.js`: `listAgentsTool`,
+`agentReads`; run in `house-tools.js`), offered exactly where `ask_agent` is
+(not to a child turn, not to a model without tools, not with every agent
+switched off), with no tick, since asking one needs none. For each agent
+switched on, or those named in `agents`:
+- `agent`, `title`, `model`;
+- `state`: `free`, `working for you`, `free for you once its summary after
+  your task is written`, `busy: working as an agent for "‹title›"` (D444), or
+  `busy: running a turn of its own`;
+- `instruction`: whole, or "(none of its own; the default)" and the default;
+- `memory`: its short-term memory as its own turns are sent it (the summary,
+  then its ticked notes as `#smfN`), or `(none)`;
+- `sharedMemory`: `the same as yours`, or its long-term memory where its
+  ticks differ from the asker's.
+
+Each text is cut at 12,000 characters, saying how many more there were.
+`ask_agent`'s description now points to it.
+
+**Why a tool, not the description:** the tools are sent ahead of the cached
+prompt every round. An agent's memory changes on each of its compactions,
+which is after every task (D365), so in the description each one would have
+cost the asking conversation its whole cache. Read on demand, it costs
+nothing until it is read.
+
+Checked:
+- **Tests** (`list-agents.test.js`, 4): read through a real `/chat` turn, with
+  the whole instruction and memory, the default instruction, the switched-off
+  agent left out, `agents` choosing, a differing long-term line, a busy
+  agent, the cut, and where it is not offered.
+- The related suites: 315 tests, 0 failing, 10 skipped.
+- **Full suite** on Windows: 2,618 total, 2,584 passing, 0 failing, 34
+  skipped.

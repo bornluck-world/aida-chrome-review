@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Choosing an agent by its instruction and memory — 2026-11-20
+
+Settled in [D446](SUMMARIZE.md#d446). A new tool, `list_agents`, offered
+wherever `ask_agent` is, hands the asking model each agent's whole
+instruction, memory and state, so it can choose which to ask. Not yet tried
+with a real model.
+
 ### The Chat List says which conversation an agent works for — 2026-11-19
 
 Settled in [D445](SUMMARIZE.md#d445). A row held as an agent (D444) gets an

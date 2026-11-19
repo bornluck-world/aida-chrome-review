@@ -43,6 +43,10 @@ import { accountHandle } from '../subs/accounts.js';
  */
 
 export const AGENT_TOOL_NAME = 'ask_agent';
+/** Reads the agents `ask_agent` offers in full, to choose by (D446). */
+export const LIST_AGENTS_TOOL = 'list_agents';
+/** The most of one agent's instruction, and of its memory, `list_agents` hands back. */
+export const AGENT_READ_CHARS = 12_000;
 
 const TERMINAL = new Set(['done', 'stopped', 'failed']);
 /**
@@ -206,7 +210,9 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
       + 'Each is a separate conversation with its own model, instructions, tools and history: '
       + 'it does the task in its own context, which this conversation never sees, and returns '
       + 'only its final answer. Use one when the task fits it, or when the user asks for it by name. '
-      + 'One that is busy answers "busy" at once.\n\nAvailable:\n'
+      + 'One that is busy answers "busy" at once. '
+      + `When the line below is not enough to choose by, ${LIST_AGENTS_TOOL} reads each one's `
+      + 'whole instruction and memory.\n\nAvailable:\n'
       + listed,
     input_schema: {
       type: 'object',
@@ -224,6 +230,74 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
       required: ['agent', 'task'],
     },
   };
+}
+
+/**
+ * The `list_agents` definition (D446), offered exactly where `ask_agent` is:
+ * the agents' whole instructions and memories, read when the parent's model
+ * chooses, not carried in `ask_agent`'s description. That description is
+ * part of the tools every round sends ahead of the cached prompt, and an
+ * agent's memory changes on each of its compactions: in the description, each
+ * would cost the parent its cache; here, nothing until it is read.
+ */
+export function listAgentsTool(ctx, session, { delegated = false, provider = null } = {}) {
+  if (delegated || !session || !provider?.supportsTools) return null;
+  const agents = attachedAgents(ctx, session).filter((a) => !a.off);
+  if (agents.length === 0) return null;
+  return {
+    name: LIST_AGENTS_TOOL,
+    description:
+      `Read the agents ${AGENT_TOOL_NAME} can ask, in full, to choose which fits a task: each one's `
+      + 'title, model, whole instruction, its own memory (the summary of its conversation so far and '
+      + 'its notes), its shared memory when that differs from yours, and whether it is free now. '
+      + 'Pass `agents` to read only some.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        agents: {
+          type: 'array',
+          items: { type: 'string', enum: agents.map((a) => a.name) },
+          description: 'Which to read. Leave it out for all of them.',
+        },
+      },
+    },
+  };
+}
+
+const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters)` : text);
+
+/** Whether an agent can be asked now, in words, for `list_agents`. */
+function agentState(ctx, session, id) {
+  const held = runningCalls(ctx).holds.get(id);
+  if (held?.parent === session.id) return held.compacting ? 'free for you once its summary after your task is written' : 'working for you';
+  if (held) return `busy: working as an agent for "${workingFor(ctx, id)?.title ?? 'another conversation'}"`;
+  if (isClaimed(ctx, id) || !isFree(ctx, id)) return 'busy: running a turn of its own';
+  return 'free';
+}
+
+/**
+ * The agents as `list_agents` hands them back (D446): the ones `ask_agent`
+ * offers, or those of them `names` asks for. Memory is what each one's own
+ * turns are sent: its short-term memory whole, and long-term memory only
+ * where it differs from the asker's, since that list is shared.
+ */
+export function agentReads(ctx, session, names = null) {
+  const wanted = Array.isArray(names) && names.length ? new Set(names) : null;
+  const agents = attachedAgents(ctx, session).filter((a) => !a.off && (!wanted || wanted.has(a.name)));
+  const mine = ctx.sessions?.memoryFor?.(session.id)?.long ?? '';
+  return agents.map((a) => {
+    const own = typeof a.child.instruction === 'string' && a.child.instruction.trim() ? a.child.instruction.trim() : '';
+    const memory = ctx.sessions?.memoryFor?.(a.id) ?? { long: '', short: '' };
+    return {
+      agent: a.name,
+      title: a.child.title ?? '',
+      model: modelLabel(a),
+      state: agentState(ctx, session, a.id),
+      instruction: own ? cut(own, AGENT_READ_CHARS) : `(none of its own; the default) ${cut(DEFAULT_INSTRUCTION.trim(), AGENT_READ_CHARS)}`,
+      memory: memory.short ? cut(memory.short, AGENT_READ_CHARS) : '(none)',
+      sharedMemory: memory.long === mine ? 'the same as yours' : (memory.long ? cut(memory.long, AGENT_READ_CHARS) : '(none)'),
+    };
+  });
 }
 
 /**
