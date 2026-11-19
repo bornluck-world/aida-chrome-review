@@ -17061,12 +17061,18 @@ function manageChatRow(item) {
   row.dataset.session = item.id;
   // Amber while a summary is written for it (D352), on whichever device.
   const compacting = item.compacting === true;
+  // Working as an agent for another conversation (D445): until the summary
+  // after its task is written, that one's alone. Amber still wins while it compacts.
+  const forWhom = item.workingFor ? (item.workingFor.title || 'another conversation') : null;
   row.classList.toggle('is-running', item.running === true && !compacting);
   row.classList.toggle('is-compacting', compacting);
+  row.classList.toggle('is-agent', Boolean(forWhom) && !compacting);
 
   const dot = document.createElement('span');
   dot.className = 'manage-dot';
-  dot.title = compacting ? 'Compacting: a summary is being written' : (item.running ? 'A turn is running' : 'Idle');
+  dot.title = compacting
+    ? `Compacting: a summary is being written${forWhom ? ` after its task for “${forWhom}”` : ''}`
+    : (forWhom ? `Working as an agent for “${forWhom}”` : (item.running ? 'A turn is running' : 'Idle'));
   dot.setAttribute('aria-label', dot.title);
 
   const title = document.createElement('button');
@@ -17102,7 +17108,9 @@ function manageChatRow(item) {
 
   const when = document.createElement('span');
   when.className = 'manage-when';
-  when.textContent = compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`);
+  when.textContent = forWhom
+    ? `${compacting ? 'compacting' : 'working'} for ${forWhom}`
+    : (compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`));
 
   // First, as Conversation is the first of Chat's tabs.
   const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));

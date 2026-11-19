@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Chat List says which conversation an agent works for — 2026-11-19
+
+Settled in [D445](SUMMARIZE.md#d445). A row held as an agent (D444) gets an
+blue dot and "working for ‹parent›" (or "compacting for ‹parent›").
+`/manage` carries `workingFor`, and a hold beginning or ending is announced
+to every device as `activity`. Related tests only; full suite not run.
+
 ### An agent belongs to its asker until its summary is written — 2026-11-19
 
 Settled in [D444](SUMMARIZE.md#d444). A conversation asked as an agent is

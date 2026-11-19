@@ -1420,6 +1420,7 @@ final reply comes back.
     the agent's memory only, never saved.
   - Any other conversation asking it then is answered `busy`, with the name
     of the conversation it works for.
+  - The Chat List shows it: "working for ‹conversation›" under its row.
   - Its own asker waits instead, and goes first: asking it twice in one
     round runs the two one after the other, and asking it again while it
     compacts sends the message once the summary is written. The card says
@@ -1601,6 +1602,12 @@ of the line under the heading ([D372](SUMMARIZE.md#d372)). Each tab has its
 own search box; leaving a tab empties its box, so a tab comes back listing
 everything. The views inside a tab (Uploads/Downloads, Long-term/Short-term,
 Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
+
+**Chat List's dot** says what each conversation is doing: grey idle, green
+running a turn, amber compacting, and blue while it works as an
+agent for another conversation, where the line under it reads "working for
+‹that conversation›" (or "compacting for ‹…›" during the summary after its
+task) ([D445](SUMMARIZE.md#d445)).
 
 **Image** ([D420](SUMMARIZE.md#d420)):
 - **What's listed:** pictures `generate_image` made, still in

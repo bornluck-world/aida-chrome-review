@@ -1204,3 +1204,35 @@ test('the Manage tabs empty their search on a switch; the views inside them do n
     assert.doesNotMatch(source(view), /clearManageSearch|manageSearch = /, `${view} keeps the search`);
   }
 });
+
+test('Chat List: a conversation working as an agent says for whom, and amber still wins while it compacts (D445)', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', updatedAt: T0, running: true, workingFor: { id: 'c-p', title: 'Planning' } }),
+        chat({ id: 'c-b', updatedAt: T0 - 1, compacting: true, workingFor: { id: 'c-p', title: 'Planning' } }),
+        chat({ id: 'c-c', updatedAt: T0 - 2, running: true }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const row = (id) => t.chats().find((r) => r.dataset.session === id);
+  const working = row('c-a');
+  assert.equal(working.classList.contains('is-agent'), true);
+  assert.equal(working.querySelector('.manage-when').textContent, 'working for Planning');
+  assert.equal(working.querySelector('.manage-dot').title, 'Working as an agent for “Planning”');
+  const summing = row('c-b');
+  assert.deepEqual(['is-agent', 'is-compacting'].map((c) => summing.classList.contains(c)), [false, true]);
+  assert.equal(summing.querySelector('.manage-when').textContent, 'compacting for Planning');
+  assert.match(summing.querySelector('.manage-dot').title, /after its task for “Planning”/);
+  const own = row('c-c');
+  assert.equal(own.classList.contains('is-agent'), false);
+  assert.equal(own.querySelector('.manage-when').textContent, 'running now');
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const agentRule = css.indexOf('.manage-chat.is-agent .manage-dot {');
+  assert.match(css.slice(agentRule, agentRule + 80), /background: var\(--ansi-blue\);/, 'blue, its own colour');
+  assert.ok(agentRule > css.indexOf('.manage-chat.is-running .manage-dot {'), 'its colour wins over running');
+  assert.ok(agentRule < css.indexOf('.manage-chat.is-compacting .manage-dot {'), 'and amber over it');
+});

@@ -271,12 +271,26 @@ function holdFor(state, childId, parent) {
   const ended = new Promise((resolve) => { end = resolve; });
   const held = { parent: parent.id, parentTitle: parent.title, ended, end, compacting: false, told: new Set() };
   state.holds.set(childId, held);
+  state.announce(childId);
   return held;
+}
+
+/**
+ * Which conversation this one is working for as an agent (D445), or null:
+ * for the Chat List's row. The parent's title as it is now, so a rename shows.
+ */
+export function workingFor(ctx, id) {
+  const held = runningCalls(ctx).holds.get(id);
+  if (!held) return null;
+  return { id: held.parent, title: ctx.sessions?.get(held.parent)?.title ?? held.parentTitle ?? null };
 }
 
 /** End a hold, and wake whoever waits for it. */
 function letGo(state, childId, held) {
-  if (state.holds.get(childId) === held) state.holds.delete(childId);
+  if (state.holds.get(childId) === held) {
+    state.holds.delete(childId);
+    state.announce(childId);
+  }
   held.end();
 }
 
@@ -316,7 +330,9 @@ function runningCalls(ctx) {
   if (!state) {
     // `holds`: each conversation working as an agent, for which parent,
     // until the summary after its task is written (D444, `holdFor`).
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map() };
+    // `announce`: every device, that a hold began or ended, so the Chat List's
+    // "working for" is redrawn (D445).
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), announce: (id) => ctx.live?.announceActivity?.(id, 'working') };
     runningByCtx.set(ctx, state);
   }
   return state;

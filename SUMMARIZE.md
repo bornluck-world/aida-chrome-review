@@ -441,6 +441,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D442](#d442) | The drawboard from another machine: a signed-out network caller asking for `/drawboard` got a JSON `sign_in_required` instead of the login page, since the remote guard let only `GET /` through; `GET /drawboard` is now public too (the route shows the login itself), its calls and files still behind the session | 2026-11-19 |
 | [D443](#d443) | An agent compacts without holding up its parent: the reply goes back and the parent goes on at once (reverses D374's wait); a later call to that agent waits for the summary, says so on its card (`settling`), and a stop ends the wait; a busy agent still answers `busy` at once, and the queue item is removed from CHECKLIST | 2026-11-19 |
 | [D444](#d444) | An agent belongs to its asker until its summary is written: an in-memory hold per agent, taken before the slot; any other conversation is `busy` (naming the one it works for), the asker's own calls wait, first in line (`queued`, then `settling`), and Stop ends the wait; two calls to one agent in a round now run one after the other | 2026-11-19 |
+| [D445](#d445) | The Chat List says which conversation an agent works for: `/manage` carries `workingFor` from the in-memory hold, every device is told when a hold begins or ends (`activity`, `working`), and the row shows a blue dot and "working for ‹parent›" ("compacting for ‹parent›" while amber) | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25033,3 +25034,35 @@ Checked:
   waiting, no switch to `settling`, a hold left after a failed task or a
   `busy` answer, never let go after the summary, a waiter never woken, a
   stop ignored or not ending the wait, and the two panel lines).
+
+## D445
+
+**The Chat List says which conversation an agent works for.** 2026-11-19.
+
+Asked: "the Chat List row could show "working for ‹parent›".; no need full
+test; i will run full test when i need it".
+
+**Agent:**
+- `delegate.js`: `workingFor(ctx, id)` reads the in-memory hold (D444) and
+  answers `{ id, title }` of the parent, with its title as it is now, or
+  null. A hold beginning or ending is announced to every device as
+  `activity` with change `working`, so the list redraws without its poll.
+- `routes/manage.js`: each conversation row carries `workingFor`.
+
+**Panel:** the row gets `is-agent`, a blue dot (`--ansi-blue`, the theme's
+only blue, light and dark) titled "Working as an
+agent for “‹parent›”", and "working for ‹parent›" in place of "running now".
+While it writes the summary after that task, amber wins and the line reads
+"compacting for ‹parent›". A conversation running its own turn is unchanged.
+
+**README:** Manage, "Chat List's dot", and the Agents rule.
+
+Checked (related tests only, at the user's word; the full suite was not run):
+- **Tests:**
+  - `ask-agent.test.js`: `/manage` reads `workingFor` while the agent works,
+    with a renamed parent's new title, and null once the summary is written;
+    every device is told once as it begins and once as it ends.
+  - `manage-ui.test.js`: the row's class, dot title and line, working and
+    compacting, a row running its own turn unchanged, and the CSS order
+    (blue over green, amber over blue).
+- **Mutation checks:** 6 of 6 caught.

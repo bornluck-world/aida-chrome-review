@@ -916,11 +916,24 @@ test('asked from another conversation while it works for its parent, or writes t
   // A second asker with the same agent attached.
   const c = agent.ctx.sessions.create({ title: 'Budget' });
   agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
-  const parentTitle = agent.ctx.sessions.get(a.id).title;
-  const busyFor = new RegExp(`working as an agent for "${parentTitle}" until its summary is written`);
+  // Named as it was when asked; the Chat List reads the title as it is now.
+  const busyFor = /working as an agent for "Planning" until its summary is written/;
+
+  const announced = [];
+  const live = agent.ctx.live ?? (agent.ctx.live = {});
+  const real = live.announceActivity?.bind(live);
+  live.announceActivity = (id, change) => { announced.push([id, change]); return real?.(id, change); };
+  const listed = async () => {
+    const res = await agent.fetch('/manage', { headers: auth(agent) });
+    return (await res.json()).sessions.find((x) => x.id === b.id).workingFor;
+  };
 
   const first = ask(agent, a.id);
   await waitFor(() => tasks === 1);
+  // The Chat List says for whom (D445), with the parent's title as it is now.
+  agent.ctx.sessions.update(a.id, { title: 'Planning 2' });
+  assert.deepEqual(await listed(), { id: a.id, title: 'Planning 2' });
+  assert.deepEqual(announced.filter(([id, change]) => id === b.id && change === 'working').length, 1, 'every device told it began');
   await ask(agent, c.id);
   assert.equal(parent.seen.result.status, 'busy', 'busy while it works for its parent');
   assert.match(parent.seen.result.detail, busyFor);
@@ -936,6 +949,8 @@ test('asked from another conversation while it works for its parent, or writes t
   releaseSummary();
   await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
   await waitFor(() => !agent.ctx.compactions?.busy?.(b.id));
+  assert.equal(await listed(), null, 'let go: the Chat List shows it free');
+  assert.equal(announced.filter(([id, change]) => id === b.id && change === 'working').length, 2, 'and every device told it ended');
   await ask(agent, c.id);
   assert.equal(parent.seen.result.status, 'done', 'let go once the summary is written');
 });
