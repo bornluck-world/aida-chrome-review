@@ -769,6 +769,11 @@ export async function sessionMedia(id) {
   return request(`/sessions/${encodeURIComponent(id)}/media`);
 }
 
+/** What a conversation's drawboard sends with each message (D441): its sections on and how many layers are ticked. */
+export async function boardSummary(id) {
+  return request(`/boards/${encodeURIComponent(id)}/summary`);
+}
+
 export async function patchSession(id, fields) {
   return request(`/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: fields });
 }

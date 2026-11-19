@@ -4626,6 +4626,26 @@ html[data-web] body.panel {
 }
 .image-tile-tag.is-uploaded { background: color-mix(in srgb, #2e9d5b 20%, transparent); }
 .image-tile-tag.is-folder { background: color-mix(in srgb, #c98a12 22%, transparent); }
+/* The drawboard (D441): the line under the text box, and the chat alone inside the board. */
+.board-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 2px 0; font-size: 12px; color: var(--muted); }
+.board-chip { border: 1px solid var(--line); background: var(--field); border-radius: 12px; padding: 3px 10px; font-size: 12px; }
+.made-image.board-found { outline: 3px solid var(--accent); outline-offset: 2px; }
+:root[data-embed="board"] header.bar,
+:root[data-embed="board"] .workspace-tabs,
+:root[data-embed="board"] .chat-tabs,
+:root[data-embed="board"] #chatSessionRow .btn-pair,
+:root[data-embed="board"] #page,
+:root[data-embed="board"] #multiTabBtn,
+:root[data-embed="board"] #pickElement,
+:root[data-embed="board"] #attachShotRect,
+:root[data-embed="board"] #attachShotPage,
+:root[data-embed="board"] #attachShotRegion,
+:root[data-embed="board"] #attachShotWindow,
+:root[data-embed="board"] #attachShotDesktop,
+:root[data-embed="board"] #attachMonitors,
+:root[data-embed="board"] .attach-divider { display: none !important; }
+/* Inside the board's pane, as narrow as the pane: never a sideways scroll. */
+:root[data-embed="board"], :root[data-embed="board"] body { min-width: 0 !important; overflow-x: hidden; }
 .image-tile-tag.is-layer { background: color-mix(in srgb, #2f7cf6 20%, transparent); }
 .image-origins { margin: 2px 0 6px; }
 .image-tile-size { color: var(--muted); }

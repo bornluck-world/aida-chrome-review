@@ -82,6 +82,9 @@ const state = {
   // Once a pen is seen on this device, a finger never draws (D439).
   penSeen: saved.get('penSeen', false),
   loaded: false,
+  // The model's actions applied (D441), the conversation's media (sections' models).
+  opsSeen: 0,
+  media: null,
 };
 
 const history = new History({ onChange: () => { $('undo').disabled = !history.canUndo; $('redo').disabled = !history.canRedo; } });
@@ -288,6 +291,8 @@ const dirtyLayers = new Set();
 let boardDirty = false;
 let saveTimer = null;
 let saving = null;
+let opsAcked = 0;
+let lastStatus = null;
 
 function status(text, bad = false) {
   const s = $('saveStatus');
@@ -302,21 +307,33 @@ function boardData() {
     sized: state.sized,
     nextId: state.nextId,
     sections: state.sections,
-    tray: state.tray,
+    opsSeen: state.opsSeen,
     layers: state.layers.map(({ canvas, ...meta }) => meta),
   };
 }
 
-function changed(layer = null) {
+/**
+ * Something on the board changed: saved a moment later, or at once when it
+ * changes what goes with the next message (a tick, a section: D441), since
+ * the agent reads the board as the message is sent.
+ */
+function changed(layer = null, { urgent = false } = {}) {
   boardDirty = true;
   if (layer && isPixels(layer)) {
     dirtyLayers.add(layer.id);
     thumbSoon(layer);
+    markSend(layer);
   }
   if (!state.id) return;
   status('Saving…');
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(save, 700);
+  saveTimer = setTimeout(save, urgent ? 60 : 700);
+}
+
+/** A ticked layer's render for the model is out of date (D441). */
+const sendDirty = new Set();
+function markSend(layer) {
+  if (layer?.tick) sendDirty.add(layer.id);
 }
 
 async function save() {
@@ -332,13 +349,27 @@ async function save() {
       boardDirty = false;
       const ids = [...dirtyLayers];
       dirtyLayers.clear();
-      await api.saveBoard(id, boardData());
+      try {
+        await api.saveBoard(id, boardData());
+      } catch (err) {
+        // The model changed the board since (D441): its changes first, then this save.
+        if (err.code !== 'board_changed') throw err;
+        for (const lid of ids) dirtyLayers.add(lid);
+        boardDirty = true;
+        await syncFromAgent();
+        return;
+      }
+      if (state.opsSeen > opsAcked) {
+        await api.ackOps(id, state.opsSeen).catch(() => {});
+        opsAcked = state.opsSeen;
+      }
       for (const layerId of ids) {
         const layer = layerById(layerId);
         if (!layer || !isPixels(layer)) continue;
         const blob = await new Promise((resolve) => layer.canvas.toBlob(resolve, 'image/png'));
         if (blob) await api.saveLayer(id, layerId, blob);
       }
+      await saveSends(id);
       status(boardDirty || dirtyLayers.size ? 'Saving…' : 'Saved');
     } catch (err) {
       boardDirty = true;
@@ -357,23 +388,24 @@ async function save() {
 /* ---------- opening a board ---------- */
 
 async function loadSessions() {
-  const select = $('boardSession');
-  let sessions = [];
   try {
-    ({ sessions } = await api.sessions());
+    return (await api.sessions()).sessions ?? [];
   } catch (err) {
-    $('sessionNote').textContent = `The conversations could not be read: ${err.message}`;
+    sessionNote(`The conversations could not be read: ${err.message}`);
+    return [];
   }
-  select.replaceChildren(...sessions.map((s) => {
-    const o = document.createElement('option');
-    o.value = s.id;
-    o.textContent = s.title || 'Untitled conversation';
-    return o;
-  }));
-  return sessions;
 }
 
+function sessionNote(text) {
+  const n = $('sessionNote');
+  n.textContent = text ?? '';
+  n.hidden = !text;
+}
+
+let openingId = null;
+
 async function openBoard(id) {
+  openingId = id;
   if (state.id && (boardDirty || dirtyLayers.size)) {
     clearTimeout(saveTimer);
     await save();
@@ -388,10 +420,14 @@ async function openBoard(id) {
   state.nextId = data.nextId;
   state.sections = data.sections ?? [];
   state.tray = data.tray ?? [];
+  state.opsSeen = data.opsSeen ?? 0;
+  opsAcked = state.opsSeen;
+  lastStatus = null;
   state.layers = data.layers.map((meta) => ({ ...meta, ...(meta.kind === 'placement' ? {} : { canvas: makeCanvas(meta.w, meta.h) }) }));
   state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
   history.clear();
   dirtyLayers.clear();
+  sendDirty.clear();
   boardDirty = false;
   await Promise.all(state.layers.filter(isPixels).map(async (layer) => {
     try {
@@ -404,7 +440,6 @@ async function openBoard(id) {
       note(`Layer #${layer.id} could not be read.`);
     }
   }));
-  $('boardSession').value = id;
   const url = new URL(location.href);
   url.searchParams.set('c', id);
   window.history.replaceState(null, '', url);
@@ -416,6 +451,17 @@ async function openBoard(id) {
   renderList();
   renderOptions();
   status(data.saved ? 'Saved' : 'New board');
+  // The conversation's picture models, for Generator; a new board's first section from its Settings (D439).
+  state.media = await api.media(id).catch(() => null);
+  if (!data.saved && !state.sections.length) seedSection();
+  renderSections();
+  renderTray();
+  postBoardInfo();
+  // What the model did while the board was closed (D441).
+  if ((data.ops ?? []).some((op) => op.n > state.opsSeen)) await applyOps(data.ops);
+  // Every ticked layer's render, made fresh for this visit.
+  for (const l of state.layers) markSend(l);
+  if (sendDirty.size && data.saved) changed();
 }
 
 /* ---------- undoable changes to the layers ---------- */
@@ -428,7 +474,11 @@ function setProps(layer, props, label = 'Change layer') {
     renderList();
     renderFrame();
     renderTags();
-    changed();
+    markSend(layer);
+    // A tick changes what goes with the next message (D441): saved at once, and said in the chat.
+    const urgent = 'tick' in values;
+    changed(null, { urgent });
+    if (urgent) postBoardInfo();
   };
   put(props);
   history.push({ label, undo: () => put(before), redo: () => put(props) });
@@ -928,7 +978,12 @@ async function placePicture(file) {
     note('That file is not a picture this browser can open.');
     return;
   }
-  const name = (file.name || 'Picture').replace(/\.[^.]+$/, '');
+  await placeBitmap(bitmap, (file.name || 'Picture').replace(/\.[^.]+$/, ''));
+  setTool('object');
+}
+
+/** A picture as a new layer: the first on an empty board sets its size; else fitted, centred (D439). */
+async function placeBitmap(bitmap, name, { label = 'Place picture' } = {}) {
   const layer = newLayer('image', { name, w: bitmap.width, h: bitmap.height });
   layer.canvas.getContext('2d').drawImage(bitmap, 0, 0);
   bitmap.close?.();
@@ -950,10 +1005,10 @@ async function placePicture(file) {
     apply(bitmap.width, bitmap.height, true);
     state.sized = true;
     ensurePlacement(added);
-    addLayers(added, 'Place picture', { choose: layer.id });
+    addLayers(added, label, { choose: layer.id });
     const step = history.done.pop();
     history.push({
-      label: 'Place picture',
+      label,
       undo: () => { step.undo(); apply(old.width, old.height, false); state.sized = false; syncLayers(); fit(); changed(); },
       redo: () => { apply(bitmap.width, bitmap.height, true); state.sized = true; step.redo(); fit(); },
     });
@@ -961,9 +1016,9 @@ async function placePicture(file) {
   } else {
     Object.assign(layer, G.fitCentred(layer.w, layer.h, state.width, state.height));
     ensurePlacement(added);
-    addLayers(added, 'Place picture', { choose: layer.id });
+    addLayers(added, label, { choose: layer.id });
   }
-  setTool('object');
+  return layer;
 }
 
 /* ---------- text (D439): an editable layer of its own ---------- */
@@ -1316,6 +1371,8 @@ function resizeBoard(W, H) {
     showSize();
     applyView();
     for (const s of sets) changed(s.l);
+    // Every render for the model is at the board's size (D441).
+    for (const l of state.layers) markSend(l);
     changed();
   };
   const to = { width: W, height: H, sized: old.sized };
@@ -1914,7 +1971,6 @@ $('fontInput').addEventListener('change', async () => {
     note(`The font was not kept: ${err.message}`);
   }
 });
-$('boardSession').addEventListener('change', () => openBoard($('boardSession').value).catch((err) => status(`Not opened: ${err.message}`, true)));
 
 async function loadFont(font) {
   const family = `${font.name}`;
@@ -1944,6 +2000,441 @@ window.addEventListener('beforeunload', (e) => {
   }
 });
 
+/* ---------- what goes to the model (D441): each ticked layer, at the board's size ---------- */
+
+/**
+ * A ticked layer as the model is given it, kept as the board changes: a
+ * picture layer as it sits on the board; a drawn mask as `mask_image` takes
+ * one (transparent where the picture may change) and as a black-and-white
+ * guide (white there); the placement mask as outlines and numbers on white.
+ */
+function sendRenders(layer) {
+  const W = state.width;
+  const H = state.height;
+  if (layer.kind === 'placement') return [[`${layer.id}-placement.png`, placementPicture()]];
+  const flat = flatten([layer]);
+  if (layer.kind !== 'mask') return [[`${layer.id}.png`, flat]];
+  const mask = makeCanvas(W, H);
+  const m = mask.getContext('2d');
+  m.fillStyle = '#fff';
+  m.fillRect(0, 0, W, H);
+  m.globalCompositeOperation = 'destination-out';
+  m.drawImage(flat, 0, 0);
+  const white = makeCanvas(W, H);
+  const w = white.getContext('2d');
+  w.drawImage(flat, 0, 0);
+  w.globalCompositeOperation = 'source-in';
+  w.fillStyle = '#fff';
+  w.fillRect(0, 0, W, H);
+  const guide = makeCanvas(W, H);
+  const g = guide.getContext('2d');
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  g.drawImage(white, 0, 0);
+  return [[`${layer.id}-mask.png`, mask], [`${layer.id}-guide.png`, guide]];
+}
+
+/** The placement mask as a picture: each placed layer's outline and number, on white. */
+function placementPicture() {
+  const W = state.width;
+  const H = state.height;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, W, H);
+  const line = Math.max(3, Math.round(Math.max(W, H) / 300));
+  const size = Math.max(24, Math.round(Math.max(W, H) / 22));
+  for (const l of state.layers.filter((x) => x.kind === 'image' || x.kind === 'text')) {
+    const pts = G.corners(l);
+    ctx.strokeStyle = '#ff9500';
+    ctx.lineWidth = line;
+    ctx.beginPath();
+    ctx.moveTo(...pts[0]);
+    for (const q of pts.slice(1)) ctx.lineTo(...q);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.font = `700 ${size}px Inter, system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    ctx.lineWidth = Math.max(4, size / 6);
+    ctx.strokeStyle = '#fff';
+    ctx.strokeText(String(numberOf(l)), pts[0][0] + line * 2, pts[0][1] + line * 2);
+    ctx.fillStyle = '#ff9500';
+    ctx.fillText(String(numberOf(l)), pts[0][0] + line * 2, pts[0][1] + line * 2);
+  }
+  return c;
+}
+
+/** Saved after the board, which says what is ticked: renders for what changed. */
+async function saveSends(id) {
+  const placement = state.layers.find((l) => l.kind === 'placement');
+  // The placement mask follows every placed layer, so it is drawn again with each save.
+  if (placement?.tick) sendDirty.add(placement.id);
+  const ids = [...sendDirty];
+  sendDirty.clear();
+  for (const lid of ids) {
+    const layer = layerById(lid);
+    if (!layer?.tick) continue;
+    for (const [name, canvas] of sendRenders(layer)) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) continue;
+      try {
+        await api.saveSend(id, name, blob);
+      } catch (err) {
+        if (err.code !== 'not_ticked') throw err;
+      }
+    }
+  }
+}
+
+/* ---------- the model's actions on the board (D441) ---------- */
+
+let syncing = false;
+
+/** The Tray and the model's actions, read again from the agent. */
+async function syncFromAgent() {
+  if (!state.id || syncing) return;
+  syncing = true;
+  try {
+    const data = await api.board(state.id);
+    state.tray = data.tray ?? [];
+    renderTray();
+    if ((data.ops ?? []).some((op) => op.n > state.opsSeen)) await applyOps(data.ops);
+  } catch (err) {
+    status(`Not read: ${err.message}`, true);
+  } finally {
+    syncing = false;
+  }
+}
+
+/** Apply what the model did (`board_place`, `board_tick`), each a step the canvas's undo can take back. */
+async function applyOps(ops) {
+  const fresh = ops.filter((op) => op.n > state.opsSeen).sort((a, b) => a.n - b.n);
+  for (const op of fresh) {
+    try {
+      if (op.op === 'place') {
+        const bitmap = await createImageBitmap(await api.trayPicture(state.id, op.tray));
+        await placeBitmap(bitmap, op.name || 'Picture', { label: 'Placed by the model' });
+        note(`The model placed ${op.name || 'a picture'} on the board.`);
+      } else if (op.op === 'tick') {
+        for (const lid of op.ids ?? []) {
+          const layer = layerById(lid);
+          if (layer && layer.tick !== (op.tick === true)) setProps(layer, { tick: op.tick === true }, op.tick ? 'Ticked by the model' : 'Unticked by the model');
+        }
+      }
+    } catch (err) {
+      note(`What the model asked of the board could not be done: ${err.message}`);
+    }
+    state.opsSeen = Math.max(state.opsSeen, op.n);
+  }
+  if (fresh.length) changed(null, { urgent: true });
+}
+
+// Looked at every few seconds while the board is open: a picture made, an action asked.
+setInterval(async () => {
+  if (!state.id || document.visibilityState !== 'visible') return;
+  try {
+    const now = JSON.stringify(await api.status(state.id));
+    if (lastStatus !== null && now !== lastStatus) await syncFromAgent();
+    lastStatus = now;
+  } catch { /* the next look */ }
+}, 3000);
+
+/* ---------- the chat beside the board (D441) ---------- */
+
+const frame = $('chatFrame');
+const toChat = (message) => frame.contentWindow?.postMessage(message, location.origin);
+
+/** What goes with the next message, for the chips under the chat's text box. */
+function postBoardInfo() {
+  toChat({
+    type: 'aida-board',
+    summary: {
+      exists: true,
+      ticked: state.layers.filter((l) => l.tick).length,
+      sections: state.sections.filter((x) => x.on && x.model).map((x) => ({ id: x.id, name: x.name, model: x.model, count: x.count })),
+    },
+  });
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
+  const m = event.data ?? {};
+  if (m.type === 'aida-ready') postBoardInfo();
+  else if (m.type === 'aida-session' && typeof m.id === 'string' && m.id !== state.id && m.id !== openingId) {
+    // Another conversation chosen in the chat: its board.
+    openBoard(m.id).catch((err) => status(`Not opened: ${err.message}`, true));
+  } else if (m.type === 'aida-section-off') {
+    const sec = state.sections.find((x) => x.id === m.id);
+    if (sec) {
+      sec.on = false;
+      renderSections();
+      sectionsChanged();
+      note(`${sec.name} is off.`);
+    }
+  } else if (m.type === 'aida-section-open') {
+    setTab('generator');
+    const card = document.querySelector(`.section-card[data-id="${m.id}"]`);
+    card?.scrollIntoView({ block: 'nearest' });
+    card?.classList.add('found');
+    setTimeout(() => card?.classList.remove('found'), 1500);
+  } else if (m.type === 'aida-not-found') {
+    note('That picture is further up the chat than it shows: scroll up in Conversation.');
+  }
+});
+
+/** The visible layers as one picture, attached to the message being written (D439), and kept under Layer. */
+async function boardToChat() {
+  const shown = state.layers.filter((l) => isPixels(l) && l.visible && l.kind !== 'mask');
+  const canvas = flatten(shown);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) {
+    note('The picture could not be made: it may be larger than this device can hold.');
+    return;
+  }
+  const name = `${safeName(state.title)}.png`;
+  toChat({ type: 'aida-attach', file: new File([blob], name, { type: 'image/png' }) });
+  setTab('conversation');
+  if (phone.matches) $('app').classList.remove('side-hidden');
+  api.saveExport(state.id, name, blob).catch(() => {});
+}
+$('boardToChat').addEventListener('click', boardToChat);
+
+/* ---------- Generator (D439, D441): sections, each its own image model ---------- */
+
+const paramsCache = new Map();
+function paramsFor(model) {
+  const key = `${model.provider}::${model.model}`;
+  if (!paramsCache.has(key)) paramsCache.set(key, api.params(model.provider, model.model).catch((err) => ({ rows: [], error: err.message })));
+  return paramsCache.get(key);
+}
+
+function sectionsChanged() {
+  changed(null, { urgent: true });
+  renderSectionTotal();
+  postBoardInfo();
+}
+
+function renderSectionTotal() {
+  const on = state.sections.filter((x) => x.on && x.model);
+  const total = on.reduce((n, x) => n + x.count, 0);
+  $('sectionTotal').textContent = on.length ? `${total} picture${total === 1 ? '' : 's'} a time` : 'No section is on';
+}
+
+function sectionId() {
+  let n = state.sections.length + 1;
+  while (state.sections.some((x) => x.id === `s${n}`)) n += 1;
+  return `s${n}`;
+}
+
+function addSection(model = null) {
+  state.sections.push({ id: sectionId(), name: `Section ${state.sections.length + 1}`, on: true, model, prompt: '', params: {}, count: 1 });
+}
+
+/** A new board's first section: the conversation's Settings → Image model, 1 picture, no prompt (D439). */
+function seedSection() {
+  const image = state.media?.image ?? {};
+  const choices = state.media?.choices?.image ?? [];
+  const chosen = image.chosen && image.chosen !== 'off' ? image.chosen : null;
+  const own = image.offered && image.model ? { provider: image.provider, model: image.model } : null;
+  const listed = (m) => m && choices.some((c) => c.provider === m.provider && c.model === m.model);
+  const model = [chosen, own].find(listed) ?? (choices[0] ? { provider: choices[0].provider, model: choices[0].model } : null);
+  // Kept in the page until something on the board changes: opening a
+  // conversation here is not enough to give it a board.
+  addSection(model);
+}
+
+function renderSections() {
+  $('sectionList').replaceChildren(...state.sections.map(sectionCard));
+  renderSectionTotal();
+}
+
+function sectionCard(sec) {
+  const card = el('div', { className: 'section-card' });
+  card.dataset.id = sec.id;
+  const on = el('input', { type: 'checkbox', checked: sec.on, title: 'On: draws with each Send' });
+  on.addEventListener('change', () => { sec.on = on.checked; sectionsChanged(); });
+  const name = el('input', { className: 'section-name', value: sec.name, maxLength: 80, title: 'Its name, as the model calls it' });
+  name.addEventListener('change', () => { sec.name = name.value.trim() || sec.name; name.value = sec.name; sectionsChanged(); });
+  const remove = el('button', { type: 'button', className: 'small', textContent: '✕', title: 'Remove this section' });
+  remove.addEventListener('click', () => { state.sections = state.sections.filter((x) => x !== sec); renderSections(); sectionsChanged(); });
+  const head = el('div', { className: 'section-head' }, [on, name, remove]);
+
+  const choices = state.media?.choices?.image ?? [];
+  const model = el('select', { className: 'section-model', title: 'Its image model: any picture model ticked on a key' });
+  model.append(el('option', { value: '', textContent: choices.length ? 'Choose an image model' : 'No picture model is ticked on a key' }));
+  for (const c of choices) model.append(el('option', { value: `${c.provider}::${c.model}`, textContent: `${c.model} · ${c.label}` }));
+  const key = sec.model ? `${sec.model.provider}::${sec.model.model}` : '';
+  if (key && !choices.some((c) => `${c.provider}::${c.model}` === key)) model.append(el('option', { value: key, textContent: `${sec.model.model} · no longer ticked` }));
+  model.value = key;
+  model.addEventListener('change', () => {
+    const c = choices.find((x) => `${x.provider}::${x.model}` === model.value);
+    sec.model = c ? { provider: c.provider, model: c.model } : null;
+    sec.params = {};
+    sec.count = 1;
+    renderSections();
+    sectionsChanged();
+  });
+
+  const params = el('div', { className: 'section-params' });
+  if (sec.model) fillParams(params, sec);
+  const prompt = el('textarea', {
+    className: 'section-prompt',
+    rows: 3,
+    value: sec.prompt,
+    placeholder: 'This section’s prompt: a style, a subject, what to keep. The model reads it and writes the prompt it sends.',
+  });
+  prompt.addEventListener('change', () => { sec.prompt = prompt.value.slice(0, 4000); sectionsChanged(); });
+  card.append(head, model, params, prompt);
+  return card;
+}
+
+async function fillParams(box, sec) {
+  const { rows = [], error } = await paramsFor(sec.model);
+  if (error) {
+    box.replaceChildren(el('span', { className: 'note', textContent: `Its parameters could not be read: ${error}` }));
+    return;
+  }
+  box.replaceChildren(...rows.map((row) => {
+    const select = el('select', { title: row.note ?? '' });
+    if (row.name === 'count') {
+      for (const v of row.values) select.append(el('option', { value: v, textContent: `${v} picture${v === '1' ? '' : 's'}` }));
+      select.value = String(sec.count);
+      select.addEventListener('change', () => { sec.count = Number(select.value) || 1; sectionsChanged(); });
+    } else {
+      select.append(el('option', { value: '', textContent: `Default (${row.default})` }));
+      for (const v of row.values) if (!/^up to|^a PNG|–/.test(v)) select.append(el('option', { value: v, textContent: v }));
+      const cur = sec.params[row.name];
+      select.value = cur === true ? 'on' : (cur === false ? 'off' : (cur ?? ''));
+      select.addEventListener('change', () => {
+        const v = select.value;
+        if (!v) delete sec.params[row.name];
+        else sec.params[row.name] = row.name === 'transparent_background' ? v === 'on' : v;
+        sectionsChanged();
+      });
+    }
+    return el('label', { className: 'section-param' }, [el('span', { textContent: row.label }), select]);
+  }));
+}
+
+$('addSection').addEventListener('click', () => {
+  const choices = state.media?.choices?.image ?? [];
+  addSection(choices[0] ? { provider: choices[0].provider, model: choices[0].model } : null);
+  renderSections();
+  sectionsChanged();
+});
+
+/* ---------- the Tray (D439, D441): every picture made for the board ---------- */
+
+const trayUrls = new Map();
+function trayUrl(p) {
+  const key = `${state.id}:${p.n}`;
+  if (!trayUrls.has(key)) {
+    trayUrls.set(key, api.trayPicture(state.id, p.n).then((blob) => URL.createObjectURL(blob)).catch(() => null));
+  }
+  return trayUrls.get(key);
+}
+
+function renderTray() {
+  const box = $('trayList');
+  const pictures = [...(state.tray ?? [])].sort((a, b) => b.n - a.n);
+  if (!pictures.length) {
+    box.replaceChildren(el('p', { className: 'note', textContent: 'Nothing made for this board yet. Ask in Conversation for a picture: every section that is on draws it.' }));
+    return;
+  }
+  const sends = new Map();
+  for (const p of pictures) {
+    const k = p.send ?? p.at;
+    if (!sends.has(k)) sends.set(k, []);
+    sends.get(k).push(p);
+  }
+  box.replaceChildren(...[...sends].map(([at, list]) => {
+    const head = el('div', { className: 'tray-head' }, [
+      el('strong', { textContent: new Date(at).toLocaleString() }),
+      el('span', { className: 'note', textContent: list[0].message ? `“${list[0].message.slice(0, 160)}”` : '' }),
+    ]);
+    const ordered = list.sort((a, b) => String(a.section ?? '').localeCompare(String(b.section ?? '')) || a.n - b.n);
+    return el('section', { className: 'tray-send' }, [head, el('div', { className: 'tray-grid' }, ordered.map(trayTile))]);
+  }));
+}
+
+function trayTile(p) {
+  const img = el('img', { className: 'tray-img', alt: p.name ?? `Picture ${p.n}` });
+  trayUrl(p).then((url) => { if (url) img.src = url; else img.alt = 'No longer in Downloads'; });
+  const cost = typeof p.cost === 'number' && Number.isFinite(p.cost) ? `$${p.cost.toFixed(3)}` : null;
+  const facts = el('div', { className: 'tray-facts' }, [
+    el('div', { textContent: [p.section ?? 'No section', p.model].filter(Boolean).join(' · ') }),
+    el('div', { className: 'note', textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.seconds ? `${p.seconds} s` : null, cost].filter(Boolean).join(' · ') }),
+  ]);
+  const prompt = el('details', { className: 'tray-prompt' }, [el('summary', { textContent: 'Prompt used' }), el('p', { textContent: p.prompt || '(not recorded)' })]);
+  const refs = el('div', { className: 'tray-refs' }, (p.references ?? []).map((id) => {
+    const layer = layerById(id);
+    const chip = el('span', { className: 'tray-ref', title: layer ? `#${id} ${layer.name}` : `#${id}, no longer on the board` });
+    if (layer?.canvas) {
+      const t = el('canvas', { width: 40, height: 40 });
+      drawThumb(layer, t);
+      chip.append(t);
+    }
+    chip.append(el('span', { textContent: `#${id}` }));
+    return chip;
+  }));
+  const add = el('button', { type: 'button', className: 'small', textContent: '+ Add to layering' });
+  add.addEventListener('click', async () => {
+    try {
+      const bitmap = await createImageBitmap(await api.trayPicture(state.id, p.n));
+      await placeBitmap(bitmap, p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`, { label: 'Add to layering' });
+      setTab('layering');
+    } catch (err) {
+      note(`Not added: ${err.message}`);
+    }
+  });
+  const go = el('button', { type: 'button', className: 'small', textContent: '↪ Go to chat' });
+  go.addEventListener('click', () => {
+    setTab('conversation');
+    toChat({ type: 'aida-scroll', stored: p.stored });
+  });
+  const more = el('button', { type: 'button', className: 'small', textContent: '⋯', title: 'More' });
+  more.addEventListener('click', () => trayMenu(p, more));
+  img.addEventListener('click', async () => {
+    const url = await trayUrl(p);
+    if (url) window.open(url, '_blank');
+  });
+  return el('figure', { className: 'tray-tile' }, [img, facts, prompt, refs, el('div', { className: 'tray-acts' }, [add, go, more])]);
+}
+
+function trayMenu(p, anchor) {
+  closePops();
+  const menu = el('div', { className: 'popover menu-pop' });
+  const item = (label, act) => {
+    const b = el('button', { type: 'button', textContent: label });
+    b.addEventListener('click', () => { menu.remove(); act(); });
+    menu.append(b);
+  };
+  item('Open large', async () => { const url = await trayUrl(p); if (url) window.open(url, '_blank'); });
+  item('↓ Download', async () => {
+    const url = await trayUrl(p);
+    if (!url) return;
+    const a = el('a', { href: url, download: p.name || `picture-${p.n}.png` });
+    document.body.append(a);
+    a.click();
+    a.remove();
+  });
+  item('Remove from the Tray', async () => {
+    try {
+      await api.removeTray(state.id, p.n);
+      state.tray = state.tray.filter((x) => x.n !== p.n);
+      renderTray();
+      note('Removed from the Tray; it is still in Manage → Image and Downloads.');
+    } catch (err) {
+      note(`Not removed: ${err.message}`);
+    }
+  });
+  document.body.append(menu);
+  const r = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, r.right - 190)}px`;
+  menu.style.top = `${Math.min(window.innerHeight - 140, r.bottom + 4)}px`;
+  setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.remove(); }, { once: true }), 0);
+}
+
 /* ---------- start ---------- */
 
 async function start() {
@@ -1967,11 +2458,13 @@ async function start() {
   }
   id ??= sessions[0]?.id ?? null;
   if (!id) {
-    $('sessionNote').textContent = 'No conversation yet: start one in the side panel, and its board opens here.';
+    sessionNote('No conversation yet: start one in the side panel, and its board opens here.');
     status('No board');
     setTab('conversation');
     return;
   }
+  // The chat, alone, beside the board (D441): it opens this conversation, and its picker chooses the board.
+  $('chatFrame').src = `/?embed=board&c=${encodeURIComponent(id)}`;
   try {
     await openBoard(id);
   } catch (err) {

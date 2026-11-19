@@ -81,14 +81,14 @@ const no = (detail) => ({ payload: { status: 'refused', detail }, note: 'No pict
  * result to the model only; `shown` is the cards' record, as `show_files`
  * keeps it, every one `seen`. Never throws.
  */
-export async function readyImages({ input, home, provider = null, workdir = null, attached = [], sessionId = null }) {
+export async function readyImages({ input, home, provider = null, workdir = null, attached = [], sessionId = null, board = null }) {
   const paths = input?.paths;
   if (!Array.isArray(paths) || !paths.length || paths.some((p) => typeof p !== 'string' || !p.trim())) {
     return no('`paths` is a list of the pictures\' paths or file names.');
   }
   const asked = [...new Set(paths.map((p) => p.trim()))];
   if (asked.length > READY_MAX) return no(`At most ${READY_MAX} pictures at once; send the rest in another call.`);
-  const finder = await pictureFinder(home, { workdir, attached });
+  const finder = await pictureFinder(home, { workdir, attached, board });
   if (finder.none) return no('There are no pictures to send yet.');
   const limits = pictureLimits(provider);
 

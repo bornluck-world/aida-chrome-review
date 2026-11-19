@@ -82,6 +82,7 @@ export const MSG = {
   SESSION_GET: 'aida/sessionGet',
   // A chat's Settings (D385): who draws for it, its speech model, and the choices.
   SESSION_MEDIA: 'aida/sessionMedia',
+  BOARD_SUMMARY: 'aida/boardSummary',
   SESSION_PATCH: 'aida/sessionPatch',
   SESSION_RERUN: 'aida/sessionRerun',
   // A conversation's scheduled tasks: a prompt and a time each, sent by the

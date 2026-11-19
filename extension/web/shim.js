@@ -21,6 +21,8 @@ import { createHandlers, dispatch, servePort } from '../lib/worker-handlers.js';
 
 const csrf = document.querySelector('meta[name="aida-csrf"]')?.content ?? '';
 document.documentElement.dataset.web = '1';
+// The chat alone, inside the drawboard's Conversation tab (D441).
+if (new URLSearchParams(location.search).get('embed') === 'board') document.documentElement.dataset.embed = 'board';
 
 /*
  * The height that is actually visible, for the page to fit into (D215).

@@ -557,7 +557,7 @@ const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'web
  * model's to read. `origin` is where it came from, its tag in Manage → Image
  * (D428).
  */
-export async function pictureFinder(home, { workdir = null, attached = [] } = {}) {
+export async function pictureFinder(home, { workdir = null, attached = [], board = null } = {}) {
   const realOf = async (dir) => {
     try {
       return await realpath(dir);
@@ -566,7 +566,10 @@ export async function pictureFinder(home, { workdir = null, attached = [] } = {}
     }
   };
   const folders = { uploads: await realOf(join(home, UPLOADS_DIR)), downloads: await realOf(join(home, DOWNLOADS_DIR)) };
-  const roots = [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null].filter(Boolean);
+  // A board conversation's own drawboard (D441): its layers and masks as they go to the model.
+  const boardSend = board ? await realOf(join(home, 'drawboards', board, 'send')) : null;
+  folders.boards = boardSend ? await realOf(join(home, 'drawboards')) : null;
+  const roots = [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null, boardSend].filter(Boolean);
   const chosen = new Map();
   for (const p of attached) {
     const real = await realOf(p);
@@ -604,13 +607,13 @@ export async function pictureFinder(home, { workdir = null, attached = [] } = {}
  * `pictureFinder` allows. Returns `{ refused }` with the reason instead of
  * throwing, since a refusal is the model's to read.
  */
-export async function readReferences(paths, home, { workdir = null, attached = [] } = {}) {
+export async function readReferences(paths, home, { workdir = null, attached = [], board = null } = {}) {
   if (paths === undefined || paths === null) return { references: [] };
   if (!Array.isArray(paths) || paths.some((p) => typeof p !== 'string' || !p.trim())) {
     return { refused: '`reference_images` is a list of paths.' };
   }
   if (paths.length > MAX_REFERENCES) return { refused: `At most ${MAX_REFERENCES} reference pictures.` };
-  const finder = await pictureFinder(home, { workdir, attached });
+  const finder = await pictureFinder(home, { workdir, attached, board });
   if (finder.none) return { refused: 'There are no saved pictures to use yet.' };
   const references = [];
   let total = 0;
@@ -794,7 +797,7 @@ async function keepPicture(made, { prompt, cutting, kept, references, sessionId,
  * asked for) what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [] }) {
+export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [], board = null }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -814,14 +817,14 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
   const { aspectRatio, resolution, quality, outputFormat, compression, transparent, family } = asked;
-  const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached });
+  const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached, board });
   if (refused) return { payload: { status: 'refused', detail: refused }, note: 'No picture' };
   // A mask only where the backend takes one (D410), said rather than dropped.
   const askedMask = input?.mask_image ?? null;
   if (askedMask !== null && !takesMask(provider, model)) {
     return { payload: { status: 'refused', detail: 'This image model takes no mask: say in the prompt what to change and what to keep.' }, note: 'No picture' };
   }
-  const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached });
+  const { mask, refused: maskRefused } = await readMask(askedMask, references, home, { workdir, attached, board });
   if (maskRefused) return { payload: { status: 'refused', detail: maskRefused }, note: 'No picture' };
   // The area outside the mask is copied back afterwards (D423), so the picture
   // and the mask are read now, and the result keeps the picture's size, shape

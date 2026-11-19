@@ -48,6 +48,7 @@
           <button type="button" id="zoomIn" class="small" title="Zoom in" aria-label="Zoom in">+</button>
           <span class="zoom-said" id="zoomSaid"></span>
           <button type="button" id="exportBoard" class="small" title="Download the visible layers as one PNG">↓ PNG</button>
+          <button type="button" id="boardToChat" class="small" title="Attach the visible layers, as one picture, to the message being written">→ Chat</button>
           <span class="save-status" id="saveStatus" role="status"></span>
           <button type="button" id="sideToggle" class="small" title="Show or hide the side" aria-label="Show or hide the side">☰</button>
         </header>
@@ -76,17 +77,22 @@
           <button type="button" class="tab" data-tab="layering" role="tab">Layering</button>
           <button type="button" class="side-close" id="sideClose" title="Close" aria-label="Close">✕</button>
         </div>
-        <section class="pane" data-pane="conversation">
-          <label class="field">Conversation
-            <select id="boardSession"></select>
-          </label>
-          <p class="note" id="sessionNote">Each conversation has its own board. The chat itself comes here in the next step.</p>
+        <section class="pane pane-chat" data-pane="conversation">
+          <!-- The panel's own chat, alone (D441): its picker chooses the conversation, and so the board. -->
+          <p class="note" id="sessionNote" hidden></p>
+          <iframe class="chat-frame" id="chatFrame" title="Conversation"></iframe>
         </section>
         <section class="pane" data-pane="generator">
-          <p class="note">Generator sections come in a later step: each its own image model, prompt, parameters and number of pictures.</p>
+          <div class="layer-acts">
+            <button type="button" id="addSection" class="small">+ Add section</button>
+            <span class="note" id="sectionTotal"></span>
+          </div>
+          <p class="note">Every section that is on draws with each Send the model makes a picture for, all at once, each with its own image model, prompt, parameters and number of pictures.</p>
+          <div class="sections" id="sectionList"></div>
         </section>
         <section class="pane" data-pane="tray">
-          <p class="note">Every picture made for this board will be kept here, to add to the layers.</p>
+          <p class="note">Every picture made for this board, newest first. + Add to layering puts one on the board.</p>
+          <div class="tray" id="trayList"></div>
         </section>
         <section class="pane" data-pane="layering">
           <div class="layer-acts">

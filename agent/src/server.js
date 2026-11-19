@@ -242,8 +242,11 @@ export function createApp(ctx) {
   // Nothing served here is meant to be framed: the panel is a page of buttons
   // that approve commands, which is the exact target clickjacking is for.
   app.use((req, res, next) => {
-    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
-    res.setHeader('X-Frame-Options', 'DENY');
+    // One exception (D441): the panel's chat-only view, framed by the agent's
+    // own drawboard page and nothing else, so no other site can frame it.
+    const boardChat = req.method === 'GET' && req.path === '/' && req.query?.embed === 'board';
+    res.setHeader('Content-Security-Policy', boardChat ? "frame-ancestors 'self'" : "frame-ancestors 'none'");
+    res.setHeader('X-Frame-Options', boardChat ? 'SAMEORIGIN' : 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });

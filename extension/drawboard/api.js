@@ -60,6 +60,18 @@ export const api = {
     return res.blob();
   },
   saveExport: (id, name, blob) => json(`/boards/${enc(id)}/exports?name=${enc(name)}`, { method: 'POST', raw: blob, type: 'image/png' }),
+  // Steps 2 and 3 (D441): what goes to the model, the Tray, the model's actions, the sections' models.
+  saveSend: (id, name, blob) => json(`/boards/${enc(id)}/send/${enc(name)}`, { method: 'PUT', raw: blob, type: 'image/png' }),
+  status: (id) => json(`/boards/${enc(id)}/status`),
+  ackOps: (id, upTo) => json(`/boards/${enc(id)}/ops/ack`, { method: 'POST', json: { upTo } }),
+  removeTray: (id, n) => json(`/boards/${enc(id)}/tray/${enc(n)}`, { method: 'DELETE' }),
+  async trayPicture(id, n) {
+    const res = await call(`/boards/${enc(id)}/tray/${enc(n)}/picture`);
+    if (!res.ok) throw new ApiError(res.status, 'picture_unreadable', 'The picture could not be read.');
+    return res.blob();
+  },
+  media: (id) => json(`/sessions/${enc(id)}/media`),
+  params: (provider, model) => json(`/boards/params?provider=${enc(provider)}&model=${enc(model)}`),
   fonts: () => json('/boards/fonts'),
   uploadFont: (name, file) => json(`/boards/fonts?name=${enc(name)}`, { method: 'POST', raw: file, type: 'application/octet-stream' }),
   fontUrl: (file) => `/boards/fonts/${enc(file)}`,

@@ -1,12 +1,20 @@
 import { Router } from 'express';
 import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
+import { sep } from 'node:path';
 
 import {
   BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveFont, saveLayer, checkBoardId, checkLayerId,
+  saveSend, readTray, removeFromTray, readOps, ackOps, boardSummary,
 } from '../boards.js';
 import { recordUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
+import { downloadsDir } from '../downloads.js';
+import { imageFamily, imageParamsTable, openrouterSpec } from '../chat/image-params.js';
+import { takesCount } from '../chat/images.js';
+
+/** What a Generator section can set (D441), in this order. */
+const SECTION_ROWS = ['count', 'aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
 
 /**
  * A drawboard's own calls (D440), behind the token or the web session like
@@ -71,6 +79,31 @@ export function boardRoutes(ctx) {
     }
   });
 
+  /**
+   * What a Generator section can set for one image model (D441): that
+   * model's family's column of Settings → Image's table, the values it takes,
+   * `count` only where a key draws several (D437).
+   */
+  router.get('/boards/params', (req, res) => {
+    const name = typeof req.query.provider === 'string' ? req.query.provider : '';
+    const model = typeof req.query.model === 'string' ? req.query.model : '';
+    let target = null;
+    try { target = ctx.providers?.resolve?.(name) ?? null; } catch { target = null; }
+    if (!target || typeof target.pictureModels !== 'function' || !target.pictureModels().includes(model)) {
+      return res.status(404).json({ error: 'unknown_model', detail: 'That picture model is not ticked on a key.' });
+    }
+    const family = imageFamily(target);
+    const table = family === 'openrouter' ? imageParamsTable(openrouterSpec(target.imageParamsOf?.(model))) : imageParamsTable();
+    const rows = SECTION_ROWS.map((row) => {
+      const found = table.find((r) => r.name === row);
+      const cell = found?.[family];
+      if (!cell || !Array.isArray(cell.values) || !cell.values.length) return null;
+      if (row === 'count' && !takesCount(target)) return null;
+      return { name: row, label: found.label, default: cell.default, values: cell.values, ...(cell.note ? { note: cell.note } : {}) };
+    }).filter(Boolean);
+    return res.json({ provider: target.name, label: target.label ?? target.name, model, family, rows });
+  });
+
   /* ---------- the board ---------- */
 
   router.get('/boards/last', async (_req, res) => {
@@ -81,9 +114,98 @@ export function boardRoutes(ctx) {
     try {
       const board = await readBoard(req.params.id, home());
       const session = ctx.sessions?.get?.(req.params.id) ?? null;
-      res.json({ id: req.params.id, ...board, conversation: session ? { id: session.id, title: session.title } : null });
+      res.json({
+        id: req.params.id,
+        ...board,
+        // The agent's own (D441): every picture made for the board, and the model's actions not yet applied.
+        tray: readTray(req.params.id, home()).pictures,
+        ops: readOps(req.params.id, home()).ops,
+        conversation: session ? { id: session.id, title: session.title } : null,
+      });
     } catch (err) {
       fail(res, err);
+    }
+  });
+
+  /** What changed, cheaply, for the open board to look at every few seconds (D441). */
+  router.get('/boards/:id/status', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const tray = readTray(req.params.id, home());
+      const ops = readOps(req.params.id, home());
+      res.json({ trayNext: tray.next, trayCount: tray.pictures.length, opsNext: ops.next, opsPending: ops.ops.length });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** For the side panel's line under its text box (D439). */
+  router.get('/boards/:id/summary', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      res.json(boardSummary(req.params.id, home()));
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.get('/boards/:id/tray', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      res.json({ pictures: readTray(req.params.id, home()).pictures });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /** A Tray picture's bytes, for its tile and for adding it to the layers: only one the Tray holds, in downloads. */
+  router.get('/boards/:id/tray/:n/picture', async (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const picture = readTray(req.params.id, home()).pictures.find((p) => String(p.n) === req.params.n);
+      if (!picture?.path) return res.status(404).json({ error: 'not_found', detail: 'No such picture in the Tray.' });
+      const real = await realpath(picture.path).catch(() => null);
+      const root = await realpath(downloadsDir(home())).catch(() => null);
+      if (!real || !root || !real.startsWith(`${root}${sep}`)) return res.status(404).json({ error: 'not_found', detail: 'The picture is no longer in Downloads.' });
+      return await send(res, real, picture.mediaType || 'image/png');
+    } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /** Out of the Tray; the file stays in Manage → Image and Downloads. */
+  router.delete('/boards/:id/tray/:n', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const gone = removeFromTray(req.params.id, Number(req.params.n), home());
+      return gone ? res.json({ ok: true }) : res.status(404).json({ error: 'not_found', detail: 'No such picture in the Tray.' });
+    } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /** The page applied the model's actions up to `upTo`. */
+  router.post('/boards/:id/ops/ack', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const upTo = Number(req.body?.upTo);
+      if (!Number.isInteger(upTo) || upTo < 0) return res.status(400).json({ error: 'invalid_request', detail: 'upTo is a whole number.' });
+      const ops = ackOps(req.params.id, upTo, home());
+      return res.json({ opsNext: ops.next, opsPending: ops.ops.length });
+    } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /** A ticked layer as it goes to the model, rendered by the page at the board's size (D441). */
+  router.put('/boards/:id/send/:name', async (req, res) => {
+    if (!rawOnly(req, res)) return undefined;
+    try {
+      const bytes = await saveSend(req.params.id, req.params.name, req, home());
+      return res.json({ ok: true, bytes });
+    } catch (err) {
+      res.set('Connection', 'close');
+      return fail(res, err);
     }
   });
 

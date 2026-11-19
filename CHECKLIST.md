@@ -55,6 +55,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try D441 with a real key after an agent restart: two sections on two keys, a ticked layer and a mask, a picture asked in the board's chat and from the side panel; the Tray, + Add to layering, ↪ Go to chat, board_place and board_tick — D441
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 
 ## feat(images)

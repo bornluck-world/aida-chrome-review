@@ -93,6 +93,15 @@ function liveView() {
 }
 
 let port = null;
+
+/**
+ * The chat alone, inside the drawboard's Conversation tab (D441): the same
+ * panel, framed by the agent's own page, with everything but the chat hidden
+ * by its CSS. It opens the conversation the board asks for, and tells the
+ * board which one is open.
+ */
+const EMBED_BOARD = document.documentElement.dataset.embed === 'board';
+const EMBED_START = EMBED_BOARD ? new URLSearchParams(location.search).get('c') : null;
 /**
  * The turn the agent is running for this panel, by name.
  *
@@ -7885,7 +7894,7 @@ async function loadSessions({ prefer = null } = {}) {
   sessionList = res.data.sessions ?? [];
 
   const stored = (await getSettings()).sessionId;
-  const wanted = [prefer, session?.id, stored].find((id) => id && sessionList.some((s) => s.id === id));
+  const wanted = [prefer, session?.id, EMBED_START, stored].find((id) => id && sessionList.some((s) => s.id === id));
   // A first run has no sessions at all, and a Chat tab with no conversation is
   // not a state worth showing — it has no working directory and nowhere to put
   // a transcript. So the empty case makes one rather than asking.
@@ -8457,6 +8466,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   selectedModel = session.model ?? null;
   appliedEffort = session.effort ?? null;
   await setSettings({ sessionId: session.id });
+  // The board follows the conversation (D441); the side panel says what its board sends.
+  tellBoard({ type: 'aida-session', id: session.id, title: session.title ?? '' });
+  loadBoardInfo();
   /*
    * The name box, unconditionally.
    *
@@ -18169,6 +18181,116 @@ el('manageImageOriginGenerated')?.addEventListener('click', () => setManageImage
 el('manageImageOriginFolder')?.addEventListener('click', () => setManageImageOrigin('folder'));
 el('manageImageOriginLayer')?.addEventListener('click', () => setManageImageOrigin('layer'));
 el('manageImageDrawboard')?.addEventListener('click', () => openDrawboard());
+
+/* ---------- the drawboard, from the chat (D441) ---------- */
+
+/** What the open conversation's drawboard sends with each message, or null. */
+let boardInfo = null;
+
+function tellBoard(message) {
+  if (EMBED_BOARD && window.parent !== window) window.parent.postMessage(message, location.origin);
+}
+
+/**
+ * The line under the text box (D439, D441). In the side panel, "Drawboard:
+ * 2 sections · 2 ticked", which opens the board; on the board, a chip for
+ * each section that is on: a tap turns it off for the next message, holding
+ * it opens it in Generator.
+ */
+function renderBoardLine() {
+  const line = el('boardLine');
+  if (!line) return;
+  const info = boardInfo;
+  const sections = info?.sections ?? [];
+  if (!info?.exists || (!sections.length && !info.ticked)) {
+    line.hidden = true;
+    line.replaceChildren();
+    return;
+  }
+  line.hidden = false;
+  const ticked = document.createElement('span');
+  ticked.className = 'board-ticked';
+  ticked.textContent = `${info.ticked} ticked`;
+  if (!EMBED_BOARD) {
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'linky board-open';
+    open.textContent = `Drawboard: ${sections.length} section${sections.length === 1 ? '' : 's'} · ${info.ticked} ticked`;
+    open.title = 'Goes with your message. Open the board.';
+    open.addEventListener('click', () => openDrawboard(session?.id));
+    line.replaceChildren(open);
+    return;
+  }
+  const chips = sections.map((s) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'board-chip';
+    chip.textContent = `${s.name} · ${s.model?.model ?? '?'} · ×${s.count}`;
+    chip.title = 'Tap: off for the next message. Hold: open it in Generator.';
+    let held = null;
+    let long = false;
+    chip.addEventListener('pointerdown', () => {
+      long = false;
+      held = setTimeout(() => { long = true; tellBoard({ type: 'aida-section-open', id: s.id }); }, 550);
+    });
+    const cancel = () => clearTimeout(held);
+    chip.addEventListener('pointerup', cancel);
+    chip.addEventListener('pointerleave', cancel);
+    chip.addEventListener('click', () => { if (!long) tellBoard({ type: 'aida-section-off', id: s.id }); });
+    return chip;
+  });
+  line.replaceChildren(...chips, ticked);
+}
+
+async function loadBoardInfo() {
+  // On the board, the board itself says (it knows first).
+  if (EMBED_BOARD || !session?.id) return;
+  const id = session.id;
+  const res = await send(MSG.BOARD_SUMMARY, { id }).catch(() => null);
+  if (session?.id !== id) return;
+  boardInfo = res?.ok ? res.data : null;
+  renderBoardLine();
+}
+// The board changes on another page: looked at again now and then, and on coming back.
+if (!EMBED_BOARD) {
+  setInterval(() => { if (document.visibilityState === 'visible') loadBoardInfo(); }, 20_000);
+  window.addEventListener('focus', () => loadBoardInfo());
+}
+
+if (EMBED_BOARD) {
+  window.addEventListener('message', async (event) => {
+    if (event.origin !== location.origin || event.source !== window.parent) return;
+    const m = event.data ?? {};
+    if (m.type === 'aida-open' && typeof m.id === 'string' && m.id !== session?.id) {
+      await openSession(m.id);
+    } else if (m.type === 'aida-board') {
+      boardInfo = m.summary ?? null;
+      renderBoardLine();
+    } else if (m.type === 'aida-scroll' && typeof m.stored === 'string') {
+      // ↪ Go to chat, from a Tray picture: the turn that made it.
+      const fig = [...document.querySelectorAll('.made-image')].find((f) => f.dataset.stored === m.stored);
+      if (fig) {
+        fig.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        fig.classList.add('board-found');
+        setTimeout(() => fig.classList.remove('board-found'), 1800);
+      } else {
+        tellBoard({ type: 'aida-not-found', stored: m.stored });
+      }
+    } else if (m.type === 'aida-attach' && m.file instanceof Blob) {
+      // To the chat, from the board: the picture attached to the message being written.
+      try {
+        const file = m.file;
+        const item = await keepImage(await prepareImage(file, file.name ?? 'drawboard.png'), file);
+        attachedTabsContext = [...attachedTabsContext, item];
+        updateAttachmentUI();
+        el('input')?.focus();
+      } catch {
+        notice('Could not attach the board.');
+      }
+    }
+  });
+  tellBoard({ type: 'aida-ready' });
+}
 
 /**
  * The drawboard (D440), in a new tab: the agent's own page, behind the web

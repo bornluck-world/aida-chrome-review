@@ -437,6 +437,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D438](#d438) | Several pictures on a Google key, measured: every picture model tried refuses `candidateCount` (400 "Multiple candidates is not enabled"), so a Google key makes pictures one a request, at once; 4 in one answer only by the prompt, with text on, on `gemini-2.5-flash-image` and `gemini-3-pro-image`, slower at the same cost; 4 single requests at once in 11.8 s. D437 tried live on the OpenAI, Google and OpenRouter keys. The top stays 4; no code changed | 2026-11-19 |
 | [D439](#d439) | Drawboard planned (`/drawboard`, not built): a page on the agent behind the web login; tools left, a layered canvas centre, Conversation · Generator · Tray · Layering right; Send as in a chat, the text model deciding whether to draw, `generate_image` taking a Generator section; pictures go to the Tray, added to the canvas as layers; ticked layers sent to the model each as its own picture; the board seen by the model only when it asks; touch and pen first. Design in docs/drawboard.md | 2026-11-19 |
 | [D440](#d440) | Drawboard step 1: `/drawboard` behind the web login, and Manage → Image → Drawboard; a board per conversation saved on the agent (`.aida/drawboards/`); four brushes with pressure set per brush and smoothing, eraser, lasso to a mask, object placement with ids, tags and handles, fill, shapes, text with built-in and uploaded fonts, colour picker and eyedropper, zoom; layers and masks, a placement mask, unlimited undo; a pen silences fingers; ↓ PNG and a layer's download kept in Manage → Image under a new Layer filter | 2026-11-19 |
+| [D441](#d441) | Drawboard steps 2 and 3: Conversation is the panel's chat framed alone (`/?embed=board`, framable by the agent's own pages only), chosen over moving ~10,000 lines out of `panel.js`; the agent adds the board to every turn of its conversation (ticked layers and masks by path, rendered by the page at the board's size; sections on), from the board or the side panel; `generate_image` with `sections` and `masks`, every section at once, one mask native else each a guide, never merged; the Tray (agent-kept); `board_place`, `board_tick` applied by the page; chips and the side panel's line | 2026-11-19 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -24727,4 +24728,150 @@ Checked:
   turning it, one step; the phone form and its drawer, light and dark.
   **Not yet on a real iPad or Samsung tablet.**
 - **Full suite** on Windows: 2,590 total, 2,556 passing, 0 failing, 34
+  skipped.
+
+## D441
+
+**Drawboard, steps 2 and 3: Conversation, Generator and the Tray.** 2026-11-19.
+
+Asked: "go until step 3". One commit for both: the agent's board context
+and the page's saving serve the two.
+
+**Step 2's route changed, asked first.** D439 chose moving the chat out of
+`panel.js` into shared modules. Measured before starting: about 10,000 of
+its 20,109 lines, in 15 sections sharing its global state (`session` used
+269 times), with 69 test files reading those functions by name. Asked, with
+that, the user chose the frame: the real chat, alone, in the Conversation
+tab, no code moved or copied.
+
+**The chat alone:**
+- `/?embed=board&c=<id>`: the shim marks the page; the panel's CSS hides the
+  bar, the workspace and chat tabs, New and Delete, Page, Tabs, Selector and
+  the screenshot items. Compact, Attach (files, images) and Send stay.
+- The agent's frame rule has one exception: that view may be framed by the
+  agent's own origin (`frame-ancestors 'self'`, `SAMEORIGIN`); everything
+  else stays `none`/`DENY`.
+- It opens the board's conversation (`EMBED_START` in the panel's choice of
+  what to open), tells the board which conversation is open, and takes from
+  it: the summary for its chips, a picture to attach (→ Chat), a picture to
+  scroll to (↪ Go to chat). `postMessage` on the agent's origin only, from
+  and to the frame's parent only.
+
+**The board in every turn** (`agent/src/chat/board.js`):
+- `composeTurn` ends the system text with the conversation's board, when it
+  has one: its size; each ticked layer and mask by path (the model's pending
+  `board_tick`s counted); a mask's name and description; each section on with
+  its model and key, count, parameters and prompt. After the clock, so the
+  cached prefix is untouched.
+- **Renders:** `PUT /boards/:id/send/:name`, only for a ticked layer, PNG
+  only; unticking removes it. The page renders a picture layer as it sits on
+  the board, a mask both as `mask_image` takes it and as a guide, the
+  placement mask on white.
+- **Reading them:** `pictureFinder` takes the board's `send/` folder as one
+  more place a board conversation's pictures may come from; `originOf` tags
+  them `layer`.
+
+**Generator:**
+- Sections in `board.json`, checked: an id, a name, on, a `{ provider,
+  model }`, a prompt, parameters among `aspect_ratio`, `resolution`,
+  `quality`, `output_format`, `transparent_background`, a count 1–4; 12 at
+  most.
+- `GET /boards/params?provider&model`: that model's family's column of the
+  Settings → Image table, `count` only where a key draws several.
+- `generate_image`, where a section is on (`boardImageTool`): `prompt`,
+  `sections` (`{ name, prompt }`), `reference_images`, `masks` (ids). Offered
+  in place of the chat's own, even where the chat does not draw.
+- `makeBoardImages`: one `makeImage` a section, all at once, its route from
+  the section's model (`pictureRoute`), its parameters, its count where the
+  key takes one. One mask and a model that takes masks: `mask_image`, with
+  the mask's words in the prompt. Otherwise each mask's guide after the
+  references, each said by its picture number, name and description; never
+  merged. A mask must be a mask, ticked and rendered, and needs a reference.
+  A section without a prompt, gone or unticked is said; the rest draw.
+- With no section on, `generate_image` is as before, and in a board
+  conversation its pictures go to the Tray too.
+
+**The Tray** (`tray.json`, the agent's): every picture made in a board
+conversation, numbered, one Send's together, with its section, model, key,
+prompt as sent, references (layer ids), size, time, a share of the
+request's cost, and the person's last words. `GET /boards/:id` carries it;
+`/tray/:n/picture` serves only a picture in Downloads; `DELETE` removes one.
+
+**The model on the board:** `board_place` (a Tray picture by path, number or
+name) and `board_tick` (ids, true or false), offered wherever the board is.
+Queued in `ops.json`; the page applies them as undoable steps and says so,
+and acknowledges them. A save that has not seen a queued action is refused
+(409 `board_changed`), so the page reads them first and saves again.
+
+**The page:**
+- Conversation: the frame; the chat's picker opens boards; the board's own
+  selector is gone. A new board's first section (the conversation's Settings
+  → Image model, 1 picture) is not saved until something changes, so a
+  conversation opened in the drawboard is not given a board by that alone.
+- Saving: a tick or a section change is saved at once (it changes the next
+  message); renders follow the board's save; the placement mask is drawn
+  again with each save while ticked.
+- Generator: section cards (on, name, remove; model; parameters; prompt), the
+  total ("8 pictures a time").
+- Tray: a grid under each Send (time and message); each picture's section
+  and model, size, time, cost, prompt, references as small layer pictures
+  with ids; + Add to layering, ↪ Go to chat, ⋯ (open, download, remove).
+- Every 3 seconds while open, `GET /boards/:id/status`; on a change, the
+  Tray and the model's actions are read again.
+- **→ Chat:** the visible layers as one picture, attached in the chat, kept
+  under Layer.
+
+**The panel:** a line under the text box for a conversation with a board,
+"Drawboard: N sections · N ticked", which opens the board; looked at on
+opening a conversation, every 20 seconds and on focus. On the board, chips.
+`MSG.BOARD_SUMMARY`, `agent.boardSummary`, `GET /boards/:id/summary`.
+
+Checked:
+- **Tests:** `drawboard-chat.test.js` (13): the turn's context (ticked by
+  path, masks, sections, the model's pending ticks); where the board's
+  `generate_image` and tools are offered; sections at once with their own
+  model, parameters, count and prompt, all to the Tray with one Send, the
+  message, references, the cost shared; every section with the prompt, one
+  failing (429) and one gone, kept; one mask native on the OpenAI key and as
+  Gemini's guide, two as two guides, never merged; a mask's checks;
+  `board_place` and `board_tick` queued, the summary counting a pending tick;
+  a save over unseen actions refused, acknowledged ones gone; renders only
+  for ticked layers, gone when unticked; sections checked; the Tray
+  numbered, removed, the last words; a model that takes no mask given the
+  mask as a guide; without the agent's home nothing read, never the default
+  `.aida`; a real turn's system text carrying the board, and none without
+  one. `attach-preview` counts → Chat as a fifth way a picture is attached;
+  `chat-ui` the chat-only view's conversation in the choice of what opens.
+  `drawboard.test.js` (+3): the board
+  with its Tray and actions, status, summary, Tray pictures only from
+  Downloads, the 409 and the acknowledgement; renders and a model's
+  parameters (and no count on a sign-in); framing only the chat-only view,
+  only by the agent's own pages. `drawboard-panel.test.js` (3): the side
+  panel's line and the board's chips (tap off, hold to open), the chat-only
+  view's flag, conversation, messaging and what it hides.
+- **Tried live** in headless Chrome against a test agent on its own home
+  (no keys): the chat alone in the Conversation tab (picker, model, Compact,
+  Send; the rest hidden); a `board_place` queued while the board was closed
+  applied on opening; the Tray's two pictures under their Send with every
+  fact; a layer and a mask ticked, their renders on disk at 1024×1024 (the
+  guide black with the mask's area white), "2 ticked" under the chat's text
+  box; → Chat attaching the board in the chat; ↪ Go to chat saying the
+  picture is further up; + Add section; the chat's picker opening another
+  conversation's board, and that board not saved by opening it; the web
+  panel's line "Drawboard: 0 sections · 2 ticked". A sideways scroll in the
+  frame, found there, fixed. **Not yet drawn with a real key on the board.**
+- **Mutation check:** 19 mutants, 16 killed at once: framing anything,
+  rendering an unticked layer, renders never pruned, saving over unseen
+  actions, a Tray picture from anywhere, masks merged, the count or the
+  parameters dropped, the Tray never filled, pending ticks ignored, the
+  chat-only view's conversation ignored, posting to any origin, holding a
+  chip also turning it off, the board's tool with no section on, a count on
+  a sign-in, an unticked mask allowed. Three survived, and tests were added
+  for two: a native mask on a model that takes none, and the board missing
+  from the turn. The third, the home read as `undefined` rather than null,
+  is equivalent; the guard it stood for (no home, no disk) has its own
+  test, which kills dropping that guard from the tools, while for the
+  context a second layer (the board read with no home fails) already keeps
+  it empty.
+- **Full suite** on Windows: 2,609 total, 2,575 passing, 0 failing, 34
   skipped.

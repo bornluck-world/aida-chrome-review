@@ -223,3 +223,77 @@ test('drawboardHtml refuses markup it cannot put the session into', () => {
   assert.match(real, /<script type="module" src="board.js"><\/script>/);
   assert.match(real, /href="\.\.\/ui\.css"/);
 });
+
+/* ---------- steps 2 and 3 (D441) ---------- */
+
+test('a board read with its Tray and the model’s pending actions; status, summary, Tray pictures only from Downloads', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const home = agent.ctx.config.home;
+  const { addToTray, addOp } = await import('../src/boards.js');
+  const { saveDownload } = await import('../src/downloads.js');
+  await call(agent, `/boards/${BOARD}`, {
+    method: 'PUT',
+    body: { width: 4, height: 3, layers: [layer(1, 'paint', { tick: true })], sections: [{ name: 'Anime', model: { provider: 'k', model: 'm' }, count: 2 }] },
+  });
+  const made = await saveDownload({ home, name: 'cat.png', data: png(2, 2) });
+  const [pic] = addToTray(BOARD, [{ path: made.path, stored: made.stored, name: 'cat.png', mediaType: 'image/png', section: 'Anime' }], { home });
+  addToTray(BOARD, [{ path: join(home, 'token'), stored: 'token', mediaType: 'image/png' }], { home });
+  addOp(BOARD, { op: 'tick', ids: ['l001'], tick: false }, home);
+
+  const got = (await call(agent, `/boards/${BOARD}`)).body;
+  assert.deepEqual([got.tray.length, got.ops.length, got.opsSeen], [2, 1, 0]);
+  assert.deepEqual((await call(agent, `/boards/${BOARD}/status`)).body, { trayNext: 3, trayCount: 2, opsNext: 2, opsPending: 1 });
+  const summary = (await call(agent, `/boards/${BOARD}/summary`)).body;
+  assert.deepEqual([summary.exists, summary.ticked, summary.sections.map((s) => [s.name, s.count])], [true, 0, [['Anime', 2]]]);
+  assert.deepEqual((await call(agent, '/boards/c-none00-zzzz/summary')).body, { exists: false });
+
+  const picture = await agent.fetch(`/boards/${BOARD}/tray/${pic.n}/picture`, { headers: bearer(agent) });
+  assert.equal(picture.status, 200);
+  assert.deepEqual(Buffer.from(await picture.arrayBuffer()), png(2, 2));
+  assert.equal((await call(agent, `/boards/${BOARD}/tray/2/picture`)).status, 404, 'a path outside Downloads is never served');
+  assert.equal((await call(agent, `/boards/${BOARD}/tray/2`, { method: 'DELETE' })).status, 200);
+  assert.equal((await call(agent, `/boards/${BOARD}/tray/2`, { method: 'DELETE' })).status, 404);
+
+  // A save that has not seen the op is refused; seen, it goes, and the op is acknowledged.
+  const stale = await call(agent, `/boards/${BOARD}`, { method: 'PUT', body: { width: 4, height: 3, layers: [layer(1)], opsSeen: 0 } });
+  assert.deepEqual([stale.status, stale.body.error], [409, 'board_changed']);
+  assert.equal((await call(agent, `/boards/${BOARD}`, { method: 'PUT', body: { width: 4, height: 3, layers: [layer(1)], opsSeen: 1 } })).status, 200);
+  assert.deepEqual((await call(agent, `/boards/${BOARD}/ops/ack`, { method: 'POST', body: { upTo: 1 } })).body, { opsNext: 2, opsPending: 0 });
+  assert.equal((await call(agent, `/boards/${BOARD}/ops/ack`, { method: 'POST', body: { upTo: -1 } })).status, 400);
+});
+
+test('renders for the model only for ticked layers; a section’s parameters for its own model', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  await call(agent, `/boards/${BOARD}`, { method: 'PUT', body: { width: 4, height: 3, layers: [layer(1, 'paint', { tick: true }), layer(2)] } });
+  assert.equal((await call(agent, `/boards/${BOARD}/send/l001.png`, { method: 'PUT', raw: png(4, 3), type: 'image/png' })).status, 200);
+  const unticked = await call(agent, `/boards/${BOARD}/send/l002.png`, { method: 'PUT', raw: png(4, 3), type: 'image/png' });
+  assert.deepEqual([unticked.status, unticked.body.error], [409, 'not_ticked']);
+  assert.ok(existsSync(join(agent.ctx.config.home, 'drawboards', BOARD, 'send', 'l001.png')));
+
+  const fake = { name: 'k', label: 'OpenAI key k', type: 'codex-key', pictureModels: () => ['gpt-image-2'], generateImage: async () => ({}), picturesPerRequest: () => 10 };
+  const resolve = agent.ctx.providers.resolve.bind(agent.ctx.providers);
+  agent.ctx.providers.resolve = (n) => (n === 'k' ? fake : resolve(n));
+  t.after(() => { agent.ctx.providers.resolve = resolve; });
+  const params = (await call(agent, '/boards/params?provider=k&model=gpt-image-2')).body;
+  assert.equal(params.family, 'openai');
+  assert.deepEqual(params.rows.map((r) => r.name), ['count', 'aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background']);
+  assert.ok(params.rows.find((r) => r.name === 'quality').values.includes('high'));
+  assert.equal((await call(agent, '/boards/params?provider=k&model=not-ticked')).status, 404);
+  fake.type = 'codex';
+  assert.ok(!(await call(agent, '/boards/params?provider=k&model=gpt-image-2')).body.rows.some((r) => r.name === 'count'), 'a sign-in makes one');
+});
+
+test('the chat alone may be framed by the agent’s own pages, and nothing else is ever framed (D441)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const embed = await agent.fetch('/?embed=board&c=c-a1-b2');
+  assert.equal(embed.headers.get('content-security-policy'), "frame-ancestors 'self'");
+  assert.equal(embed.headers.get('x-frame-options'), 'SAMEORIGIN');
+  for (const path of ['/', '/drawboard', '/?embed=other', '/health']) {
+    const res = await agent.fetch(path);
+    assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'", path);
+    assert.equal(res.headers.get('x-frame-options'), 'DENY', path);
+  }
+});

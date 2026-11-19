@@ -1,10 +1,11 @@
 # Drawboard — `/drawboard`
 
-**Step 1 of 3 built** ([D440](../SUMMARIZE.md#d440)): the page, the board,
-its tools, pens and layers, saving and export. Steps 2 (Conversation) and 3
-(Generator and Tray) are not built. Agreed with the user on 2026-11-19
-([D439](../SUMMARIZE.md#d439)); what step 1 does differently from the design
-below is in "Step 1, as built", at the end.
+**Built, all three steps:** step 1 ([D440](../SUMMARIZE.md#d440)), the page,
+the board, its tools, pens and layers; steps 2 and 3
+([D441](../SUMMARIZE.md#d441)), the Conversation, Generator and Tray. Agreed
+with the user on 2026-11-19 ([D439](../SUMMARIZE.md#d439)); what the build
+does differently from the design below is in "Step 1, as built" and "Steps 2
+and 3, as built", at the end.
 
 A drawing page served by the agent: tools on the left, the canvas in the
 centre, a conversation on the right whose model draws through
@@ -31,18 +32,19 @@ S Pen. A mouse on the PC works, but is not what it is designed around.
   Either opens the board last used; the conversation selector changes it.
   From the extension, the page asks for the web password once in that
   browser, as the web panel does.
-- **The chat is moved into shared modules** (the user's choice, of three):
-  the turns and their cards, the turn stream, the composer and attachments
-  leave `panel.js` (20,109 lines on 2026-11-19, every tab in one file) for
-  `extension/chat/`, unchanged in what they do. The side panel, the web panel
-  and the drawboard all import them, so a fix reaches all three. The page
-  talks to the agent through `web/shim.js`, as the web panel does. The
-  canvas, tools and layers are a module of their own.
-  - **Not chosen:** a board mode in `panel.js` (the board tied to the whole
-    file, and guards through it), and a chat rewritten for the board (two
-    chats drifting apart, every fix made twice).
-  - **The tests:** 69 test files lift the panel's functions out of
-    `panel.js` by name; their helper reads the moved files too.
+- **The chat is the panel's own, in a frame** (the user's choice, D441): the
+  Conversation tab frames the web panel at `/?embed=board`, which shows the
+  chat alone. No chat code is moved or copied, so every fix to the chat
+  reaches the board at once. The canvas, tools and layers are a module of
+  their own.
+  - **First chosen, then changed:** moving the chat out of `panel.js` into
+    shared modules. Measured before starting, the chat was about 10,000 of
+    its 20,109 lines across 15 sections sharing its global state
+    (`session` alone 269 times), and 69 test files read those functions by
+    name: a large rewrite of working code. Asked again, the user chose the
+    frame.
+  - **Not chosen:** a board mode inside `panel.js` loaded by the board page,
+    and a chat rewritten for the board.
 
 ## Libraries
 
@@ -490,14 +492,8 @@ layers and masks) are tagged Layer there too.
    login, the three columns and their phone form, drawing with pressure on an
    iPad and a Samsung tablet, layers, placing a picture, saving and loading.
    Tried live on both devices before going on.
-2. **Conversation,** in two commits:
-   - **2a, the move:** the chat out of `panel.js` into `extension/chat/`,
-     nothing changed in what it does; the tests' helper reading the moved
-     files; the full suite, and the side panel and web panel tried live.
-   - **2b, the board's chat:** the Conversation tab on those modules, the
-     conversation and model selectors, the composer with Attach and Compact;
-     the ticked layers and masks saved and their paths sent with each
-     message.
+2. **Conversation:** the panel's chat in a frame, alone (D441); the ticked
+   layers and masks rendered and their paths in each turn's context.
 3. **Generator and Tray:** sections with their number of pictures, chips
    under the text box, `generate_image` drawing with every section on at
    once, each picture into the Tray, + Add to layering; masks to each
@@ -547,6 +543,70 @@ above, or settles what the design left open:
   panned by hand.
 - **Not yet tried on a real iPad or Samsung tablet;** tried in headless Chrome
   with emulated pen (pressure), touch and mouse input.
+
+## Steps 2 and 3, as built
+
+[D441](../SUMMARIZE.md#d441), 2026-11-19, in one commit (the two share the
+agent's board context and the page's saving). Where they differ from the
+design above, or settle what it left open:
+
+- **The Conversation tab** frames `/?embed=board&c=<id>`: the web panel with
+  everything but the chat hidden (the bar, the workspace and chat tabs, New
+  and Delete, Page, Tabs, Selector, the screenshot items). The agent lets
+  that one view be framed by its own pages only (`frame-ancestors 'self'`);
+  everything else stays unframeable. The chat's own picker is the
+  conversation selector: choosing another opens its board. The frame and
+  the board talk by `postMessage` on the agent's origin only.
+- **The board goes with every message, from either place,** because the
+  agent adds it: when a turn starts in a conversation that has a board, its
+  system text ends with the board's context (its size, each ticked layer
+  and mask by path, the sections on with their models, counts, parameters
+  and prompts). A side panel message in the same conversation gets the same.
+- **Renders for the model:** the page keeps each ticked layer rendered at
+  the board's size in the board's `send/` folder, as the board changes
+  (`l002.png`; a mask as `l005-mask.png`, transparent where the picture may
+  change, and `l005-guide.png`, white there on black; the placement mask as
+  `l003-placement.png`, outlines and numbers on white). Unticking a layer
+  removes its render. The paths are the live files, not a copy per message.
+  `generate_image` and `ready_images` read pictures from there in the board's
+  conversation, and Manage → Image tags them Layer.
+- **`generate_image` in a board conversation with a section on** takes
+  `sections` (`{ name, prompt }`, each section's prompt written by the
+  model), `reference_images`, and `masks` by id (as `l005`). It is offered
+  even where the chat itself does not draw. Each section is one
+  `makeImage`, all at once, with its own image model, parameters and count.
+  One mask on a model that takes one goes as its mask; otherwise each mask
+  goes as its own guide picture after the references, said by number with
+  its name and description. Never merged. With no section on,
+  `generate_image` is as it was.
+- **The Tray** is the agent's (`tray.json`): every picture made in a board
+  conversation, with its section, model, prompt as sent, references, size,
+  time, cost (a request's shared among its pictures), its Send's time, and
+  the person's last words (the Send's heading). It is served only from
+  Downloads. The page reads it every few seconds while open.
+- **`board_place` and `board_tick`** are queued by the agent (`ops.json`)
+  and applied by the page, which holds the board while it is open, as
+  undoable steps; a save that has not seen a queued action is refused, so
+  the page applies it first. A board that is closed gets them when opened.
+- **Generator:** a section's model is any picture model ticked on a key
+  (the chat's Settings → Image list); its parameters are that model's
+  family's column of the Settings → Image table, `count` only where a key
+  makes several (`GET /boards/params`). A new board's first section, from
+  the conversation's Settings → Image, is not saved until something on the
+  board changes, so opening a conversation in the drawboard does not give it
+  a board.
+- **Chips:** in the board's chat, under the text box, a chip a section on
+  (name · model · ×count) and how many layers are ticked; a tap turns that
+  section off, holding it opens it in Generator. The side panel and web
+  panel say "Drawboard: N sections · N ticked", which opens the board.
+- **→ Chat** attaches the visible layers, as one picture, to the message
+  being written in the board's chat, and keeps it under Layer.
+- **References in the Tray** show each layer as it is now, by its id.
+- **↪ Go to chat** scrolls the chat to the picture; one further up than the
+  chat shows is said.
+- **Not tried with a real key yet** on the board; the agent's side was
+  tested with fake image models, the page in headless Chrome against a test
+  agent with no keys.
 
 ## Not in v1
 

@@ -5,6 +5,9 @@ import { SchedulerError } from './scheduler.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { log } from '../logger.js';
 import { IMAGE_TOOL, conversationPictures, imageTool, makeImage, pictureRoute } from './images.js';
+import {
+  BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardImageTool, boardTools, makeBoardImages, placeOnBoard, tickOnBoard, trayPictures,
+} from './board.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 
 /** How far back an attached picture still counts as chosen for `reference_images` (D408). */
@@ -54,7 +57,7 @@ export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
-  READY_TOOL, ...MEMORY_TOOLS,
+  READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, ...MEMORY_TOOLS,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -447,8 +450,14 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // or the key its Settings chose. No tick: asking for a picture is asking
   // for this, and the Tools tab only says whether it is offered.
   const pictures = pictureRoute(ctx, session, provider);
-  // With this chat's pictures listed by path, for a picture plus a prompt (D408).
-  if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session), model: pictures.model }));
+  // A drawboard's Generator sections draw instead, each its own model (D441),
+  // whether or not the chat itself draws; else this chat's pictures listed by
+  // path, for a picture plus a prompt (D408).
+  const board = provider?.supportsTools ? boardImageTool(ctx, session, provider) : null;
+  if (board) out.push(board);
+  else if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session), model: pictures.model }));
+  // Putting a Tray picture on the board, and choosing what is ticked (D441).
+  out.push(...boardTools(ctx, session));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
   // Files shown in the chat where they are, unread by the model (D392): the
@@ -880,19 +889,32 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       // Asked again at the call: a tick taken off since the turn began, or a
       // setting changed, is said rather than drawn through.
       const current = ctx.sessions?.get?.(sessionId);
+      const workdir = sessionWorkdir(ctx.config, sessionId);
+      const attached = conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path);
+      // A drawboard's sections, all at once (D441).
+      if (boardImageTool(ctx, current, provider)) {
+        const made = await makeBoardImages({ ctx, session: current, provider, input, signal: turn.signal, workdir, attached });
+        if (made.image) log.info('board_images_made', { sessionId, count: made.madeImages?.length ?? 1 });
+        return done(made.payload, made.note, made.image ? { image: made.image, ...(made.madeImages ? { madeImages: made.madeImages } : {}) } : {});
+      }
       const route = pictureRoute(ctx, current, provider);
       if (!route.offered) {
         return done({ status: 'refused', detail: pictureRefusal(route) }, 'No picture');
       }
       // A picture plus a prompt (D408): the chat's own folder and the
       // pictures attached in it are usable references, as well as uploads
-      // and downloads.
+      // and downloads, and a board conversation's layers (D441).
       const { payload, image, madeImages, note } = await makeImage({
         provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home, sessionId,
-        workdir: sessionWorkdir(ctx.config, sessionId),
-        attached: conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path),
+        workdir, attached, board: sessionId,
       });
       if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited), count: madeImages?.length ?? 1 });
+      // In a board conversation, every picture made goes to its Tray (D441).
+      trayPictures(ctx, sessionId, (madeImages ?? (image ? [image] : [])).map((p) => ({
+        stored: p.stored, path: p.path, name: p.name, mediaType: p.mediaType, bytes: p.bytes, width: p.width ?? null, height: p.height ?? null,
+        section: null, model: p.model ?? route.model, provider: route.label ?? route.provider, prompt: typeof input?.prompt === 'string' ? input.prompt : '',
+        seconds: payload.seconds ?? null, cost: Number.isFinite(payload.cost) ? payload.cost : null, references: [],
+      })));
       // Several (D436): every one rides on the run, the first as `image` too.
       return done(payload, note, image ? { image, ...(madeImages ? { madeImages } : {}) } : {});
     });
@@ -944,6 +966,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         input, home: ctx.config.home, provider, sessionId,
         workdir: sessionWorkdir(ctx.config, sessionId),
         attached: conversationPictures(current, ATTACHED_ALLOWED).filter((p) => p.from === 'attached').map((p) => p.path),
+        // A board conversation's layers and masks, to look at (D441).
+        board: sessionId,
       });
       if (shown) {
         rememberShown(sessionId, shown.files);
@@ -952,6 +976,16 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       return done(payload, note, shown ? { shown } : {}, images);
     });
   }
+
+  /** A Tray picture onto the board, or layers ticked, for the page to apply (D441). */
+  function boardCall(name, act) {
+    return (input) => call(name, input, async (done) => {
+      const { payload, note } = act(ctx, sessionId, input);
+      return done(payload, note);
+    });
+  }
+  const boardPlace = boardCall(BOARD_PLACE_TOOL, placeOnBoard);
+  const boardTick = boardCall(BOARD_TICK_TOOL, tickOnBoard);
 
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh });
 
@@ -963,6 +997,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (name === SHOW_TOOL) return show(input);
       if (name === READY_TOOL) return ready(input);
       if (name === IMAGE_TOOL) return generateImage(input);
+      if (name === BOARD_PLACE_TOOL) return boardPlace(input);
+      if (name === BOARD_TICK_TOOL) return boardTick(input);
       if (name === PACK_TOOL) return pack(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === UPDATE_AGENT_TOOL) return updateAgent(input);

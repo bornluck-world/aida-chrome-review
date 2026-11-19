@@ -1,3 +1,4 @@
+import { boardContextText } from '../chat/board.js';
 import { randomUUID } from 'node:crypto';
 
 import { Router } from 'express';
@@ -451,6 +452,8 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
     ...composed.slice(lastStable + 1),
     // Last of all, after the cached prefix: it changes every minute (D313).
     { label: 'clock', text: clockLine(tools) ?? '', stable: false },
+    // The conversation's drawboard, as it is now (D441): what is ticked, the sections on.
+    { label: 'drawboard', text: session ? boardContextText(ctx, session, provider) : '', stable: false },
   ]);
   return { system: joinParts(parts), systemParts: parts, tools, used, trimmed };
 }

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -64,7 +64,7 @@ export function layerId(n) {
 
 /** An empty board: the starting size, nothing drawn, ids from l001. */
 export function newBoard() {
-  return { version: 1, width: NEW_BOARD_SIZE, height: NEW_BOARD_SIZE, sized: false, nextId: 1, layers: [], sections: [], tray: [] };
+  return { version: 1, width: NEW_BOARD_SIZE, height: NEW_BOARD_SIZE, sized: false, nextId: 1, layers: [], sections: [], opsSeen: 0 };
 }
 
 const finite = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
@@ -125,8 +125,40 @@ export function cleanBoard(board) {
     // Never reused (D439): at least one past every id the board holds.
     nextId: Math.max(highest + 1, Math.round(finite(board.nextId, 1))),
     layers,
-    sections: Array.isArray(board.sections) ? board.sections : [],
-    tray: Array.isArray(board.tray) ? board.tray : [],
+    sections: (Array.isArray(board.sections) ? board.sections : []).slice(0, SECTIONS_MAX).map(cleanSection),
+    // The model's actions the page has applied (D441), so a save never undoes one it has not seen.
+    opsSeen: Math.max(0, Math.round(finite(board.opsSeen, 0))),
+  };
+}
+
+export const SECTIONS_MAX = 12;
+export const SECTION_PARAMS = ['aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
+
+/**
+ * A Generator section (D441): its name, whether it is on, its image model
+ * (`{ provider, model }`, any picture model ticked on a key), its prompt, its
+ * parameters, and how many pictures it makes (1–4).
+ */
+function cleanSection(section, i) {
+  const s = section && typeof section === 'object' ? section : {};
+  const model = s.model && typeof s.model.provider === 'string' && typeof s.model.model === 'string'
+    ? { provider: s.model.provider.slice(0, 200), model: s.model.model.slice(0, 200) }
+    : null;
+  const params = {};
+  for (const key of SECTION_PARAMS) {
+    const v = s.params?.[key];
+    if (key === 'transparent_background') {
+      if (v === true || v === false) params[key] = v;
+    } else if (typeof v === 'string' && v && v.length <= 40) params[key] = v;
+  }
+  return {
+    id: typeof s.id === 'string' && /^s[0-9a-z]{1,16}$/.test(s.id) ? s.id : `s${i + 1}`,
+    name: text(s.name, 80) || `Section ${i + 1}`,
+    on: s.on !== false,
+    model,
+    prompt: text(s.prompt, 4000),
+    params,
+    count: Math.min(4, Math.max(1, Math.round(finite(s.count, 1)))),
   };
 }
 
@@ -157,12 +189,23 @@ export async function readBoard(id, home = aidaHome()) {
 export async function saveBoard(id, board, home = aidaHome()) {
   checkBoardId(id);
   const clean = cleanBoard(board);
+  // The model acted on the board since the page last looked (D441): the page
+  // applies that first, so its save never undoes a layer placed or a tick.
+  if (readOps(id, home).ops.some((op) => op.n > clean.opsSeen)) {
+    throw new BoardError(409, 'board_changed', 'The model changed the board: read it again, then save.');
+  }
   const dir = boardDir(id, home);
   await mkdir(join(dir, 'layers'), { recursive: true, mode: 0o700 });
   await writeAtomic(join(dir, 'board.json'), `${JSON.stringify({ ...clean, savedAt: Date.now() }, null, 2)}\n`);
   const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
   for (const file of await readdir(join(dir, 'layers'))) {
     if (file.endsWith('.png') && !kept.has(file)) await rm(join(dir, 'layers', file), { force: true });
+  }
+  // What goes to the model is only what is ticked: an unticked layer's render goes.
+  const ticked = new Set(clean.layers.filter((l) => l.tick).map((l) => l.id));
+  for (const file of listDir(join(dir, SEND_DIR))) {
+    const m = SEND_NAME.exec(file);
+    if (!m || !ticked.has(m[1])) await rm(join(dir, SEND_DIR, file), { force: true });
   }
   await writeAtomic(join(boardsDir(home), 'last.json'), `${JSON.stringify({ id })}\n`);
   return clean;
@@ -297,4 +340,163 @@ export async function fontFile(file, home = aidaHome()) {
   } catch {
     return null;
   }
+}
+
+/* ---------- what goes to the model (D441) ---------- */
+
+/**
+ * Each ticked layer as the page renders it for the model, at the board's
+ * size, kept as the board changes (D439: "those mask is generate in real
+ * time"): `l002.png` a picture layer, `l005-mask.png` a drawn mask
+ * (transparent where the picture may change, as `mask_image` takes it) and
+ * `l005-guide.png` the same as a black-and-white guide, `l003-placement.png`
+ * the placement mask.
+ */
+export const SEND_DIR = 'send';
+export const SEND_NAME = /^(l\d{3,7})(-mask|-guide|-placement)?\.png$/;
+
+export const sendDir = (id, home = aidaHome()) => join(boardDir(checkBoardId(id), home), SEND_DIR);
+
+function listDir(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSend(id, name, stream, home = aidaHome()) {
+  const m = SEND_NAME.exec(name ?? '');
+  if (!m) throw new BoardError(400, 'invalid_layer', 'A render is named by its layer, as l002.png or l005-mask.png.');
+  const board = await readBoard(id, home);
+  const layer = board.layers.find((l) => l.id === m[1]);
+  if (!layer || !layer.tick) throw new BoardError(409, 'not_ticked', 'Only a ticked layer goes to the model.');
+  const dir = sendDir(id, home);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  return (await saveStream(stream, join(dir, name), { max: LAYER_MAX_BYTES, check: notPng })).bytes;
+}
+
+/** The renders on disk, `{ name: path }`. */
+export function sendFiles(id, home = aidaHome()) {
+  const dir = sendDir(id, home);
+  return Object.fromEntries(listDir(dir).filter((name) => SEND_NAME.test(name)).map((name) => [name, join(dir, name)]));
+}
+
+/** The board as saved, read at once, for a turn's context (D441); null when there is none. */
+export function readBoardSync(id, home = aidaHome()) {
+  try {
+    if (!isSessionId(id)) return null;
+    return cleanBoard(JSON.parse(readFileSync(join(boardDir(id, home), 'board.json'), 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a conversation has a board. */
+export function hasBoard(id, home = aidaHome()) {
+  return isSessionId(id) && existsSync(join(boardDir(id, home), 'board.json'));
+}
+
+function writeJsonSync(path, value) {
+  mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
+  const temp = `${path}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  renameSync(temp, path);
+}
+
+/* ---------- the Tray (D441): every picture made for the board, kept by the agent ---------- */
+
+const trayFile = (id, home) => join(boardDir(checkBoardId(id), home), 'tray.json');
+
+/** `{ next, pictures }`, oldest first. */
+export function readTray(id, home = aidaHome()) {
+  try {
+    const t = JSON.parse(readFileSync(trayFile(id, home), 'utf8'));
+    return { next: Math.max(1, Math.round(finite(t.next, 1))), pictures: Array.isArray(t.pictures) ? t.pictures : [] };
+  } catch {
+    return { next: 1, pictures: [] };
+  }
+}
+
+/**
+ * Add made pictures to the Tray as one Send (`send`, its time): read and
+ * written at once, nothing awaited between, so two calls in one turn keep
+ * each other's. Returns the pictures with their numbers.
+ */
+export function addToTray(id, pictures, { send = Date.now(), home = aidaHome() } = {}) {
+  const tray = readTray(id, home);
+  const added = pictures.map((p) => ({ n: tray.next++, send, at: Date.now(), ...p }));
+  tray.pictures.push(...added);
+  writeJsonSync(trayFile(id, home), tray);
+  return added;
+}
+
+export function removeFromTray(id, n, home = aidaHome()) {
+  const tray = readTray(id, home);
+  const before = tray.pictures.length;
+  tray.pictures = tray.pictures.filter((p) => p.n !== n);
+  if (tray.pictures.length === before) return false;
+  writeJsonSync(trayFile(id, home), tray);
+  return true;
+}
+
+/* ---------- the model's actions on the board (D441) ---------- */
+
+/**
+ * `board_place` and `board_tick` are kept here for the page to apply: the
+ * page holds the board while it is open, so the agent never writes
+ * `board.json` behind it. `{ next, ops }`; an op is `{ n, op, ... }`.
+ */
+const opsFile = (id, home) => join(boardDir(checkBoardId(id), home), 'ops.json');
+
+export function readOps(id, home = aidaHome()) {
+  try {
+    const o = JSON.parse(readFileSync(opsFile(id, home), 'utf8'));
+    return { next: Math.max(1, Math.round(finite(o.next, 1))), ops: Array.isArray(o.ops) ? o.ops : [] };
+  } catch {
+    return { next: 1, ops: [] };
+  }
+}
+
+export function addOp(id, op, home = aidaHome()) {
+  const ops = readOps(id, home);
+  const added = { n: ops.next++, at: Date.now(), ...op };
+  ops.ops.push(added);
+  writeJsonSync(opsFile(id, home), ops);
+  return added;
+}
+
+/** The page applied every op up to `upTo`: they go; the numbering goes on. */
+export function ackOps(id, upTo, home = aidaHome()) {
+  const ops = readOps(id, home);
+  ops.ops = ops.ops.filter((op) => op.n > upTo);
+  writeJsonSync(opsFile(id, home), ops);
+  return ops;
+}
+
+/** The ticks as they will be once the page applies the model's pending `board_tick`s. */
+export function ticksOf(board, ops) {
+  const ticks = new Map(board.layers.map((l) => [l.id, l.tick]));
+  for (const op of ops.ops) {
+    if (op.op !== 'tick') continue;
+    for (const lid of op.ids ?? []) if (ticks.has(lid)) ticks.set(lid, op.tick === true);
+  }
+  return ticks;
+}
+
+/**
+ * What the side panel says under its text box (D439): the sections on and
+ * how many layers are ticked, for a conversation that has a board.
+ */
+export function boardSummary(id, home = aidaHome()) {
+  const board = readBoardSync(id, home);
+  if (!board) return { exists: false };
+  const ticks = ticksOf(board, readOps(id, home));
+  return {
+    exists: true,
+    width: board.width,
+    height: board.height,
+    ticked: [...ticks.values()].filter(Boolean).length,
+    sections: board.sections.filter((s) => s.on && s.model).map((s) => ({ id: s.id, name: s.name, model: s.model, count: s.count })),
+  };
 }

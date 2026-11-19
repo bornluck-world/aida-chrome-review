@@ -43,8 +43,10 @@ export function readUsedImages(home = aidaHome()) {
  * `generated`; anything else the chat could reach is its working `folder`.
  * `roots` are the real uploads and downloads folders; `attached` real paths.
  */
-export function originOf(real, { uploads = null, downloads = null, attached = new Set() } = {}) {
+export function originOf(real, { uploads = null, downloads = null, boards = null, attached = new Set() } = {}) {
   const under = (root) => root && real.startsWith(`${root}${sep}`);
+  // A drawboard's layer or mask, as it went to the model (D441).
+  if (under(boards)) return 'layer';
   if (attached.has(real) || under(uploads)) return 'uploaded';
   if (under(downloads)) return 'generated';
   return 'folder';

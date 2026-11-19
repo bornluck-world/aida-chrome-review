@@ -65,6 +65,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
     [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
     [MSG.SESSION_MEDIA]: ({ id }) => agent.sessionMedia(id),
+    [MSG.BOARD_SUMMARY]: ({ id }) => agent.boardSummary(id),
     [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),
     [MSG.SESSION_RERUN]: ({ id, jobId }) => agent.rerunCommand(id, jobId),
     [MSG.SCHEDULER_LIST]: ({ sessionId }) => agent.listTasks(sessionId),

@@ -2400,6 +2400,6 @@ test('another device starting or deleting a conversation re-reads the list (D258
   assert.match(panelJs, /if \(event\?\.type === 'sessions_changed'\) \{[\s\S]{0,400}?loadSessions\(\);\s*refreshManageSoon\(\);\s*return;/);
   const at = panelJs.indexOf('async function loadSessions(');
   const body = panelJs.slice(at, panelJs.indexOf('\n}\n', at));
-  assert.match(body, /const wanted = \[prefer, session\?\.id, stored\]\.find\(\(id\) => id && sessionList\.some\(\(s\) => s\.id === id\)\)/,
+  assert.match(body, /const wanted = \[prefer, session\?\.id, EMBED_START, stored\]\.find\(\(id\) => id && sessionList\.some\(\(s\) => s\.id === id\)\)/,
     'the open conversation is kept while it is still in the list');
 });
