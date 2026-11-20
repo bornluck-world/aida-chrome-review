@@ -61,13 +61,15 @@ function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch }
     // cases are in refresh-turn.test.js.
     reconcileOpenTurn: () => { calls.push(['reconcileOpenTurn']); return stubs.turnState ?? 'idle'; },
     refreshOnScreen: async () => { calls.push(['refreshOnScreen']); return ['models']; },
+    refreshOpenMeta: async () => { calls.push(['refreshOpenMeta']); return { model: 'p / m', compacting: false }; },
+    syncChatBar: () => calls.push(['syncChatBar']),
     liveNote: (text) => notes.push(text),
     liveWhich: () => 'this conversation',
     MSG: { LIVE_POKE: 'aida/livePoke', SESSION_WATCH: 'aida/sessionWatch' },
   };
   const made = new Function(
     'stubs', 'busyPeek',
-    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, reconcileOpenTurn, refreshOnScreen, liveNote, liveWhich, MSG } = stubs;
+    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, reconcileOpenTurn, refreshOnScreen, refreshOpenMeta, syncChatBar, liveNote, liveWhich, MSG } = stubs;
      const session = stubs.session;
      const sessionList = [{ id: 's1' }, { id: 's2' }];
      const livePort = stubs.port;
@@ -86,7 +88,7 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   const { refreshLive, calls } = panel();
   await refreshLive();
 
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen', 'syncChatBar']);
   // The port first: the two after it are messages to the worker, and a worker
   // Chrome has collected has to be woken before it can be asked anything.
   assert.equal(calls[1][1], 'aida/livePoke');
@@ -98,7 +100,9 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   // elsewhere is left before it is synced.
   // Last, so it reads the transcript after the connection has had its chance
   // to be repaired rather than before.
-  assert.deepEqual(calls[5][1], { now: true });
+  assert.deepEqual(calls[6][1], { now: true });
+  // This conversation's name, model and compaction straight after the list
+  // (D449), and the bar under it redrawn last, from all of it.
 });
 
 test('the mark reads busy while it runs and settles on what is true afterwards', async () => {
@@ -149,6 +153,7 @@ test('every step says what it found, because that is what the balloon is for', a
   assert.ok(notes.some((n) => /^Socket: live$/.test(n)));
   assert.ok(notes.some((n) => /^Asked to watch this conversation$/.test(n)));
   assert.ok(notes.some((n) => /^List: 2 conversations$/.test(n)), 'and what the list came back as (D259)');
+  assert.ok(notes.some((n) => /^Model: p \/ m; compacting: no$/.test(n)), 'and this conversation\'s model and compaction (D449)');
 });
 
 test('and when a step fails it says that, rather than nothing', async () => {
@@ -170,7 +175,7 @@ test('a conversation has to be open before there is a room to ask for', async ()
 
   // No room to ask for — but the list is still read, and reading it is what
   // opens a conversation when none is (D259).
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen', 'syncChatBar']);
   assert.equal(calls[1][1], 'aida/livePoke');
 });
 
@@ -214,4 +219,75 @@ test('nothing rotates the live mark, and no rule is left behind that would', () 
   for (const rule of panelCss.match(/\.live-mark[^{]*\{[^}]*\}/gs) ?? []) {
     assert.doesNotMatch(rule, /rotate|animation/, rule);
   }
+});
+
+/* ---------- D449: the model, the compaction and the picker, whatever was seen ---------- */
+
+function liftOpenMeta({ answer, session = { id: 's1', provider: 'p', model: 'm' }, seen = new Map() } = {}) {
+  const applied = [];
+  const compacting = [];
+  const notes = [];
+  const made = new Function('stubs', `
+    let session = stubs.session;
+    const metaStamps = stubs.seen;
+    const isStamp = (v) => typeof v === 'string' && /^\\d{14}\\.\\d{4}$/.test(v);
+    const MSG = { SESSION_SYNC: 'aida/sessionSync' };
+    const send = async (kind, body) => { stubs.asked = [kind, body]; return stubs.answer; };
+    const applySessionMeta = (meta) => { stubs.applied.push(meta); if (meta.model) session = { ...session, provider: meta.provider, model: meta.model }; };
+    const noteCompacting = (id, on) => stubs.compacting.push([id, on]);
+    const liveNote = (t) => stubs.notes.push(t);
+    ${source('refreshOpenMeta')}
+    return refreshOpenMeta;
+  `);
+  const stubs = { session, seen, answer, applied, compacting, notes };
+  return { run: made(stubs), stubs };
+}
+
+test('the press applies this conversation\'s model and compaction even under a timecode already seen (D449)', async () => {
+  const stamp = '20261120101010.0001';
+  const { run, stubs } = liftOpenMeta({
+    seen: new Map([['s1', stamp]]),
+    answer: { ok: true, data: { id: 's1', metaAt: stamp, title: 'Trip', provider: 'q', model: 'n', compacting: true } },
+  });
+  assert.deepEqual(await run(), { model: 'q / n', compacting: true });
+  assert.deepEqual(stubs.asked, ['aida/sessionSync', { id: 's1' }]);
+  // Without its timecode, so the stamp gate cannot drop it.
+  assert.equal(stubs.applied.length, 1);
+  assert.ok(!('metaAt' in stubs.applied[0]), 'applied without the timecode');
+  assert.equal(stubs.applied[0].model, 'n');
+  assert.deepEqual(stubs.compacting, [['s1', true]]);
+  assert.equal(stubs.seen.get('s1'), stamp);
+});
+
+test('a newer timecode is recorded as seen; a failed read says so and applies nothing (D449)', async () => {
+  const later = liftOpenMeta({
+    seen: new Map([['s1', '20261120101010.0001']]),
+    answer: { ok: true, data: { id: 's1', metaAt: '20261120111111.0002', compacting: false } },
+  });
+  assert.equal((await later.run()).compacting, false);
+  assert.equal(later.stubs.seen.get('s1'), '20261120111111.0002');
+
+  const failed = liftOpenMeta({ answer: { ok: false, error: 'no_reply_from_worker' } });
+  assert.equal(await failed.run(), null);
+  assert.deepEqual([failed.stubs.applied, failed.stubs.compacting], [[], []]);
+  assert.match(failed.stubs.notes[0], /no_reply_from_worker/);
+
+  assert.equal(await liftOpenMeta({ session: null }).run(), null, 'no conversation open');
+});
+
+test('the stamp gate is skipped only when there is no timecode, which is what the press relies on', () => {
+  assert.match(source('applySessionMeta'), /if \(isStamp\(meta\.metaAt\)\) \{/);
+});
+
+test('the picker marks a conversation busy in any way the Chat List shows, and says which (D449)', () => {
+  const pickerBusy = new Function('liveTurns', `${source('pickerBusy')}\nreturn pickerBusy;`)(new Map([['s1', { working: true }], ['s2', { working: false }]]));
+  assert.equal(pickerBusy({ id: 's1' }), 'Running a turn');
+  assert.equal(pickerBusy({ id: 's2' }), '', 'a finished turn is not busy');
+  assert.equal(pickerBusy({ id: 's3', workingFor: { id: 's9', title: 'Planning' } }), 'Working for \u201cPlanning\u201d');
+  assert.equal(pickerBusy({ id: 's3', workingFor: { id: 's9', title: '' }, compacting: true }), 'Compacting for \u201canother conversation\u201d');
+  assert.equal(pickerBusy({ id: 's4', compacting: true }), 'Compacting');
+  assert.equal(pickerBusy({ id: 's5' }), '');
+  const picker = source('renderSessionPicker');
+  assert.match(picker, /const busy = pickerBusy\(s\);\n\s+const option = new Option\(`\$\{busy \? '• ' : ''\}/);
+  assert.match(picker, /if \(busy\) option\.title = busy;/);
 });

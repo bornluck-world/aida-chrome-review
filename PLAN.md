@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The live mark refreshes the model, compaction and Settings — 2026-11-20
+
+Settled in [D449](SUMMARIZE.md#d449). A click on the live mark now applies
+the open chat's name, model row and compaction from the agent whatever the
+panel last saw, redraws Compact/Send, and reloads the Settings tab. The
+picker's • also marks a chat working as an agent or compacting (`/sessions`
+carries `workingFor` and `compacting`). Related tests only; full suite not
+run.
+
 ### `toggle_memory` ticks short-term lines — 2026-11-20
 
 Settled in [D448](SUMMARIZE.md#d448). A fifth memory tool ticks a

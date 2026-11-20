@@ -7941,6 +7941,14 @@ async function loadSessions({ prefer = null } = {}) {
   send(MSG.SESSION_WATCH, { id: target });
 }
 
+/** Why a conversation in the picker is busy, in words, or '' (D449). */
+function pickerBusy(s) {
+  if (liveTurns.get(s.id)?.working === true) return 'Running a turn';
+  if (s.workingFor) return `${s.compacting ? 'Compacting' : 'Working'} for \u201c${s.workingFor.title || 'another conversation'}\u201d`;
+  if (s.compacting) return 'Compacting';
+  return '';
+}
+
 function renderSessionPicker() {
   const select = el('chatSession');
   if (!select) return;
@@ -7949,8 +7957,11 @@ function renderSessionPicker() {
     // A dot on a conversation that is working. Without it a turn left running
     // in another conversation is invisible from here — which is the silent-stop
     // shape again, one level up: nothing wrong, and no way to tell.
-    const working = liveTurns.get(s.id)?.working === true;
-    const option = new Option(`${working ? '• ' : ''}${s.title || 'New session'}`, s.id);
+    // And one working as another conversation's agent, or compacting (D449),
+    // as the Chat List shows them; the option's title says which.
+    const busy = pickerBusy(s);
+    const option = new Option(`${busy ? '• ' : ''}${s.title || 'New session'}`, s.id);
+    if (busy) option.title = busy;
     option.selected = s.id === session?.id;
     select.append(option);
   }
@@ -10574,6 +10585,9 @@ async function refreshLive() {
     await refreshLiveTurns();
     await loadSessions();
     liveNote(`List: ${sessionList.length} conversation${sessionList.length === 1 ? '' : 's'}`);
+    // This conversation's name, model and compaction, whatever was seen before (D449).
+    const open = await refreshOpenMeta();
+    if (open) liveNote(`Model: ${open.model}; compacting: ${open.compacting ? 'yes' : 'no'}`);
     // Last, so it reads the transcript after the connection has had its
     // chance to be repaired rather than before.
     await syncOpenSession({ now: true });
@@ -10586,6 +10600,9 @@ async function refreshLive() {
     // moved: the models, this conversation's settings, commands its finished
     // turns left running, and whichever tab is showing (D309).
     liveNote(`Also read: ${(await refreshOnScreen()).join(', ') || 'nothing else showing'}`);
+    // The bar under the conversation, drawn from all of the above: Compact or
+    // Stop, Send and why it is off, the picker (D449).
+    syncChatBar();
   } finally {
     liveBusy = false;
     // What it actually is now, not what it was before the press. `socketAlive`
@@ -10597,6 +10614,39 @@ async function refreshLive() {
 }
 
 /**
+ * This conversation's name, model row and compaction as the agent has them
+ * now (D449), for the mark's press.
+ *
+ * The transcript catch-up carries the same fields, but it is skipped while a
+ * reply streams here, a save is in flight or the name is being typed — and
+ * `applySessionMeta` drops anything not newer than a timecode already seen, so
+ * a picker that went wrong under a seen timecode stayed wrong through every
+ * press. Here the answer is applied without its timecode: the agent's word
+ * wins, as the press asks. A model is only ever set here after the agent has
+ * taken it (`applyChatModel`), so this cannot undo a pick still being saved.
+ *
+ * Returns `{ model, compacting }` for the balloon, or null.
+ */
+async function refreshOpenMeta() {
+  const id = session?.id;
+  if (!id) return null;
+  const res = await send(MSG.SESSION_SYNC, { id });
+  if (!res.ok || session?.id !== id) {
+    if (!res.ok) liveNote(`Could not read this conversation: ${res.error ?? 'no answer'}`);
+    return null;
+  }
+  const { metaAt, ...meta } = res.data ?? {};
+  applySessionMeta({ ...meta, id });
+  // Seen now, so a later frame for this same change is not applied twice.
+  if (isStamp(metaAt) && !(metaStamps.get(id) >= metaAt)) metaStamps.set(id, metaAt);
+  noteCompacting(id, res.data?.compacting === true);
+  return {
+    model: session.model ? `${session.provider ?? '?'} / ${session.model}` : 'none picked',
+    compacting: res.data?.compacting === true,
+  };
+}
+
+/**
  * The rest of what Refresh reads again (D309), each the same call that
  * opening it makes, so nothing here draws a second way:
  *
@@ -10604,8 +10654,9 @@ async function refreshLive() {
  *   model row and Agents' model lists built from it;
  * - this conversation's settings: instruction, skills, tools, memory, agents;
  * - commands its finished turns left running or waiting, re-attached once;
- * - the tab on screen: Scheduler, Agents, Overview, Skill, Tools, Memory, or
- *   Manage's lists.
+ * - the tab on screen: Scheduler, Agents, Overview, Skill, Tools, Memory,
+ *   Settings, or Manage's lists. Settings and Tools also read who draws for
+ *   this chat (D449), as opening them does.
  *
  * Returns what it read, for the mark's balloon.
  */
@@ -10627,8 +10678,9 @@ async function refreshOnScreen() {
       case 'scheduler': await loadScheduler(); break;
       case 'agents': renderAgents(); await refreshAgentLinks(); break;
       case 'overview': await refreshSentBody(); break;
-      case 'skill':
-      case 'tools': await loadSkills(); break;
+      case 'skill': await loadSkills(); break;
+      case 'tools': await loadSkills(); await loadChatMedia(); break;
+      case 'settings': await loadChatMedia(); break;
       case 'memory': renderMemory(); break;
       default: break;
     }

@@ -927,12 +927,19 @@ test('asked from another conversation while it works for its parent, or writes t
     const res = await agent.fetch('/manage', { headers: auth(agent) });
     return (await res.json()).sessions.find((x) => x.id === b.id).workingFor;
   };
+  // The conversation list says so too, for the picker's mark (D449).
+  const inList = async () => {
+    const res = await agent.fetch('/sessions', { headers: auth(agent) });
+    const row = (await res.json()).sessions.find((x) => x.id === b.id);
+    return { workingFor: row.workingFor ?? null, compacting: row.compacting ?? null };
+  };
 
   const first = ask(agent, a.id);
   await waitFor(() => tasks === 1);
   // The Chat List says for whom (D445), with the parent's title as it is now.
   agent.ctx.sessions.update(a.id, { title: 'Planning 2' });
   assert.deepEqual(await listed(), { id: a.id, title: 'Planning 2' });
+  assert.deepEqual(await inList(), { workingFor: { id: a.id, title: 'Planning 2' }, compacting: null });
   assert.deepEqual(announced.filter(([id, change]) => id === b.id && change === 'working').length, 1, 'every device told it began');
   await ask(agent, c.id);
   assert.equal(parent.seen.result.status, 'busy', 'busy while it works for its parent');
@@ -941,6 +948,7 @@ test('asked from another conversation while it works for its parent, or writes t
   releaseTask();
   await first;
   await waitFor(() => summaries === 1);
+  assert.deepEqual(await inList(), { workingFor: { id: a.id, title: 'Planning 2' }, compacting: true }, 'compacting for its parent');
   await ask(agent, c.id);
   assert.equal(parent.seen.result.status, 'busy', 'still its parent\'s while the summary is written');
   assert.match(parent.seen.result.detail, busyFor);
@@ -950,6 +958,7 @@ test('asked from another conversation while it works for its parent, or writes t
   await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
   await waitFor(() => !agent.ctx.compactions?.busy?.(b.id));
   assert.equal(await listed(), null, 'let go: the Chat List shows it free');
+  assert.deepEqual(await inList(), { workingFor: null, compacting: null }, 'and the list carries neither when it is free');
   assert.equal(announced.filter(([id, change]) => id === b.id && change === 'working').length, 2, 'and every device told it ended');
   await ask(agent, c.id);
   assert.equal(parent.seen.result.status, 'done', 'let go once the summary is written');

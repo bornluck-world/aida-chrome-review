@@ -9,7 +9,7 @@ import { memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
-import { agentLimits } from '../chat/delegate.js';
+import { agentLimits, workingFor } from '../chat/delegate.js';
 import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
@@ -533,7 +533,15 @@ export function sessionRoutes(ctx) {
   });
 
   router.get('/sessions', (_req, res) => {
-    res.json({ sessions: ctx.sessions.list(), longMemory: ctx.sessions.longMemory });
+    // Busy in ways a turn list does not show, for the picker's mark (D449):
+    // compacting, or held as another conversation's agent (D444). Only when
+    // so, since the list is read often and most are neither.
+    const sessions = ctx.sessions.list().map((s) => {
+      const compacting = ctx.compactions?.busy?.(s.id) === true;
+      const held = workingFor(ctx, s.id);
+      return { ...s, ...(compacting ? { compacting: true } : {}), ...(held ? { workingFor: held } : {}) };
+    });
+    res.json({ sessions, longMemory: ctx.sessions.longMemory });
   });
 
   /**

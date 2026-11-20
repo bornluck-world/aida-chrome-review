@@ -445,6 +445,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D446](#d446) | Choosing an agent by its instruction and memory: a new tool `list_agents`, offered wherever `ask_agent` is, answers each agent's title, model, whole instruction, own memory, long-term memory where it differs from the asker's, and whether it is free; read on demand rather than put in `ask_agent`'s description, which would cost the parent its cache on every agent's compaction | 2026-11-20 |
 | [D447](#d447) | `list_agents` uncut, without the model: each agent's instruction, memory and shared memory come back whole (the 12,000-character cut of D446 is gone), and `model` is no longer among its fields | 2026-11-20 |
 | [D448](#d448) | `toggle_memory`: the model ticks a short-term line (`#smf2` on) on or off for its chat; never a long-term line, whose tick stays the person's, nor the summary | 2026-11-20 |
+| [D449](#d449) | The live mark's click refreshes the open chat's model row, name and compaction whatever the panel last saw, redraws the bar under the chat, reloads Settings; the picker's • also marks a chat working as an agent or compacting | 2026-11-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25172,3 +25173,59 @@ Checked:
   ignored.
 - The related suites (`memory-fragments`, `memory-ui`, `subs`): 102 tests,
   0 failing. Full suite not run.
+
+## D449
+
+**The live mark refreshes the model, compaction and Settings.** 2026-11-20.
+
+Asked: the mark's click (the panel's strongest refresh) should cover the
+conversation, agents, model selection, chat selection and compact, and
+anything else missed.
+
+**What was missed:**
+- **Model row and name.** Only applied when the agent reported a settings
+  change newer than one already seen (`metaStamps`), so a picker wrong under
+  a seen timecode stayed wrong through every click. The settings read skipped
+  the model fields.
+- **Compaction.** Read only with the transcript catch-up, which is skipped
+  while a reply streams here, a save is in flight or the name is being
+  typed; the bar under the chat was never redrawn after the click.
+- **Settings tab**, and Tools' "who draws": never reread.
+- **The picker's •** marked only a chat running its own turn, not one held
+  as an agent (D444) or compacting.
+
+**Now:**
+- `refreshOpenMeta` (panel): after the list, the click asks `SESSION_SYNC`
+  for the open chat and applies its title, provider, model, effort, Fast and
+  cache *without* the timecode, so the stamp gate can't drop it; records the
+  timecode as seen; applies `compacting`. The balloon logs "Model: …;
+  compacting: yes/no". Safe against a pick being saved: `applyChatModel` only
+  sets the model after the agent has taken it.
+- `syncChatBar()` last in the click: Compact or Stop, Send and why it's off,
+  the picker.
+- `refreshOnScreen` reads `loadChatMedia` on Settings and Tools, as opening
+  them does.
+- `GET /sessions` adds `compacting: true` and `workingFor` to a chat that is
+  so (left out otherwise); `pickerBusy` gives the picker's • and the option's
+  title: "Running a turn", "Working for “…”", "Compacting for “…”",
+  "Compacting".
+- The transcript catch-up keeps its own skips: reloading it under a
+  streaming reply would race the reply.
+
+Checked:
+- **Tests:**
+  - `live-refresh`: the click's order; the model and compaction applied
+    under a seen timecode; a newer one recorded; a failed read said and
+    nothing applied; `pickerBusy`'s cases.
+  - `refresh-turn`: Settings and Tools read who draws.
+  - `ask-agent` (the D444 test): `/sessions` carries `workingFor` while held,
+    plus `compacting` while the summary is written, neither once free.
+  - `chat-ui`: two asserts that pinned the old picker line follow it to
+    `pickerBusy`.
+- **Mutations**, 11/11 caught: the timecode kept, compaction dropped, the
+  click skipping it, the bar not redrawn, Settings and Tools not read, held
+  or compacting not marked, the timecode not recorded, the list without
+  `workingFor` or `compacting`.
+- Related suites (`live-refresh`, `refresh-turn`, `ask-agent`, `chat-ui`,
+  `live-wake`, `switch-mid-turn`, `chat-busy`, `manage-ui`, `chat-api`): 245
+  tests, 0 failing. Full suite not run.

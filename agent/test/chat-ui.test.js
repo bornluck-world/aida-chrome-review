@@ -1929,8 +1929,10 @@ test('a conversation that is working says so, and cannot be deleted', () => {
   // otherwise — the silent-stop shape one level up.
   // `working`, not merely present: the map also holds turns that have finished
   // and still need reconciling into the transcript, and those get no dot.
-  assert.match(panelJs, /const working = liveTurns\.get\(s\.id\)\?\.working === true;/);
-  assert.match(panelJs, /\$\{working \? '• ' : ''\}/);
+  // Asked through `pickerBusy` (D449), which also marks a conversation held
+  // as an agent or compacting; its cases are in live-refresh.test.js.
+  assert.match(panelJs, /if \(liveTurns\.get\(s\.id\)\?\.working === true\) return 'Running a turn';/);
+  assert.match(panelJs, /\$\{busy \? '• ' : ''\}/);
   // Deleting it would leave the turn writing into a file that is not there.
   assert.match(panelJs, /del\.disabled = liveTurns\.get\(session\?\.id\)\?\.working === true \|\| sessionList\.length <= 1;/);
 });
@@ -2001,7 +2003,7 @@ test('a turn that ended while nobody watched is reconciled into the transcript',
 
   // But only a *working* conversation gets a dot, or a finished one would be
   // marked as still going.
-  assert.match(panelJs, /const working = liveTurns\.get\(s\.id\)\?\.working === true;/);
+  assert.match(panelJs, /if \(liveTurns\.get\(s\.id\)\?\.working === true\) return 'Running a turn';/);
 });
 
 test('a reopened panel finds the turn it left running', () => {

@@ -1293,6 +1293,28 @@ calls **`pack_files`** ([D390](SUMMARIZE.md#d390)):
   running commands isn't off for it. The Tools tab shows it, under
   `generate_image`, with a tick that can't be clicked.
 
+### The live mark
+
+The dot beside the conversation picker says whether this panel is told about
+changes as they happen: **●** green, live; **◐** reconnecting or polling;
+**○** the agent isn't answering. Hover it for a log of what the connection
+has been doing.
+
+**Click it to refresh everything** for the open conversation. It checks the
+connection, asks again to watch this conversation, and reloads:
+- the conversation list;
+- this conversation's name, model (provider, model, effort, Fast, cache) and
+  whether it's being compacted, taking the agent's word over what the panel
+  last saw ([D449](SUMMARIZE.md#d449));
+- the transcript and its running turn;
+- the models, this chat's settings, and the tab on screen, Settings
+  included;
+- the bar under the chat: Compact or Stop, and Send.
+
+In the conversation picker, **•** marks a chat that is busy: running a turn,
+working as another chat's agent, or being compacted. Hover the entry to see
+which.
+
 ### Long conversations
 
 - **Opens on the last 10 turns.** A turn is your message and everything that

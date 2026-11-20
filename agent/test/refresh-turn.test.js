@@ -91,6 +91,7 @@ function liftScreen({ view = 'chat', section = 'conversation', session = { id: '
     const refreshSentBody = rec('overview');
     const loadSkills = rec('skills');
     const renderMemory = () => calls.push('memory');
+    const loadChatMedia = rec('media');
     ${source('refreshOnScreen')}
     return refreshOnScreen;
   `);
@@ -107,7 +108,8 @@ test('Refresh also reads the models, this chat\'s settings, its left-behind comm
     ['agents', ['agents', 'agentLinks']],
     ['overview', ['overview']],
     ['skill', ['skills']],
-    ['tools', ['skills']],
+    ['tools', ['skills', 'media']],
+    ['settings', ['media']],
     ['memory', ['memory']],
     ['instruction', []],
   ]) {
