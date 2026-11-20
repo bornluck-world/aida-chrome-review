@@ -1312,8 +1312,8 @@ connection, asks again to watch this conversation, and reloads:
 - the bar under the chat: Compact or Stop, and Send.
 
 In the conversation picker, **•** marks a chat that is busy: running a turn,
-working as another chat's agent, or being compacted. Hover the entry to see
-which.
+working as another chat's agent, or being compacted. The entry's tooltip
+says which, where Chrome shows tooltips in the picker's list.
 
 ### Long conversations
 
@@ -1356,13 +1356,13 @@ every turn, long-term first:
 - **Copy to long-term** on a written summary adds it to long-term memory as a
   new line; the summary stays.
 - **The model keeps memory too**, with `list_memory`, `add_memory`,
-  `update_memory`, `remove_memory` and `toggle_memory`, while the tab's tick **Let the model
-  keep memory** is on (it is by default). It adds short-term lines unless you
-  say the memory is for every chat, and may save a fact you mention without
-  being asked. It can't change either first line. A line it wrote says "by
-  model". What it adds is sent from the next message on. It may add up to
-  1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds as many lines
-  as are added ([D402](SUMMARIZE.md#d402)).
+  `update_memory`, `remove_memory` and `toggle_memory`, while the tab's tick
+  **Let the model keep memory** is on (it is by default). It adds short-term
+  lines unless you say the memory is for every chat, and may save a fact you
+  mention without being asked. It can't change either first line. A line it
+  wrote says "by model". What it adds is sent from the next message on. It
+  may add up to 1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds
+  as many lines as are added ([D402](SUMMARIZE.md#d402)).
 - **`toggle_memory`** lets the model tick a short-term line (`#smf2` on) on
   or off, as you would in the tab: off, the line is kept but not sent. It
   can't touch a long-term line's tick, which stays yours, or `#smf1`, the
@@ -1419,15 +1419,16 @@ pick two things: which conversation, and which model it answers with here
 The asking conversation's model is then offered one tool, `ask_agent`, and calls
 it on its own when a task fits. Each agent is named by its row — `#a1`,
 `#a2`, `#a3`, the number the Agents tab shows beside it — and the model tells
-them apart by the conversation's title and the first line of its instruction. When that is not enough to choose by, it calls
-**`list_agents`**, offered wherever `ask_agent` is: each agent's title,
-whole instruction, its own memory (its summary so far and its notes), its
-long-term memory where that differs from the asker's, and whether it is free
-now ([D446](SUMMARIZE.md#d446)). Nothing is cut, however long, and the model
-is left out ([D447](SUMMARIZE.md#d447)). The call runs as an ordinary turn **in the
-other conversation**, with its own instruction, skills, tools, memory and
-history. The question is marked "Asked by ‹conversation›" there, and only the
-final reply comes back.
+them apart by the conversation's title and the first line of its instruction.
+When that is not enough to choose by, it calls **`list_agents`**, offered
+wherever `ask_agent` is: each agent's title, whole instruction, its own memory
+(its summary so far and its notes), its long-term memory where that differs
+from the asker's, and whether it is free now ([D446](SUMMARIZE.md#d446)).
+Nothing is cut, however long, and it doesn't say which model each agent uses;
+`ask_agent`'s description does ([D447](SUMMARIZE.md#d447)). The call runs as
+an ordinary turn **in the other conversation**, with its own instruction,
+skills, tools, memory and history. The question is marked "Asked by
+‹conversation›" there, and only the final reply comes back.
 
 - **Compacted after each task.** When a call ends `done`, the agent compacts
   that conversation itself, as the Chat List's Compact does. What it did
