@@ -443,6 +443,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D444](#d444) | An agent belongs to its asker until its summary is written: an in-memory hold per agent, taken before the slot; any other conversation is `busy` (naming the one it works for), the asker's own calls wait, first in line (`queued`, then `settling`), and Stop ends the wait; two calls to one agent in a round now run one after the other | 2026-11-19 |
 | [D445](#d445) | The Chat List says which conversation an agent works for: `/manage` carries `workingFor` from the in-memory hold, every device is told when a hold begins or ends (`activity`, `working`), and the row shows a blue dot and "working for ‹parent›" ("compacting for ‹parent›" while amber) | 2026-11-19 |
 | [D446](#d446) | Choosing an agent by its instruction and memory: a new tool `list_agents`, offered wherever `ask_agent` is, answers each agent's title, model, whole instruction, own memory, long-term memory where it differs from the asker's, and whether it is free; read on demand rather than put in `ask_agent`'s description, which would cost the parent its cache on every agent's compaction | 2026-11-20 |
+| [D447](#d447) | `list_agents` uncut, without the model: each agent's instruction, memory and shared memory come back whole (the 12,000-character cut of D446 is gone), and `model` is no longer among its fields | 2026-11-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25111,3 +25112,29 @@ Checked:
 - The related suites: 315 tests, 0 failing, 10 skipped.
 - **Full suite** on Windows: 2,618 total, 2,584 passing, 0 failing, 34
   skipped.
+
+## D447
+
+**`list_agents` uncut, without the model.** 2026-11-20.
+
+Asked: "list_agent -> exclude model; AGENT_READ_CHARS change to uncap".
+
+**Now** (`delegate.js`: `agentReads`, `listAgentsTool`):
+- Each agent's fields are `agent`, `title`, `state`, `instruction`, `memory`
+  and `sharedMemory`. `model` is gone, and the tool's description no longer
+  names it. `ask_agent`'s own description still shows each model.
+- `instruction`, `memory` and `sharedMemory` come back whole however long.
+  `AGENT_READ_CHARS` (12,000, D446) and its cut are removed.
+
+**Cost:** a call reading agents with very long memories puts all of it in
+the asking turn. It is read only when the model calls `list_agents`, and
+`agents` can name just the ones to read.
+
+Checked:
+- **Tests** (`list-agents.test.js`): the fields are exactly those six, the
+  description doesn't say "model", and a 50,000-character instruction and
+  memory come back whole.
+- **Mutations**, 4/4 caught: the model put back, "model" in the
+  description, the instruction cut, the memory cut.
+- The related suites (`list-agents`, `ask-agent`, `agent-parallel`): 49
+  tests, 0 failing. Full suite not run.

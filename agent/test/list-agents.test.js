@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { AGENT_READ_CHARS, agentReads, listAgentsTool } from '../src/chat/delegate.js';
+import { agentReads, listAgentsTool } from '../src/chat/delegate.js';
 import { DEFAULT_INSTRUCTION } from '../src/chat/default-instruction.js';
 
 /**
@@ -83,7 +83,7 @@ function threeAgents(agent) {
   return { a: s.get(a.id), b: s.get(b.id), c: s.get(c.id), d: s.get(d.id) };
 }
 
-test('the parent reads each agent whole: instruction, memory, model and whether it is free', async (t) => {
+test('the parent reads each agent whole: instruction, memory and whether it is free, not its model', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = listingParent();
@@ -104,7 +104,9 @@ test('the parent reads each agent whole: instruction, memory, model and whether 
   const [scout, notes] = agents;
   assert.equal(scout.agent, '#a1');
   assert.equal(scout.title, 'Price Scout');
-  assert.equal(scout.model, 'c-1 via child');
+  // Not the model (D447).
+  assert.deepEqual(Object.keys(scout), ['agent', 'title', 'state', 'instruction', 'memory', 'sharedMemory']);
+  assert.doesNotMatch(offered.description, /model/);
   assert.equal(scout.state, 'free');
   // The whole instruction, not the first line ask_agent's description shows.
   assert.equal(scout.instruction, 'You are B. Find prices.\nAlways in euros.');
@@ -114,7 +116,7 @@ test('the parent reads each agent whole: instruction, memory, model and whether 
   assert.equal(notes.agent, '#a2');
   assert.equal(notes.instruction, `(none of its own; the default) ${DEFAULT_INSTRUCTION.trim()}`);
   assert.equal(notes.memory, '(none)');
-  assert.equal(notes.model, 'no model chosen yet');
+  assert.equal(notes.model, undefined);
 });
 
 test('`agents` reads only those; shared memory shows where it differs; a turn of its own is busy', async (t) => {
@@ -141,14 +143,17 @@ test('`agents` reads only those; shared memory shows where it differs; a turn of
   assert.equal(notes.state, 'busy: running a turn of its own');
 });
 
-test('a long instruction is cut, and says how much more there is', async (t) => {
+test('a long instruction and memory come back whole, uncut (D447)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const s = agent.ctx.sessions;
   const { a, b } = threeAgents(agent);
-  s.update(b.id, { instruction: 'x'.repeat(AGENT_READ_CHARS + 5) });
+  const long = 'x'.repeat(50_000);
+  s.update(b.id, { instruction: long, shortMemory: `y${long}` });
   const [scout] = agentReads(agent.ctx, s.get(a.id), ['#a1']);
-  assert.equal(scout.instruction, `${'x'.repeat(AGENT_READ_CHARS)}… (5 more characters)`);
+  assert.equal(scout.instruction, long);
+  assert.ok(scout.memory.startsWith(`y${long}`), 'the memory is whole');
+  assert.ok(!scout.memory.includes('more characters'));
 });
 
 test('not offered to a child turn, a model without tools, or a conversation with no agent on', async (t) => {

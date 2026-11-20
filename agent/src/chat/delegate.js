@@ -45,8 +45,6 @@ import { accountHandle } from '../subs/accounts.js';
 export const AGENT_TOOL_NAME = 'ask_agent';
 /** Reads the agents `ask_agent` offers in full, to choose by (D446). */
 export const LIST_AGENTS_TOOL = 'list_agents';
-/** The most of one agent's instruction, and of its memory, `list_agents` hands back. */
-export const AGENT_READ_CHARS = 12_000;
 
 const TERMINAL = new Set(['done', 'stopped', 'failed']);
 /**
@@ -248,7 +246,7 @@ export function listAgentsTool(ctx, session, { delegated = false, provider = nul
     name: LIST_AGENTS_TOOL,
     description:
       `Read the agents ${AGENT_TOOL_NAME} can ask, in full, to choose which fits a task: each one's `
-      + 'title, model, whole instruction, its own memory (the summary of its conversation so far and '
+      + 'title, whole instruction, its own memory (the summary of its conversation so far and '
       + 'its notes), its shared memory when that differs from yours, and whether it is free now. '
       + 'Pass `agents` to read only some.',
     input_schema: {
@@ -264,8 +262,6 @@ export function listAgentsTool(ctx, session, { delegated = false, provider = nul
   };
 }
 
-const cut = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length - max} more characters)` : text);
-
 /** Whether an agent can be asked now, in words, for `list_agents`. */
 function agentState(ctx, session, id) {
   const held = runningCalls(ctx).holds.get(id);
@@ -279,7 +275,8 @@ function agentState(ctx, session, id) {
  * The agents as `list_agents` hands them back (D446): the ones `ask_agent`
  * offers, or those of them `names` asks for. Memory is what each one's own
  * turns are sent: its short-term memory whole, and long-term memory only
- * where it differs from the asker's, since that list is shared.
+ * where it differs from the asker's, since that list is shared. Nothing is
+ * cut (D447), and the model is left out: it does not say what an agent is for.
  */
 export function agentReads(ctx, session, names = null) {
   const wanted = Array.isArray(names) && names.length ? new Set(names) : null;
@@ -291,11 +288,10 @@ export function agentReads(ctx, session, names = null) {
     return {
       agent: a.name,
       title: a.child.title ?? '',
-      model: modelLabel(a),
       state: agentState(ctx, session, a.id),
-      instruction: own ? cut(own, AGENT_READ_CHARS) : `(none of its own; the default) ${cut(DEFAULT_INSTRUCTION.trim(), AGENT_READ_CHARS)}`,
-      memory: memory.short ? cut(memory.short, AGENT_READ_CHARS) : '(none)',
-      sharedMemory: memory.long === mine ? 'the same as yours' : (memory.long ? cut(memory.long, AGENT_READ_CHARS) : '(none)'),
+      instruction: own || `(none of its own; the default) ${DEFAULT_INSTRUCTION.trim()}`,
+      memory: memory.short || '(none)',
+      sharedMemory: memory.long === mine ? 'the same as yours' : (memory.long || '(none)'),
     };
   });
 }

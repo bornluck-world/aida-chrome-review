@@ -1394,10 +1394,11 @@ The asking conversation's model is then offered one tool, `ask_agent`, and calls
 it on its own when a task fits. Each agent is named by its row — `#a1`,
 `#a2`, `#a3`, the number the Agents tab shows beside it — and the model tells
 them apart by the conversation's title and the first line of its instruction. When that is not enough to choose by, it calls
-**`list_agents`**, offered wherever `ask_agent` is: each agent's title, model,
+**`list_agents`**, offered wherever `ask_agent` is: each agent's title,
 whole instruction, its own memory (its summary so far and its notes), its
 long-term memory where that differs from the asker's, and whether it is free
-now ([D446](SUMMARIZE.md#d446)). The call runs as an ordinary turn **in the
+now ([D446](SUMMARIZE.md#d446)). Nothing is cut, however long, and the model
+is left out ([D447](SUMMARIZE.md#d447)). The call runs as an ordinary turn **in the
 other conversation**, with its own instruction, skills, tools, memory and
 history. The question is marked "Asked by ‹conversation›" there, and only the
 final reply comes back.

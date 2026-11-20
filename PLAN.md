@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### `list_agents` uncut, without the model — 2026-11-20
+
+Settled in [D447](SUMMARIZE.md#d447). `list_agents` no longer answers each
+agent's model, and its instruction and memories come back whole: the
+12,000-character cut is gone. Related tests only; full suite not run.
+
 ### Choosing an agent by its instruction and memory — 2026-11-20
 
 Settled in [D446](SUMMARIZE.md#d446). A new tool, `list_agents`, offered
