@@ -2,7 +2,7 @@ import { MODEL_FRAGMENT_MAX, memoryLabel, parseLabel } from '../sessions/memory.
 
 /**
  * Memory the model keeps itself (D399): `list_memory`, `add_memory`,
- * `update_memory` and `remove_memory`.
+ * `update_memory`, `remove_memory` and `toggle_memory` (D448).
  *
  * Two lists. **Short-term** is this conversation's own; **long-term** is
  * shared by every conversation. A new line is short-term unless the user says
@@ -12,6 +12,10 @@ import { MODEL_FRAGMENT_MAX, memoryLabel, parseLabel } from '../sessions/memory.
  * A line is named by its number (D403): `#lmf3` long-term, `#smf3`
  * short-term, as the Memory tab shows it and as the system prompt leads each
  * line with it. The first lines are `#lmf1` and `#smf1`.
+ *
+ * `toggle_memory` ticks a short-term line on or off, short-term only (D448):
+ * that line is this chat's alone, so nothing another chat does can change it
+ * under the model. A long-term line's tick stays the person's, in the tab.
  *
  * Offered while the Memory tab's tick is on (`session.autoMemory`, on unless
  * turned off), never to a conversation running as another's agent — the
@@ -23,7 +27,8 @@ export const LIST_MEMORY_TOOL = 'list_memory';
 export const ADD_MEMORY_TOOL = 'add_memory';
 export const UPDATE_MEMORY_TOOL = 'update_memory';
 export const REMOVE_MEMORY_TOOL = 'remove_memory';
-export const MEMORY_TOOLS = [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL];
+export const TOGGLE_MEMORY_TOOL = 'toggle_memory';
+export const MEMORY_TOOLS = [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL];
 
 /** How many lines one turn may add (D401: 1,000, was 10), as many as a list holds. */
 export const MEMORY_ADDS_PER_TURN = 1_000;
@@ -43,7 +48,13 @@ const FIRST_LINES = [memoryLabel('long', 1), memoryLabel('short', 1)].join(' and
 const SCOPE_WORDS = 'Short-term (the default) is this conversation only. Long-term is shared by every conversation: use it only '
   + 'when the user says the memory is for all chats, every conversation, always or globally.';
 
-/** The tools, in a fixed order; change and remove only once there is a line to. */
+/** The short-term lines the model may tick on or off (D448): every one but the summary. */
+function toggleable(ctx, session) {
+  const lists = ctx.sessions.memoryLists?.(session.id);
+  return lists ? lists.short.filter((f) => !f.first).map((f) => f.label) : [];
+}
+
+/** The tools, in a fixed order; change, remove and toggle only once there is a line to. */
 export function memoryTools(ctx, session) {
   if (!memoryOffered(session) || typeof ctx.sessions?.memoryLists !== 'function') return [];
   const ids = changeable(ctx, session);
@@ -94,6 +105,23 @@ export function memoryTools(ctx, session) {
         type: 'object',
         properties: { id: { type: 'string', enum: ids, description: 'The line to remove, e.g. #smf3.' } },
         required: ['id'],
+      },
+    });
+  }
+  const shortIds = toggleable(ctx, session);
+  if (shortIds.length) {
+    out.push({
+      name: TOGGLE_MEMORY_TOOL,
+      description: 'Tick a short-term memory line (#smfN) on or off, by its id: on, it is sent with every message in this '
+        + 'conversation; off, it is kept but not sent, until ticked on again. Short-term lines only: a long-term line\'s '
+        + 'tick is the user\'s, in the Memory tab. #smf1, the summary, is always sent. list_memory shows each line\'s tick.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', enum: shortIds, description: 'The short-term line, e.g. #smf3.' },
+          on: { type: 'boolean', description: 'true to send it with every message, false to keep it unsent.' },
+        },
+        required: ['id', 'on'],
       },
     });
   }
@@ -202,12 +230,39 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
     });
   }
 
+  function toggle(input) {
+    return call(TOGGLE_MEMORY_TOOL, input, async (done) => {
+      if (isOff()) return refuseOff(done, 'ticked');
+      const name = typeof input?.id === 'string' ? input.id.trim() : '';
+      const found = find(name);
+      if (!found) return done({ status: 'missing', detail: `No memory line ${name || '(none given)'}.` }, 'Not ticked');
+      const { fragment, scope } = found;
+      if (scope !== 'short') {
+        return done({ status: 'refused', detail: `${fragment.label} is long-term; only short-term lines (#smfN) can be ticked here. A long-term line's tick is the user's, in the Memory tab.` }, 'Not ticked');
+      }
+      if (fragment.first) {
+        return done({ status: 'refused', detail: `${fragment.label}, the summary, is always sent.` }, 'Not ticked');
+      }
+      // `on` is checked where it is kept: anything but true or false is refused there.
+      const result = ctx.sessions.updateShort(sessionId, fragment.id, { on: input?.on });
+      if (result.error) return done({ status: 'refused', detail: result.error }, 'Not ticked');
+      await flushed(scope);
+      changed();
+      return done({
+        status: input.on ? 'on' : 'off',
+        id: fragment.label,
+        detail: input.on ? 'Sent with every message in this conversation, from the next one on.' : 'Kept, but not sent from the next message on.',
+      }, `Ticked ${fragment.label} ${input.on ? 'on' : 'off'} · ${oneLine(fragment.text)}`);
+    });
+  }
+
   return {
     run(name, input) {
       if (name === LIST_MEMORY_TOOL) return list(input);
       if (name === ADD_MEMORY_TOOL) return add(input);
       if (name === UPDATE_MEMORY_TOOL) return update(input);
       if (name === REMOVE_MEMORY_TOOL) return remove(input);
+      if (name === TOGGLE_MEMORY_TOOL) return toggle(input);
       return null;
     },
   };

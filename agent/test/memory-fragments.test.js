@@ -9,7 +9,7 @@ import { createSessionStore } from '../src/sessions/store.js';
 import { readLong, listText, parseLabel, memoryLabel, FRAGMENT_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
 import { houseTools, createHouseCalls } from '../src/chat/house-tools.js';
 import {
-  LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, MEMORY_ADDS_PER_TURN,
+  LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL, MEMORY_ADDS_PER_TURN,
 } from '../src/chat/memory-tools.js';
 
 /**
@@ -391,7 +391,7 @@ test('the tools: offered by default, change and remove only once there is a line
   const memory = (list) => list.filter((n) => n.endsWith('_memory'));
   assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL], 'on in a new chat');
   store.addShort(chat.id, { text: 'something' });
-  assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL]);
+  assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL]);
   const update = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === UPDATE_MEMORY_TOOL);
   assert.deepEqual(update.input_schema.properties.id.enum, ['#smf2'], 'by number, and a first line is never offered to change');
   assert.deepEqual(memory(houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true }, delegated: true }).map((x) => x.name)), []);
@@ -474,6 +474,49 @@ test('list, update and remove: either list, by its #lmfN or #smfN; the first lin
   assert.equal((await run(REMOVE_MEMORY_TOOL, { id: '#lmf2' })).status, 'removed');
   assert.deepEqual(store.longList().map((f) => f.id), [CORE_ID]);
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => f.id), [SUMMARY_ID]);
+});
+
+test('toggle_memory (D448): a short-term line ticked off and on, this chat only; long-term and the summary refused', async (t) => {
+  const store = createSessionStore({ home: await withHome(t) });
+  const chat = store.create();
+  const other = store.create();
+  const { ctx, run, names, events } = toolKit(t, store, chat);
+  const memory = (list) => list.filter((n) => n.endsWith('_memory'));
+  store.update(chat.id, { shortMemory: 'the summary' });
+  store.addLong({ text: 'shared' });
+  assert.ok(!names().includes(TOGGLE_MEMORY_TOOL), 'not offered while the summary is the only short-term line');
+  store.addShort(chat.id, { text: 'call Ann at five' });
+  store.addShort(other.id, { text: 'the other chat' });
+  const offered = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === TOGGLE_MEMORY_TOOL);
+  assert.deepEqual(offered.input_schema.properties.id.enum, ['#smf2'], 'short-term only, never the summary, never long-term');
+  assert.deepEqual(offered.input_schema.required, ['id', 'on']);
+  assert.match(offered.description, /Short-term lines only/);
+
+  const off = await run(TOGGLE_MEMORY_TOOL, { id: '#smf2', on: false });
+  assert.deepEqual([off.status, off.id], ['off', '#smf2']);
+  assert.equal(store.memoryLists(chat.id).short[1].on, false);
+  assert.doesNotMatch(store.memoryFor(chat.id).short, /Ann/, 'no longer sent');
+  assert.equal(store.memoryLists(chat.id).short[1].text, 'call Ann at five', 'kept');
+  assert.match(store.memoryFor(other.id).short, /the other chat/, 'another chat as it was');
+  assert.equal((await run(LIST_MEMORY_TOOL)).short[1].on, false, 'list_memory shows the tick');
+  assert.match(events.filter((e) => e.type === 'tool_finished').at(-2).note, /^Ticked #smf2 off · call Ann at five/);
+
+  const on = await run(TOGGLE_MEMORY_TOOL, { id: 'smf2', on: true });
+  assert.equal(on.status, 'on');
+  assert.match(store.memoryFor(chat.id).short, /- #smf2 call Ann at five/);
+
+  assert.match((await run(TOGGLE_MEMORY_TOOL, { id: '#lmf2', on: false })).detail, /long-term; only short-term lines/);
+  assert.equal(store.memoryLists(chat.id).long[1].on, true, 'a long-term tick is not the model\'s');
+  assert.match((await run(TOGGLE_MEMORY_TOOL, { id: '#smf1', on: false })).detail, /the summary, is always sent/);
+  assert.equal((await run(TOGGLE_MEMORY_TOOL, { id: '#smf9', on: false })).status, 'missing');
+  assert.match((await run(TOGGLE_MEMORY_TOOL, { id: '#smf2', on: 'no' })).detail, /true or false/);
+  assert.equal((await run(TOGGLE_MEMORY_TOOL, { id: '#smf2' })).status, 'refused', 'no `on`');
+  assert.equal(store.memoryLists(chat.id).short[1].on, true, 'nothing refused changed the tick');
+
+  store.update(chat.id, { autoMemory: false });
+  assert.deepEqual(memory(names()), []);
+  assert.match((await run(TOGGLE_MEMORY_TOOL, { id: '#smf2', on: false })).detail, /switched off/);
+  assert.equal(store.memoryLists(chat.id).short[1].on, true);
 });
 
 test('the prompt: long-term first line and ticked lines, then the summary and ticked short-term lines; what the tools are told', async (t) => {

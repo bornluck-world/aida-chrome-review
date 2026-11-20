@@ -41,9 +41,10 @@ import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js'
  *     write one, never run one — only the user's tick in the Scheduler tab
  *     turns it on, and a change the model makes to its command, shell or time
  *     turns it off again.
- *   - **`list_memory`**, **`add_memory`**, **`update_memory`** and
- *     **`remove_memory`** (Memory tab, `session.autoMemory`, on unless turned
- *     off): read and change long-term and short-term memory (D399,
+ *   - **`list_memory`**, **`add_memory`**, **`update_memory`**,
+ *     **`remove_memory`** and **`toggle_memory`** (Memory tab,
+ *     `session.autoMemory`, on unless turned off): read and change long-term
+ *     and short-term memory (D399), tick short-term lines on or off (D448,
  *     chat/memory-tools.js).
  *
  * The rules `ask_agent` keeps, kept here too: never offered to a turn running

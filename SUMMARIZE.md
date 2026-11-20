@@ -444,6 +444,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D445](#d445) | The Chat List says which conversation an agent works for: `/manage` carries `workingFor` from the in-memory hold, every device is told when a hold begins or ends (`activity`, `working`), and the row shows a blue dot and "working for ‹parent›" ("compacting for ‹parent›" while amber) | 2026-11-19 |
 | [D446](#d446) | Choosing an agent by its instruction and memory: a new tool `list_agents`, offered wherever `ask_agent` is, answers each agent's title, model, whole instruction, own memory, long-term memory where it differs from the asker's, and whether it is free; read on demand rather than put in `ask_agent`'s description, which would cost the parent its cache on every agent's compaction | 2026-11-20 |
 | [D447](#d447) | `list_agents` uncut, without the model: each agent's instruction, memory and shared memory come back whole (the 12,000-character cut of D446 is gone), and `model` is no longer among its fields | 2026-11-20 |
+| [D448](#d448) | `toggle_memory`: the model ticks a short-term line (`#smf2` on) on or off for its chat; never a long-term line, whose tick stays the person's, nor the summary | 2026-11-20 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25138,3 +25139,36 @@ Checked:
   description, the instruction cut, the memory cut.
 - The related suites (`list-agents`, `ask-agent`, `agent-parallel`): 49
   tests, 0 failing. Full suite not run.
+
+## D448
+
+**`toggle_memory` ticks short-term lines.** 2026-11-20.
+
+Asked: the memory tools could not tick a line on or off. A first plan
+covered both lists, with a hash of the long-term list to catch a change
+made elsewhere; the person found it too complicated and limited the tool to
+short-term lines.
+
+**Now** (`memory-tools.js`):
+- `toggle_memory { id, on }`, offered with the other memory tools (same
+  rules: not while the Memory tab's switch is off, never to a turn running
+  as another chat's agent) once the chat has a short-term line besides the
+  summary. `id` is offered as the `#smf2` on names.
+- It sets that line's existing tick (`updateShort(…, { on })`), as the tab
+  does: off, the line is kept but not sent from the next message on. The
+  Memory tab redraws.
+- Refused: a `#lmfN` line (a long-term tick is the person's, in the tab),
+  `#smf1` (the summary is always sent), a line that doesn't exist, an `on`
+  that isn't true or false (checked by the store).
+- **Why short-term only:** a short-term line is its chat's alone, so no
+  other chat can change it under the model, and no stale check is needed.
+
+Checked:
+- **Tests** (`memory-fragments.test.js`): offered only once there is a
+  short-term line, by `#smf2` on; ticked off (not sent, still kept) and on
+  again; another chat untouched; each refusal; switched off.
+- **Mutations**, 6/6 caught: a long-term line allowed, the summary allowed,
+  the summary offered, `on` ignored, `on` forced to a boolean, the switch
+  ignored.
+- The related suites (`memory-fragments`, `memory-ui`, `subs`): 102 tests,
+  0 failing. Full suite not run.

@@ -1334,13 +1334,17 @@ every turn, long-term first:
 - **Copy to long-term** on a written summary adds it to long-term memory as a
   new line; the summary stays.
 - **The model keeps memory too**, with `list_memory`, `add_memory`,
-  `update_memory` and `remove_memory`, while the tab's tick **Let the model
+  `update_memory`, `remove_memory` and `toggle_memory`, while the tab's tick **Let the model
   keep memory** is on (it is by default). It adds short-term lines unless you
   say the memory is for every chat, and may save a fact you mention without
   being asked. It can't change either first line. A line it wrote says "by
   model". What it adds is sent from the next message on. It may add up to
   1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds as many lines
   as are added ([D402](SUMMARIZE.md#d402)).
+- **`toggle_memory`** lets the model tick a short-term line (`#smf2` on) on
+  or off, as you would in the tab: off, the line is kept but not sent. It
+  can't touch a long-term line's tick, which stays yours, or `#smf1`, the
+  summary, which is always sent ([D448](SUMMARIZE.md#d448)).
 - **Each line has a name**, `#lmf1`, `#lmf2` … for long-term and `#smf1`,
   `#smf2` … for short-term; the first line of each is 1. A line keeps its
   name when it is edited, ticked or moved, and a removed line's name is not

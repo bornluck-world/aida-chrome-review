@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### `toggle_memory` ticks short-term lines — 2026-11-20
+
+Settled in [D448](SUMMARIZE.md#d448). A fifth memory tool ticks a
+short-term line (`#smf2` on) on or off for its chat. Long-term ticks stay
+the person's, and the summary is always sent. Related tests only; full
+suite not run.
+
 ### `list_agents` uncut, without the model — 2026-11-20
 
 Settled in [D447](SUMMARIZE.md#d447). `list_agents` no longer answers each
