@@ -54,6 +54,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · After a restart, press Compact in the conversation of D451 (gemini-4-hydrogen-low, 24 lines with long command runs); it should be written, in one part or a few — D451
 - **easy** · Try D446 with a real model: a conversation with two or three agents of different instructions, asked a task that only one fits by its memory; it should call list_agents, then ask that one — D446
 - **easy** · Try D441's page with real keys at /drawboard (the agent side was tried live from the side panel): a picture asked in the board's chat, the Tray's tiles, + Add to layering, ↪ Go to chat, and the queued board_place and board_tick applied on opening — D441
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440

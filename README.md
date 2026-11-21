@@ -1698,6 +1698,13 @@ task) ([D445](SUMMARIZE.md#d445)).
   that refuses a part as too long has that part divided and asked again.
   It's kept only if every part is done, up to 32 parts. This applies to every
   Compact: the button, this list, and the automatic one.
+- **A summary that ends early is asked again in parts**
+  ([D451](SUMMARIZE.md#d451)). Summarising a long run of commands, a model
+  may carry on the work instead and try to run the next one; the request
+  offers no tools, so the reply ends empty. The transcript now goes as a
+  record not to carry on, and a part that still ends empty is divided and
+  asked again, up to three times. The error then says why it ended, in the
+  provider's words.
 - **× deletes** a conversation. It sits at the right end of the chips line,
   asks first, and is greyed out while a turn runs and for the last
   conversation.

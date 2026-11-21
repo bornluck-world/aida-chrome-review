@@ -43,6 +43,13 @@ import { log } from '../logger.js';
  * that stands between it and a request nothing will accept.
  */
 const MAX_CHARS = 4_000_000;
+
+/**
+ * How many times one compaction divides a part that ended early with nothing
+ * written, before it says so (D451). Each is a request that may have run for
+ * minutes, so not the 32 a part too long may take.
+ */
+const DERAILED_SPLITS = 3;
 /**
  * The largest text `/chat/count` will tokenize.
  *
@@ -577,6 +584,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   let thought = 0;
   let failure = null;
   let stopReason = null;
+  let stopDetail = null;
   // Whatever the caller gave us, or nothing at all. A compaction runs until it
   // finishes or until someone stops it; there is no clock here any more.
   const deadline = signal ?? new AbortController().signal;
@@ -627,7 +635,12 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // nothing about the cause. A 400, a refusal and a genuinely empty reply
       // are three different problems with three different fixes.
       if (event.type === 'error') failure = event;
-      if (event.type === 'done') stopReason = event.stopReason ?? stopReason;
+      if (event.type === 'done') {
+        stopReason = event.stopReason ?? stopReason;
+        // Why it ended, in the adapter's words (D451): a reply that ended on a
+        // tool call it could not make reads as empty without them.
+        if (typeof event.stopDetail === 'string' && event.stopDetail) stopDetail = event.stopDetail;
+      }
     }
   } catch (err) {
     // An abort here is the deadline, not the user: neither route has a client
@@ -669,7 +682,12 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // run out of budget mid-reasoning; one that refused has decided not to; one
     // that produced nothing at all has a third problem. Three fixes, so three
     // messages — and the stop reason is what tells them apart.
-    log.warn('summarise_empty', { provider: provider.name, model: asked, thoughtChars: thought, stopReason });
+    log.warn('summarise_empty', { provider: provider.name, model: asked, thoughtChars: thought, stopReason, stopDetail });
+    // Ended for a reason of its own that is not a refusal (D451): said in the
+    // adapter's words, not as thinking or silence, and the caller may split.
+    if (stopReason === 'other') {
+      return { status: 502, error: 'empty_summary', endedEarly: true, detail: `${asked} wrote nothing. ${stopDetail ?? 'It ended the reply early.'}` };
+    }
     const detail = stopReason === 'refusal'
       // Measured on claude-opus-5 over the claude-code path: the same request
       // is answered or refused depending on the *transcript*, not the
@@ -1446,9 +1464,12 @@ async function compactTranscript(ctx, body) {
   // What the summariser reads: the summary it writes from, if any, then the
   // conversation since. Every part after the first is written from the part
   // before it (D434), so the same words carry a summary forward either way.
-  const transcriptOf = (from, part) => (from
+  // Fenced in `<transcript>` (D451), so the model reads a record rather than a
+  // conversation it is in: with the instruction's last sentence, a transcript
+  // of commands no longer has Gemini carry on and call the next one.
+  const transcriptOf = (from, part) => `<transcript>\n${from
     ? `Summary of earlier conversation:\n${from}\n\nConversation since:\n\n${entriesText(part)}`
-    : entriesText(part));
+    : entriesText(part)}\n</transcript>`;
 
   /*
    * The instruction, which is the only part of the call that differs
@@ -1474,7 +1495,14 @@ async function compactTranscript(ctx, body) {
       ? ' The transcript opens with a summary of earlier conversation.'
         + ' Carry its facts forward into your summary; do not describe it'
         + ' or refer to it as a summary.'
-      : '');
+      : '')
+    // Measured on gemini-4-hydrogen (D451): summarising a long run of
+    // commands, it carried on the work instead and called `run_command`,
+    // which this request does not offer, and Google ended the reply empty
+    // (MALFORMED_FUNCTION_CALL), most times past ~20k tokens.
+    + ' The transcript is a record to summarise, not a conversation to'
+    + ' continue: do not run, call or carry on anything in it, and do not'
+    + ' call any tool. Answer with the summary as plain text only.';
 
   // The caller names its own compaction, so it can stop the one it started
   // rather than whatever happens to be running. An unnamed compaction still
@@ -1521,6 +1549,7 @@ async function compactTranscript(ctx, body) {
   let answer;
   let written = earlier;
   let done = 0;
+  let derailedSplits = 0;
   try {
     while (parts.length) {
       const part = parts[0];
@@ -1533,16 +1562,21 @@ async function compactTranscript(ctx, body) {
         maxTokens,
       });
       if (asked.error) {
-        const halves = tooLongForModel(asked) && asked.error !== 'compact_stopped' ? splitInTwo(part) : null;
+        // Ended early with nothing written (D451): the model reached for a
+        // tool, say. A smaller part is asked again, as a part too long is: in
+        // the measured case every part of ~14k tokens or less was answered.
+        const derailed = asked.endedEarly === true && derailedSplits < DERAILED_SPLITS;
+        const halves = (tooLongForModel(asked) || derailed) && asked.error !== 'compact_stopped' ? splitInTwo(part) : null;
         if (halves && done + parts.length + 1 <= SUMMARY_PARTS_MAX) {
+          if (derailed) derailedSplits += 1;
           parts.splice(0, 1, ...halves);
-          log.info('compact_part_split', { provider: provider.name, model, done, left: parts.length });
+          log.info('compact_part_split', { provider: provider.name, model, done, left: parts.length, why: derailed ? 'ended_early' : 'too_long' });
           continue;
         }
         const more = done + parts.length > 1;
         answer = {
           ...asked,
-          detail: halves
+          detail: halves && !asked.endedEarly
             ? `It is too long for ${model ?? provider.name} even in ${SUMMARY_PARTS_MAX} parts. ${asked.detail ?? ''}`.trim()
             : more ? `Part ${done + 1} of ${done + parts.length}: ${asked.detail ?? ''}`.trim() : asked.detail,
         };

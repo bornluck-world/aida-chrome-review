@@ -302,7 +302,8 @@ test('the previous summary goes up with the transcript, to be superseded', async
 
   // A first compaction has no earlier summary, and is not told about one.
   await api(agent, '/chat/compact', { provider: 'stub', messages: [{ role: 'user', content: 'hello' }] });
-  assert.equal(asked.messages[0].content, 'User: hello');
+  // Fenced as a record, not a conversation to carry on (D451).
+  assert.equal(asked.messages[0].content, '<transcript>\nUser: hello\n</transcript>');
   assert.ok(!/Carry its facts forward/.test(asked.system));
 });
 

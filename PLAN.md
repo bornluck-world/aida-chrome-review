@@ -16,6 +16,17 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A conversation that would not compact — 2026-11-22
+
+Settled in [D451](SUMMARIZE.md#d451). `gemini-4-hydrogen` summarising a long
+run of commands carried on the work and called `run_command`, which the
+summary request does not offer, so Google ended the reply empty
+(`MALFORMED_FUNCTION_CALL`) and the error said "spent the whole reply
+thinking". The transcript is now fenced as a record, the instruction says
+not to call anything, a part that ends early is divided and asked again (up
+to three times), and the error quotes the provider's reason. Needs an agent
+restart; then try Compact in that conversation.
+
 ### A failed compaction names the right model — 2026-11-22
 
 Settled in [D450](SUMMARIZE.md#d450). A compaction that failed named the

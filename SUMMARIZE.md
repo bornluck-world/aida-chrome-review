@@ -447,6 +447,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D448](#d448) | `toggle_memory`: the model ticks a short-term line (`#smf2` on) on or off for its chat; never a long-term line, whose tick stays the person's, nor the summary | 2026-11-20 |
 | [D449](#d449) | The live mark's click refreshes the open chat's model row, name and compaction whatever the panel last saw, redraws the bar under the chat, reloads Settings; the picker's • also marks a chat working as an agent or compacting | 2026-11-20 |
 | [D450](#d450) | A failed compaction names the conversation's model it was sent to: its error and log read `provider.model`, the provider's shared pick (often another chat's), while the request went to the conversation's model | 2026-11-22 |
+| [D451](#d451) | A compaction that ended early on a tool call: Gemini, summarising a long run of commands, carried on and called `run_command`, which the summary request does not offer, and Google ended the reply empty (`MALFORMED_FUNCTION_CALL`); now the transcript is fenced as a record, the instruction says not to call anything, a part that ends early is divided and asked again (at most 3 times), and the error quotes the provider's reason | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25260,3 +25261,62 @@ Checked:
   `chat-model`, and both requests went to it.
 - **Mutation check:** naming `provider.model` again is caught.
 - `chat.test.js`, `compaction.test.js`, `compact-split.test.js`: 72 passing.
+
+## D451
+
+**A conversation that would not compact.** 2026-11-22.
+
+Asked: "check on this conversation-c-mwqqzc4t-v79q; why cannot compact".
+Looked at its metadata only (sizes, counts, models), not its text.
+
+**Measured:**
+- Not locked, no turn running, 24 lines to compact, `compactable`. Its
+  largest line is a message with two pasted pictures (~650 KB of base64), but
+  compaction puts "[an image was attached here]" in their place: the request
+  is ~44k estimated tokens, in a 1,048,576-token window with 262,144 out.
+- The panel's request, sent again to `/chat/compact` without the
+  conversation (so nothing was kept): `empty_summary`, "spent the whole reply
+  thinking (297 characters of reasoning) and wrote nothing", after 258 s on
+  `gemini-4-hydrogen-low` (the message named `gemini-3.8-flash-high`: D450,
+  not yet restarted). On `-xhigh`, which wrote the three summaries before:
+  the same, after 79 s. A two-line transcript: answered in 3–5 s on both.
+- Divided: every range up to ~13.6k estimated tokens was answered, every one
+  from ~22k ended empty, whichever lines it held.
+- Through the adapter directly, for the stop reason the route does not pass
+  on: `stopReason: other`, Google's `MALFORMED_FUNCTION_CALL`. The model had
+  begun a `run_command` call: the next command of the conversation it was
+  summarising. The request offers no tools.
+
+**Why:** a summary request is the transcript as one user message, and a long
+run of commands reads as work in progress, which Gemini carried on instead of
+describing; with no tools offered, Google ended the reply with no text. The
+route then reported it as thinking with nothing written, because a reply
+with any reasoning in it took that message whatever its stop reason, and the
+adapter's `stopDetail` was dropped.
+
+**Now** (`routes/chat.js`):
+- The transcript goes inside `<transcript>` … `</transcript>`, and the
+  instruction ends: "The transcript is a record to summarise, not a
+  conversation to continue: do not run, call or carry on anything in it, and
+  do not call any tool. Answer with the summary as plain text only."
+  Measured through the adapter on the failing range: two of two answered with
+  the sentence alone; the whole tail one of two with the sentence, three of
+  three with the sentence and the fence.
+- A reply that ends empty with `stopReason: other` (an early end that is not
+  a refusal) is `empty_summary` with `endedEarly`, and its detail is
+  "‹model› wrote nothing. ‹the adapter's stopDetail›".
+- Such a part is divided and asked again, as a part too long is (D434), at
+  most three times in one compaction (`DERAILED_SPLITS`), since each may have
+  run for minutes; then the error is said, and nothing is kept.
+- The log line `summarise_empty` carries `stopDetail`; `compact_part_split`
+  says `why`.
+
+Checked:
+- **Tests** (`compact-split.test.js`): the fence and the instruction; a whole
+  that ends early, then its halves answered (two parts kept); one that always
+  ends early stops after the whole and three divisions, with the adapter's
+  words and nothing kept. The fence in the D434 and first-compaction tests.
+- `chat.test.js`, `compaction.test.js`, `compact-split.test.js`: 75 passing.
+- **Full suite** on Windows (with D450): 2,627 total, 2,593 passing, 0
+  failing, 34 skipped.
+- Not yet tried through the agent on that conversation: it needs a restart.

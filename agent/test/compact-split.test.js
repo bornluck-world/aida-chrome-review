@@ -186,7 +186,7 @@ test('D434: too big for one request, it is done in parts, in order, each from th
   assert.doesNotMatch(seen[0].text, /Summary of earlier conversation/);
   assert.doesNotMatch(seen[0].system, /opens with a summary/);
   for (let n = 1; n < 4; n += 1) {
-    assert.match(seen[n].text, new RegExp(`^Summary of earlier conversation:\\nsummary ${n}\\n\\nConversation since:\\n\\nUser: question `));
+    assert.match(seen[n].text, new RegExp(`^<transcript>\\nSummary of earlier conversation:\\nsummary ${n}\\n\\nConversation since:\\n\\nUser: question `));
     assert.match(seen[n].system, /Carry its facts forward/);
   }
   // Every turn once, in order, and each part opens on a question.
@@ -228,7 +228,7 @@ test('D434: one message bigger than a part is cut in two, each half saying so', 
   const res = await compact(agent, s.id);
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.ok(seen.length >= 2);
-  assert.match(seen[0].text, /\[This message continues in the next part\.\]$/);
+  assert.match(seen[0].text, /\[This message continues in the next part\.\]\n<\/transcript>$/);
   assert.match(seen[1].text, /Conversation since:\n\nAssistant \(continued\): row \d+ /);
 });
 
@@ -305,4 +305,73 @@ test('D434: Codex reports a response that failed mid-stream, as context_length_e
   assert.equal(failed.message, 'Codex: Your input exceeds the context window of this model. (context_length_exceeded)');
   assert.equal(tooLongForModel({ error: failed.code, detail: failed.message }), true);
   assert.equal(events.some((e) => e.type === 'text'), false, 'nothing read after the failure');
+});
+
+/* ---------- a reply that ended early on a tool call (D451) ---------- */
+
+/**
+ * A summariser that, past `over` characters of transcript, ends the reply
+ * empty as Gemini does when it calls a tool it was not offered.
+ */
+function derailing(over) {
+  const seen = [];
+  const provider = {
+    name: 'sum', type: 'stub', model: 'sum-1', supportsTools: false,
+    models: [{ id: 'sum-1', contextTokens: 1_000_000, maxOutputTokens: 2_500 }],
+    async *stream({ messages, system }) {
+      const text = messages[0].content;
+      seen.push({ text, system });
+      if (text.length > over) {
+        yield { type: 'thinking', text: 'carrying on' };
+        yield { type: 'done', stopReason: 'other', stopDetail: 'Google stopped the reply (MALFORMED_FUNCTION_CALL): the model wrote a tool call that could not be read.' };
+        return;
+      }
+      yield { type: 'text', text: `summary ${seen.length}` };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+  return { provider, seen };
+}
+
+test('D451: the transcript goes fenced, and the instruction says not to carry it on or call a tool', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider, seen } = summariser();
+  withProvider(agent, provider);
+  const s = conversation(agent, 2, 50);
+  const res = await compact(agent, s.id);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.match(seen[0].text, /^<transcript>\nUser: question 0\n[\s\S]*\n<\/transcript>$/);
+  assert.match(seen[0].system, /a record to summarise, not a conversation to continue/);
+  assert.match(seen[0].system, /do not call any tool\. Answer with the summary as plain text only\.$/);
+});
+
+test('D451: a part that ends early with nothing written is divided and asked again', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  // Fits one request by size; the whole ends early, each half does not.
+  const s = conversation(agent, 4, 1_000);
+  const { provider, seen } = derailing(15_000);
+  withProvider(agent, provider);
+  const res = await compact(agent, s.id);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.ok(seen[0].text.length > 15_000, 'asked whole first');
+  assert.equal(seen.length, 3, 'then its two halves');
+  assert.equal(agent.ctx.sessions.get(s.id).compactions[0].parts, 2);
+});
+
+test('D451: one that keeps ending early stops after three divisions and says why, in the adapter\'s words', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const s = conversation(agent, 4, 1_000);
+  const { provider, seen } = derailing(0);
+  withProvider(agent, provider);
+  const res = await compact(agent, s.id);
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error, 'empty_summary');
+  assert.equal(seen.length, 4, 'the whole, then three divisions of the first part');
+  assert.match(res.body.detail, /sum-1 wrote nothing\. Google stopped the reply \(MALFORMED_FUNCTION_CALL\)/);
+  assert.doesNotMatch(res.body.detail, /spent the whole reply thinking|too long/);
+  assert.equal(agent.ctx.sessions.get(s.id).compactions?.length ?? 0, 0, 'nothing kept');
 });
