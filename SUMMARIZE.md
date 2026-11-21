@@ -446,6 +446,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D447](#d447) | `list_agents` uncut, without the model: each agent's instruction, memory and shared memory come back whole (the 12,000-character cut of D446 is gone), and `model` is no longer among its fields | 2026-11-20 |
 | [D448](#d448) | `toggle_memory`: the model ticks a short-term line (`#smf2` on) on or off for its chat; never a long-term line, whose tick stays the person's, nor the summary | 2026-11-20 |
 | [D449](#d449) | The live mark's click refreshes the open chat's model row, name and compaction whatever the panel last saw, redraws the bar under the chat, reloads Settings; the picker's • also marks a chat working as an agent or compacting | 2026-11-20 |
+| [D450](#d450) | A failed compaction names the conversation's model it was sent to: its error and log read `provider.model`, the provider's shared pick (often another chat's), while the request went to the conversation's model | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25229,3 +25230,33 @@ Checked:
 - Related suites (`live-refresh`, `refresh-turn`, `ask-agent`, `chat-ui`,
   `live-wake`, `switch-mid-turn`, `chat-busy`, `manage-ui`, `chat-api`): 245
   tests, 0 failing. Full suite not run.
+
+## D450
+
+**A failed compaction names the right model.** 2026-11-22.
+
+Asked: "why the compact is not following the model that in chat
+conversation" — seen in a compaction's error message, which named another
+model.
+
+**Why:** `askForSummary` (`routes/chat.js`) sends the request with the model
+the caller named: the conversation's, from the panel's Compact, the Chat
+List's, and the compaction after an agent's or a scheduled task. But every
+message it builds on a failure, and every log line, read `provider.model`:
+the provider's shared pick, which is whichever model that provider was last
+pointed at, often for another conversation. So a chat on one model failed to
+compact on that model, and the error said another had failed. Checked in the
+saved records: every summary since 2026-11-13 was written by the
+conversation's model, and the adapters call the model they are given.
+
+**Now:** the error and the log name the model the request went to (`model`,
+else the provider's when none was named): a provider's error (`‹model›: …`),
+a refusal, a reply spent thinking, an empty reply, a stop; the thrown failure's
+log line carries the model too.
+
+Checked:
+- **Test** (`chat.test.js`): a compaction named `chat-model` on a provider
+  pointed at `shared-pick` fails, then comes back empty; both errors name
+  `chat-model`, and both requests went to it.
+- **Mutation check:** naming `provider.model` again is caught.
+- `chat.test.js`, `compaction.test.js`, `compact-split.test.js`: 72 passing.

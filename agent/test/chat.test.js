@@ -1117,6 +1117,39 @@ test('an ordinary empty reply still says so, and names the stop reason it had', 
   assert.match(body.detail, /quiet-1 returned nothing\./, 'a plain end_turn needs no parenthetical');
 });
 
+test("a failed compaction names the conversation's model it was sent to, not the provider's shared pick", async (t) => {
+  // Seen live: a chat on one model compacted on it, and the error named
+  // another, the one the shared provider was last pointed at.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+
+  const sentTo = [];
+  withProvider(agent, {
+    name: 'stub', type: 'stub', model: 'shared-pick',
+    async *stream({ model }) {
+      sentTo.push(model);
+      if (sentTo.length === 1) yield { type: 'error', code: 'backend_error', message: 'HTTP 500' };
+      else yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+
+  const compact = async () => {
+    const res = await agent.fetch('/chat/compact', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ provider: 'stub', model: 'chat-model', messages: [{ role: 'user', content: 'hello' }] }),
+    });
+    return res.json();
+  };
+
+  const failed = await compact();
+  assert.equal(failed.detail, 'chat-model: HTTP 500');
+  const empty = await compact();
+  assert.equal(empty.detail, 'chat-model returned nothing.');
+  assert.deepEqual(sentTo, ['chat-model', 'chat-model'], 'and it was sent there');
+});
+
 for (const [label, metadata, expected] of [
   ['named luna beats provider and other models', { models: [{ id: 'other', maxOutputTokens: 65536 }, { id: 'chosen', maxOutputTokens: 128000 }], maxOutputTokens: 2048, describe: () => ({ maxOutputTokens: 4096 }) }, 102400],
   ['gemini rounds down', { models: [{ id: 'chosen', maxOutputTokens: 65536 }] }, 52428],

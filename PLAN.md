@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A failed compaction names the right model — 2026-11-22
+
+Settled in [D450](SUMMARIZE.md#d450). A compaction that failed named the
+provider's shared model in its error, not the conversation's model it had
+been sent to. The request already went to the conversation's model; only the
+message (and the log) named the other. Needs an agent restart.
+
 ### The live mark refreshes the model, compaction and Settings — 2026-11-20
 
 Settled in [D449](SUMMARIZE.md#d449). A click on the live mark now applies

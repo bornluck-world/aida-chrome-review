@@ -581,6 +581,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // finishes or until someone stops it; there is no clock here any more.
   const deadline = signal ?? new AbortController().signal;
   const startedAt = Date.now();
+  // The model the request goes to, which is what a failure names: the
+  // conversation's, not the provider's shared pick, which is whichever model
+  // that provider was last pointed at, often for another chat.
+  const asked = model ?? provider.model;
   const stopped = () => ({
     status: 409,
     error: 'compact_stopped',
@@ -630,10 +634,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // stream to disconnect. Reporting it as a provider failure would blame the
     // model for a rule we imposed.
     if (deadline.aborted) {
-      log.info('summarise_stopped', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+      log.info('summarise_stopped', { provider: provider.name, model: asked, ms: Date.now() - startedAt });
       return stopped();
     }
-    log.warn('summarise_failed', { provider: provider.name, code: err?.code, message: err?.message });
+    log.warn('summarise_failed', { provider: provider.name, model: asked, code: err?.code, message: err?.message });
     return { status: 502, error: err?.code ?? 'compact_failed', detail: err?.message };
   }
 
@@ -643,7 +647,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // a summary cut mid-sentence is worse than none — it looks complete and is
   // missing whatever came after the cut.
   if (deadline.aborted) {
-    log.info('summarise_stopped', { provider: provider.name, model: provider.model, ms: Date.now() - startedAt });
+    log.info('summarise_stopped', { provider: provider.name, model: asked, ms: Date.now() - startedAt });
     return stopped();
   }
 
@@ -651,11 +655,11 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // silence. `gpt-6-astra returned nothing` was the report for an HTTP 400
   // naming the parameter that caused it.
   if (failure) {
-    log.warn('summarise_provider_error', { provider: provider.name, model: provider.model, code: failure.code });
+    log.warn('summarise_provider_error', { provider: provider.name, model: asked, code: failure.code });
     return {
       status: 502,
       error: failure.code ?? 'compact_failed',
-      detail: `${provider.model}: ${failure.message ?? 'the provider reported an error'}`,
+      detail: `${asked}: ${failure.message ?? 'the provider reported an error'}`,
     };
   }
 
@@ -665,7 +669,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // run out of budget mid-reasoning; one that refused has decided not to; one
     // that produced nothing at all has a third problem. Three fixes, so three
     // messages — and the stop reason is what tells them apart.
-    log.warn('summarise_empty', { provider: provider.name, model: provider.model, thoughtChars: thought, stopReason });
+    log.warn('summarise_empty', { provider: provider.name, model: asked, thoughtChars: thought, stopReason });
     const detail = stopReason === 'refusal'
       // Measured on claude-opus-5 over the claude-code path: the same request
       // is answered or refused depending on the *transcript*, not the
@@ -673,10 +677,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // where a shorter one was summarised. So this is about the conversation
       // being compacted, and pointing at the prompt would send someone the
       // wrong way.
-      ? `${provider.model} refused to summarise this conversation. That is a decision about the transcript rather than about the request — compact a different range, or use another model for this one.`
+      ? `${asked} refused to summarise this conversation. That is a decision about the transcript rather than about the request — compact a different range, or use another model for this one.`
       : thought
-        ? `${provider.model} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote nothing. Lower its reasoning effort in Tools, or try a shorter one.`
-        : `${provider.model} returned nothing${stopReason && stopReason !== 'end_turn' ? ` (${stopReason})` : ''}.`;
+        ? `${asked} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote nothing. Lower its reasoning effort in Tools, or try a shorter one.`
+        : `${asked} returned nothing${stopReason && stopReason !== 'end_turn' ? ` (${stopReason})` : ''}.`;
     return { status: 502, error: stopReason === 'refusal' ? 'compact_refused' : 'empty_summary', detail };
   }
   return { summary };
