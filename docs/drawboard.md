@@ -621,7 +621,8 @@ way.
 | `board_generator`: add, change, remove; checked against its image model | ✓ applied now | — |
 | `board_size`: larger only once sized | ✓ applied now | — |
 | `board_tray`: remove | ✓ | — |
-| `board_place`, `board_tick` | ✓ (placing needs the page) | — |
+| `board_add`: paint, mask, text, a Tray picture (D453) | ✓ applied now | — |
+| `board_place`, `board_tick` | ✓ applied now | — |
 
 **Ids:** layers `#l001`…, Tray pictures `#ti1`…, generators `#g1`… (sections
 until D452: `s1` is read as `g1`, a default "Section 1" as "Generator 1").
@@ -636,8 +637,18 @@ changes nothing more. A save from a page that has not taken it is refused
 (409) until it has. A board never opened keeps its last 500 queued actions,
 the agent's own going first.
 
-**Still to build:** new layers and text from the chat (step 2); drawing,
-masks by outline and export from the chat, waiting for an open page (step 3).
+**New layers (D453).** The agent gives the id (`nextId`), writes the
+layer, and queues an `add` with every layer it made (a placement mask too,
+for the first text or picture) and where (`above`). A paint layer or a mask
+needs no pixels. A Tray picture that is a PNG is copied as the layer's
+pixels; any other is drawn by the page from the Tray (`from.tray`). A text
+layer's size is estimated; the page draws it with its font, measures it and
+sets the true size, its centre kept, and draws it again when its words,
+font, size or colour change (the agent drops its old pixels). An open page
+that made a layer under the same id meanwhile gives its own the next one.
+
+**Still to build:** drawing, masks by outline and export from the chat,
+waiting for an open page (step 3).
 
 ## Not in v1
 

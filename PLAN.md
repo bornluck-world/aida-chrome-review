@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard from the chat, step 2 — 2026-11-22
+
+Settled in [D453](SUMMARIZE.md#d453). `board_add` adds a drawing layer, a
+mask, text or a Tray picture, applied by the agent with the new layer's id;
+`board_place` now does the same; `board_layer` changes a text layer's words,
+font, size and colour. The page draws text, and a picture that is not a
+PNG, when it has the board open. Next: drawing and export from the chat
+(step 3).
+
 ### The drawboard from the chat, step 1 — 2026-11-22
 
 Settled in [D452](SUMMARIZE.md#d452). A Drawboard tick in Chat → Tools (off

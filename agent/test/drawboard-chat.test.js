@@ -227,20 +227,23 @@ test('a mask must be one, ticked, rendered, and with a picture to change', async
 
 /* ---------- the model's actions ---------- */
 
-test('board_place takes a Tray picture by its path; board_tick layers by id; both wait for the page (D441)', async (t) => {
+test('board_place takes a Tray picture by its path; board_tick layers by id; both applied by the agent and queued for the page (D441, D452)', async (t) => {
   const { home, ctx } = setup(t);
   assert.match(placeOnBoard(ctx, ID, { picture: 'x' }).payload.detail, /no drawboard/);
   await board(home, { layers: [L(1), L(2, 'mask')], sections: [] });
+  mkdirSync(join(home, 'downloads'), { recursive: true });
+  writeFileSync(join(home, 'downloads', 'a.png'), png(8, 8));
   const [pic] = addToTray(ID, [{ path: join(home, 'downloads', 'a.png'), stored: 'a.png', name: 'cat.png', section: 'Anime' }], { home });
   assert.match(placeOnBoard(ctx, ID, { picture: 'nothing.png' }).payload.detail, /not in this board's Tray/);
   const placed = placeOnBoard(ctx, ID, { picture: pic.path });
   assert.equal(placed.payload.status, 'added');
+  assert.equal(placed.payload.layer, '#l003');
   assert.match(tickOnBoard(ctx, ID, { layers: ['l009'], tick: true }).payload.detail, /Not on this board: #l009/);
   assert.equal(tickOnBoard(ctx, ID, { layers: ['#l002'], tick: true }).payload.status, 'updated');
   const ops = readOps(ID, home);
-  assert.deepEqual(ops.ops.map((o) => [o.n, o.op]), [[1, 'place'], [2, 'tick']]);
-  assert.deepEqual([ops.ops[0].tray, ops.ops[0].name], [pic.n, 'Anime 1']);
-  assert.deepEqual(boardSummary(ID, home).ticked, 1, 'the pending tick counted');
+  assert.deepEqual(ops.ops.map((o) => [o.n, o.op, o.applied]), [[1, 'add', true], [2, 'tick', true]]);
+  assert.deepEqual([ops.ops[0].layers[0].from, ops.ops[0].layers[0].name], [{ tray: pic.n }, 'Anime 1']);
+  assert.deepEqual(boardSummary(ID, home).ticked, 1, 'the tick, in the board');
 });
 
 test('the page cannot save over the model’s actions it has not applied; acknowledged, they go', async (t) => {

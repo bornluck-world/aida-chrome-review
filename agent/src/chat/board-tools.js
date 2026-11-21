@@ -1,10 +1,11 @@
-import { readFileSync, realpathSync } from 'node:fs';
-import { sep } from 'node:path';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { dirname, sep } from 'node:path';
 
 import {
-  BoardError, SECTIONS_MAX, changeBoard, generatorId, hasBoard, layerCentre, layerPath, nextGeneratorId,
-  readBoardSync, readOps, readTray, removeFromTray,
+  BoardError, SECTIONS_MAX, TEXT_FONTS, changeBoard, generatorId, hasBoard, layerCentre, layerPath, listFontsSync,
+  nextGeneratorId, readBoardSync, readOps, readTray, removeFromTray,
 } from '../boards.js';
+import { imageDimensions } from './image-dims.js';
 import { isSessionId } from '../sessions/store.js';
 import { downloadsDir } from '../downloads.js';
 import { imageFamily, imageParamsTable, openrouterSpec } from './image-params.js';
@@ -31,7 +32,8 @@ export const BOARD_LAYER_TOOL = 'board_layer';
 export const BOARD_GENERATOR_TOOL = 'board_generator';
 export const BOARD_SIZE_TOOL = 'board_size';
 export const BOARD_TRAY_TOOL = 'board_tray';
-export const BOARD_EDIT_TOOLS = [BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL];
+export const BOARD_ADD_TOOL = 'board_add';
+export const BOARD_EDIT_TOOLS = [BOARD_LAYER_TOOL, BOARD_ADD_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL];
 
 /** The Tools tab's tick (D452): off until ticked. */
 export const boardOffered = (session) => Boolean(session?.id) && session.autoBoard === true;
@@ -300,7 +302,25 @@ export function changeLayer(ctx, sessionId, input = {}) {
   }
   const set = {};
   for (const k of LAYER_SETTINGS) if (input[k] !== undefined) set[k] = input[k];
-  if (Object.keys(set).length) steps.push({ change: { op: 'layer', id, set }, said: `#${id}: ${Object.keys(set).join(', ')} changed.` });
+  // A text layer's words, font, size and colour (D452): `color` is its text's colour.
+  const kind = readBoardSync(sessionId, homeOf(ctx))?.layers.find((l) => l.id === id)?.kind;
+  if (kind === 'text') {
+    const t = {};
+    if (input.text !== undefined) t.value = input.text;
+    if (input.font !== undefined) {
+      if (!fontChoices(ctx).includes(input.font)) return refusedChange(`The font is one of ${fontChoices(ctx).join(', ')}.`);
+      t.font = input.font;
+    }
+    if (input.font_size !== undefined) t.size = Number(input.font_size);
+    if (set.color !== undefined) { t.color = set.color; delete set.color; }
+    if (Object.keys(t).length) set.text = t;
+  } else if (input.text !== undefined || input.font !== undefined || input.font_size !== undefined) {
+    return refusedChange(`#${id} is not a text layer: only text has words, a font and a size.`);
+  }
+  if (Object.keys(set).length) {
+    const named = Object.keys(set).flatMap((k) => (k === 'text' ? Object.keys(set.text).map((w) => ({ value: 'words', font: 'font', size: 'font size', color: 'text colour' })[w]) : [k]));
+    steps.push({ change: { op: 'layer', id, set }, said: `#${id}: ${named.join(', ')} changed.` });
+  }
   if (!steps.length) return refusedChange('Nothing to change was given.');
   const said = [];
   for (const step of steps) {
@@ -397,6 +417,94 @@ export function changeSize(ctx, sessionId, input = {}) {
   return applied(ctx, sessionId, { op: 'size', width, height }, `The board is ${Math.round(width)}×${Math.round(height)}.`);
 }
 
+/**
+ * A Tray picture as a new layer (D452): applied by the agent, its pixels
+ * copied to the layer when they are a PNG; otherwise the page takes them
+ * from the Tray when it has the board open. `{ payload, note }`.
+ */
+export function addTrayPicture(ctx, sessionId, { picture, name, above = null, tick = false } = {}) {
+  const home = homeOf(ctx);
+  const n = trayNumberOf(picture) ?? trayByPath(home, sessionId, picture);
+  const found = n ? readTray(sessionId, home).pictures.find((p) => p.n === n) : null;
+  if (!found) return refusedChange(`${picture ?? '(none given)'} is not in this board's Tray: name a picture by its id, as #ti3.`, 'Not placed');
+  const where = pictureOf(ctx, sessionId, 'tray', found);
+  if (where.why) return refusedChange(where.why, 'Not placed');
+  let bytes = null;
+  try { bytes = readFileSync(where.path); } catch { return refusedChange('The picture could not be read.', 'Not placed'); }
+  const dims = Number.isInteger(found.width) && Number.isInteger(found.height) ? { width: found.width, height: found.height } : imageDimensions(bytes);
+  if (!dims?.width || !dims?.height) return refusedChange('The picture\'s size could not be read.', 'Not placed');
+  const layerName = typeof name === 'string' && name.trim() ? name.trim() : (found.section ? `${found.section} ${found.n}` : `Picture ${found.n}`);
+  let done;
+  try {
+    done = changeBoard(sessionId, { op: 'add', kind: 'image', name: layerName, above, tick, picture: { tray: found.n, width: dims.width, height: dims.height } }, home);
+  } catch (err) {
+    if (err instanceof BoardError) return refusedChange(err.message, 'Not placed');
+    throw err;
+  }
+  const layer = done.op.layers[0];
+  // A PNG is the layer's pixels as they are; anything else the page draws from the Tray.
+  if (imageTypeOf(bytes.subarray(0, 16)) === 'image/png') {
+    try {
+      const path = layerPath(sessionId, layer.id, home);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, bytes);
+    } catch { /* the page takes it from the Tray */ }
+  }
+  const sized = done.op.size ? ` The board took its size, ${done.op.size.width}×${done.op.size.height}, from it (its first picture).` : ' Fitted inside the board and centred.';
+  return {
+    payload: { status: 'added', layer: `#${layer.id}`, detail: `#ti${found.n} is on the board as #${layer.id} "${layer.name}".${sized} The user sees it at once with the board open, or when it opens.` },
+    note: `Placed #ti${found.n} as #${layer.id}`,
+  };
+}
+
+/** A Tray picture's number from the path generate_image gave, or null. */
+function trayByPath(home, sessionId, asked) {
+  const said = String(asked ?? '').trim();
+  if (!said) return null;
+  const base = said.split(/[\\/]/).pop();
+  return readTray(sessionId, home).pictures.find((p) => p.path === said || p.stored === base || p.name === base)?.n ?? null;
+}
+
+/** The fonts a text layer takes: the page's four, and every one uploaded. */
+export function fontChoices(ctx) {
+  let uploaded = [];
+  try { uploaded = listFontsSync(homeOf(ctx)); } catch { uploaded = []; }
+  return [...TEXT_FONTS, ...uploaded];
+}
+
+/** `board_add`: a new paint, mask or text layer, or a Tray picture, on this conversation's board. */
+export function addToBoard(ctx, sessionId, input = {}) {
+  const home = homeOf(ctx);
+  if (!home) return refusedChange('The board store is not available.', 'Not added');
+  const kind = input.kind === 'picture' ? 'image' : input.kind;
+  const above = input.above === undefined ? null : layerIdOf(input.above);
+  if (input.above !== undefined && !above) return refusedChange('`above` is a layer id, as #l002.', 'Not added');
+  if (kind === 'image') return addTrayPicture(ctx, sessionId, { picture: input.picture, name: input.name, above, tick: input.tick === true });
+  const change = { op: 'add', kind, name: input.name, above, tick: input.tick === true };
+  if (kind === 'mask') Object.assign(change, { color: input.color, description: input.description });
+  if (kind === 'text') {
+    if (input.font !== undefined && !fontChoices(ctx).includes(input.font)) return refusedChange(`The font is one of ${fontChoices(ctx).join(', ')}.`, 'Not added');
+    Object.assign(change, { text: { value: input.text, font: input.font, size: input.font_size, color: input.color }, centre: input.centre });
+  }
+  let done;
+  try {
+    done = changeBoard(sessionId, change, home);
+  } catch (err) {
+    if (err instanceof BoardError) return refusedChange(err.message, 'Not added');
+    throw err;
+  }
+  const layer = done.op.layers[0];
+  const what = { paint: 'a drawing layer', mask: `a mask (${layer.color})`, text: 'a text layer' }[kind];
+  return {
+    payload: {
+      status: 'added',
+      layer: `#${layer.id}`,
+      detail: `#${layer.id} "${layer.name}" is on the board, ${what}${kind === 'text' ? '; the board draws its words when it is open, and sets its exact size' : ''}.`,
+    },
+    note: `Added #${layer.id}`,
+  };
+}
+
 /** `board_tray`: a Tray picture taken out of the Tray; its file stays in Manage → Image. */
 export function changeTray(ctx, sessionId, input = {}) {
   const home = homeOf(ctx);
@@ -438,11 +546,13 @@ export function boardReadTool() {
 
 function editTools(ctx) {
   const models = pictureChoices(ctx).map((c) => `${c.model} (${c.provider})`).join(', ') || '(none: no picture model is ticked on a key)';
+  const fonts = fontChoices(ctx).join(', ');
   return [
     {
       name: BOARD_LAYER_TOOL,
       description: 'Change one layer of this conversation\'s drawboard, applied at once: its name, eye (`visible`), tick, opacity, where it is (`centre`, in board pixels), '
-        + '`scale` and `rotation` (degrees, about its centre); a mask\'s `color` (#rrggbb) and `description`; its place in the order (`move`: top, bottom, above or below `of`); or `delete` it. '
+        + '`scale` and `rotation` (degrees, about its centre); a mask\'s `color` (#rrggbb) and `description`; a text layer\'s `text`, `font`, `font_size` and `color`; '
+        + 'its place in the order (`move`: top, bottom, above or below `of`); or `delete` it. '
         + 'A ticked layer goes to you and to generate_image with each message. Read the board first for the ids.',
       input_schema: {
         type: 'object',
@@ -455,13 +565,41 @@ function editTools(ctx) {
           centre: { type: 'array', items: { type: 'number' }, description: '[x, y]: where its centre goes, in board pixels.' },
           scale: { type: 'number', description: '1 is its own size.' },
           rotation: { type: 'number', description: 'Degrees, clockwise, about its centre.' },
-          color: { type: 'string', description: 'A mask\'s colour, #rrggbb.' },
+          color: { type: 'string', description: 'A mask\'s colour, or a text layer\'s, #rrggbb.' },
           description: { type: 'string', description: 'A mask\'s description: what is to happen in its area.' },
+          text: { type: 'string', description: 'A text layer\'s words.' },
+          font: { type: 'string', description: `A text layer's font: ${fonts}.` },
+          font_size: { type: 'number', description: 'A text layer\'s letter size, in board pixels.' },
           move: { type: 'string', enum: ['top', 'bottom', 'above', 'below'] },
           of: { type: 'string', description: 'For move above or below: the other layer\'s id.' },
           delete: { type: 'boolean', description: 'true: delete the layer (the user can undo it on the board while it is open).' },
         },
         required: ['layer'],
+      },
+    },
+    {
+      name: BOARD_ADD_TOOL,
+      description: 'Add a layer to this conversation\'s drawboard, applied at once, on top or `above` a layer: `paint` (an empty drawing layer, the board\'s size), '
+        + '`mask` (an empty mask: its `color`, and `description` of what is to happen in its area; draw its area with board_draw), '
+        + '`text` (its `text`, `font`, `font_size`, `color`, and `centre` in board pixels; the board\'s centre by default), '
+        + 'or `picture` (a Tray picture by its id, fitted inside the board and centred; the first picture on a board gives it its size). '
+        + 'Answers the new layer\'s id.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          kind: { type: 'string', enum: ['paint', 'mask', 'text', 'picture'] },
+          name: { type: 'string' },
+          above: { type: 'string', description: 'A layer id to put it above; on top by default.' },
+          tick: { type: 'boolean', description: 'Tick it, to go with each message.' },
+          color: { type: 'string', description: 'A mask\'s colour, or the text\'s, #rrggbb.' },
+          description: { type: 'string', description: 'A mask\'s description.' },
+          text: { type: 'string', description: 'The words, for text.' },
+          font: { type: 'string', description: `For text: ${fonts}.` },
+          font_size: { type: 'number', description: 'For text: the letter size in board pixels, 48 by default.' },
+          centre: { type: 'array', items: { type: 'number' }, description: 'For text: [x, y], where its centre goes.' },
+          picture: { type: 'string', description: 'For picture: a Tray picture\'s id, as #ti3.' },
+        },
+        required: ['kind'],
       },
     },
     {

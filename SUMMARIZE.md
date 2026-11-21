@@ -449,6 +449,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D450](#d450) | A failed compaction names the conversation's model it was sent to: its error and log read `provider.model`, the provider's shared pick (often another chat's), while the request went to the conversation's model | 2026-11-22 |
 | [D451](#d451) | A compaction that ended early on a tool call: Gemini, summarising a long run of commands, carried on and called `run_command`, which the summary request does not offer, and Google ended the reply empty (`MALFORMED_FUNCTION_CALL`); now the transcript is fenced as a record, the instruction says not to call anything, a part that ends early is divided and asked again (at most 3 times), and the error quotes the provider's reason | 2026-11-22 |
 | [D452](#d452) | The drawboard from the chat, step 1: a Drawboard tick in Chat → Tools (off until ticked) offers `board_read` (this board, or another conversation's by id, read only; `see` for pixels), `board_layer`, `board_generator`, `board_size`, `board_tray`, with `board_place` and `board_tick` now behind it; the agent applies changes that draw nothing to `board.json` at once and queues them with final values for an open page; sections renamed generators (`#g1`), Tray pictures `#ti1` | 2026-11-22 |
+| [D453](#d453) | The drawboard from the chat, step 2: `board_add` (a drawing layer, a mask, text, a Tray picture) applied by the agent with the new id, `board_place` the same, `board_layer` changes text; the page draws text and a non-PNG picture when it has the board open | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25410,3 +25411,57 @@ Checked:
   skipped.
 - Not yet driven in a browser or with a real model: the page's appliers are
   checked by their source only. Tried live at the end of step 3.
+
+## D453
+
+**The drawboard from the chat, step 2: new layers.** 2026-11-22.
+
+The second of D452's three steps.
+
+**`board_add`** (`chat/board-tools.js`; `addLayer` in `boards.js`), behind
+the Drawboard tick, this conversation's board only; applied by the agent at
+once (`changeBoard`), answering the new layer's id:
+- `paint`: an empty drawing layer, the board's size.
+- `mask`: an empty mask, its colour the next of the page's eight in turn (or
+  the one given), and a description.
+- `text`: its words, font (the page's four, or one uploaded), letter size
+  (48) and colour, placed by its centre (the board's by default). Its size
+  is estimated from the page's own measure; the board becomes sized, as the
+  page's text tool makes it.
+- `picture`: a Tray picture by `#ti` (or its path), fitted inside the board
+  and centred; on a board not yet sized, it gives the board its size and
+  flat drawing layers take it, as the page's first picture does. Its size
+  from the Tray's record, or read from its bytes. A PNG is copied as the
+  layer's pixels; any other picture keeps `from: { tray }` for the page.
+- On top (under the placement mask), or `above` a layer; `tick` to tick it.
+  The first text or picture brings the placement mask.
+
+**`board_place`** now goes the same way (it was queued for the page to make):
+applied at once, answering `#l…`. Queued `place` actions from before are
+still taken by the page.
+
+**`board_layer` on a text layer:** `text`, `font`, `font_size` and `color`
+(its text's colour). The size is estimated again with the centre kept, the
+layer's old pixels are deleted, and the queued change carries the new text.
+
+**The page** (`drawboard/board.js`):
+- An `add` (`applyAdd`) makes each layer with the agent's id where the agent
+  put it, as one step undo takes back; one already there (the board was
+  read after) is left. A layer the page made under the same id meanwhile
+  gets the next one (`renumber`); a second placement mask is not added.
+- Pixels only it can draw (`fillPixels`): text drawn with its font,
+  measured, its centre kept; a picture from the Tray. On opening a board,
+  a layer with no saved pixels that needs them is drawn so, then saved.
+- A text change from the agent is drawn again.
+
+Checked:
+- **Tests** (`drawboard-tools.test.js`, 19 now): paint and masks (their
+  colours in turn, `above`, `tick`), text by its centre with the board sized
+  and one placement mask, the refusals; a picture: fitted and centred, the
+  first giving the board its size, a PNG copied, a JPEG's size read from its
+  bytes and left for the page; text changed with its centre kept and its
+  pixels gone; place answering its layer; the page's pieces by their source.
+  `drawboard-chat.test.js`: `board_place` applied and queued as `add`.
+- **Full suite** on Windows: 2,646 total, 2,612 passing, 0 failing, 34
+  skipped.
+- Not yet driven in a browser: tried live at the end of step 3.

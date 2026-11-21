@@ -94,6 +94,9 @@ function cleanLayer(layer) {
     out.color = COLOUR.test(layer.color ?? '') ? layer.color : '#ff3b30';
     out.description = text(layer.description, 2000);
   }
+  // A picture the agent put on the board from the Tray (D452): where the page
+  // takes its pixels from while the board has none saved for it.
+  if (layer.kind === 'image' && Number.isInteger(layer.from?.tray) && layer.from.tray > 0) out.from = { tray: layer.from.tray };
   if (layer.kind === 'text' && layer.text && typeof layer.text === 'object') {
     out.text = {
       value: text(layer.text.value, 20_000),
@@ -353,6 +356,14 @@ export async function listFonts(home = aidaHome()) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The uploaded fonts' names, read at once, for a text layer the chat adds (D452). */
+export function listFontsSync(home = aidaHome()) {
+  return listDir(fontsDir(home))
+    .map((file) => /^(.+)\.([0-9a-f]{8})\.(woff2|woff|ttf|otf)$/.exec(file)?.[1])
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+}
+
 /** Save an uploaded font, refused unless its bytes are a font. */
 export async function saveFont(name, stream, home = aidaHome()) {
   await mkdir(fontsDir(home), { recursive: true, mode: 0o700 });
@@ -536,7 +547,7 @@ export function ticksOf(board, ops) {
  * save is refused until it has taken them (`saveBoard`), so a page left open
  * cannot write over one.
  */
-export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick']);
+export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick', 'add']);
 /** How many queued actions are kept for a page that never opens: the oldest applied ones go first. */
 const OPS_KEPT = 500;
 const LAYER_PROPS = ['name', 'visible', 'tick', 'opacity', 'x', 'y', 'scale', 'rotation', 'color', 'description'];
@@ -559,6 +570,112 @@ function cornerFor(l, [cx, cy], scale, rotation) {
 }
 
 const round = (v, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+
+/** A mask's colour by how many masks there are, as the page gives one (`paint.js`). */
+export const MASK_COLOURS = ['#ff3b30', '#007aff', '#34c759', '#ff9500', '#af52de', '#00c7be', '#ff2d55', '#ffcc00'];
+export const TEXT_FONTS = ['Inter', 'Lora', 'JetBrains Mono', 'Caveat'];
+
+/**
+ * About the size a text layer comes to, from the page's own measure
+ * (`renderText`): the page draws it, measures it and sets the true size,
+ * keeping its centre (D452).
+ */
+export function textBox({ value, size }) {
+  const lines = String(value || ' ').split('\n');
+  const pad = Math.ceil(size * 0.2);
+  const longest = Math.max(...lines.map((l) => l.length), 1);
+  return { w: Math.ceil(longest * size * 0.55) + pad * 2, h: Math.ceil(size * 1.25) * lines.length + pad * 2 };
+}
+
+/** Flat drawing layers grow (or, on a board not yet sized, take) the board's size, as the page's resize does. */
+function growFlat(board, W, H) {
+  for (const l of board.layers) {
+    if ((l.kind !== 'paint' && l.kind !== 'mask') || l.scale !== 1 || l.rotation !== 0) continue;
+    l.w = Math.max(board.sized ? l.w : 0, Math.ceil(W - l.x));
+    l.h = Math.max(board.sized ? l.h : 0, Math.ceil(H - l.y));
+  }
+}
+
+/** Where a new layer goes: above `above`, or on top (under the placement mask). */
+function insertAt(board, layers, above) {
+  const pixels = layers.filter((l) => l.kind !== 'placement');
+  const placement = layers.filter((l) => l.kind === 'placement');
+  let at = board.layers.filter((l) => l.kind !== 'placement').length;
+  if (above) {
+    const other = findLayer(board, above);
+    if (other.kind === 'placement') throw new BoardError(400, 'not_movable', 'Nothing goes above the placement mask.');
+    at = board.layers.indexOf(other) + 1;
+  }
+  board.layers.splice(at, 0, ...pixels);
+  board.layers.push(...placement);
+}
+
+/**
+ * A new layer (D452), with the next id: `paint`, `mask` (its colour, a
+ * description), `text` (`text: { value, font, size, color }`, placed by its
+ * centre) or `image` (`picture: { tray, width, height }`, a Tray picture:
+ * fitted inside the board and centred, or the board's size taken from it
+ * when the board has none yet, as the page places one). Text and pictures
+ * get the placement mask with them when the board has none.
+ */
+function addLayer(board, change) {
+  const kind = change.kind;
+  if (!['paint', 'mask', 'text', 'image'].includes(kind)) throw new BoardError(400, 'invalid_kind', 'A new layer is paint, mask, text or a picture.');
+  const id = layerId(board.nextId);
+  board.nextId += 1;
+  const count = board.layers.filter((l) => l.kind === kind).length + 1;
+  const defaults = { paint: `Layer ${count}`, mask: `Mask ${count}`, text: 'Text', image: `Picture ${count}` };
+  const layer = {
+    id, kind, name: (typeof change.name === 'string' && change.name.trim() ? change.name.trim() : defaults[kind]).slice(0, 200),
+    visible: true, tick: change.tick === true, opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, w: board.width, h: board.height,
+  };
+  let size = null;
+  if (kind === 'mask') {
+    layer.color = typeof change.color === 'string' && COLOUR.test(change.color) ? change.color.toLowerCase() : MASK_COLOURS[(count - 1) % MASK_COLOURS.length];
+    layer.description = text(change.description, 2000);
+  }
+  if (kind === 'text') {
+    const t = change.text ?? {};
+    const value = text(t.value, 20_000);
+    if (!value.trim()) throw new BoardError(400, 'no_text', 'A text layer needs its words.');
+    layer.text = {
+      value,
+      font: text(t.font, 200) || 'Inter',
+      size: Math.min(4000, Math.max(1, Math.round(finite(t.size, 48)))),
+      color: COLOUR.test(t.color ?? '') ? t.color.toLowerCase() : '#000000',
+    };
+    if (!(typeof change.name === 'string' && change.name.trim())) layer.name = value.split('\n')[0].slice(0, 40) || 'Text';
+    Object.assign(layer, textBox(layer.text));
+    const centre = Array.isArray(change.centre) && change.centre.every(Number.isFinite) ? change.centre : [board.width / 2, board.height / 2];
+    Object.assign(layer, cornerFor(layer, centre, 1, 0));
+    board.sized = true;
+  }
+  if (kind === 'image') {
+    const p = change.picture ?? {};
+    const w = Math.round(finite(p.width));
+    const h = Math.round(finite(p.height));
+    if (w < 1 || h < 1) throw new BoardError(400, 'no_size', 'The picture\'s size is not known.');
+    Object.assign(layer, { w, h, from: { tray: p.tray } });
+    if (!board.sized) {
+      // The first picture gives the board its size (D439).
+      growFlat(board, w, h);
+      board.width = w;
+      board.height = h;
+      board.sized = true;
+      size = { width: w, height: h };
+    } else {
+      const scale = Math.min(1, board.width / w, board.height / h);
+      Object.assign(layer, { x: round((board.width - w * scale) / 2), y: round((board.height - h * scale) / 2), scale: round(scale, 6) });
+    }
+  }
+  const added = [layer];
+  if ((kind === 'text' || kind === 'image') && !board.layers.some((l) => l.kind === 'placement')) {
+    added.push({ id: layerId(board.nextId), kind: 'placement', name: 'Placement', visible: true, tick: false, opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, w: 0, h: 0 });
+    board.nextId += 1;
+  }
+  insertAt(board, added, change.above ?? null);
+  return { board, op: { op: 'add', layers: added, ...(change.above ? { above: change.above } : {}), ...(size ? { size } : {}) } };
+}
 const findLayer = (board, id) => {
   const layer = board.layers.find((l) => l.id === id);
   if (!layer) throw new BoardError(404, 'no_layer', `#${id} is not on this board.`);
@@ -599,6 +716,24 @@ export function applyChange(input, change) {
     } else if (set.color !== undefined || set.description !== undefined) {
       throw new BoardError(400, 'not_a_mask', `#${layer.id} is not a mask: only a mask has a colour and a description.`);
     }
+    // A text layer's words, font, size and colour (D452): its pixels are drawn
+    // again by the page, which measures it; the centre stays.
+    const words = ['value', 'font', 'size', 'color'].filter((k) => set.text?.[k] !== undefined);
+    if (words.length) {
+      if (layer.kind !== 'text') throw new BoardError(400, 'not_text', `#${layer.id} is not a text layer.`);
+      const t = { ...layer.text };
+      if (typeof set.text.value === 'string') {
+        if (!set.text.value.trim()) throw new BoardError(400, 'no_text', 'A text layer needs its words.');
+        t.value = set.text.value.slice(0, 20_000);
+      }
+      if (typeof set.text.font === 'string' && set.text.font.trim()) t.font = set.text.font.trim().slice(0, 200);
+      if (Number.isFinite(set.text.size)) t.size = Math.min(4000, Math.max(1, Math.round(set.text.size)));
+      if (typeof set.text.color === 'string' && COLOUR.test(set.text.color)) t.color = set.text.color.toLowerCase();
+      const centre = layerCentre(layer);
+      Object.assign(layer, textBox(t));
+      const { x, y } = cornerFor(layer, centre, layer.scale, layer.rotation);
+      Object.assign(props, { text: t, w: layer.w, h: layer.h, x: round(x), y: round(y) });
+    }
     const placing = Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation);
     if (placing) {
       if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask follows the layers; it is not moved itself.');
@@ -612,6 +747,7 @@ export function applyChange(input, change) {
     Object.assign(layer, props);
     return { board, op: { op: 'layer', id: layer.id, props } };
   }
+  if (op === 'add') return addLayer(board, change);
   if (op === 'tick') {
     const ids = [...new Set(change.ids ?? [])];
     for (const id of ids) findLayer(board, id).tick = change.tick === true;
@@ -663,11 +799,7 @@ export function applyChange(input, change) {
       throw new BoardError(400, 'only_larger', `The board can be made larger only: it is ${board.width}×${board.height}.`);
     }
     // As the page's resize: a flat drawing layer grows with the board, its pixels where they were.
-    for (const l of board.layers) {
-      if ((l.kind !== 'paint' && l.kind !== 'mask') || l.scale !== 1 || l.rotation !== 0) continue;
-      l.w = Math.max(board.sized ? l.w : 0, Math.ceil(W - l.x));
-      l.h = Math.max(board.sized ? l.h : 0, Math.ceil(H - l.y));
-    }
+    growFlat(board, W, H);
     board.width = W;
     board.height = H;
     return { board, op: { op: 'size', width: W, height: H } };
@@ -696,6 +828,8 @@ export function changeBoard(id, change, home = aidaHome()) {
   writeJsonSync(join(dir, 'board.json'), { ...clean, savedAt: Date.now() });
   // A deleted layer's pixels, and the renders of what is no longer ticked, go (as `saveBoard`).
   const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
+  // Text changed: its old pixels go, and the page draws it again (D452).
+  if (op.op === 'layer' && op.props.text) kept.delete(`${op.id}.png`);
   for (const file of listDir(join(dir, 'layers'))) {
     if (file.endsWith('.png') && !kept.has(file)) rmSync(join(dir, 'layers', file), { force: true });
   }

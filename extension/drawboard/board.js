@@ -429,10 +429,18 @@ async function openBoard(id) {
   dirtyLayers.clear();
   sendDirty.clear();
   boardDirty = false;
+  // Layers the agent made with no pixels saved yet (D452): drawn here, then saved.
+  const filled = [];
   await Promise.all(state.layers.filter(isPixels).map(async (layer) => {
     try {
       const blob = await api.layer(id, layer.id);
-      if (!blob) return;
+      if (!blob) {
+        if (needsPixels(layer)) {
+          await fillPixels(layer);
+          filled.push(layer.id);
+        }
+        return;
+      }
       const bitmap = await createImageBitmap(blob);
       layer.canvas.getContext('2d').drawImage(bitmap, 0, 0);
       bitmap.close?.();
@@ -461,7 +469,8 @@ async function openBoard(id) {
   if ((data.ops ?? []).some((op) => op.n > state.opsSeen)) await applyOps(data.ops);
   // Every ticked layer's render, made fresh for this visit.
   for (const l of state.layers) markSend(l);
-  if (sendDirty.size && data.saved) changed();
+  for (const lid of filled) dirtyLayers.add(lid);
+  if ((sendDirty.size || filled.length) && data.saved) changed();
 }
 
 /* ---------- undoable changes to the layers ---------- */
@@ -2112,7 +2121,7 @@ async function syncFromAgent() {
  * nothing, but a mask's colour is painted again, since its pixels may still
  * be in the old one.
  */
-function applyChange(op) {
+async function applyChange(op) {
   if (op.op === 'layer') {
     const layer = layerById(op.id);
     if (!layer) return;
@@ -2120,6 +2129,14 @@ function applyChange(op) {
     const changes = Object.fromEntries(Object.entries(props).filter(([k, v]) => layer[k] !== v));
     if (Object.keys(changes).length) setProps(layer, changes, 'Changed by the model');
     if (color && layer.kind === 'mask') recolourMask(layer, color);
+    // New words, font, size or colour: drawn again here, which measures them (D452).
+    if (props.text && layer.kind === 'text') {
+      await fillPixels(layer);
+      syncLayers();
+      renderFrame();
+      renderTags();
+      changed(layer);
+    }
   } else if (op.op === 'move') {
     const layer = layerById(op.id);
     if (!layer) return;
@@ -2145,7 +2162,93 @@ function applyChange(op) {
     postBoardInfo();
   } else if (op.op === 'size') {
     if (op.width !== state.width || op.height !== state.height) resizeBoard(op.width, op.height);
+  } else if (op.op === 'add') {
+    await applyAdd(op);
   }
+}
+
+/** A layer the agent made has pixels only the page can draw: a text layer's words, a Tray picture (D452). */
+const needsPixels = (l) => (l.kind === 'text' && l.text) || (l.kind === 'image' && l.from?.tray);
+
+/** Draw such a layer's pixels: text measured and drawn, its centre kept; a picture from the Tray. */
+async function fillPixels(layer) {
+  if (layer.kind === 'text' && layer.text) {
+    const before = G.centreOf(layer);
+    const made = await renderText(layer);
+    Object.assign(layer, { canvas: made.canvas, w: made.w, h: made.h });
+    const after = G.centreOf(layer);
+    layer.x += before[0] - after[0];
+    layer.y += before[1] - after[1];
+  } else if (layer.kind === 'image' && layer.from?.tray) {
+    const bitmap = await createImageBitmap(await api.trayPicture(state.id, layer.from.tray));
+    if (!layer.canvas) layer.canvas = makeCanvas(layer.w, layer.h);
+    layer.canvas.getContext('2d').drawImage(bitmap, 0, 0, layer.w, layer.h);
+    bitmap.close?.();
+  }
+}
+
+/** A layer this page made under an id the agent has just given: it takes the next one. */
+function renumber(layer) {
+  const old = layer.id;
+  layer.id = nextLayerId();
+  for (const set of [dirtyLayers, sendDirty]) if (set.delete(old)) set.add(layer.id);
+  if (state.chosen === old) state.chosen = layer.id;
+}
+
+/**
+ * Layers the agent added (D452), with its ids, where it put them: above
+ * `above`, or on top under the placement mask. One already here (the board
+ * was read after) is left; the board takes the size the first picture gave.
+ */
+async function applyAdd(op) {
+  const metas = op.layers ?? [];
+  if (!metas.length || metas.every((m) => layerById(m.id)?.kind === m.kind)) return;
+  state.nextId = Math.max(state.nextId, ...metas.map((m) => numberOf(m) + 1));
+  for (const m of metas) {
+    const clash = layerById(m.id);
+    if (clash && clash.kind !== m.kind) renumber(clash);
+  }
+  if (op.size && (op.size.width !== state.width || op.size.height !== state.height)) resizeBoard(op.size.width, op.size.height);
+  if (op.size || metas.some((m) => m.kind === 'text' || m.kind === 'image')) state.sized = true;
+  const made = [];
+  for (const m of metas) {
+    if (layerById(m.id)) continue;
+    if (m.kind === 'placement' && state.layers.some((l) => l.kind === 'placement')) continue;
+    const layer = { ...m };
+    if (m.kind !== 'placement') {
+      layer.canvas = makeCanvas(m.w, m.h);
+      await fillPixels(layer);
+    }
+    made.push(layer);
+  }
+  if (!made.length) return;
+  const pixels = made.filter((l) => l.kind !== 'placement');
+  const placement = made.filter((l) => l.kind === 'placement');
+  const redraw = () => {
+    syncLayers();
+    renderList();
+    renderFrame();
+    renderTags();
+    renderOptions();
+  };
+  const put = () => {
+    const other = op.above ? layerById(op.above) : null;
+    const at = other && other.kind !== 'placement' ? state.layers.indexOf(other) + 1 : state.layers.filter((l) => l.kind !== 'placement').length;
+    state.layers.splice(at, 0, ...pixels);
+    state.layers.push(...placement);
+    redraw();
+    for (const l of pixels) changed(l);
+    changed();
+  };
+  const take = () => {
+    state.layers = state.layers.filter((l) => !made.includes(l));
+    if (!layerById(state.chosen)) state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
+    redraw();
+    changed();
+  };
+  put();
+  history.push({ label: 'Added by the model', undo: take, redo: put });
+  note(`The model added ${pixels.map((l) => `#${l.id}`).join(', ')}.`);
 }
 
 /** Apply what the model did (`board_place`, `board_tick`, D452's changes), each a step the canvas's undo can take back. */
@@ -2163,7 +2266,7 @@ async function applyOps(ops) {
           if (layer && layer.tick !== (op.tick === true)) setProps(layer, { tick: op.tick === true }, op.tick ? 'Ticked by the model' : 'Unticked by the model');
         }
       } else {
-        applyChange(op);
+        await applyChange(op);
       }
     } catch (err) {
       note(`What the model asked of the board could not be done: ${err.message}`);

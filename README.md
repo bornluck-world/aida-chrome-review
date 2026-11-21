@@ -1782,12 +1782,15 @@ chat itself; **Generator**, picture generators; and the **Tray**.
     with `see` look at a layer's or Tray picture's pixels;
   - **change** this conversation's: `board_layer` (name, eye, tick,
     opacity, where it is, size, turn, a mask's colour and description, its
-    place in the order, delete), `board_generator` (add, change, remove),
-    `board_size` (larger only, once sized), `board_tray` (take a picture
-    out), `board_place` (a Tray picture onto the board) and `board_tick`.
+    place in the order, delete; a text layer's words, font, size and
+    colour), `board_add` (a drawing layer, a mask, text, or a Tray picture:
+    it answers the new layer's id; [D453](SUMMARIZE.md#d453)),
+    `board_generator` (add, change, remove), `board_size` (larger only, once
+    sized), `board_tray` (take a picture out), `board_place` (a Tray picture
+    onto the board) and `board_tick`.
   - These changes hold with the board closed; an open board shows them
-    within a few seconds, and undo takes a layer change back. Placing a
-    picture needs the board open, and waits for it.
+    within a few seconds, and undo takes them back. A text layer, and a
+    picture that isn't a PNG, are drawn by the board when it is next open.
 
 - **One board per conversation,** chosen in Conversation (every conversation
   is listed; one without a board starts one). It opens the board last used.

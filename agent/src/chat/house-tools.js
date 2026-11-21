@@ -11,8 +11,8 @@ import {
   BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardImageTool, boardTools, makeBoardImages, placeOnBoard, tickOnBoard, trayPictures,
 } from './board.js';
 import {
-  BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL, boardChatTools,
-  readBoardFor, changeLayer, changeGenerator, changeSize, changeTray,
+  BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL, BOARD_ADD_TOOL, boardChatTools,
+  readBoardFor, changeLayer, changeGenerator, changeSize, changeTray, addToBoard,
 } from './board-tools.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 
@@ -67,7 +67,7 @@ export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
-  BOARD_TRAY_TOOL, ...MEMORY_TOOLS,
+  BOARD_TRAY_TOOL, BOARD_ADD_TOOL, ...MEMORY_TOOLS,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -1023,6 +1023,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     [BOARD_GENERATOR_TOOL, boardGate(BOARD_GENERATOR_TOOL, changeGenerator)],
     [BOARD_SIZE_TOOL, boardGate(BOARD_SIZE_TOOL, changeSize)],
     [BOARD_TRAY_TOOL, boardGate(BOARD_TRAY_TOOL, changeTray)],
+    [BOARD_ADD_TOOL, boardGate(BOARD_ADD_TOOL, addToBoard)],
   ]);
 
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh });

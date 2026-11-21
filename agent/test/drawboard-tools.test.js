@@ -8,7 +8,7 @@ import {
   addToTray, applyChange, changeBoard, cleanBoard, layerCentre, readBoardSync, readOps, readTray, saveBoard, ticksOf,
 } from '../src/boards.js';
 import {
-  BOARD_EDIT_TOOLS, BOARD_READ_TOOL, boardChatTools, changeGenerator, changeLayer, changeSize, changeTray, layerIdOf,
+  BOARD_EDIT_TOOLS, BOARD_READ_TOOL, addToBoard, boardChatTools, changeGenerator, changeLayer, changeSize, changeTray, layerIdOf,
   readBoardFor, trayNumberOf,
 } from '../src/chat/board-tools.js';
 import { BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardContextText, placeOnBoard, tickOnBoard } from '../src/chat/board.js';
@@ -253,16 +253,102 @@ test('the Tray: a picture taken out by its id', async (t) => {
   assert.match(changeTray(ctx, ID, { action: 'remove', picture: '#ti1' }).payload.detail, /#ti1 is not in this board's Tray/);
 });
 
-test('board_place takes a Tray id; board_tick is applied at once and still counted for the next message', async (t) => {
+/** A Tray picture in Downloads, as generate_image leaves one. */
+function trayPicture(home, name, bytes, more = {}) {
+  const dir = join(home, 'downloads');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, name), bytes);
+  return addToTray(ID, [{ path: join(dir, name), stored: name, section: 'Anime', generator: 'g1', ...more }], { home })[0];
+}
+
+test('board_place takes a Tray id and answers the layer it made, applied by the agent; board_tick is applied at once', async (t) => {
   const { home, ctx } = setup(t);
-  await board(home, { layers: [L(1)] });
-  addToTray(ID, [{ path: join(home, 'p.png'), stored: 'p.png', section: 'Anime' }], { home });
-  assert.equal(placeOnBoard(ctx, ID, { picture: '#ti1' }).payload.status, 'added');
-  assert.equal(readOps(ID, home).ops.at(-1).op, 'place', 'placing needs the page: queued, not applied');
-  assert.equal(readOps(ID, home).ops.at(-1).applied, undefined);
+  await board(home, { width: 400, height: 300, sized: true, layers: [L(1)] });
+  trayPicture(home, 'p.png', png(800, 300));
+  const placed = placeOnBoard(ctx, ID, { picture: '#ti1' }).payload;
+  assert.equal(placed.status, 'added');
+  assert.equal(placed.layer, '#l002');
+  const layer = readBoardSync(ID, home).layers.find((l) => l.id === 'l002');
+  assert.deepEqual([layer.kind, layer.w, layer.h, layer.scale, layer.x, layer.y, layer.from], ['image', 800, 300, 0.5, 0, 75, { tray: 1 }], 'fitted inside and centred');
+  assert.ok(existsSync(join(home, 'drawboards', ID, 'layers', 'l002.png')), 'a PNG is its pixels as they are');
+  assert.equal(readOps(ID, home).ops.at(-1).op, 'add');
   assert.equal(tickOnBoard(ctx, ID, { layers: ['#l1'], tick: true }).payload.status, 'updated');
   assert.equal(readBoardSync(ID, home).layers[0].tick, true, 'in the board itself');
   assert.equal(ticksOf(readBoardSync(ID, home), readOps(ID, home)).get('l001'), true);
+});
+
+/* ---------- new layers (D452, step 2) ---------- */
+
+test('board_add: paint, masks with their colours in turn, text placed by its centre, on top or above a layer', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { width: 400, height: 300, layers: [L(1), L(2)] });
+  const add = (input) => addToBoard(ctx, ID, input).payload;
+  assert.equal(add({ kind: 'paint' }).layer, '#l003');
+  const m1 = add({ kind: 'mask', description: 'the sky', tick: true });
+  const m2 = add({ kind: 'mask', color: '#00FF00', above: '#l1' });
+  const b = () => readBoardSync(ID, home);
+  const mask = (id) => b().layers.find((l) => l.id === id);
+  assert.deepEqual([mask('l004').color, mask('l004').description, mask('l004').tick, mask('l004').w], ['#ff3b30', 'the sky', true, 400]);
+  assert.equal(mask('l005').color, '#00ff00');
+  assert.deepEqual([m1.layer, m2.layer], ['#l004', '#l005']);
+  assert.deepEqual(b().layers.map((l) => l.id), ['l001', 'l005', 'l002', 'l003', 'l004'], 'above #l1; the others on top');
+  assert.equal(add({ kind: 'mask' }) && mask('l006').color, '#34c759', 'the third mask\'s colour');
+
+  const words = add({ kind: 'text', text: 'Hello\nworld', font: 'Lora', font_size: 40, color: '#FF0000', centre: [100, 100] });
+  assert.equal(words.layer, '#l007');
+  const t7 = mask('l007');
+  assert.deepEqual(t7.text, { value: 'Hello\nworld', font: 'Lora', size: 40, color: '#ff0000' });
+  assert.equal(t7.name, 'Hello');
+  assert.deepEqual(layerCentre(t7).map(Math.round), [100, 100]);
+  assert.equal(b().sized, true, 'text sizes the board, as on the page');
+  assert.equal(b().layers.at(-1).kind, 'placement', 'with the placement mask, once');
+  add({ kind: 'text', text: 'again' });
+  assert.equal(b().layers.filter((l) => l.kind === 'placement').length, 1);
+  assert.equal(readOps(ID, home).ops.at(-1).op, 'add');
+
+  assert.match(add({ kind: 'text', text: '  ' }).detail, /needs its words/);
+  assert.match(add({ kind: 'text', text: 'x', font: 'Comic' }).detail, /The font is one of Inter, Lora, JetBrains Mono, Caveat/);
+  assert.match(add({ kind: 'sticker' }).detail, /paint, mask, text or a picture/);
+  assert.match(add({ kind: 'paint', above: 'top' }).detail, /`above` is a layer id/);
+});
+
+test('a picture: the first on a board gives it its size; one not a PNG is drawn by the page from the Tray', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { width: 1024, height: 1024, layers: [L(1, 'paint', { w: 1024, h: 1024 })] });
+  trayPicture(home, 'p.png', png(640, 480));
+  const first = addToBoard(ctx, ID, { kind: 'picture', picture: '#ti1' }).payload;
+  assert.match(first.detail, /The board took its size, 640×480, from it/);
+  const b = readBoardSync(ID, home);
+  assert.deepEqual([b.width, b.height, b.sized], [640, 480, true]);
+  assert.deepEqual([b.layers[0].w, b.layers[0].h], [640, 480], 'the drawing layer takes the size');
+  assert.equal(readOps(ID, home).ops.at(-1).size.width, 640, 'and the page is told');
+
+  // A JPEG: its size from its bytes, its pixels left for the page.
+  const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==', 'base64');
+  trayPicture(home, 'q.jpg', jpeg, { width: null, height: null });
+  const second = addToBoard(ctx, ID, { kind: 'picture', picture: 'ti2' }).payload;
+  assert.equal(second.status, 'added', second.detail);
+  const pic = readBoardSync(ID, home).layers.find((l) => `#${l.id}` === second.layer);
+  assert.deepEqual([pic.w, pic.h, pic.from], [3, 2, { tray: 2 }]);
+  assert.equal(existsSync(join(home, 'drawboards', ID, 'layers', `${pic.id}.png`)), false);
+  assert.match(addToBoard(ctx, ID, { kind: 'picture', picture: '#ti9' }).payload.detail, /not in this board's Tray/);
+});
+
+test('a text layer changed: its words, font, size and colour; its old pixels go for the page to draw again', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { width: 400, height: 300, sized: true, layers: [L(1)] });
+  addToBoard(ctx, ID, { kind: 'text', text: 'Hi', centre: [200, 150] });
+  const png2 = join(home, 'drawboards', ID, 'layers', 'l002.png');
+  writeFileSync(png2, png(4, 4));
+  const done = changeLayer(ctx, ID, { layer: '#l2', text: 'Hello there', font: 'Caveat', font_size: 80, color: '#0000ff' }).payload;
+  assert.match(done.detail, /#l002: words, font, font size, text colour changed/);
+  const t2 = readBoardSync(ID, home).layers.find((l) => l.id === 'l002');
+  assert.deepEqual(t2.text, { value: 'Hello there', font: 'Caveat', size: 80, color: '#0000ff' });
+  assert.deepEqual(layerCentre(t2).map(Math.round), [200, 150], 'its centre kept');
+  assert.equal(existsSync(png2), false);
+  assert.ok(readOps(ID, home).ops.at(-1).props.text);
+  assert.match(changeLayer(ctx, ID, { layer: '#l1', text: 'x' }).payload.detail, /not a text layer/);
+  assert.match(changeLayer(ctx, ID, { layer: '#l2', font: 'Nope' }).payload.detail, /The font is one of/);
 });
 
 /* ---------- the page and the agent, both writing ---------- */
@@ -335,4 +421,9 @@ test('the Tools tab has the Drawboard tick, saved as autoBoard; the page takes t
   assert.match(page, /if \(color && layer\.kind === 'mask'\) recolourMask\(layer, color\);/);
   assert.match(page, /x\.id === `g\$\{n\}`/, 'new generators are g1, g2…');
   assert.match(page, /`#ti\$\{p\.n\}`/, 'a Tray tile says its id');
+  // Step 2: a layer the agent added, taken with its id; its pixels drawn here when the board has none.
+  assert.match(page, /op\.op === 'add'\) \{\s+await applyAdd\(op\);/);
+  assert.match(page, /if \(clash && clash\.kind !== m\.kind\) renumber\(clash\);/);
+  assert.match(page, /if \(!blob\) \{\s+if \(needsPixels\(layer\)\) \{\s+await fillPixels\(layer\);/);
+  assert.match(page, /if \(props\.text && layer\.kind === 'text'\) \{\s+await fillPixels\(layer\);/);
 });

@@ -2,6 +2,7 @@ import {
   addOp, addToTray, BoardError, changeBoard, generatorId, hasBoard, readBoardSync, readOps, readTray, sendFiles, ticksOf,
 } from '../boards.js';
 import { IMAGE_COUNT_MAX } from './image-params.js';
+import { addTrayPicture } from './board-tools.js';
 import { IMAGE_TOOL, makeImage, pictureRoute, takesMask, takesCount } from './images.js';
 
 /**
@@ -343,19 +344,9 @@ export function placeOnBoard(ctx, sessionId, input) {
   const home = homeOf(ctx);
   if (!home || !hasBoard(sessionId, home)) return { payload: { status: 'refused', detail: 'This conversation has no drawboard.' }, note: 'Not placed' };
   const asked = String(input?.picture ?? '').trim();
-  if (!asked) return { payload: { status: 'refused', detail: '`picture` is a Tray picture\'s path.' }, note: 'Not placed' };
-  const { pictures } = readTray(sessionId, home);
-  const base = asked.split(/[\\/]/).pop();
-  // By its Tray id (#ti3, D452), its number, or its path.
-  const number = /^#?(?:ti)?(\d{1,9})$/i.exec(asked)?.[1];
-  const found = pictures.find((p) => p.path === asked || p.stored === base || p.name === base || (number && String(p.n) === number));
-  if (!found) return { payload: { status: 'refused', detail: `${asked} is not in this board's Tray.` }, note: 'Not placed' };
-  const name = typeof input?.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 200) : (found.section ? `${found.section} ${found.n}` : `Picture ${found.n}`);
-  addOp(sessionId, { op: 'place', tray: found.n, name }, home);
-  return {
-    payload: { status: 'added', detail: `"${name}" goes on the board as a new layer, fitted inside it and centred; the user sees it at once with the board open, or when it opens.` },
-    note: `Placed ${name} on the board`,
-  };
+  if (!asked) return { payload: { status: 'refused', detail: '`picture` is a Tray picture\'s id, as #ti3, or its path.' }, note: 'Not placed' };
+  // By its Tray id (#ti3), its number, or its path; applied by the agent, with the layer's id back (D452).
+  return addTrayPicture(ctx, sessionId, { picture: asked, name: input?.name });
 }
 
 /** `board_tick`: layers ticked or unticked by id. */
