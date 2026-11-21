@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a restart, press Compact in the conversation that said "conversation too large: 4479 KB … most of it is attached images"; it should compact, and the next turn go through — D455
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · Run logs (`.aida/run-logs/`) are never removed: a conversation deleted is only hidden, and so are its logs; a command run outside a conversation (Exec, a Flow) leaves one too. A clean-up, by age or with a conversation removed for good — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389

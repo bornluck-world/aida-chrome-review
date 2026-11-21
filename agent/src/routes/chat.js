@@ -134,8 +134,14 @@ export function cutAtLine(text, max) {
  *
  * Deliberately without "the last message must be from the user": that rule
  * belongs to *asking* a model something, not to holding a transcript.
+ *
+ * `{ asText }` measures each message as the summariser reads it (D455):
+ * compaction sends `flatten`ed text, each picture a one-line note, so the
+ * pictures' bytes are never sent and must not count. Counting them refused
+ * Compact in exactly the conversation it was the way out of — one whose
+ * attached screenshots had filled the limit.
  */
-function validateTranscript(body) {
+function validateTranscript(body, { asText = false } = {}) {
   const messages = body?.messages;
   if (!Array.isArray(messages) || messages.length === 0) return 'messages must be a non-empty array';
 
@@ -145,6 +151,10 @@ function validateTranscript(body) {
     if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
     const bad = contentProblem(m.content);
     if (bad) return `each message needs valid content — ${bad}`;
+    if (asText) {
+      chars += flatten(m.content).length;
+      continue;
+    }
     chars += contentChars(m.content);
     if (Array.isArray(m.content)) pictureBytes += contentChars(m.content.filter((p) => p?.type === 'image'));
   }
@@ -1838,7 +1848,7 @@ export function chatRoutes(ctx) {
    * keeps, and this is the one step it cannot do itself.
    */
   router.post('/chat/compact', async (req, res) => {
-    const invalid = validateTranscript(req.body);
+    const invalid = validateTranscript(req.body, { asText: true });
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
     // What the previous compaction of this conversation produced, if there was
     // one. Optional, and checked like anything else that arrives over HTTP.

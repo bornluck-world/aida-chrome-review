@@ -451,6 +451,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D452](#d452) | The drawboard from the chat, step 1: a Drawboard tick in Chat → Tools (off until ticked) offers `board_read` (this board, or another conversation's by id, read only; `see` for pixels), `board_layer`, `board_generator`, `board_size`, `board_tray`, with `board_place` and `board_tick` now behind it; the agent applies changes that draw nothing to `board.json` at once and queues them with final values for an open page; sections renamed generators (`#g1`), Tray pictures `#ti1` | 2026-11-22 |
 | [D453](#d453) | The drawboard from the chat, step 2: `board_add` (a drawing layer, a mask, text, a Tray picture) applied by the agent with the new id, `board_place` the same, `board_layer` changes text; the page draws text and a non-PNG picture when it has the board open | 2026-11-22 |
 | [D454](#d454) | The drawboard from the chat, step 3: `board_draw` (brush, eraser, shapes, fill, lasso) and `board_export` done by the open page with its own tools, the call waiting up to 15 s for its result or saying it is queued; exports usable as this chat's pictures; the page takes actions queued before its first look | 2026-11-22 |
+| [D455](#d455) | Compaction's size check counts what the summariser reads, each attached picture a one-line note, not its bytes: a conversation filled by screenshots could not be compacted, the one thing that would take them off the wire | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25545,3 +25546,33 @@ Checked:
   works for its parent…" (`ask-agent.test.js`), which passes alone three
   times of three: a wait under the full suite's load, in code this does not
   touch.
+
+## D455
+
+**Compact with attached pictures.** 2026-11-22.
+
+Compact refused a conversation with "conversation too large: 4479 KB against
+a 3906 KB limit — most of it is attached images (4203 KB of 4479 KB)".
+
+**Why:** `/chat/compact` ran the same size check as a turn
+(`validateTranscript`, `MAX_CHARS` 4,000,000), which counts an image's
+decoded bytes. But the summariser never gets the pictures: the transcript is
+`flatten`ed, each picture the note `[an image was attached here]`. So bytes
+that are never sent refused the one action that would take them off the wire
+(once compacted, those lines are the summary, and a turn no longer carries
+them). Turns refused too, so the conversation was stuck.
+
+**Now:** `validateTranscript(body, { asText: true })` for compaction counts
+each message as `flatten` gives it. A turn still counts pictures as bytes,
+since there they are sent. A transcript whose text alone is over the limit is
+still refused, as before.
+
+Not changed: what a summary knows of a picture is only what the conversation
+said of it in words (the note says one was there).
+
+Checked:
+- **Test** (`compaction.test.js`): two 2.2 MB pictures and a few words
+  compact, the summariser gets the notes and not the bytes, and the same
+  messages as a turn are still refused, naming the images.
+- `compaction.test.js`, `compact-split.test.js`, `chat-ui.test.js`: 150
+  passing.

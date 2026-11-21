@@ -307,6 +307,46 @@ test('the previous summary goes up with the transcript, to be superseded', async
   assert.ok(!/Carry its facts forward/.test(asked.system));
 });
 
+test('attached pictures do not count against compaction: it reads them as a note, so their bytes cannot refuse it (D455)', async (t) => {
+  // The conversation the user hit: 4,479 KB against the 3,906 KB limit, 4,203
+  // KB of it attached images. Compaction flattens each picture to a note and
+  // never sends its bytes, so counting them refused Compact in the very
+  // conversation it was the way out of.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  let asked = null;
+  withProvider(agent, {
+    name: 'stub',
+    type: 'stub',
+    model: 'stub-1',
+    async *stream(request) {
+      asked = request;
+      yield { type: 'text', text: 'notes' };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  });
+  // Two 2.2 MB pictures, then an answer: 4.4 MB of bytes, a few words of text.
+  const picture = { type: 'image', mediaType: 'image/png', data: 'A'.repeat(Math.ceil((2.2 * 1024 * 1024 * 4) / 3)) };
+  const messages = [
+    { role: 'user', content: [picture, { type: 'text', text: 'what is in these?' }] },
+    { role: 'user', content: [picture, { type: 'text', text: 'and this one?' }] },
+    { role: 'assistant', content: 'two screenshots of the login page' },
+  ];
+
+  const { status, body } = await api(agent, '/chat/compact', { provider: 'stub', messages });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.equal(body.summary, 'notes');
+  const sent = asked.messages[0].content;
+  assert.match(sent, /User: \[an image was attached here\]\nwhat is in these\?/);
+  assert.ok(sent.length < 1000, 'the pictures themselves were not sent');
+
+  // A turn still counts them: there they are sent.
+  const turn = await api(agent, '/chat', { provider: 'stub', messages: messages.slice(0, 2) });
+  assert.equal(turn.status, 400);
+  assert.match(turn.body.detail, /conversation too large: .* most of it is attached images/);
+});
+
 test('a summary is told to keep what a command established', async (t) => {
   // Evidence is on the wire now, so it is in front of the summariser. "Checked
   // the node version" is the note it writes by default; "node v22.14.0" is the

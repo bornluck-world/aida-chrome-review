@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compact with attached pictures — 2026-11-22
+
+Settled in [D455](SUMMARIZE.md#d455). Compaction's size check counts what
+the summariser reads, each picture a one-line note, not the pictures' bytes,
+so a conversation filled by screenshots can be compacted, which is what
+takes them off the wire. A turn still counts them.
+
 ### The drawboard from the chat, step 3 — 2026-11-22
 
 Settled in [D454](SUMMARIZE.md#d454). `board_draw` (brush, eraser, shapes,
