@@ -448,6 +448,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D449](#d449) | The live mark's click refreshes the open chat's model row, name and compaction whatever the panel last saw, redraws the bar under the chat, reloads Settings; the picker's • also marks a chat working as an agent or compacting | 2026-11-20 |
 | [D450](#d450) | A failed compaction names the conversation's model it was sent to: its error and log read `provider.model`, the provider's shared pick (often another chat's), while the request went to the conversation's model | 2026-11-22 |
 | [D451](#d451) | A compaction that ended early on a tool call: Gemini, summarising a long run of commands, carried on and called `run_command`, which the summary request does not offer, and Google ended the reply empty (`MALFORMED_FUNCTION_CALL`); now the transcript is fenced as a record, the instruction says not to call anything, a part that ends early is divided and asked again (at most 3 times), and the error quotes the provider's reason | 2026-11-22 |
+| [D452](#d452) | The drawboard from the chat, step 1: a Drawboard tick in Chat → Tools (off until ticked) offers `board_read` (this board, or another conversation's by id, read only; `see` for pixels), `board_layer`, `board_generator`, `board_size`, `board_tray`, with `board_place` and `board_tick` now behind it; the agent applies changes that draw nothing to `board.json` at once and queues them with final values for an open page; sections renamed generators (`#g1`), Tray pictures `#ti1` | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25320,3 +25321,92 @@ Checked:
 - **Full suite** on Windows (with D450): 2,627 total, 2,593 passing, 0
   failing, 34 skipped.
 - Not yet tried through the agent on that conversation: it needs a restart.
+
+## D452
+
+**The drawboard from the chat, step 1.** 2026-11-22.
+
+Asked: "for tools(under chat), need to add drawboard as tools, tick is
+optional; the chat can read all the layer, tray, generator with repective
+conversation id; and able to find specific id to read; all drawboard tools
+control also able to do from chat". Planned with the user: read and control
+the own board, only read another's by id; the agent applies changes that
+draw nothing even with the board closed; the tick off by default, covering
+every board tool (`board_place` and `board_tick` too); everything the page's
+tools do; Tray pictures `#ti`, Generator sections renamed generators, `#g`.
+Built in three steps; this is the first.
+
+**The tick:** `session.autoBoard`, off in a new conversation and in every
+one made before. Chat → Tools draws it as a real tick, **Drawboard**, with
+the tools it offers. Read again at each call, so turning it off mid-turn
+stops the next one. The board's context still goes with each message; it
+names the tools when the tick is on, and says changing is off when not.
+
+**Ids:** layers `#l001` (as before, written `#l3` or `l003` too), Tray
+pictures `#ti1` (the Tray's numbers), generators `#g1`. A board saved before
+has `s1`…: read as `g1`…, a default "Section N" as "Generator N", and two of
+one id kept apart. New generators on the page are `g1`…; the page says
+"generator" everywhere it said "section", and shows `#g1` on each card and
+`#ti5` on each Tray tile. A Tray picture now keeps its generator's id.
+`generate_image` on a board takes `generators: [{ generator: "#g1", prompt }]`
+(`sections` by name still read) and answers `generators`.
+
+**`board_read`** (`chat/board-tools.js`): this conversation's board, or
+another's by its conversation id, said to be read only. No `id`: the board
+(size, how many layers, ticked, in the Tray, generators on, actions waiting
+for the page), Layering top first (kind, name, eye, tick, opacity, size,
+centre, scale, rotation; a mask's colour and description; a text layer's
+text), the Tray newest first (Send, message, generator, model, size, time,
+cost, prompt, references, path) and the generators (model, prompt,
+parameters, count, on; one whose model is no longer ticked says so). `part`
+narrows it; `id` reads one item. `see: true` with a layer's or Tray picture's
+id hands the model its pixels, where its model reads pictures and the picture
+is within its limits; otherwise it says why not.
+
+**The changes** (this conversation's board only):
+- `board_layer`: name, eye, tick, opacity, `centre` (board pixels), `scale`,
+  `rotation` (degrees, about its centre: the centre stays unless one is
+  given), a mask's `color` and `description`; `move` top, bottom, above or
+  below `of`; `delete`. A move and settings in one call.
+- `board_generator`: add (the next free `#g`), change, remove (by id or
+  name); an image model must be ticked on a key, each parameter one of the
+  values that model takes, `count` up to what it draws at once (1–4).
+- `board_size`: larger only once the board is sized, as on the page; flat
+  drawing layers grow with it.
+- `board_tray`: a picture out of the Tray; its file stays.
+- `board_tick` is now applied at once too; `board_place` still needs the
+  page (it makes pixels), and takes a Tray id.
+
+**How the agent applies them** (`boards.js`: `applyChange`, `changeBoard`):
+read, changed, written to `board.json` and queued in `ops.json` in one
+synchronous step, so nothing the page sends lands between. Queued with its
+final values and `applied: true`. The page takes each (`applyChange` in
+`drawboard/board.js`): a layer's settings through `setProps`, a move through
+`moveLayer`, a delete through `deleteLayer`, each a step undo takes back; a
+generator replaced; the size through `resizeBoard`; a mask's colour painted
+again, since a board closed when it changed still has the old colour's
+pixels. Applying one twice changes nothing more. The page's save is refused
+until it has taken them (the guard D441 built). A board with no
+`board.json` gets one from its first change. A board never opened keeps its
+last 500 queued actions, the agent's own going first. A tick the agent
+applied is not counted again from the queue.
+
+**Also:** `/boards/params` and `board_generator` share one reading of a
+model's parameters (`generatorRows`). The side panel's line reads "Drawboard:
+2 generators · 2 ticked"; the board's chips start with `#g1`.
+
+Checked:
+- **Tests:** `drawboard-tools.test.js` (16): the tick (none until it, then
+  which, read again at the call, the context's words); ids however written;
+  `board_read` whole, by part, by id, another's, the refusals, and `see`;
+  each change, applied and queued with `applied`; moves and the placement
+  mask; a delete's pixels and render gone; generators checked against their
+  model; the size; the Tray; place by `#ti`; tick applied; a page that has
+  not taken a change cannot save over it; each change applied twice the
+  same; the 500 kept; `autoBoard` by PATCH; the Tools row and the page's
+  appliers. `drawboard-chat.test.js` and `drawboard-panel.test.js` follow the
+  rename, and a board saved with `s` ids.
+- **Full suite** on Windows: 2,643 total, 2,609 passing, 0 failing, 34
+  skipped.
+- Not yet driven in a browser or with a real model: the page's appliers are
+  checked by their source only. Tried live at the end of step 3.

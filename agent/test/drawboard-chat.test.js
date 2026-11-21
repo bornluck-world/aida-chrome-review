@@ -110,17 +110,19 @@ test('no board, no context; a board says what is ticked by path, its masks, and 
   assert.match(boardContextText(ctx, session, chat), /#l003 "L3" \(a placed picture\)/);
 });
 
-test('generate_image takes sections and masks where a section is on; board_place and board_tick wherever a board is', async (t) => {
+test('generate_image takes generators and masks where a generator is on; board_place and board_tick where a board is and the tick is on (D452)', async (t) => {
   const { home, ctx, chat, session } = setup(t);
   assert.equal(boardImageTool(ctx, session, chat), null);
   assert.deepEqual(boardTools(ctx, session), []);
   await board(home, { sections: [S('s1', 'Anime', 'a', { on: false })] });
   assert.equal(boardImageTool(ctx, session, chat), null, 'none on');
+  assert.deepEqual(boardTools(ctx, session), [], 'the Tools tab tick is off');
+  session.autoBoard = true;
   assert.deepEqual(boardTools(ctx, session).map((x) => x.name), [BOARD_PLACE_TOOL, BOARD_TICK_TOOL]);
   await board(home, { sections: [S('s1', 'Anime', 'a'), S('s2', 'Photo', 'g')] });
   const tool = boardImageTool(ctx, session, chat);
   assert.equal(tool.name, 'generate_image');
-  assert.deepEqual(tool.input_schema.properties.sections.items.properties.name.enum, ['Anime', 'Photo']);
+  assert.deepEqual(tool.input_schema.properties.generators.items.properties.generator.enum, ['#g1', '#g2'], 'a board saved with s1, s2 reads them as g1, g2');
   assert.ok(tool.input_schema.properties.masks);
   // In the turn's tools, in place of the chat's own; the board's two besides.
   const names = houseTools(ctx, session, { provider: chat }).map((x) => x.name);
@@ -140,7 +142,7 @@ test('every section on draws at once, each its own model, parameters, count and 
   const ref = sendFile(home, 'l001.png', png(8, 8));
   const out = await makeBoardImages({
     ctx, session, provider: chat,
-    input: { sections: [{ name: 'Anime', prompt: 'an anime cat' }, { name: 'Photo', prompt: 'a photo of a cat' }], reference_images: [ref] },
+    input: { generators: [{ generator: '#g1', prompt: 'an anime cat' }, { generator: 'g2', prompt: 'a photo of a cat' }], reference_images: [ref] },
   });
   assert.equal(out.payload.status, 'created');
   assert.equal(keys.a.asked.length, 1, 'one request on the key that takes n');
@@ -151,29 +153,30 @@ test('every section on draws at once, each its own model, parameters, count and 
   assert.match(keys.g.asked[0].prompt, /^a photo of a cat/);
   assert.equal(keys.a.asked[0].references.length, 1, 'the ticked layer as its reference');
   assert.equal(out.madeImages.length, 3);
-  assert.deepEqual(out.payload.sections.map((x) => [x.section, x.status, x.pictures.length]), [['Anime', 'created', 2], ['Photo', 'created', 1]]);
+  assert.deepEqual(out.payload.generators.map((x) => [x.generator, x.name, x.status, x.pictures.length]), [['#g1', 'Anime', 'created', 2], ['#g2', 'Photo', 'created', 1]]);
   const tray = readTray(ID, home).pictures;
-  assert.deepEqual(tray.map((p) => p.section), ['Anime', 'Anime', 'Photo']);
+  assert.deepEqual(tray.map((p) => [p.section, p.generator]), [['Anime', 'g1'], ['Anime', 'g1'], ['Photo', 'g2']]);
+  assert.match(out.payload.detail, /Tray \(#ti1, #ti2, #ti3\)/);
   assert.equal(new Set(tray.map((p) => p.send)).size, 1, 'one Send');
   assert.equal(tray[0].message, 'a cat on the roof');
   assert.deepEqual(tray[0].references, ['l001']);
   assert.equal(tray[0].cost, 0.04, 'the request’s cost shared');
-  assert.match(out.note, /Made 3 pictures · 2 sections/);
+  assert.match(out.note, /Made 3 pictures · 2 generators/);
 });
 
-test('no sections named: every section on, each with the prompt; one failing keeps the rest; nothing retried', async (t) => {
+test('no generators named: every generator on, each with the prompt; one failing keeps the rest; nothing retried', async (t) => {
   const { home, keys, ctx, chat, session } = setup(t);
   keys.g.generateImage = async () => { throw Object.assign(new Error('rate limited (HTTP 429)'), { code: 'rate_limited' }); };
   await board(home, { sections: [S('s1', 'Anime', 'a', { count: 2 }), S('s2', 'Photo', 'g'), S('s3', 'Gone', 'nope')] });
   const out = await makeBoardImages({ ctx, session, provider: chat, input: { prompt: 'a red apple' } });
   assert.equal(out.payload.status, 'created');
   assert.equal(out.madeImages.length, 2);
-  const by = Object.fromEntries(out.payload.sections.map((x) => [x.section, x]));
+  const by = Object.fromEntries(out.payload.generators.map((x) => [x.name, x]));
   assert.equal(by.Anime.status, 'created');
   assert.notEqual(by.Photo.status, 'created');
   assert.match(by.Photo.detail, /429/);
   assert.equal(by.Gone.status, 'refused', 'its key is gone');
-  assert.match(out.payload.detail, /2 pictures from 1 of 3 sections/);
+  assert.match(out.payload.detail, /2 pictures from 1 of 3 generators/);
   assert.equal(readTray(ID, home).pictures.length, 2);
 });
 
@@ -252,7 +255,7 @@ test('the page cannot save over the model’s actions it has not applied; acknow
   assert.equal(readOps(ID, home).ops[0].n, 2);
 });
 
-test('renders go only for ticked layers, and go when a layer is unticked; sections are checked', async (t) => {
+test('renders go only for ticked layers, and go when a layer is unticked; generators are checked', async (t) => {
   const { home } = setup(t);
   await board(home, { layers: [L(1, 'paint', { tick: true }), L(2, 'mask', { tick: false })] });
   const stream = () => Readable.from([png(8, 8)]);
@@ -267,8 +270,11 @@ test('renders go only for ticked layers, and go when a layer is unticked; sectio
     width: 8, height: 8, layers: [],
     sections: [{ name: 'A', model: { provider: 'a', model: 'm' }, count: 9, params: { aspect_ratio: '1:1', evil: 'x', transparent_background: true, quality: 5 } }, { on: false }],
   });
-  assert.deepEqual(c.sections[0], { id: 's1', name: 'A', on: true, model: { provider: 'a', model: 'm' }, prompt: '', params: { aspect_ratio: '1:1', transparent_background: true }, count: 4 });
-  assert.deepEqual([c.sections[1].name, c.sections[1].on, c.sections[1].model], ['Section 2', false, null]);
+  assert.deepEqual(c.sections[0], { id: 'g1', name: 'A', on: true, model: { provider: 'a', model: 'm' }, prompt: '', params: { aspect_ratio: '1:1', transparent_background: true }, count: 4 });
+  assert.deepEqual([c.sections[1].name, c.sections[1].on, c.sections[1].model], ['Generator 2', false, null]);
+  // Saved before D452: s ids read as g, a default name renamed, two of one id kept apart.
+  const old = cleanBoard({ width: 8, height: 8, layers: [], sections: [{ id: 's1', name: 'Section 1' }, { id: 'g1', name: 'Mine' }, { id: 's3', name: 'Section 3 copy' }] });
+  assert.deepEqual(old.sections.map((g) => [g.id, g.name]), [['g1', 'Generator 1'], ['g2', 'Mine'], ['g3', 'Section 3 copy']]);
 });
 
 test('the Tray: numbered, one Send together, removed by number; the last thing the user wrote heads a Send', (t) => {

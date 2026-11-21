@@ -1,5 +1,5 @@
 import {
-  addOp, addToTray, hasBoard, readBoardSync, readOps, readTray, sendFiles, ticksOf,
+  addOp, addToTray, BoardError, changeBoard, generatorId, hasBoard, readBoardSync, readOps, readTray, sendFiles, ticksOf,
 } from '../boards.js';
 import { IMAGE_COUNT_MAX } from './image-params.js';
 import { IMAGE_TOOL, makeImage, pictureRoute, takesMask, takesCount } from './images.js';
@@ -24,7 +24,12 @@ export const BOARD_TICK_TOOL = 'board_tick';
 // The agent's home, or null: without one (a test's bare context) nothing here
 // looks at the disk, never the real `.aida` by default.
 const homeOf = (ctx) => ctx?.config?.home ?? null;
-const normalId = (v) => String(v ?? '').trim().replace(/^#/, '').toLowerCase();
+// A layer's id however it is written: `#l002`, `l002`, `l2` (D452).
+const normalId = (v) => {
+  const id = String(v ?? '').trim().replace(/^#/, '').toLowerCase();
+  const m = /^l0*(\d{1,7})$/.exec(id);
+  return m ? `l${m[1].padStart(3, '0')}` : id;
+};
 
 /** The sections that are on and have an image model, with who draws for each. */
 export function sectionsOn(ctx, board, provider) {
@@ -78,12 +83,16 @@ export function boardContextText(ctx, session, provider = null) {
   }
   const sections = sectionsOn(ctx, board, provider);
   if (sections.length) {
-    lines.push('Generator sections that are on: generate_image draws with every one of them at once, each with its own image model, parameters and number of pictures. Write each one\'s prompt in `sections`, using that section\'s own prompt as you judge best:');
+    lines.push('Generators that are on: generate_image draws with every one of them at once, each with its own image model, parameters and number of pictures. Write each one\'s prompt in `generators`, using that generator\'s own prompt as you judge best:');
     for (const s of sections) {
-      lines.push(`- "${s.name}": ${s.model.model} (${s.label}), ${s.count} picture${s.count === 1 ? '' : 's'}${paramWords(s)}.${s.prompt ? ` Its prompt: ${JSON.stringify(s.prompt)}` : ''}${s.route.offered ? '' : ' (cannot draw now: its image model is no longer ticked or gone)'}`);
+      lines.push(`- #${s.id} "${s.name}": ${s.model.model} (${s.label}), ${s.count} picture${s.count === 1 ? '' : 's'}${paramWords(s)}.${s.prompt ? ` Its prompt: ${JSON.stringify(s.prompt)}` : ''}${s.route.offered ? '' : ' (cannot draw now: its image model is no longer ticked or gone)'}`);
     }
   }
-  lines.push('Pass ticked picture layers in reference_images, and ticked masks by id in `masks`, each with its name and description. Every picture made goes to the board\'s Tray, not onto the board: the user adds it, or you can with board_place. board_tick ticks or unticks layers by id. Only draw when the user asks for a picture; talking about the board needs no picture.');
+  // The board tools only when the Tools tab's tick is on (D452).
+  const tools = session.autoBoard === true
+    ? ' The board tools read and change it: board_read (this board, or another conversation\'s by id; layers #l001…, Tray pictures #ti1…, generators #g1…), board_layer, board_generator, board_size, board_tray, board_place (a Tray picture onto the board) and board_tick.'
+    : ' Changing the board from here is off (the Tools tab\'s Drawboard tick): the user changes it on the board.';
+  lines.push(`Pass ticked picture layers in reference_images, and ticked masks by id in \`masks\`, each with its name and description. Every picture made goes to the board's Tray (#ti1…), not onto the board.${tools} Only draw when the user asks for a picture; talking about the board needs no picture.`);
   return lines.join('\n');
 }
 
@@ -97,30 +106,30 @@ export function boardImageTool(ctx, session, provider) {
   const board = readBoardSync(session.id, homeOf(ctx));
   const sections = sectionsOn(ctx, board, provider);
   if (!sections.length) return null;
-  const names = sections.map((s) => s.name);
+  const ids = sections.map((s) => `#${s.id}`);
   return {
     name: IMAGE_TOOL,
     description: [
-      'Make pictures for the drawboard with its Generator sections, all at once: each section that is on draws with its own image model,',
-      'parameters and number of pictures, as this conversation\'s context lists them. Write each section\'s prompt in full (subject, style,',
-      'composition, colours, any text), taking that section\'s own prompt into account; with references, say what to keep and what to change.',
+      'Make pictures for the drawboard with its generators, all at once: each generator that is on draws with its own image model,',
+      'parameters and number of pictures, as this conversation\'s context lists them. Write each generator\'s prompt in full (subject, style,',
+      'composition, colours, any text), taking that generator\'s own prompt into account; with references, say what to keep and what to change.',
       'The pictures are shown to the user in the chat and go to the board\'s Tray; you get back their paths, not the pictures.',
       'Only call this when the user asks for a picture. It takes up to about two minutes.',
     ].join(' '),
     input_schema: {
       type: 'object',
       properties: {
-        prompt: { type: 'string', description: 'The prompt for any section not given one in `sections`.' },
-        sections: {
+        prompt: { type: 'string', description: 'The prompt for any generator not given one in `generators`.' },
+        generators: {
           type: 'array',
-          description: 'One entry per section to draw with; leave it out to draw with every section on, each with `prompt`.',
+          description: 'One entry per generator to draw with; leave it out to draw with every generator on, each with `prompt`.',
           items: {
             type: 'object',
             properties: {
-              name: { type: 'string', enum: names },
-              prompt: { type: 'string', description: 'This section\'s prompt, in full.' },
+              generator: { type: 'string', enum: ids },
+              prompt: { type: 'string', description: 'This generator\'s prompt, in full.' },
             },
-            required: ['name', 'prompt'],
+            required: ['generator', 'prompt'],
           },
         },
         reference_images: {
@@ -138,18 +147,21 @@ export function boardImageTool(ctx, session, provider) {
   };
 }
 
-/** `board_place` and `board_tick`, wherever the conversation has a board. */
+/**
+ * `board_place` and `board_tick`, where the conversation has a board and the
+ * Tools tab's Drawboard tick is on (D452; offered with every board before).
+ */
 export function boardTools(ctx, session) {
-  if (!homeOf(ctx) || !session?.id || !hasBoard(session.id, homeOf(ctx))) return [];
+  if (!homeOf(ctx) || !session?.id || session.autoBoard !== true || !hasBoard(session.id, homeOf(ctx))) return [];
   return [
     {
       name: BOARD_PLACE_TOOL,
       description: 'Put a picture from the drawboard\'s Tray on the board as a new layer, fitted inside the board and centred, for the user to move'
-        + ' and size. Use a picture\'s path as generate_image gave it. The user sees it on the board at once.',
+        + ' and size. Name it by its Tray id (#ti3) or its path as generate_image gave it. The user sees it on the board at once.',
       input_schema: {
         type: 'object',
         properties: {
-          picture: { type: 'string', description: 'The path of a picture in the Tray.' },
+          picture: { type: 'string', description: 'A Tray picture: its id, as #ti3, or its path.' },
           name: { type: 'string', description: 'The new layer\'s name (optional).' },
         },
         required: ['picture'],
@@ -157,11 +169,11 @@ export function boardTools(ctx, session) {
     },
     {
       name: BOARD_TICK_TOOL,
-      description: 'Tick or untick drawboard layers or masks by id, which says what goes to you and to generate_image with each message.',
+      description: 'Tick or untick drawboard layers or masks by id, which says what goes to you and to generate_image with each message. Applied at once.',
       input_schema: {
         type: 'object',
         properties: {
-          layers: { type: 'array', items: { type: 'string' }, description: 'Layer ids, as "l002".' },
+          layers: { type: 'array', items: { type: 'string' }, description: 'Layer ids, as "#l002".' },
           tick: { type: 'boolean', description: 'true to tick, false to untick.' },
         },
         required: ['layers', 'tick'],
@@ -212,19 +224,21 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
   const board = readBoardSync(sessionId, home);
   const on = sectionsOn(ctx, board, provider);
   const refused = (detail) => ({ payload: { status: 'refused', detail }, note: 'No picture' });
-  if (!on.length) return refused('No Generator section is on.');
+  if (!on.length) return refused('No generator is on.');
 
-  const asked = Array.isArray(input?.sections) && input.sections.length
-    ? input.sections
-    : on.map((s) => ({ name: s.name, prompt: input?.prompt }));
+  // `generators` by id (D452); `sections` by name, as asked before D452, still read.
+  const listed = Array.isArray(input?.generators) && input.generators.length ? input.generators
+    : (Array.isArray(input?.sections) && input.sections.length ? input.sections : null);
+  const asked = listed ?? on.map((s) => ({ generator: s.id, prompt: input?.prompt }));
   const plan = [];
   const failures = [];
   for (const item of asked) {
-    const s = on.find((x) => x.name.toLowerCase() === String(item?.name ?? '').trim().toLowerCase());
-    if (!s) { failures.push({ section: String(item?.name ?? '?'), detail: 'No section of that name is on.' }); continue; }
+    const key = item?.generator ?? item?.name;
+    const s = on.find((x) => x.id === generatorId(key)) ?? on.find((x) => x.name.toLowerCase() === String(key ?? '').trim().toLowerCase());
+    if (!s) { failures.push({ section: String(key ?? '?'), detail: 'No generator of that id is on.' }); continue; }
     const prompt = typeof item.prompt === 'string' && item.prompt.trim() ? item.prompt.trim() : (typeof input?.prompt === 'string' ? input.prompt.trim() : '');
-    if (!prompt) { failures.push({ section: s.name, detail: 'No prompt was given for it.' }); continue; }
-    if (!s.route.offered) { failures.push({ section: s.name, detail: `${s.model.model} is no longer ticked on ${s.label}, or the key is gone.` }); continue; }
+    if (!prompt) { failures.push({ section: `#${s.id}`, name: s.name, detail: 'No prompt was given for it.' }); continue; }
+    if (!s.route.offered) { failures.push({ section: `#${s.id}`, name: s.name, detail: `${s.model.model} is no longer ticked on ${s.label}, or the key is gone.` }); continue; }
     plan.push({ s, prompt });
   }
 
@@ -274,7 +288,8 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
   for (const { s, prompt, refs: used, result } of runs) {
     const pictures = result.madeImages ?? (result.image ? [result.image] : []);
     sections.push({
-      section: s.name,
+      generator: `#${s.id}`,
+      name: s.name,
       model: s.model.model,
       status: result.payload.status,
       ...(pictures.length ? { pictures: pictures.map((p) => p.path) } : {}),
@@ -288,38 +303,38 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
         image: p,
         tray: {
           stored: p.stored, path: p.path, name: p.name, mediaType: p.mediaType, bytes: p.bytes, width: p.width ?? null, height: p.height ?? null,
-          section: s.name, model: p.model ?? s.model.model, provider: s.label, prompt,
+          section: s.name, generator: s.id, model: p.model ?? s.model.model, provider: s.label, prompt,
           seconds: result.payload.seconds ?? null, cost: share,
           references: [...layerIdsOf(used), ...masks.map((m) => m.id)].filter((v, i, a) => a.indexOf(v) === i),
         },
       });
     }
   }
-  for (const f of failures) sections.push({ section: f.section, status: 'refused', detail: f.detail });
+  for (const f of failures) sections.push({ generator: f.section, ...(f.name ? { name: f.name } : {}), status: 'refused', detail: f.detail });
 
   const tray = trayPictures(ctx, sessionId, made.map((m) => m.tray), { send });
   const images = made.map((m) => m.image);
   const failed = sections.filter((x) => x.status !== 'created');
   if (!images.length) {
     return {
-      payload: { status: failed.every((x) => x.status === 'refused') ? 'refused' : 'failed', sections, detail: failed.map((x) => `${x.section}: ${x.detail}`).join(' ') },
+      payload: { status: failed.every((x) => x.status === 'refused') ? 'refused' : 'failed', generators: sections, detail: failed.map((x) => `${x.name ?? x.generator}: ${x.detail}`).join(' ') },
       note: 'No picture',
     };
   }
   return {
     payload: {
       status: 'created',
-      sections,
+      generators: sections,
       detail: [
-        `${images.length} picture${images.length === 1 ? '' : 's'} from ${sections.length - failed.length} of ${sections.length} section${sections.length === 1 ? '' : 's'}.`,
-        failed.length ? `Not made: ${failed.map((x) => `${x.section} (${x.detail})`).join('; ')}.` : null,
-        'Each is in the chat and in the board\'s Tray, not on the board: the user adds the ones they want, or call board_place with a path.',
+        `${images.length} picture${images.length === 1 ? '' : 's'} from ${sections.length - failed.length} of ${sections.length} generator${sections.length === 1 ? '' : 's'}.`,
+        failed.length ? `Not made: ${failed.map((x) => `${x.name ?? x.generator} (${x.detail})`).join('; ')}.` : null,
+        `Each is in the chat and in the board's Tray (${tray.map((t) => `#ti${t.n}`).join(', ') || 'not kept'}), not on the board: the user adds the ones they want${session.autoBoard === true ? ', or call board_place with its id' : ''}.`,
       ].filter(Boolean).join(' '),
     },
     image: images[0],
     ...(images.length > 1 ? { madeImages: images } : {}),
     tray,
-    note: `Made ${images.length} picture${images.length === 1 ? '' : 's'} · ${sections.length - failed.length} section${sections.length - failed.length === 1 ? '' : 's'}${failed.length ? ` · ${failed.length} not` : ''}`,
+    note: `Made ${images.length} picture${images.length === 1 ? '' : 's'} · ${sections.length - failed.length} generator${sections.length - failed.length === 1 ? '' : 's'}${failed.length ? ` · ${failed.length} not` : ''}`,
   };
 }
 
@@ -331,7 +346,9 @@ export function placeOnBoard(ctx, sessionId, input) {
   if (!asked) return { payload: { status: 'refused', detail: '`picture` is a Tray picture\'s path.' }, note: 'Not placed' };
   const { pictures } = readTray(sessionId, home);
   const base = asked.split(/[\\/]/).pop();
-  const found = pictures.find((p) => p.path === asked || p.stored === base || p.name === base || String(p.n) === asked);
+  // By its Tray id (#ti3, D452), its number, or its path.
+  const number = /^#?(?:ti)?(\d{1,9})$/i.exec(asked)?.[1];
+  const found = pictures.find((p) => p.path === asked || p.stored === base || p.name === base || (number && String(p.n) === number));
   if (!found) return { payload: { status: 'refused', detail: `${asked} is not in this board's Tray.` }, note: 'Not placed' };
   const name = typeof input?.name === 'string' && input.name.trim() ? input.name.trim().slice(0, 200) : (found.section ? `${found.section} ${found.n}` : `Picture ${found.n}`);
   addOp(sessionId, { op: 'place', tray: found.n, name }, home);
@@ -352,7 +369,13 @@ export function tickOnBoard(ctx, sessionId, input) {
   }
   const unknown = ids.filter((id) => !board.layers.some((l) => l.id === id));
   if (unknown.length) return { payload: { status: 'refused', detail: `Not on this board: ${unknown.map((u) => `#${u}`).join(', ')}.` }, note: 'Not ticked' };
-  addOp(sessionId, { op: 'tick', ids, tick: input.tick }, home);
+  // Applied at once, the board open or not, and taken by an open page (D452).
+  try {
+    changeBoard(sessionId, { op: 'tick', ids, tick: input.tick }, home);
+  } catch (err) {
+    if (err instanceof BoardError) return { payload: { status: 'refused', detail: err.message }, note: 'Not ticked' };
+    throw err;
+  }
   return {
     payload: { status: 'updated', detail: `${ids.map((id) => `#${id}`).join(', ')} ${input.tick ? 'ticked' : 'unticked'}. A ticked layer goes with the next message once the board has rendered it (while it is open).` },
     note: `${input.tick ? 'Ticked' : 'Unticked'} ${ids.map((id) => `#${id}`).join(', ')}`,

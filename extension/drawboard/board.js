@@ -2106,7 +2106,49 @@ async function syncFromAgent() {
   }
 }
 
-/** Apply what the model did (`board_place`, `board_tick`), each a step the canvas's undo can take back. */
+/**
+ * A change the agent applied to the board itself (D452), taken here with its
+ * final values: one already in the board (it was closed then) changes
+ * nothing, but a mask's colour is painted again, since its pixels may still
+ * be in the old one.
+ */
+function applyChange(op) {
+  if (op.op === 'layer') {
+    const layer = layerById(op.id);
+    if (!layer) return;
+    const { color, ...props } = op.props ?? {};
+    const changes = Object.fromEntries(Object.entries(props).filter(([k, v]) => layer[k] !== v));
+    if (Object.keys(changes).length) setProps(layer, changes, 'Changed by the model');
+    if (color && layer.kind === 'mask') recolourMask(layer, color);
+  } else if (op.op === 'move') {
+    const layer = layerById(op.id);
+    if (!layer) return;
+    const rest = state.layers.filter((l) => l !== layer);
+    let at = null;
+    if (op.to === 'top') at = rest.filter((l) => l.kind !== 'placement').length;
+    else if (op.to === 'bottom') at = 0;
+    else {
+      const other = layerById(op.of);
+      if (other) at = rest.indexOf(other) + (op.to === 'above' ? 1 : 0);
+    }
+    if (at !== null) moveLayer(state.layers.indexOf(layer), at);
+  } else if (op.op === 'delete') {
+    const layer = layerById(op.id);
+    if (layer) deleteLayer(layer);
+  } else if (op.op === 'generator') {
+    const at = state.sections.findIndex((g) => g.id === op.id);
+    if (op.action === 'remove') {
+      if (at >= 0) state.sections.splice(at, 1);
+    } else if (at >= 0) state.sections[at] = { ...op.generator };
+    else state.sections.push({ ...op.generator });
+    renderSections();
+    postBoardInfo();
+  } else if (op.op === 'size') {
+    if (op.width !== state.width || op.height !== state.height) resizeBoard(op.width, op.height);
+  }
+}
+
+/** Apply what the model did (`board_place`, `board_tick`, D452's changes), each a step the canvas's undo can take back. */
 async function applyOps(ops) {
   const fresh = ops.filter((op) => op.n > state.opsSeen).sort((a, b) => a.n - b.n);
   for (const op of fresh) {
@@ -2120,6 +2162,8 @@ async function applyOps(ops) {
           const layer = layerById(lid);
           if (layer && layer.tick !== (op.tick === true)) setProps(layer, { tick: op.tick === true }, op.tick ? 'Ticked by the model' : 'Unticked by the model');
         }
+      } else {
+        applyChange(op);
       }
     } catch (err) {
       note(`What the model asked of the board could not be done: ${err.message}`);
@@ -2217,20 +2261,22 @@ function sectionsChanged() {
 function renderSectionTotal() {
   const on = state.sections.filter((x) => x.on && x.model);
   const total = on.reduce((n, x) => n + x.count, 0);
-  $('sectionTotal').textContent = on.length ? `${total} picture${total === 1 ? '' : 's'} a time` : 'No section is on';
+  $('sectionTotal').textContent = on.length ? `${total} picture${total === 1 ? '' : 's'} a time` : 'No generator is on';
 }
 
+/** A new generator's id: `g1`, `g2`… (D452), never one the board holds. */
 function sectionId() {
   let n = state.sections.length + 1;
-  while (state.sections.some((x) => x.id === `s${n}`)) n += 1;
-  return `s${n}`;
+  while (state.sections.some((x) => x.id === `g${n}`)) n += 1;
+  return `g${n}`;
 }
 
 function addSection(model = null) {
-  state.sections.push({ id: sectionId(), name: `Section ${state.sections.length + 1}`, on: true, model, prompt: '', params: {}, count: 1 });
+  const id = sectionId();
+  state.sections.push({ id, name: `Generator ${id.slice(1)}`, on: true, model, prompt: '', params: {}, count: 1 });
 }
 
-/** A new board's first section: the conversation's Settings → Image model, 1 picture, no prompt (D439). */
+/** A new board's first generator: the conversation's Settings → Image model, 1 picture, no prompt (D439). */
 function seedSection() {
   const image = state.media?.image ?? {};
   const choices = state.media?.choices?.image ?? [];
@@ -2255,9 +2301,10 @@ function sectionCard(sec) {
   on.addEventListener('change', () => { sec.on = on.checked; sectionsChanged(); });
   const name = el('input', { className: 'section-name', value: sec.name, maxLength: 80, title: 'Its name, as the model calls it' });
   name.addEventListener('change', () => { sec.name = name.value.trim() || sec.name; name.value = sec.name; sectionsChanged(); });
-  const remove = el('button', { type: 'button', className: 'small', textContent: '✕', title: 'Remove this section' });
+  const remove = el('button', { type: 'button', className: 'small', textContent: '✕', title: 'Remove this generator' });
   remove.addEventListener('click', () => { state.sections = state.sections.filter((x) => x !== sec); renderSections(); sectionsChanged(); });
-  const head = el('div', { className: 'section-head' }, [on, name, remove]);
+  const id = el('span', { className: 'layer-id', textContent: `#${sec.id}`, title: 'Its id, as the model names it' });
+  const head = el('div', { className: 'section-head' }, [on, id, name, remove]);
 
   const choices = state.media?.choices?.image ?? [];
   const model = el('select', { className: 'section-model', title: 'Its image model: any picture model ticked on a key' });
@@ -2281,7 +2328,7 @@ function sectionCard(sec) {
     className: 'section-prompt',
     rows: 3,
     value: sec.prompt,
-    placeholder: 'This section’s prompt: a style, a subject, what to keep. The model reads it and writes the prompt it sends.',
+    placeholder: 'This generator’s prompt: a style, a subject, what to keep. The model reads it and writes the prompt it sends.',
   });
   prompt.addEventListener('change', () => { sec.prompt = prompt.value.slice(0, 4000); sectionsChanged(); });
   card.append(head, model, params, prompt);
@@ -2338,7 +2385,7 @@ function renderTray() {
   const box = $('trayList');
   const pictures = [...(state.tray ?? [])].sort((a, b) => b.n - a.n);
   if (!pictures.length) {
-    box.replaceChildren(el('p', { className: 'note', textContent: 'Nothing made for this board yet. Ask in Conversation for a picture: every section that is on draws it.' }));
+    box.replaceChildren(el('p', { className: 'note', textContent: 'Nothing made for this board yet. Ask in Conversation for a picture: every generator that is on draws it.' }));
     return;
   }
   const sends = new Map();
@@ -2362,7 +2409,7 @@ function trayTile(p) {
   trayUrl(p).then((url) => { if (url) img.src = url; else img.alt = 'No longer in Downloads'; });
   const cost = typeof p.cost === 'number' && Number.isFinite(p.cost) ? `$${p.cost.toFixed(3)}` : null;
   const facts = el('div', { className: 'tray-facts' }, [
-    el('div', { textContent: [p.section ?? 'No section', p.model].filter(Boolean).join(' · ') }),
+    el('div', { textContent: [`#ti${p.n}`, p.generator ? `#${p.generator} ${p.section ?? ''}`.trim() : (p.section ?? 'No generator'), p.model].filter(Boolean).join(' · ') }),
     el('div', { className: 'note', textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.seconds ? `${p.seconds} s` : null, cost].filter(Boolean).join(' · ') }),
   ]);
   const prompt = el('details', { className: 'tray-prompt' }, [el('summary', { textContent: 'Prompt used' }), el('p', { textContent: p.prompt || '(not recorded)' })]);

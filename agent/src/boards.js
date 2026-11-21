@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -125,7 +125,7 @@ export function cleanBoard(board) {
     // Never reused (D439): at least one past every id the board holds.
     nextId: Math.max(highest + 1, Math.round(finite(board.nextId, 1))),
     layers,
-    sections: (Array.isArray(board.sections) ? board.sections : []).slice(0, SECTIONS_MAX).map(cleanSection),
+    sections: uniqueIds((Array.isArray(board.sections) ? board.sections : []).slice(0, SECTIONS_MAX).map(cleanSection)),
     // The model's actions the page has applied (D441), so a save never undoes one it has not seen.
     opsSeen: Math.max(0, Math.round(finite(board.opsSeen, 0))),
   };
@@ -135,9 +135,42 @@ export const SECTIONS_MAX = 12;
 export const SECTION_PARAMS = ['aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
 
 /**
- * A Generator section (D441): its name, whether it is on, its image model
- * (`{ provider, model }`, any picture model ticked on a key), its prompt, its
- * parameters, and how many pictures it makes (1–4).
+ * A generator's id (D452): `g1`, `g2`… shown as `#g1`. Boards saved before
+ * named them `s1`… (sections, D441): read as `g1`…, the same number.
+ */
+const GENERATOR_ID = /^[sg]([0-9a-z]{1,16})$/;
+export const generatorId = (raw) => {
+  const m = GENERATOR_ID.exec(String(raw ?? '').trim().replace(/^#/, '').toLowerCase());
+  return m ? `g${m[1]}` : null;
+};
+
+/** Two generators never share an id: a later one takes the next free number. */
+function uniqueIds(generators) {
+  const seen = new Set();
+  return generators.map((g) => {
+    if (!seen.has(g.id)) {
+      seen.add(g.id);
+      return g;
+    }
+    let n = 1;
+    while (seen.has(`g${n}`)) n += 1;
+    seen.add(`g${n}`);
+    return { ...g, id: `g${n}` };
+  });
+}
+
+/** The id the next generator gets on this board. */
+export function nextGeneratorId(board) {
+  let n = (board?.sections?.length ?? 0) + 1;
+  while ((board?.sections ?? []).some((g) => g.id === `g${n}`)) n += 1;
+  return `g${n}`;
+}
+
+/**
+ * A generator (D441, called a section until D452): its name, whether it is
+ * on, its image model (`{ provider, model }`, any picture model ticked on a
+ * key), its prompt, its parameters, and how many pictures it makes (1–4).
+ * Kept under `sections` in `board.json`, as before.
  */
 function cleanSection(section, i) {
   const s = section && typeof section === 'object' ? section : {};
@@ -152,8 +185,9 @@ function cleanSection(section, i) {
     } else if (typeof v === 'string' && v && v.length <= 40) params[key] = v;
   }
   return {
-    id: typeof s.id === 'string' && /^s[0-9a-z]{1,16}$/.test(s.id) ? s.id : `s${i + 1}`,
-    name: text(s.name, 80) || `Section ${i + 1}`,
+    id: generatorId(s.id) ?? `g${i + 1}`,
+    // A name the page gave by default before D452 is renamed with it.
+    name: (text(s.name, 80) || `Generator ${i + 1}`).replace(/^Section (\d+)$/, 'Generator $1'),
     on: s.on !== false,
     model,
     prompt: text(s.prompt, 4000),
@@ -462,6 +496,12 @@ export function addOp(id, op, home = aidaHome()) {
   const ops = readOps(id, home);
   const added = { n: ops.next++, at: Date.now(), ...op };
   ops.ops.push(added);
+  // A board never opened keeps only so many: the oldest the agent applied
+  // itself go first, since the board already holds them (D452).
+  while (ops.ops.length > OPS_KEPT) {
+    const i = ops.ops.findIndex((o) => o.applied);
+    ops.ops.splice(i < 0 ? 0 : i, 1);
+  }
   writeJsonSync(opsFile(id, home), ops);
   return added;
 }
@@ -478,10 +518,193 @@ export function ackOps(id, upTo, home = aidaHome()) {
 export function ticksOf(board, ops) {
   const ticks = new Map(board.layers.map((l) => [l.id, l.tick]));
   for (const op of ops.ops) {
-    if (op.op !== 'tick') continue;
+    // One the agent applied itself is in the board already (D452).
+    if (op.op !== 'tick' || op.applied) continue;
     for (const lid of op.ids ?? []) if (ticks.has(lid)) ticks.set(lid, op.tick === true);
   }
   return ticks;
+}
+
+/* ---------- changes the agent applies itself (D452) ---------- */
+
+/**
+ * The model's changes that draw nothing: a layer's settings, its place in the
+ * order, a layer deleted, a generator, the board's size, ticks. Applied to
+ * `board.json` at once, so they hold with the board closed, and queued with
+ * their final values (`applied: true`) so a page that has the board open
+ * takes the same change: applying one twice changes nothing more. The page's
+ * save is refused until it has taken them (`saveBoard`), so a page left open
+ * cannot write over one.
+ */
+export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick']);
+/** How many queued actions are kept for a page that never opens: the oldest applied ones go first. */
+const OPS_KEPT = 500;
+const LAYER_PROPS = ['name', 'visible', 'tick', 'opacity', 'x', 'y', 'scale', 'rotation', 'color', 'description'];
+
+/** A layer's centre on the board: its own centre through its matrix (rotation in degrees, about its top-left). */
+export function layerCentre(l) {
+  const r = (finite(l.rotation) * Math.PI) / 180;
+  const s = finite(l.scale, 1);
+  const cos = Math.cos(r) * s;
+  const sin = Math.sin(r) * s;
+  return [cos * (l.w / 2) - sin * (l.h / 2) + finite(l.x), sin * (l.w / 2) + cos * (l.h / 2) + finite(l.y)];
+}
+
+/** Where a layer's top-left goes for its centre to be at `[cx, cy]` at `scale` and `rotation`. */
+function cornerFor(l, [cx, cy], scale, rotation) {
+  const r = (rotation * Math.PI) / 180;
+  const cos = Math.cos(r) * scale;
+  const sin = Math.sin(r) * scale;
+  return { x: cx - (cos * (l.w / 2) - sin * (l.h / 2)), y: cy - (sin * (l.w / 2) + cos * (l.h / 2)) };
+}
+
+const round = (v, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+const findLayer = (board, id) => {
+  const layer = board.layers.find((l) => l.id === id);
+  if (!layer) throw new BoardError(404, 'no_layer', `#${id} is not on this board.`);
+  return layer;
+};
+
+/**
+ * One change applied to a board (a copy): `{ board, op }`, `op` the change
+ * with its final values, as the page applies it. Refused with a BoardError
+ * saying why.
+ *
+ * - `layer`: `{ id, set }`, `set` any of name, visible, tick, opacity,
+ *   centre `[x, y]`, scale, rotation (degrees, about its centre), and a
+ *   mask's color and description. Turning or sizing keeps the centre where
+ *   it was unless a centre is given.
+ * - `tick`: `{ ids, tick }`.
+ * - `move`: `{ id, to: top|bottom|above|below, of }`.
+ * - `delete`: `{ id }`.
+ * - `generator`: `{ action: add|set|remove, id, generator }`, the generator
+ *   already checked (`cleanGenerator`).
+ * - `size`: `{ width, height }`: only larger once the board is sized, as on
+ *   the page; flat drawing layers grow with it.
+ */
+export function applyChange(input, change) {
+  const board = structuredClone(input);
+  const op = change?.op;
+  if (op === 'layer') {
+    const layer = findLayer(board, change.id);
+    const set = change.set ?? {};
+    const props = {};
+    if (typeof set.name === 'string' && set.name.trim()) props.name = set.name.trim().slice(0, 200);
+    if (typeof set.visible === 'boolean') props.visible = set.visible;
+    if (typeof set.tick === 'boolean') props.tick = set.tick;
+    if (Number.isFinite(set.opacity)) props.opacity = Math.min(1, Math.max(0, set.opacity));
+    if (layer.kind === 'mask') {
+      if (typeof set.color === 'string' && COLOUR.test(set.color)) props.color = set.color.toLowerCase();
+      if (typeof set.description === 'string') props.description = set.description.slice(0, 2000);
+    } else if (set.color !== undefined || set.description !== undefined) {
+      throw new BoardError(400, 'not_a_mask', `#${layer.id} is not a mask: only a mask has a colour and a description.`);
+    }
+    const placing = Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation);
+    if (placing) {
+      if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask follows the layers; it is not moved itself.');
+      const scale = Number.isFinite(set.scale) ? Math.min(1000, Math.max(0.001, set.scale)) : layer.scale;
+      const rotation = Number.isFinite(set.rotation) ? set.rotation % 360 : layer.rotation;
+      const centre = Array.isArray(set.centre) && set.centre.length === 2 && set.centre.every(Number.isFinite) ? set.centre : layerCentre(layer);
+      const { x, y } = cornerFor(layer, centre, scale, rotation);
+      Object.assign(props, { x: round(x), y: round(y), scale: round(scale, 6), rotation: round(rotation, 4) });
+    }
+    if (!Object.keys(props).length) throw new BoardError(400, 'nothing_to_change', 'Nothing to change was given.');
+    Object.assign(layer, props);
+    return { board, op: { op: 'layer', id: layer.id, props } };
+  }
+  if (op === 'tick') {
+    const ids = [...new Set(change.ids ?? [])];
+    for (const id of ids) findLayer(board, id).tick = change.tick === true;
+    return { board, op: { op: 'tick', ids, tick: change.tick === true } };
+  }
+  if (op === 'move') {
+    const layer = findLayer(board, change.id);
+    if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask stays over the layers.');
+    const rest = board.layers.filter((l) => l !== layer);
+    let at;
+    if (change.to === 'top') at = rest.filter((l) => l.kind !== 'placement').length;
+    else if (change.to === 'bottom') at = 0;
+    else if (change.to === 'above' || change.to === 'below') {
+      if (change.of === layer.id) throw new BoardError(400, 'same_layer', 'A layer is moved above or below another one.');
+      const other = findLayer(board, change.of);
+      if (other.kind === 'placement') throw new BoardError(400, 'not_movable', 'Nothing goes above the placement mask.');
+      at = rest.indexOf(other) + (change.to === 'above' ? 1 : 0);
+    } else throw new BoardError(400, 'invalid_move', '`to` is top, bottom, above or below.');
+    rest.splice(at, 0, layer);
+    board.layers = rest;
+    return { board, op: { op: 'move', id: layer.id, to: change.to, ...(change.of ? { of: change.of } : {}) } };
+  }
+  if (op === 'delete') {
+    const layer = findLayer(board, change.id);
+    board.layers = board.layers.filter((l) => l !== layer);
+    return { board, op: { op: 'delete', id: layer.id } };
+  }
+  if (op === 'generator') {
+    const at = board.sections.findIndex((g) => g.id === change.id);
+    if (change.action === 'remove') {
+      if (at < 0) throw new BoardError(404, 'no_generator', `#${change.id} is not on this board.`);
+      board.sections.splice(at, 1);
+      return { board, op: { op: 'generator', action: 'remove', id: change.id } };
+    }
+    if (change.action === 'add' && board.sections.length >= SECTIONS_MAX) {
+      throw new BoardError(409, 'too_many', `A board has at most ${SECTIONS_MAX} generators.`);
+    }
+    if (change.action === 'set' && at < 0) throw new BoardError(404, 'no_generator', `#${change.id} is not on this board.`);
+    const generator = { ...change.generator, id: change.id };
+    if (at < 0) board.sections.push(generator);
+    else board.sections[at] = generator;
+    return { board, op: { op: 'generator', action: at < 0 ? 'add' : 'set', id: change.id, generator } };
+  }
+  if (op === 'size') {
+    const W = Math.round(finite(change.width, board.width));
+    const H = Math.round(finite(change.height, board.height));
+    if (W < 1 || H < 1) throw new BoardError(400, 'invalid_size', 'A board is at least 1 × 1.');
+    if (board.sized && (W < board.width || H < board.height)) {
+      throw new BoardError(400, 'only_larger', `The board can be made larger only: it is ${board.width}×${board.height}.`);
+    }
+    // As the page's resize: a flat drawing layer grows with the board, its pixels where they were.
+    for (const l of board.layers) {
+      if ((l.kind !== 'paint' && l.kind !== 'mask') || l.scale !== 1 || l.rotation !== 0) continue;
+      l.w = Math.max(board.sized ? l.w : 0, Math.ceil(W - l.x));
+      l.h = Math.max(board.sized ? l.h : 0, Math.ceil(H - l.y));
+    }
+    board.width = W;
+    board.height = H;
+    return { board, op: { op: 'size', width: W, height: H } };
+  }
+  throw new BoardError(400, 'invalid_change', `Not a change the agent applies: ${op}.`);
+}
+
+/**
+ * Apply a change to a conversation's board and queue it for the page (D452):
+ * read, changed, written and queued in one synchronous step, so nothing the
+ * page sends lands between. A conversation with no board yet gets one.
+ * `{ board, op }`, the op as queued.
+ */
+export function changeBoard(id, change, home = aidaHome()) {
+  checkBoardId(id);
+  const dir = boardDir(id, home);
+  let board;
+  try {
+    board = cleanBoard(JSON.parse(readFileSync(join(dir, 'board.json'), 'utf8')));
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw new BoardError(409, 'unreadable', 'The board could not be read.');
+    board = newBoard();
+  }
+  const { board: next, op } = applyChange(board, change);
+  const clean = cleanBoard(next);
+  writeJsonSync(join(dir, 'board.json'), { ...clean, savedAt: Date.now() });
+  // A deleted layer's pixels, and the renders of what is no longer ticked, go (as `saveBoard`).
+  const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
+  for (const file of listDir(join(dir, 'layers'))) {
+    if (file.endsWith('.png') && !kept.has(file)) rmSync(join(dir, 'layers', file), { force: true });
+  }
+  const ticked = new Set(clean.layers.filter((l) => l.tick).map((l) => l.id));
+  for (const file of listDir(join(dir, SEND_DIR))) {
+    const m = SEND_NAME.exec(file);
+    if (!m || !ticked.has(m[1])) rmSync(join(dir, SEND_DIR, file), { force: true });
+  }
+  return { board: clean, op: addOp(id, { ...op, applied: true }, home) };
 }
 
 /**

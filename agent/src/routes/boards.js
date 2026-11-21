@@ -10,11 +10,7 @@ import {
 import { recordUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
 import { downloadsDir } from '../downloads.js';
-import { imageFamily, imageParamsTable, openrouterSpec } from '../chat/image-params.js';
-import { takesCount } from '../chat/images.js';
-
-/** What a Generator section can set (D441), in this order. */
-const SECTION_ROWS = ['count', 'aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
+import { generatorRows } from '../chat/board-tools.js';
 
 /**
  * A drawboard's own calls (D440), behind the token or the web session like
@@ -80,27 +76,16 @@ export function boardRoutes(ctx) {
   });
 
   /**
-   * What a Generator section can set for one image model (D441): that
+   * What a generator can set for one image model (D441): that
    * model's family's column of Settings → Image's table, the values it takes,
    * `count` only where a key draws several (D437).
    */
   router.get('/boards/params', (req, res) => {
     const name = typeof req.query.provider === 'string' ? req.query.provider : '';
     const model = typeof req.query.model === 'string' ? req.query.model : '';
-    let target = null;
-    try { target = ctx.providers?.resolve?.(name) ?? null; } catch { target = null; }
-    if (!target || typeof target.pictureModels !== 'function' || !target.pictureModels().includes(model)) {
-      return res.status(404).json({ error: 'unknown_model', detail: 'That picture model is not ticked on a key.' });
-    }
-    const family = imageFamily(target);
-    const table = family === 'openrouter' ? imageParamsTable(openrouterSpec(target.imageParamsOf?.(model))) : imageParamsTable();
-    const rows = SECTION_ROWS.map((row) => {
-      const found = table.find((r) => r.name === row);
-      const cell = found?.[family];
-      if (!cell || !Array.isArray(cell.values) || !cell.values.length) return null;
-      if (row === 'count' && !takesCount(target)) return null;
-      return { name: row, label: found.label, default: cell.default, values: cell.values, ...(cell.note ? { note: cell.note } : {}) };
-    }).filter(Boolean);
+    const found = generatorRows(ctx, name, model);
+    if (found.error) return res.status(404).json({ error: 'unknown_model', detail: found.error });
+    const { target, family, rows } = found;
     return res.json({ provider: target.name, label: target.label ?? target.name, model, family, rows });
   });
 

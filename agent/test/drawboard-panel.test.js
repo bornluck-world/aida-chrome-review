@@ -52,18 +52,18 @@ test('in the side panel, a conversation with a board says what goes with each me
   const info = { exists: true, ticked: 2, sections: [{ id: 's1', name: 'Anime', model: { model: 'gpt-image-2' }, count: 2 }, { id: 's2', name: 'Photo', model: { model: 'nano' }, count: 1 }] };
   const { line, opened } = lift({ embed: false, info });
   assert.equal(line.hidden, false);
-  assert.equal(line.textContent, 'Drawboard: 2 sections · 2 ticked');
+  assert.equal(line.textContent, 'Drawboard: 2 generators · 2 ticked');
   line.children[0].handlers.click();
   assert.deepEqual(opened, ['c-a1-b2']);
   assert.equal(lift({ embed: false, info: { exists: false } }).line.hidden, true, 'no board, no line');
   assert.equal(lift({ embed: false, info: { exists: true, ticked: 0, sections: [] } }).line.hidden, true, 'nothing goes: no line');
 });
 
-test('on the board, a chip a section: a tap turns it off for the next message, holding it opens it in Generator', () => {
+test('on the board, a chip a generator: a tap turns it off for the next message, holding it opens it in Generator', () => {
   const info = { exists: true, ticked: 1, sections: [{ id: 's1', name: 'Anime', model: { model: 'gpt-image-2' }, count: 2 }] };
   const { line, told } = lift({ embed: true, info });
   const [chip, ticked] = line.children;
-  assert.equal(chip.textContent, 'Anime · gpt-image-2 · ×2');
+  assert.equal(chip.textContent, '#s1 Anime · gpt-image-2 · ×2');
   assert.equal(ticked.textContent, '1 ticked');
   chip.handlers.click();
   assert.deepEqual(told.at(-1), { type: 'aida-section-off', id: 's1' });

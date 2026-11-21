@@ -49,7 +49,7 @@ function invalidPatch(body) {
     }
   }
   if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
-  for (const field of ['autoAgents', 'autoTasks', 'autoMemory']) {
+  for (const field of ['autoAgents', 'autoTasks', 'autoMemory', 'autoBoard']) {
     if (body[field] !== undefined && typeof body[field] !== 'boolean') return `${field} must be true or false`;
   }
   if (body.cacheTtl !== undefined && body.cacheTtl !== null && body.cacheTtl !== '5m' && body.cacheTtl !== '1h') {

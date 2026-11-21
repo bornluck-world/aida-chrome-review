@@ -183,6 +183,13 @@ function emptySession(id, now) {
      */
     autoMemory: true,
     /**
+     * Whether the model may read and change the drawboard from the chat
+     * (D452): `board_read`, `board_layer`, `board_generator`, `board_size`,
+     * `board_tray`, `board_place` and `board_tick`. Off until the Tools tab's
+     * Drawboard tick turns it on.
+     */
+    autoBoard: false,
+    /**
      * A chat's Settings (D385). `imageModel`: null (Default — the chat's own
      * provider draws), `'off'`, or `{ provider, model }`, a key's ticked
      * picture model. `ttsModel`: null, or `{ provider, model }`, a key's ticked
@@ -280,7 +287,7 @@ const metaOf = (s) => JSON.stringify([
   s.instruction ?? null, s.skills ?? null, s.tools ?? null,
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
-  s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false,
+  s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
   s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null,
 ]);
 
@@ -613,6 +620,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // Checked by the route: ids, and never `core`, which is always sent (D399).
       if (Array.isArray(patch.longOff)) session.longOff = [...new Set(patch.longOff.filter((id) => typeof id === 'string' && id !== CORE_ID))];
       if (typeof patch.autoMemory === 'boolean') session.autoMemory = patch.autoMemory;
+      if (typeof patch.autoBoard === 'boolean') session.autoBoard = patch.autoBoard;
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
       if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;

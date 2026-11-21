@@ -608,6 +608,37 @@ design above, or settle what it left open:
   tested with fake image models, the page in headless Chrome against a test
   agent with no keys.
 
+## The drawboard from the chat (D452)
+
+A tick in Chat → Tools, **Drawboard**, off until ticked (`session.autoBoard`),
+offers the board tools; the board's context goes with each message either
+way.
+
+| Tool | Own board | Another conversation's |
+|---|---|---|
+| `board_read`: all, a part (board, layers, tray, generators) or one item by id; `see` for a layer's or Tray picture's pixels | ✓ | ✓ by its id, read only |
+| `board_layer`: name, eye, tick, opacity, centre, scale, rotation, a mask's colour and description, move (top, bottom, above, below), delete | ✓ applied now | — |
+| `board_generator`: add, change, remove; checked against its image model | ✓ applied now | — |
+| `board_size`: larger only once sized | ✓ applied now | — |
+| `board_tray`: remove | ✓ | — |
+| `board_place`, `board_tick` | ✓ (placing needs the page) | — |
+
+**Ids:** layers `#l001`…, Tray pictures `#ti1`…, generators `#g1`… (sections
+until D452: `s1` is read as `g1`, a default "Section 1" as "Generator 1").
+
+**Changes the agent applies itself.** The page holds the board while it is
+open and saves all of it, so a write behind it would be overwritten. So a
+change is applied to `board.json` and queued in `ops.json` in one
+synchronous step, with its final values and `applied: true`. An open page
+takes it within 3 s (each a step undo can take back; a mask's colour is
+painted again, as its pixels may be in the old one); applying it twice
+changes nothing more. A save from a page that has not taken it is refused
+(409) until it has. A board never opened keeps its last 500 queued actions,
+the agent's own going first.
+
+**Still to build:** new layers and text from the chat (step 2); drawing,
+masks by outline and export from the chat, waiting for an open page (step 3).
+
 ## Not in v1
 
 Cutting an object out of a picture to place it; two devices drawing on one

@@ -1746,7 +1746,7 @@ Apple Pencil, a Samsung tablet in Chrome with an S Pen. A mouse works too.
 
 **All three steps are built** ([D440](SUMMARIZE.md#d440),
 [D441](SUMMARIZE.md#d441)): the board and its layers; **Conversation**, the
-chat itself; **Generator**, picture sections; and the **Tray**.
+chat itself; **Generator**, picture generators; and the **Tray**.
 
 - **Conversation** is the panel's own chat, alone (no other tabs, no New or
   Delete, no Page, Tabs or Selector): its picker chooses the conversation,
@@ -1756,27 +1756,38 @@ chat itself; **Generator**, picture sections; and the **Tray**.
   the board's size as the board changes, and the Generator sections that are
   on. The agent adds them to every turn of that conversation, so a message
   from the side panel takes the board too; there, a line under the text box
-  says "Drawboard: 2 sections · 2 ticked" and opens the board. On the board,
-  the line is a chip a section: tap it to turn the section off, hold it to
+  says "Drawboard: 2 generators · 2 ticked" and opens the board. On the board,
+  the line is a chip a generator: tap it to turn the generator off, hold it to
   open it.
-- **Generator:** **+ Add section**; each has a name, an image model (any
+- **Generator:** **+ Add generator**; each has an id (`#g1`, `#g2`…), a name, an image model (any
   picture model ticked on a key), its own prompt (the model reads it and
   writes the prompt it sends), that model's parameters (ratio, resolution,
   quality, format, transparent background) and how many pictures, 1–4.
-  Every section on draws at once when the model makes a picture: four
-  sections of two make eight. One that fails (a rate limit) is said; the
+  Every generator on draws at once when the model makes a picture: four
+  generators of two make eight. One that fails (a rate limit) is said; the
   rest are kept.
 - **Masks to the model:** each ticked mask goes with its name and
   description. One mask on a model that takes masks goes as the mask;
   otherwise each goes as its own guide picture. Never merged.
 - **Tray:** every picture made for the board, newest first, under each Send
-  with its time and message: its section and model, size, time and cost,
+  with its time and message: its id (`#ti1`, `#ti2`…), its generator and model, size, time and cost,
   the prompt used, the layers it was made from, **+ Add to layering**
   (fitted, centred), **↪ Go to chat**, and ⋯ (open, download, remove from
   the Tray).
-- **The model can place and tick:** `board_place` puts a Tray picture on the
-  board, `board_tick` ticks layers; both show at once on an open board, and
-  undo takes them back.
+- **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
+  **Drawboard** in Chat → Tools (off until ticked) and the model can
+  - **read** a board with `board_read`: this conversation's, or another
+    conversation's by its id (read only); the whole board, a part (layers,
+    Tray, generators, size) or one item by id (`#l003`, `#ti5`, `#g2`), and
+    with `see` look at a layer's or Tray picture's pixels;
+  - **change** this conversation's: `board_layer` (name, eye, tick,
+    opacity, where it is, size, turn, a mask's colour and description, its
+    place in the order, delete), `board_generator` (add, change, remove),
+    `board_size` (larger only, once sized), `board_tray` (take a picture
+    out), `board_place` (a Tray picture onto the board) and `board_tick`.
+  - These changes hold with the board closed; an open board shows them
+    within a few seconds, and undo takes a layer change back. Placing a
+    picture needs the board open, and waits for it.
 
 - **One board per conversation,** chosen in Conversation (every conversation
   is listed; one without a board starts one). It opens the board last used.

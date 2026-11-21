@@ -10,6 +10,10 @@ import { IMAGE_TOOL, conversationPictures, imageTool, makeImage, pictureRoute } 
 import {
   BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardImageTool, boardTools, makeBoardImages, placeOnBoard, tickOnBoard, trayPictures,
 } from './board.js';
+import {
+  BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL, boardChatTools,
+  readBoardFor, changeLayer, changeGenerator, changeSize, changeTray,
+} from './board-tools.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 
 /** How far back an attached picture still counts as chosen for `reference_images` (D408). */
@@ -62,7 +66,8 @@ export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
-  READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, ...MEMORY_TOOLS,
+  READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
+  BOARD_TRAY_TOOL, ...MEMORY_TOOLS,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -466,6 +471,9 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   if (board) out.push(board);
   else if (pictures.offered) out.push(imageTool(pictures.imageProvider, { pictures: conversationPictures(session), model: pictures.model }));
   // Putting a Tray picture on the board, and choosing what is ticked (D441).
+  // The drawboard from the chat (D452), behind the Tools tab's tick: read
+  // this board or another's, and change this one.
+  out.push(...boardChatTools(ctx, session));
   out.push(...boardTools(ctx, session));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
@@ -999,15 +1007,23 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     });
   }
 
-  /** A Tray picture onto the board, or layers ticked, for the page to apply (D441). */
-  function boardCall(name, act) {
-    return (input) => call(name, input, async (done) => {
-      const { payload, note } = act(ctx, sessionId, input);
-      return done(payload, note);
-    });
-  }
-  const boardPlace = boardCall(BOARD_PLACE_TOOL, placeOnBoard);
-  const boardTick = boardCall(BOARD_TICK_TOOL, tickOnBoard);
+  /** The drawboard's tools (D441, D452): each answers `{ payload, note, images }`. */
+  // The Tools tab's tick is read again at the call, as memory's is (D452).
+  const boardGate = (name, act) => (input) => call(name, input, async (done) => {
+    const current = ctx.sessions?.get?.(sessionId);
+    if (current?.autoBoard !== true) return done({ status: 'refused', detail: 'The drawboard tools are switched off for this conversation (Tools tab).' }, 'Not done');
+    const { payload, note, images } = act(ctx, sessionId, input, provider);
+    return done(payload, note, {}, images);
+  });
+  const boardPlace = boardGate(BOARD_PLACE_TOOL, placeOnBoard);
+  const boardTick = boardGate(BOARD_TICK_TOOL, tickOnBoard);
+  const boardActs = new Map([
+    [BOARD_READ_TOOL, boardGate(BOARD_READ_TOOL, readBoardFor)],
+    [BOARD_LAYER_TOOL, boardGate(BOARD_LAYER_TOOL, changeLayer)],
+    [BOARD_GENERATOR_TOOL, boardGate(BOARD_GENERATOR_TOOL, changeGenerator)],
+    [BOARD_SIZE_TOOL, boardGate(BOARD_SIZE_TOOL, changeSize)],
+    [BOARD_TRAY_TOOL, boardGate(BOARD_TRAY_TOOL, changeTray)],
+  ]);
 
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh });
 
@@ -1021,6 +1037,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (name === IMAGE_TOOL) return generateImage(input);
       if (name === BOARD_PLACE_TOOL) return boardPlace(input);
       if (name === BOARD_TICK_TOOL) return boardTick(input);
+      if (boardActs.has(name)) return boardActs.get(name)(input);
       if (name === PACK_TOOL) return pack(input);
       if (name === ADD_AGENT_TOOL) return addAgent(input);
       if (name === UPDATE_AGENT_TOOL) return updateAgent(input);

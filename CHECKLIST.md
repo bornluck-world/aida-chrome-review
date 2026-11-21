@@ -54,6 +54,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try D452 after a restart: tick Drawboard in Chat → Tools, ask the chat to read the board and another conversation's, rename a layer, move one, recolour a mask, add a generator and change its parameters, grow the board, take a Tray picture out; with the board open and closed — D452
 - **easy** · After a restart, press Compact in the conversation of D451 (gemini-4-hydrogen-low, 24 lines with long command runs); it should be written, in one part or a few — D451
 - **easy** · Try D446 with a real model: a conversation with two or three agents of different instructions, asked a task that only one fits by its memory; it should call list_agents, then ask that one — D446
 - **easy** · Try D441's page with real keys at /drawboard (the agent side was tried live from the side panel): a picture asked in the board's chat, the Tray's tiles, + Add to layering, ↪ Go to chat, and the queued board_place and board_tick applied on opening — D441

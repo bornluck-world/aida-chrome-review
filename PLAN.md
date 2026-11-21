@@ -16,6 +16,17 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard from the chat, step 1 — 2026-11-22
+
+Settled in [D452](SUMMARIZE.md#d452). A Drawboard tick in Chat → Tools (off
+until ticked) offers `board_read` (this board, or another conversation's by
+id), `board_layer`, `board_generator`, `board_size`, `board_tray`, and moves
+`board_place` and `board_tick` behind it. Changes that draw nothing are
+applied by the agent to the board at once and queued for an open page with
+their final values. Generator sections are now generators (`#g1`…), Tray
+pictures `#ti1`…. Next: new layers and text (step 2), drawing and export
+from the chat (step 3).
+
 ### A conversation that would not compact — 2026-11-22
 
 Settled in [D451](SUMMARIZE.md#d451). `gemini-4-hydrogen` summarising a long

@@ -8047,6 +8047,7 @@ async function refreshSessionSettings() {
       fallback: next.fallback ?? null,
       shortMemory: next.shortMemory ?? '',
       autoMemory: next.autoMemory !== false,
+      autoBoard: next.autoBoard === true,
       longOff: Array.isArray(next.longOff) ? next.longOff : null,
     };
     renderAutoTicks();
@@ -12816,7 +12817,7 @@ async function saveAgents(next) {
 // A function rather than a constant, so a render during start-up — before
 // this line has run — still finds it.
 function autoTicks() {
-  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks'], ['memoryAuto', 'autoMemory']];
+  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks'], ['memoryAuto', 'autoMemory'], ['boardAuto', 'autoBoard']];
 }
 
 /** Whether a tick is on: memory's is on unless turned off (D399); the others are off unless turned on. */
@@ -14133,11 +14134,42 @@ function renderTools() {
     if (name === 'run_shell') block.append(approvalRow());
     host.append(block);
   }
+  // The drawboard from the chat (D452): a real tick, off until ticked.
+  host.append(boardToolRow());
+  renderAutoTicks();
   // Not a choice: offered whenever something can draw for this chat (D385).
   host.append(pictureToolRow());
   host.append(packToolRow());
   host.append(showToolRow());
   host.append(readyToolRow());
+}
+
+/**
+ * The Drawboard tick in the Tools tab (D452): whether the model may read
+ * drawboards and change this conversation's from the chat. Off until ticked;
+ * the board's context goes with each message either way.
+ */
+function boardToolRow() {
+  const row = document.createElement('label');
+  row.className = 'section-item';
+  row.dataset.tool = 'drawboard';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.id = 'boardAuto';
+  box.checked = session?.autoBoard === true;
+  box.disabled = !session;
+  box.addEventListener('change', () => saveAutoTick('autoBoard', box.checked));
+  const text = document.createElement('span');
+  text.className = 'section-item-text';
+  const label = document.createElement('strong');
+  label.textContent = 'Drawboard';
+  const note = document.createElement('span');
+  note.className = 'section-item-note';
+  note.textContent = 'Lets the model read drawboards (this one, or another conversation’s by its id: layers #l001…, Tray pictures #ti1…, generators #g1…) '
+    + 'and change this conversation’s: layers, generators, size, the Tray, placing and ticking. board_read, board_layer, board_generator, board_size, board_tray, board_place, board_tick.';
+  text.append(label, note);
+  row.append(box, text);
+  return row;
 }
 
 /**
@@ -18260,8 +18292,8 @@ function tellBoard(message) {
 
 /**
  * The line under the text box (D439, D441). In the side panel, "Drawboard:
- * 2 sections · 2 ticked", which opens the board; on the board, a chip for
- * each section that is on: a tap turns it off for the next message, holding
+ * 2 generators · 2 ticked" (D452), which opens the board; on the board, a chip for
+ * each generator that is on: a tap turns it off for the next message, holding
  * it opens it in Generator.
  */
 function renderBoardLine() {
@@ -18282,7 +18314,7 @@ function renderBoardLine() {
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'linky board-open';
-    open.textContent = `Drawboard: ${sections.length} section${sections.length === 1 ? '' : 's'} · ${info.ticked} ticked`;
+    open.textContent = `Drawboard: ${sections.length} generator${sections.length === 1 ? '' : 's'} · ${info.ticked} ticked`;
     open.title = 'Goes with your message. Open the board.';
     open.addEventListener('click', () => openDrawboard(session?.id));
     line.replaceChildren(open);
@@ -18292,7 +18324,7 @@ function renderBoardLine() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'board-chip';
-    chip.textContent = `${s.name} · ${s.model?.model ?? '?'} · ×${s.count}`;
+    chip.textContent = `#${s.id} ${s.name} · ${s.model?.model ?? '?'} · ×${s.count}`;
     chip.title = 'Tap: off for the next message. Hold: open it in Generator.';
     let held = null;
     let long = false;
