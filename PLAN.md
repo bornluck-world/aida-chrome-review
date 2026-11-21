@@ -16,6 +16,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard from the chat, step 3 — 2026-11-22
+
+Settled in [D454](SUMMARIZE.md#d454). `board_draw` (brush, eraser, shapes,
+fill, lasso) and `board_export` are done by the open page with its own
+tools; the chat's call waits up to 15 s for it, or says it is queued. Tried
+live in a browser against a throwaway agent, open and closed. The three
+steps of D452 are built; a try with a real model is the user's (CHECKLIST).
+
 ### The drawboard from the chat, step 2 — 2026-11-22
 
 Settled in [D453](SUMMARIZE.md#d453). `board_add` adds a drawing layer, a

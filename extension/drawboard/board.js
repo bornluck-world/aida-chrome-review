@@ -788,68 +788,78 @@ function brushOp(e, layer) {
   };
 }
 
+/** A shape drawn on a scratch canvas over the layer, from `start` to `end` in board points. */
+function paintShape(live, layer, { kind, filled, size, opacity }, start, end) {
+  const ctx = live.getContext('2d');
+  const inv = G.invert(G.matrixOf(layer));
+  const [r, g, b] = P.hexToRgb(colourFor(layer));
+  const alpha = layer.kind === 'mask' ? 1 : opacity;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, live.width, live.height);
+  ctx.setTransform(...inv);
+  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+  ctx.fillStyle = ctx.strokeStyle;
+  ctx.lineWidth = size;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  const [x0, y0] = start;
+  const [x1, y1] = end;
+  if (kind === 'rect') ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+  else if (kind === 'ellipse') ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+  else {
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+  }
+  if (filled && (kind === 'rect' || kind === 'ellipse')) ctx.fill();
+  else ctx.stroke();
+  if (kind === 'arrow') {
+    const head = P.arrowHead(start, end, size);
+    ctx.beginPath();
+    ctx.moveTo(...head[0]);
+    ctx.lineTo(...head[1]);
+    ctx.lineTo(...head[2]);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+/** The shape pressed into its layer, one undoable step: the rectangle it covers, or nothing for a dot. */
+function commitShape(layer, live, { kind, size }, start, end) {
+  const pad = size * 4 + 4;
+  const box = [start, end, [start[0], end[1]], [end[0], start[1]]].map((p) => G.toLayer(layer, p));
+  const rect = G.boundsOf(box, pad / (layer.scale || 1), live.width, live.height);
+  commitOverlay(layer, live, Math.hypot(end[0] - start[0], end[1] - start[1]) > 1 ? rect : null, SHAPES[kind]);
+}
+
 function shapeOp(e, layer) {
   const start = boardPoint(e);
   let end = start;
   const live = overlayFor(layer);
-  const ctx = live.getContext('2d');
-  const inv = G.invert(G.matrixOf(layer));
-  const { kind, filled, size, opacity } = state.shape;
-  const [r, g, b] = P.hexToRgb(colourFor(layer));
-  const alpha = layer.kind === 'mask' ? 1 : opacity;
-  const draw = () => {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, live.width, live.height);
-    ctx.setTransform(...inv);
-    ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
-    ctx.fillStyle = ctx.strokeStyle;
-    ctx.lineWidth = size;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    const [x0, y0] = start;
-    const [x1, y1] = end;
-    if (kind === 'rect') ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
-    else if (kind === 'ellipse') ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
-    else {
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-    }
-    if (filled && (kind === 'rect' || kind === 'ellipse')) ctx.fill();
-    else ctx.stroke();
-    if (kind === 'arrow') {
-      const head = P.arrowHead(start, end, size);
-      ctx.beginPath();
-      ctx.moveTo(...head[0]);
-      ctx.lineTo(...head[1]);
-      ctx.lineTo(...head[2]);
-      ctx.closePath();
-      ctx.fill();
-    }
-  };
+  const shape = { ...state.shape };
   return {
     add(list) {
       const p = list.at(-1);
       end = [p[0], p[1]];
-      draw();
+      paintShape(live, layer, shape, start, end);
     },
-    up() {
-      const pad = size * 4 + 4;
-      const box = [start, end, [start[0], end[1]], [end[0], start[1]]].map((p) => G.toLayer(layer, p));
-      const rect = G.boundsOf(box, pad / (layer.scale || 1), live.width, live.height);
-      commitOverlay(layer, live, Math.hypot(end[0] - start[0], end[1] - start[1]) > 1 ? rect : null, SHAPES[kind]);
-    },
+    up() { commitShape(layer, live, shape, start, end); },
     cancel() { live.remove(); },
   };
 }
 
 function fillAt(e, layer) {
-  const [x, y] = G.toLayer(layer, boardPoint(e));
+  fillPoint(layer, boardPoint(e), state.fillOpacity);
+}
+
+/** The area at a board point filled with the colour, on the layer's own pixels only. */
+function fillPoint(layer, point, opacity) {
+  const [x, y] = G.toLayer(layer, point);
   const ctx = layer.canvas.getContext('2d');
   const image = ctx.getImageData(0, 0, layer.canvas.width, layer.canvas.height);
   const original = new Uint8ClampedArray(image.data);
   const [r, g, b] = P.hexToRgb(colourFor(layer));
-  const a = Math.round((layer.kind === 'mask' ? 1 : state.fillOpacity) * 255);
+  const a = Math.round((layer.kind === 'mask' ? 1 : opacity) * 255);
   const rect = P.floodFill(image, x, y, [r, g, b, a]);
   if (!rect) return;
   const before = new ImageData(rect.w, rect.h);
@@ -859,6 +869,80 @@ function fillAt(e, layer) {
   }
   ctx.putImageData(image, 0, 0, rect.x, rect.y, rect.w, rect.h);
   pixelStep(layer, rect, before, 'Fill');
+}
+
+/** An outline in board points filled in on the layer (D454): on a mask, its area marked. */
+function lassoOn(layer, points, opacity = 1) {
+  const live = overlayFor(layer);
+  const ctx = live.getContext('2d');
+  const [r, g, b] = P.hexToRgb(colourFor(layer));
+  ctx.setTransform(...G.invert(G.matrixOf(layer)));
+  ctx.fillStyle = `rgba(${r},${g},${b},${layer.kind === 'mask' ? 1 : opacity})`;
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  for (const p of points.slice(1)) ctx.lineTo(...p);
+  ctx.closePath();
+  ctx.fill();
+  const rect = G.boundsOf(points.map((p) => G.toLayer(layer, p)), 2, live.width, live.height);
+  commitOverlay(layer, live, rect, 'Lasso');
+}
+
+/**
+ * What the chat asked to draw on one layer (D454), with the board's own
+ * tools: each action a step undo takes back. The tools' own settings are
+ * put back after. Answers how many were drawn.
+ */
+async function applyDraw(op) {
+  const layer = layerById(op.layer);
+  if (!layer || !layer.canvas) throw new Error(`#${op.layer} is not a layer with pixels on this board`);
+  const keep = { tool: state.tool, brush: state.brush, colour: state.colour, brushes: state.brushes, eraser: state.eraser };
+  let drawn = 0;
+  try {
+    for (const a of op.actions ?? []) {
+      state.colour = a.color ?? keep.colour;
+      if (a.tool === 'brush' || a.tool === 'eraser') {
+        if (a.tool === 'brush') {
+          state.tool = 'brush';
+          state.brush = a.brush;
+          const own = keep.brushes[a.brush] ?? BRUSHES[a.brush];
+          state.brushes = { ...keep.brushes, [a.brush]: { ...own, ...(a.size ? { size: a.size } : {}), ...(a.opacity !== undefined ? { opacity: a.opacity } : {}) } };
+        } else {
+          state.tool = 'eraser';
+          state.eraser = { ...keep.eraser, ...(a.size ? { size: a.size } : {}) };
+        }
+        const stroke = brushOp({ pointerType: 'mouse' }, layer);
+        stroke.add(a.points.map(([x, y]) => [x, y, 0.5]));
+        stroke.up();
+      } else if (a.tool === 'shape') {
+        const shape = { kind: a.shape, filled: a.filled === true, size: a.size ?? state.shape.size, opacity: a.opacity ?? 1 };
+        const live = overlayFor(layer);
+        paintShape(live, layer, shape, a.from, a.to);
+        commitShape(layer, live, shape, a.from, a.to);
+      } else if (a.tool === 'fill') {
+        fillPoint(layer, a.at, a.opacity ?? state.fillOpacity);
+      } else if (a.tool === 'lasso') {
+        lassoOn(layer, a.points, a.opacity ?? 1);
+      } else {
+        continue;
+      }
+      drawn += 1;
+    }
+  } finally {
+    Object.assign(state, keep);
+  }
+  return drawn;
+}
+
+/** The board as it looks, or one layer, as a PNG for the chat (D454): kept in Manage → Image, its path sent back. */
+async function applyExport(op) {
+  const layer = op.layer ? layerById(op.layer) : null;
+  if (op.layer && (!layer || !layer.canvas)) throw new Error(`#${op.layer} is not a layer with pixels on this board`);
+  const canvas = layer ? flatten([layer]) : flatten(state.layers.filter((l) => isPixels(l) && l.visible && l.kind !== 'mask'));
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('the picture could not be made: it may be larger than this device can hold');
+  const name = layer ? `${safeName(state.title)} #${layer.id} ${safeName(layer.name)}.png` : `${safeName(state.title)}.png`;
+  await api.saveExport(state.id, name, blob, op.n);
+  note(`The model made ${layer ? `#${layer.id}` : 'the board'} into a PNG.`);
 }
 
 /** The lasso (D439): its area becomes a new drawn mask, nothing else. */
@@ -2265,11 +2349,19 @@ async function applyOps(ops) {
           const layer = layerById(lid);
           if (layer && layer.tick !== (op.tick === true)) setProps(layer, { tick: op.tick === true }, op.tick ? 'Ticked by the model' : 'Unticked by the model');
         }
+      } else if (op.op === 'draw') {
+        const drawn = await applyDraw(op);
+        api.opResult(state.id, op.n, { ok: true, drawn }).catch(() => {});
+        note(`The model drew on #${op.layer}.`);
+      } else if (op.op === 'export') {
+        await applyExport(op);
       } else {
         await applyChange(op);
       }
     } catch (err) {
       note(`What the model asked of the board could not be done: ${err.message}`);
+      // The chat's call waiting on it hears why (D454).
+      if (op.op === 'draw' || op.op === 'export') api.opResult(state.id, op.n, { ok: false, error: err.message }).catch(() => {});
     }
     state.opsSeen = Math.max(state.opsSeen, op.n);
   }
@@ -2280,8 +2372,13 @@ async function applyOps(ops) {
 setInterval(async () => {
   if (!state.id || document.visibilityState !== 'visible') return;
   try {
-    const now = JSON.stringify(await api.status(state.id));
-    if (lastStatus !== null && now !== lastStatus) await syncFromAgent();
+    const seen = await api.status(state.id);
+    const now = JSON.stringify(seen);
+    // Actions this page has not taken (D454): also the ones queued before its
+    // first look here, which a change of status alone would never show (the
+    // board opened hidden, or the chat acted while it was loading).
+    const unseen = seen.opsPending > 0 && seen.opsNext - 1 > state.opsSeen;
+    if ((lastStatus !== null && now !== lastStatus) || unseen) await syncFromAgent();
     lastStatus = now;
   } catch { /* the next look */ }
 }, 3000);

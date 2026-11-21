@@ -54,6 +54,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try D454 with a real model after a restart: with the board open, ask the chat to draw a shape and a stroke, to mark a mask's area with a lasso, and to export the board and show it in the chat; then with the board closed, and open it — D454
 - **easy** · Try D453 after a restart: ask the chat to add a mask, a text layer (then change its words and font) and a Tray picture, with the board open and with it closed (then open it: the text and picture appear) — D453
 - **easy** · Try D452 after a restart: tick Drawboard in Chat → Tools, ask the chat to read the board and another conversation's, rename a layer, move one, recolour a mask, add a generator and change its parameters, grow the board, take a Tray picture out; with the board open and closed — D452
 - **easy** · After a restart, press Compact in the conversation of D451 (gemini-4-hydrogen-low, 24 lines with long command runs); it should be written, in one part or a few — D451

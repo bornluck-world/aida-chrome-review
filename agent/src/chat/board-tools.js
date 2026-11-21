@@ -3,7 +3,7 @@ import { dirname, sep } from 'node:path';
 
 import {
   BoardError, SECTIONS_MAX, TEXT_FONTS, changeBoard, generatorId, hasBoard, layerCentre, layerPath, listFontsSync,
-  nextGeneratorId, readBoardSync, readOps, readTray, removeFromTray,
+  nextGeneratorId, pageOpen, readBoardSync, readOps, readTray, removeFromTray, addOp, waitOpResult,
 } from '../boards.js';
 import { imageDimensions } from './image-dims.js';
 import { isSessionId } from '../sessions/store.js';
@@ -34,6 +34,8 @@ export const BOARD_SIZE_TOOL = 'board_size';
 export const BOARD_TRAY_TOOL = 'board_tray';
 export const BOARD_ADD_TOOL = 'board_add';
 export const BOARD_EDIT_TOOLS = [BOARD_LAYER_TOOL, BOARD_ADD_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL, BOARD_TRAY_TOOL];
+/** The ones only an open page can do (D454): defined below. */
+export const BOARD_PAGE_TOOLS = ['board_draw', 'board_export'];
 
 /** The Tools tab's tick (D452): off until ticked. */
 export const boardOffered = (session) => Boolean(session?.id) && session.autoBoard === true;
@@ -519,6 +521,189 @@ export function changeTray(ctx, sessionId, input = {}) {
   };
 }
 
+/* ---------- drawing and export: the open page does them (D454) ---------- */
+
+export const BOARD_DRAW_TOOL = 'board_draw';
+export const BOARD_EXPORT_TOOL = 'board_export';
+/** How long a call waits for an open board to draw what it asked. */
+export const PAGE_WAIT_MS = 15_000;
+const BRUSHES = ['pen', 'pencil', 'marker', 'airbrush'];
+const SHAPES = ['line', 'rect', 'ellipse', 'arrow'];
+const ACTIONS_MAX = 50;
+const POINTS_MAX = 5_000;
+const HEX = /^#[0-9a-f]{6}$/i;
+
+const point = (p) => Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+
+/** One drawing action as the page takes it, checked: `{ action }` or `{ error }`. */
+function drawAction(a, i, board) {
+  const where = `Action ${i + 1}`;
+  if (!a || typeof a !== 'object') return { error: `${where} is not an object.` };
+  const size = a.size === undefined ? undefined : Number(a.size);
+  if (size !== undefined && (!Number.isFinite(size) || size < 1 || size > Math.max(board.width, board.height))) {
+    return { error: `${where}: size is 1 to ${Math.max(board.width, board.height)} pixels.` };
+  }
+  const opacity = a.opacity === undefined ? undefined : Number(a.opacity);
+  if (opacity !== undefined && (!Number.isFinite(opacity) || opacity < 0 || opacity > 1)) return { error: `${where}: opacity is 0 to 1.` };
+  if (a.color !== undefined && !(typeof a.color === 'string' && HEX.test(a.color))) return { error: `${where}: color is #rrggbb.` };
+  const common = {
+    ...(size !== undefined ? { size } : {}),
+    ...(opacity !== undefined ? { opacity } : {}),
+    ...(a.color ? { color: a.color.toLowerCase() } : {}),
+  };
+  const points = (min) => {
+    if (!Array.isArray(a.points) || a.points.length < min || !a.points.every(point)) return null;
+    return a.points.slice(0, POINTS_MAX).map((p) => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10]);
+  };
+  if (a.tool === 'brush') {
+    const brush = a.brush ?? 'pen';
+    if (!BRUSHES.includes(brush)) return { error: `${where}: brush is ${BRUSHES.join(', ')}.` };
+    const pts = points(1);
+    if (!pts) return { error: `${where}: points is a list of [x, y] in board pixels.` };
+    return { action: { tool: 'brush', brush, points: pts, ...common } };
+  }
+  if (a.tool === 'eraser') {
+    const pts = points(1);
+    if (!pts) return { error: `${where}: points is a list of [x, y] in board pixels.` };
+    return { action: { tool: 'eraser', points: pts, ...(size !== undefined ? { size } : {}) } };
+  }
+  if (a.tool === 'shape') {
+    const shape = a.shape ?? 'rect';
+    if (!SHAPES.includes(shape)) return { error: `${where}: shape is ${SHAPES.join(', ')}.` };
+    if (!point(a.from) || !point(a.to)) return { error: `${where}: from and to are [x, y] in board pixels.` };
+    return { action: { tool: 'shape', shape, from: a.from.slice(0, 2), to: a.to.slice(0, 2), filled: a.filled === true, ...common } };
+  }
+  if (a.tool === 'fill') {
+    if (!point(a.at)) return { error: `${where}: at is [x, y] in board pixels.` };
+    return { action: { tool: 'fill', at: a.at.slice(0, 2), ...common } };
+  }
+  if (a.tool === 'lasso') {
+    const pts = points(3);
+    if (!pts) return { error: `${where}: a lasso is an outline of at least three [x, y] points.` };
+    return { action: { tool: 'lasso', points: pts, ...common } };
+  }
+  return { error: `${where}: tool is brush, eraser, shape, fill or lasso.` };
+}
+
+/** Wait for the open page's result, or say it is queued: the payload's last words. */
+async function pageAnswer(ctx, sessionId, n, wait) {
+  if (!pageOpen(sessionId)) return { queued: true, said: 'The board is not open: it is drawn when the board next opens.' };
+  const result = await wait(sessionId, n, PAGE_WAIT_MS);
+  if (!result) return { queued: true, said: `The board is open but has not done it in ${PAGE_WAIT_MS / 1000} s; it does when it next looks.` };
+  return { result };
+}
+
+/**
+ * `board_draw`: strokes, shapes, fills, erasing and lasso outlines on one
+ * layer of this conversation's board, queued for the page, which draws them
+ * with its own tools; waited for when the board is open.
+ */
+export async function drawOnBoard(ctx, sessionId, input = {}, _provider = null, { wait = waitOpResult } = {}) {
+  const home = homeOf(ctx);
+  const board = home ? readBoardSync(sessionId, home) : null;
+  if (!board) return refusedChange('This conversation has no drawboard yet.', 'Not drawn');
+  const id = layerIdOf(input.layer);
+  const layer = id ? board.layers.find((l) => l.id === id) : null;
+  if (!layer) return refusedChange(`${input.layer ?? '(none given)'} is not a layer on this board.`, 'Not drawn');
+  if (!['paint', 'image', 'mask'].includes(layer.kind)) {
+    return refusedChange(`#${id} is ${layer.kind === 'text' ? 'a text layer: change its words with board_layer' : 'the placement mask'}; draw on a drawing layer, a picture or a mask.`, 'Not drawn');
+  }
+  const list = Array.isArray(input.actions) ? input.actions : [];
+  if (!list.length || list.length > ACTIONS_MAX) return refusedChange(`\`actions\` is a list of 1 to ${ACTIONS_MAX}.`, 'Not drawn');
+  const actions = [];
+  for (const [i, a] of list.entries()) {
+    const checked = drawAction(a, i, board);
+    if (checked.error) return refusedChange(checked.error, 'Not drawn');
+    actions.push(checked.action);
+  }
+  const op = addOp(sessionId, { op: 'draw', layer: id, actions }, home);
+  const said = `${actions.length} action${actions.length === 1 ? '' : 's'} on #${id}${layer.kind === 'mask' ? ' (a mask: drawn in its own colour, marking its area)' : ''}`;
+  const answer = await pageAnswer(ctx, sessionId, op.n, wait);
+  if (answer.queued) return { payload: { status: 'queued', detail: `${said} queued. ${answer.said}` }, note: `Queued ${actions.length} for #${id}` };
+  if (!answer.result.ok) return { payload: { status: 'failed', detail: `The board could not draw it: ${answer.result.error ?? 'no reason given'}.` }, note: 'Not drawn' };
+  return { payload: { status: 'drawn', detail: `Drawn: ${said}. The user can undo it on the board.` }, note: `Drew on #${id}` };
+}
+
+/**
+ * `board_export`: the board as it looks, or one layer, made into a PNG by
+ * the open page, kept in Manage → Image (Layer), its path for the chat.
+ */
+export async function exportBoard(ctx, sessionId, input = {}, _provider = null, { wait = waitOpResult } = {}) {
+  const home = homeOf(ctx);
+  const board = home ? readBoardSync(sessionId, home) : null;
+  if (!board) return refusedChange('This conversation has no drawboard yet.', 'Not exported');
+  const id = input.layer === undefined ? null : layerIdOf(input.layer);
+  if (input.layer !== undefined) {
+    const layer = id ? board.layers.find((l) => l.id === id) : null;
+    if (!layer || layer.kind === 'placement') return refusedChange(`${input.layer} is not a layer with pixels on this board.`, 'Not exported');
+  }
+  const op = addOp(sessionId, { op: 'export', ...(id ? { layer: id } : {}) }, home);
+  const what = id ? `#${id}` : 'The board';
+  const answer = await pageAnswer(ctx, sessionId, op.n, wait);
+  if (answer.queued) return { payload: { status: 'queued', detail: `${what} as a PNG: queued. ${answer.said} It is kept in Manage → Image (Layer).` }, note: 'Export queued' };
+  if (!answer.result.ok) return { payload: { status: 'failed', detail: `The board could not export it: ${answer.result.error ?? 'no reason given'}.` }, note: 'Not exported' };
+  const e = answer.result.export ?? {};
+  return {
+    payload: {
+      status: 'created',
+      path: e.path ?? null,
+      size: e.width && e.height ? `${e.width}×${e.height}` : null,
+      detail: `${what} as a PNG, kept in Manage → Image (Layer). Show it in the chat with show_files, look at it with ready_images, or use it in generate_image's reference_images, by its path.`,
+    },
+    note: `Exported ${what === 'The board' ? 'the board' : what}`,
+  };
+}
+
+function drawTools() {
+  return [
+    {
+      name: BOARD_DRAW_TOOL,
+      description: 'Draw on one layer of this conversation\'s drawboard (a drawing layer, a picture or a mask) with the board\'s own tools, in board pixels: '
+        + '`brush` strokes along `points` (pen, pencil, marker, airbrush), the `eraser` along `points`, a `shape` from `from` to `to` (line, rect, ellipse, arrow; `filled` for rect and ellipse), '
+        + 'a `fill` of the area at `at`, or a `lasso` outline filled in. Each takes `color` (#rrggbb), `size` and `opacity` where it applies. '
+        + 'On a mask everything is drawn in the mask\'s colour and marks its area: to mark an area, board_add a mask, then lasso its outline into it. '
+        + 'The open board draws it within seconds and this answers once drawn; with the board closed it is drawn when it opens. Each action is a step the user can undo.',
+      input_schema: {
+        type: 'object',
+        properties: {
+          layer: { type: 'string', description: 'The layer\'s id, as #l002.' },
+          actions: {
+            type: 'array',
+            description: `In order, 1 to ${ACTIONS_MAX}.`,
+            items: {
+              type: 'object',
+              properties: {
+                tool: { type: 'string', enum: ['brush', 'eraser', 'shape', 'fill', 'lasso'] },
+                brush: { type: 'string', enum: BRUSHES },
+                shape: { type: 'string', enum: SHAPES },
+                points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …] in board pixels.' },
+                from: { type: 'array', items: { type: 'number' } },
+                to: { type: 'array', items: { type: 'number' } },
+                at: { type: 'array', items: { type: 'number' } },
+                filled: { type: 'boolean' },
+                color: { type: 'string' },
+                size: { type: 'number', description: 'Width in board pixels.' },
+                opacity: { type: 'number', description: '0 to 1.' },
+              },
+              required: ['tool'],
+            },
+          },
+        },
+        required: ['layer', 'actions'],
+      },
+    },
+    {
+      name: BOARD_EXPORT_TOOL,
+      description: 'Make this conversation\'s drawboard, as it looks (the layers shown, not the masks), or one `layer`, into a PNG, kept in Manage → Image (Layer). '
+        + 'The open board makes it within seconds and this answers with its path, to show in the chat (show_files), look at (ready_images) or draw from (generate_image).',
+      input_schema: {
+        type: 'object',
+        properties: { layer: { type: 'string', description: 'One layer only, as #l002. Leave it out for the whole board.' } },
+      },
+    },
+  ];
+}
+
 /* ---------- the definitions ---------- */
 
 const ID_WORDS = 'Layers are #l001…, Tray pictures #ti1…, generators #g1….';
@@ -649,5 +834,5 @@ function editTools(ctx) {
 /** The board tools a turn is offered: none until the Tools tab's tick (D452). */
 export function boardChatTools(ctx, session) {
   if (!homeOf(ctx) || !boardOffered(session)) return [];
-  return [boardReadTool(), ...editTools(ctx)];
+  return [boardReadTool(), ...editTools(ctx), ...drawTools()];
 }

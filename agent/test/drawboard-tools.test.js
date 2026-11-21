@@ -5,15 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  addToTray, applyChange, changeBoard, cleanBoard, layerCentre, readBoardSync, readOps, readTray, saveBoard, ticksOf,
+  addToTray, applyChange, changeBoard, cleanBoard, layerCentre, notePageLook, pageOpen, readBoardSync, readOps, readTray, saveBoard, ticksOf,
 } from '../src/boards.js';
 import {
-  BOARD_EDIT_TOOLS, BOARD_READ_TOOL, addToBoard, boardChatTools, changeGenerator, changeLayer, changeSize, changeTray, layerIdOf,
+  BOARD_EDIT_TOOLS, BOARD_PAGE_TOOLS, BOARD_READ_TOOL, addToBoard, drawOnBoard, exportBoard, boardChatTools, changeGenerator, changeLayer, changeSize, changeTray, layerIdOf,
   readBoardFor, trayNumberOf,
 } from '../src/chat/board-tools.js';
 import { BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardContextText, placeOnBoard, tickOnBoard } from '../src/chat/board.js';
 import { createHouseCalls, houseTools, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { encodePng } from '../src/chat/cutout.js';
+import { pictureFinder } from '../src/chat/images.js';
 import { startTestAgent } from './helpers.js';
 
 /**
@@ -68,10 +69,10 @@ test('no tools until the Tools tab tick; then board_read and the changes, and pl
   assert.deepEqual(boardChatTools(ctx, session), []);
   assert.ok(!names().some((n) => n.startsWith('board_')), 'off: none');
   session.autoBoard = true;
-  assert.deepEqual(names().filter((n) => n.startsWith('board_')), [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS], 'no board yet: read, and the changes that make one');
+  assert.deepEqual(names().filter((n) => n.startsWith('board_')), [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, ...BOARD_PAGE_TOOLS], 'no board yet: read, and the changes that make one');
   await board(home, { layers: [L(1)] });
-  assert.deepEqual(names().filter((n) => n.startsWith('board_')), [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, BOARD_PLACE_TOOL, BOARD_TICK_TOOL]);
-  for (const n of [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS]) assert.ok(HOUSE_TOOLS.has(n), n);
+  assert.deepEqual(names().filter((n) => n.startsWith('board_')), [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, ...BOARD_PAGE_TOOLS, BOARD_PLACE_TOOL, BOARD_TICK_TOOL]);
+  for (const n of [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, ...BOARD_PAGE_TOOLS]) assert.ok(HOUSE_TOOLS.has(n), n);
   // The context says which: the tools when on, that changing is off when not.
   assert.match(boardContextText(ctx, session, chat), /board_read \(this board, or another conversation's by id; layers #l001…, Tray pictures #ti1…, generators #g1…\)/);
   session.autoBoard = false;
@@ -426,4 +427,105 @@ test('the Tools tab has the Drawboard tick, saved as autoBoard; the page takes t
   assert.match(page, /if \(clash && clash\.kind !== m\.kind\) renumber\(clash\);/);
   assert.match(page, /if \(!blob\) \{\s+if \(needsPixels\(layer\)\) \{\s+await fillPixels\(layer\);/);
   assert.match(page, /if \(props\.text && layer\.kind === 'text'\) \{\s+await fillPixels\(layer\);/);
+});
+
+/* ---------- drawing and export, done by the open page (D454, step 3) ---------- */
+
+test('board_draw checks every action, then queues it for the page; with the board closed it says so at once', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { width: 400, height: 300, layers: [L(1), L(2, 'mask'), L(3, 'text', { text: { value: 'x', font: 'Inter', size: 20, color: '#000000' } })] });
+  const draw = (input) => drawOnBoard(ctx, ID, input).then((r) => r.payload);
+  const stroke = { tool: 'brush', brush: 'pencil', points: [[10, 10], [50, 60]], color: '#FF0000', size: 8, opacity: 0.5 };
+  const queued = await draw({ layer: '#l1', actions: [stroke, { tool: 'shape', shape: 'arrow', from: [0, 0], to: [100, 100] }, { tool: 'fill', at: [5, 5] }, { tool: 'eraser', points: [[1, 1]] }] });
+  assert.equal(queued.status, 'queued');
+  assert.match(queued.detail, /4 actions on #l001 queued\. The board is not open: it is drawn when the board next opens\./);
+  const op = readOps(ID, home).ops.at(-1);
+  assert.deepEqual([op.op, op.layer, op.applied, op.actions.length], ['draw', 'l001', undefined, 4]);
+  assert.deepEqual(op.actions[0], { tool: 'brush', brush: 'pencil', points: [[10, 10], [50, 60]], color: '#ff0000', size: 8, opacity: 0.5 });
+  assert.match((await draw({ layer: '#l2', actions: [{ tool: 'lasso', points: [[0, 0], [10, 0], [10, 10]] }] })).detail, /a mask: drawn in its own colour, marking its area/);
+
+  assert.match((await draw({ layer: '#l3', actions: [stroke] })).detail, /a text layer: change its words with board_layer/);
+  assert.match((await draw({ layer: '#l9', actions: [stroke] })).detail, /not a layer on this board/);
+  assert.match((await draw({ layer: '#l1', actions: [] })).detail, /a list of 1 to 50/);
+  assert.match((await draw({ layer: '#l1', actions: [{ tool: 'spray' }] })).detail, /Action 1: tool is brush, eraser, shape, fill or lasso/);
+  assert.match((await draw({ layer: '#l1', actions: [stroke, { ...stroke, brush: 'crayon' }] })).detail, /Action 2: brush is pen, pencil, marker, airbrush/);
+  assert.match((await draw({ layer: '#l1', actions: [{ ...stroke, size: 9999 }] })).detail, /size is 1 to 400 pixels/);
+  assert.match((await draw({ layer: '#l1', actions: [{ ...stroke, color: 'red' }] })).detail, /color is #rrggbb/);
+  assert.match((await draw({ layer: '#l1', actions: [{ tool: 'lasso', points: [[0, 0], [1, 1]] }] })).detail, /at least three/);
+  assert.match((await draw({ layer: '#l1', actions: [{ tool: 'shape', shape: 'star', from: [0, 0], to: [1, 1] }] })).detail, /shape is line, rect, ellipse, arrow/);
+  assert.equal(readOps(ID, home).ops.length, 2, 'nothing refused was queued');
+});
+
+test('with the board open, a drawing waits for the page and says what it did; an export answers with its path', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const home = agent.ctx.config.home;
+  const s = agent.ctx.sessions.create({ title: 'Board' });
+  await saveBoard(s.id, { width: 100, height: 100, layers: [L(1)], sections: [] }, home);
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const look = () => agent.fetch(`/boards/${s.id}/status`, { headers: auth });
+  const lastOp = () => readOps(s.id, home).ops.at(-1).n;
+  const stroke = { tool: 'brush', points: [[1, 1], [9, 9]] };
+
+  // The page looks (it has the board open), and answers the drawing it took.
+  await look();
+  const waiting = drawOnBoard(agent.ctx, s.id, { layer: '#l1', actions: [stroke] });
+  const answered = await agent.fetch(`/boards/${s.id}/ops/${lastOp()}/result`, { method: 'POST', headers: auth, body: JSON.stringify({ ok: true, drawn: 1 }) });
+  assert.equal(answered.status, 200);
+  const drawn = (await waiting).payload;
+  assert.equal(drawn.status, 'drawn');
+  assert.match(drawn.detail, /Drawn: 1 action on #l001\. The user can undo it on the board\./);
+
+  // One it could not do says why.
+  const failing = drawOnBoard(agent.ctx, s.id, { layer: '#l1', actions: [stroke] });
+  await agent.fetch(`/boards/${s.id}/ops/${lastOp()}/result`, { method: 'POST', headers: auth, body: JSON.stringify({ ok: false, error: 'the layer is gone' }) });
+  const failed = (await failing).payload;
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.detail, /could not draw it: the layer is gone/);
+
+  // An export: the page uploads the PNG naming the action, and its path comes back.
+  const exporting = exportBoard(agent.ctx, s.id, {});
+  const n = lastOp();
+  const up = await agent.fetch(`/boards/${s.id}/exports?name=Board.png&op=${n}`, { method: 'POST', headers: { authorization: `Bearer ${agent.token}`, 'content-type': 'image/png' }, body: png(6, 4) });
+  assert.equal(up.status, 201);
+  const exported = (await exporting).payload;
+  assert.equal(exported.status, 'created');
+  assert.equal(exported.size, '6×4');
+  assert.ok(exported.path.includes(join('drawboards', s.id, 'exports')), exported.path);
+  assert.match(exported.detail, /show_files.*ready_images.*reference_images/);
+  assert.match((await exportBoard(agent.ctx, s.id, { layer: '#l7' })).payload.detail, /not a layer with pixels/);
+  assert.equal((await agent.fetch(`/boards/${s.id}/ops/0/result`, { method: 'POST', headers: auth, body: '{}' })).status, 400);
+});
+
+test('an open board that does not answer in time: the drawing is said to be queued, not lost', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: [L(1)] });
+  notePageLook(ID);
+  const slow = await drawOnBoard(ctx, ID, { layer: '#l1', actions: [{ tool: 'fill', at: [1, 1] }] }, null, { wait: async () => null });
+  assert.equal(slow.payload.status, 'queued');
+  assert.match(slow.payload.detail, /The board is open but has not done it in 15 s; it does when it next looks\./);
+  assert.equal(pageOpen(ID, Date.now() + 9_000), false, 'a board not looked at for 8 s is closed');
+});
+
+test('an export made by the chat can be used as a picture in this conversation', async (t) => {
+  const { home } = setup(t);
+  const dir = join(home, 'drawboards', ID, 'exports');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'board.png'), png(4, 4));
+  const finder = await pictureFinder(home, { board: ID });
+  const found = await finder.find(join(dir, 'board.png'));
+  assert.ok(found.real, JSON.stringify(found));
+  assert.equal(found.origin, 'layer');
+});
+
+test('the page draws and exports what the chat asks, tells the waiting call, and takes actions queued before its first look', () => {
+  const page = readFileSync(new URL('../../extension/drawboard/board.js', import.meta.url), 'utf8');
+  assert.match(page, /\} else if \(op\.op === 'draw'\) \{\s+const drawn = await applyDraw\(op\);\s+api\.opResult\(state\.id, op\.n, \{ ok: true, drawn \}\)/);
+  assert.match(page, /\} else if \(op\.op === 'export'\) \{\s+await applyExport\(op\);/);
+  assert.match(page, /if \(op\.op === 'draw' \|\| op\.op === 'export'\) api\.opResult\(state\.id, op\.n, \{ ok: false, error: err\.message \}\)/);
+  assert.match(page, /const stroke = brushOp\(\{ pointerType: 'mouse' \}, layer\);/, 'the board\'s own brush');
+  assert.match(page, /await api\.saveExport\(state\.id, name, blob, op\.n\);/);
+  assert.match(page, /const unseen = seen\.opsPending > 0 && seen\.opsNext - 1 > state\.opsSeen;/);
+  const api = readFileSync(new URL('../../extension/drawboard/api.js', import.meta.url), 'utf8');
+  assert.match(api, /opResult: \(id, n, result\) => json\(`\/boards\/\$\{enc\(id\)\}\/ops\/\$\{enc\(n\)\}\/result`/);
 });

@@ -5,7 +5,7 @@ import { sep } from 'node:path';
 
 import {
   BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveFont, saveLayer, checkBoardId, checkLayerId,
-  saveSend, readTray, removeFromTray, readOps, ackOps, boardSummary,
+  saveSend, readTray, removeFromTray, readOps, ackOps, boardSummary, notePageLook, setOpResult,
 } from '../boards.js';
 import { recordUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
@@ -116,6 +116,8 @@ export function boardRoutes(ctx) {
   router.get('/boards/:id/status', (req, res) => {
     try {
       checkBoardId(req.params.id);
+      // The page has it open (D454): a drawing asked from the chat waits for it.
+      notePageLook(req.params.id);
       const tray = readTray(req.params.id, home());
       const ops = readOps(req.params.id, home());
       res.json({ trayNext: tray.next, trayCount: tray.pictures.length, opsNext: ops.next, opsPending: ops.ops.length });
@@ -177,6 +179,26 @@ export function boardRoutes(ctx) {
       if (!Number.isInteger(upTo) || upTo < 0) return res.status(400).json({ error: 'invalid_request', detail: 'upTo is a whole number.' });
       const ops = ackOps(req.params.id, upTo, home());
       return res.json({ opsNext: ops.next, opsPending: ops.ops.length });
+    } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /**
+   * What the page made of an action it drew (D454): `{ ok, error }`, for the
+   * chat's call waiting on it. An export answers through its own upload.
+   */
+  router.post('/boards/:id/ops/:n/result', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const n = Number(req.params.n);
+      if (!Number.isInteger(n) || n < 1) return res.status(400).json({ error: 'invalid_request', detail: 'n is the number of an action.' });
+      setOpResult(req.params.id, n, {
+        ok: req.body?.ok === true,
+        ...(typeof req.body?.error === 'string' ? { error: req.body.error.slice(0, 500) } : {}),
+        ...(Number.isInteger(req.body?.drawn) ? { drawn: req.body.drawn } : {}),
+      });
+      return res.json({ ok: true });
     } catch (err) {
       return fail(res, err);
     }
@@ -248,6 +270,11 @@ export function boardRoutes(ctx) {
         real, origin: 'layer', name, mediaType: 'image/png', bytes: saved.bytes, width: saved.width, height: saved.height,
       }], { sessionId: id });
       log.info('board_exported', { bytes: saved.bytes });
+      // An export the chat asked for (D454): its path back to the call waiting on it.
+      const op = Number(req.query.op);
+      if (Number.isInteger(op) && op > 0) {
+        setOpResult(id, op, { ok: true, export: { path: real, name, bytes: saved.bytes, width: saved.width ?? null, height: saved.height ?? null } });
+      }
       return res.status(201).json({ name, bytes: saved.bytes, width: saved.width ?? null, height: saved.height ?? null });
     } catch (err) {
       res.set('Connection', 'close');

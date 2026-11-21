@@ -841,6 +841,61 @@ export function changeBoard(id, change, home = aidaHome()) {
   return { board: clean, op: addOp(id, { ...op, applied: true }, home) };
 }
 
+/* ---------- drawing from the chat: the open page draws it (D454) ---------- */
+
+/** When a page last looked at each board (its status, every 3 s while it is shown). */
+const looks = new Map();
+/** A board is open when a page looked within this long. */
+export const OPEN_WITHIN_MS = 8_000;
+
+export function notePageLook(id, now = Date.now()) {
+  looks.set(id, now);
+}
+
+/** Whether a page has the board open and shown now. */
+export function pageOpen(id, now = Date.now()) {
+  const at = looks.get(id);
+  return at !== undefined && now - at <= OPEN_WITHIN_MS;
+}
+
+/** What the page said of each action it drew or exported, for a call waiting on it. */
+const results = new Map();
+const waiting = new Map();
+const RESULTS_KEPT = 200;
+
+export function setOpResult(id, n, result) {
+  const key = `${id}:${n}`;
+  const wake = waiting.get(key);
+  if (wake) {
+    waiting.delete(key);
+    wake(result);
+    return;
+  }
+  results.set(key, result);
+  while (results.size > RESULTS_KEPT) results.delete(results.keys().next().value);
+}
+
+/** The page's result for an action, or null after `ms`. */
+export function waitOpResult(id, n, ms) {
+  const key = `${id}:${n}`;
+  if (results.has(key)) {
+    const r = results.get(key);
+    results.delete(key);
+    return Promise.resolve(r);
+  }
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      waiting.delete(key);
+      resolve(null);
+    }, ms);
+    timer.unref?.();
+    waiting.set(key, (r) => {
+      clearTimeout(timer);
+      resolve(r);
+    });
+  });
+}
+
 /**
  * What the side panel says under its text box (D439): the sections on and
  * how many layers are ticked, for a conversation that has a board.

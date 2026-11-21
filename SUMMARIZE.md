@@ -450,6 +450,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D451](#d451) | A compaction that ended early on a tool call: Gemini, summarising a long run of commands, carried on and called `run_command`, which the summary request does not offer, and Google ended the reply empty (`MALFORMED_FUNCTION_CALL`); now the transcript is fenced as a record, the instruction says not to call anything, a part that ends early is divided and asked again (at most 3 times), and the error quotes the provider's reason | 2026-11-22 |
 | [D452](#d452) | The drawboard from the chat, step 1: a Drawboard tick in Chat → Tools (off until ticked) offers `board_read` (this board, or another conversation's by id, read only; `see` for pixels), `board_layer`, `board_generator`, `board_size`, `board_tray`, with `board_place` and `board_tick` now behind it; the agent applies changes that draw nothing to `board.json` at once and queues them with final values for an open page; sections renamed generators (`#g1`), Tray pictures `#ti1` | 2026-11-22 |
 | [D453](#d453) | The drawboard from the chat, step 2: `board_add` (a drawing layer, a mask, text, a Tray picture) applied by the agent with the new id, `board_place` the same, `board_layer` changes text; the page draws text and a non-PNG picture when it has the board open | 2026-11-22 |
+| [D454](#d454) | The drawboard from the chat, step 3: `board_draw` (brush, eraser, shapes, fill, lasso) and `board_export` done by the open page with its own tools, the call waiting up to 15 s for its result or saying it is queued; exports usable as this chat's pictures; the page takes actions queued before its first look | 2026-11-22 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25465,3 +25466,82 @@ Checked:
 - **Full suite** on Windows: 2,646 total, 2,612 passing, 0 failing, 34
   skipped.
 - Not yet driven in a browser: tried live at the end of step 3.
+
+## D454
+
+**The drawboard from the chat, step 3: drawing and export.** 2026-11-22.
+
+The last of D452's three steps.
+
+**`board_draw`** (`chat/board-tools.js`), behind the Drawboard tick, this
+conversation's board only, one layer a call (a drawing layer, a picture or a
+mask; not text, not the placement mask), 1–50 actions in order, in board
+pixels, each checked before anything is queued:
+- `brush` (`pen`, `pencil`, `marker`, `airbrush`) along `points`, with
+  `color`, `size` (1 to the board's longer side) and `opacity`;
+- `eraser` along `points`, with `size`;
+- `shape` (`line`, `rect`, `ellipse`, `arrow`) from `from` to `to`, `filled`
+  for a rectangle or an ellipse;
+- `fill` at `at`;
+- `lasso`: an outline of three or more points, filled in. On a mask
+  everything is in the mask's colour and marks its area; so a mask by
+  outline is `board_add` a mask, then a lasso into it.
+
+**`board_export`**: the board as it looks (the layers shown, not the
+masks), or one `layer`, as a PNG.
+
+**Who does them:** the page, the only place with the canvas, so both are
+queued, not applied. The agent knows a board is open when its page looked
+at its status in the last 8 s (`notePageLook`, `pageOpen`; the page looks
+every 3 s while shown). Then the call waits up to 15 s (`waitOpResult`) for
+the page's result: `POST /boards/:id/ops/:n/result` `{ ok, error, drawn }`,
+or for an export its upload with `?op=n`, which answers with its path, size
+and bytes. It says what was drawn, why it could not be, or that the open
+board has not done it yet; with the board closed it says it is queued until
+the board opens.
+
+**The page** (`drawboard/board.js`): `applyDraw` drives the board's own
+tools with the points (`brushOp` for brushes and the eraser; the shape
+painter split out of the shape tool, `paintShape` and `commitShape`; fill
+by a point, `fillPoint`; `lassoOn`), each a step undo takes back, and puts
+the tools' own settings back after. `applyExport` flattens as Download PNG
+does and uploads the PNG naming the action. A failure is posted back as the
+reason.
+
+**A bug found trying it** (from D441): the page compared each status with
+the one before, starting from its first look, so actions queued between
+opening the board and that first look (a board opened in a hidden tab, or
+acted on while loading) were never taken until something else changed. Now
+it also takes them whenever the status says there are actions it has not
+seen.
+
+**Also:** a board's `exports/` is now one of the places a conversation's
+pictures may come from (`pictureFinder`), so an export can go to
+`ready_images`, `show_files` or `generate_image`'s references.
+
+Checked:
+- **Tests** (`drawboard-tools.test.js`, 24 now): every action's checks and
+  what is queued; closed: queued at once; open, through the real routes: a
+  drawing answered, a failure with its reason, an export with its path; an
+  open board that does not answer in time; open after 8 s of no looks is
+  closed; an export found as this conversation's picture; the page's
+  pieces by their source.
+- **Tried live** in a browser (the test Chrome against a throwaway agent on
+  port 18799, its home in the scratchpad; no real model), D452–D454
+  together, changing the board with the agent's own functions as the tools
+  do:
+  - with the board open and shown: a text layer and a mask added, a layer
+    renamed and its opacity changed, one moved to the top, then the text's
+    words and size changed (drawn again, centre kept); a pen stroke, a
+    rectangle and an arrow on the drawing layer, a lasso band into the mask,
+    and an export (in `exports/`, logged `board_exported`); all taken within
+    seconds and saved, nothing left queued;
+  - closed: a text layer added and an ellipse queued; on opening, the text
+    was drawn from its words and saved as its PNG, and the ellipse drawn;
+  - a board saved with `s1` showed `#g1 Generator 1`.
+  - The first try found the bug above: the tab had been hidden.
+- **Full suite** on Windows: 2,651 total, 2,616 passing, 1 failing, 34
+  skipped. The failure is D444's "asked from another conversation while it
+  works for its parent…" (`ask-agent.test.js`), which passes alone three
+  times of three: a wait under the full suite's load, in code this does not
+  touch.

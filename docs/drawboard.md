@@ -622,6 +622,8 @@ way.
 | `board_size`: larger only once sized | ✓ applied now | — |
 | `board_tray`: remove | ✓ | — |
 | `board_add`: paint, mask, text, a Tray picture (D453) | ✓ applied now | — |
+| `board_draw`: brush, eraser, shapes, fill, lasso (D454) | ✓ by the page | — |
+| `board_export`: the board or a layer as a PNG (D454) | ✓ by the page | — |
 | `board_place`, `board_tick` | ✓ applied now | — |
 
 **Ids:** layers `#l001`…, Tray pictures `#ti1`…, generators `#g1`… (sections
@@ -647,8 +649,19 @@ sets the true size, its centre kept, and draws it again when its words,
 font, size or colour change (the agent drops its old pixels). An open page
 that made a layer under the same id meanwhile gives its own the next one.
 
-**Still to build:** drawing, masks by outline and export from the chat,
-waiting for an open page (step 3).
+**Drawing and export (D454).** Only the page can draw, so `draw` and
+`export` are queued, not applied. The agent knows a board is open when its
+page looked at its status in the last 8 s (it looks every 3 s while shown);
+then the call waits up to 15 s for the page's result (`POST
+/boards/:id/ops/:n/result`, or, for an export, the upload naming the action
+in `?op=`), and says what was done, or why not. Otherwise it says it is
+queued. The page draws with its own tools (`brushOp` driven by the points,
+the shape painter, fill, a lasso outline filled in), each a step undo takes
+back, and puts its tool settings back after. An export lands in
+`exports/`, Manage → Image (Layer), and is a picture this conversation can
+use. The page also takes actions queued before its first look (a board
+opened hidden, or acted on while loading), which a change of status alone
+never showed.
 
 ## Not in v1
 

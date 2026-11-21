@@ -568,8 +568,10 @@ export async function pictureFinder(home, { workdir = null, attached = [], board
   const folders = { uploads: await realOf(join(home, UPLOADS_DIR)), downloads: await realOf(join(home, DOWNLOADS_DIR)) };
   // A board conversation's own drawboard (D441): its layers and masks as they go to the model.
   const boardSend = board ? await realOf(join(home, 'drawboards', board, 'send')) : null;
-  folders.boards = boardSend ? await realOf(join(home, 'drawboards')) : null;
-  const roots = [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null, boardSend].filter(Boolean);
+  // Its exports too (D454): the board made into a PNG for the chat.
+  const boardExports = board ? await realOf(join(home, 'drawboards', board, 'exports')) : null;
+  folders.boards = boardSend || boardExports ? await realOf(join(home, 'drawboards')) : null;
+  const roots = [folders.uploads, folders.downloads, workdir ? await realOf(workdir) : null, boardSend, boardExports].filter(Boolean);
   const chosen = new Map();
   for (const p of attached) {
     const real = await realOf(p);

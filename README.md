@@ -1787,10 +1787,18 @@ chat itself; **Generator**, picture generators; and the **Tray**.
     it answers the new layer's id; [D453](SUMMARIZE.md#d453)),
     `board_generator` (add, change, remove), `board_size` (larger only, once
     sized), `board_tray` (take a picture out), `board_place` (a Tray picture
-    onto the board) and `board_tick`.
+    onto the board) and `board_tick`;
+  - **draw** with the board's own tools, `board_draw`
+    ([D454](SUMMARIZE.md#d454)): brush strokes (pen, pencil, marker,
+    airbrush), the eraser, shapes (line, rectangle, ellipse, arrow; outline
+    or filled), fill, and a lasso outline filled in (on a mask, it marks the
+    area); and **export** with `board_export`: the board as it looks, or one
+    layer, as a PNG kept in Manage → Image (Layer), its path back to the chat.
   - These changes hold with the board closed; an open board shows them
     within a few seconds, and undo takes them back. A text layer, and a
     picture that isn't a PNG, are drawn by the board when it is next open.
+    Drawing and exporting need the board itself: with it open, the chat
+    waits up to 15 s and says what was done; closed, they wait for it to open.
 
 - **One board per conversation,** chosen in Conversation (every conversation
   is listed; one without a board starts one). It opens the board last used.
