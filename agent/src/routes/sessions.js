@@ -199,6 +199,11 @@ function invalidPatch(body) {
         if (!m.fallback || typeof m.fallback !== 'object' || !isModelRef(m.fallback.from)) return 'message fallback needs the model it moved from';
         if (m.fallback.reason !== 'rate_limited') return 'message fallback reason must be rate_limited';
       }
+      // How many rounds of a reply wrote a command record themselves (D456),
+      // which the agent writes and a panel saves back unchanged.
+      if (m.madeUp !== undefined && (m.role !== 'assistant' || !Number.isInteger(m.madeUp) || m.madeUp < 1 || m.madeUp > 1000)) {
+        return 'message madeUp must be a positive whole number on an assistant line';
+      }
       // Which command a rerun line ran again (D318), named by its job id.
       if (m.rerun !== undefined) {
         if (m.role !== 'user' || !m.rerun || typeof m.rerun !== 'object' || Array.isArray(m.rerun)) {

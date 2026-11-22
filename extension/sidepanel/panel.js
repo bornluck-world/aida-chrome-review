@@ -1409,6 +1409,13 @@ function condenseRun(run) {
  * evidence inside `content` is counted against the size limit automatically
  * where a sibling field would slip past it silently ([D147](../../SUMMARIZE.md#d147)).
  *
+ * **Not in the reply's own content** ([D456](../../SUMMARIZE.md#d456)). It used
+ * to open the reply, in the model's own voice, so every earlier reply a model
+ * read began with `[ran] … [output] … [/ran]` — and a model continuing its own
+ * pattern wrote one more, output and all, for a command it never ran, then
+ * acted on it. The record now leads the *next user line* as AIDA's, through
+ * `forWire`; a reply carries its words, and for compaction its reasoning.
+ *
  * Reasoning is left off the wire and included for **compaction** only. It is
  * the working the model already spent to produce the prose, and replaying it on
  * every turn pays twice for the least reusable part of a reply; a summariser
@@ -1418,25 +1425,38 @@ function condenseRun(run) {
 function withEvidence(m, { thinking = false, describedBy = null } = {}) {
   // A command the person ran again from its card (D318), or one a task they
   // scheduled ran (D321): their line, read as what they did rather than as
-  // something the model ran.
+  // something the model ran, so its runs stay in it.
   const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
   const scheduledRun = m.role === 'user' && Boolean(m.scheduled) && !m.content && Array.isArray(m.tools) && m.tools.length > 0;
-  const byUser = rerun || scheduledRun;
-  if ((m.role !== 'assistant' && !byUser) || typeof m.content !== 'string') return m.content;
+  if (typeof m.content !== 'string') return m.content;
+  if (rerun || scheduledRun) {
+    const parts = [];
+    if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
+    if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
+    parts.push(...runBlocks(m, describedBy));
+    if (m.content) parts.push(m.content);
+    return parts.join('\n\n');
+  }
+  if (m.role !== 'assistant') return m.content;
   const parts = [];
-  if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
-  if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
   if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
-  // Which collapse records have already spoken for something in this turn.
-  // A group covering three hundred runs says its piece **once**: it is one
-  // description of what those commands established, and repeating it per run
-  // would rebuild the wall it was written to replace.
+  if (m.content) parts.push(disarm(m.content));
+  return parts.join('\n\n');
+}
+
+/**
+ * The `[ran]` blocks for a line's runs.
+ *
+ * A run somebody collapsed says what it established, in place of what it
+ * printed, and is marked as compacted rather than passed off as the whole
+ * record — a model that cannot tell a summary from an output answers about the
+ * wrong thing. A group covering three hundred runs says its piece **once**:
+ * repeating it per run would rebuild the wall it was written to replace.
+ */
+function runBlocks(m, describedBy) {
+  const parts = [];
   const spoken = new Set();
   for (const run of m.tools ?? []) {
-    // A run somebody collapsed: what it established, in place of what it
-    // printed. Marked as compacted rather than passed off as the whole record,
-    // for the same reason the clipped note below exists - a model that cannot
-    // tell a summary from an output answers about the wrong thing.
     if (run.compactId) {
       const group = describedBy?.(run);
       if (group?.summary) {
@@ -1451,7 +1471,7 @@ function withEvidence(m, { thinking = false, describedBy = null } = {}) {
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
-    else if (byUser) lines.push('[result] Still running');
+    else if (m.role === 'user') lines.push('[result] Still running');
     if (run.output) lines.push('[output]', run.output);
     // Stated on the wire too. A model that cannot tell a clipped output from a
     // short one will read four thousand characters of a build log as the whole
@@ -1459,8 +1479,44 @@ function withEvidence(m, { thinking = false, describedBy = null } = {}) {
     if (run.clipped) lines.push(`[note] ${run.clipped.toLocaleString()} characters of this run were not kept`);
     parts.push(`${lines.join('\n')}\n[/ran]`);
   }
-  if (m.content) parts.push(m.content);
-  return parts.join('\n\n');
+  return parts;
+}
+
+/**
+ * AIDA's record of what an assistant line ran, or '' (D456): its `[ran]`
+ * blocks under a line saying who wrote them.
+ */
+function recordOf(m, { describedBy = null } = {}) {
+  if (m.role !== 'assistant') return '';
+  const blocks = runBlocks(m, describedBy);
+  if (!blocks.length) return '';
+  const open = "[record] What AIDA ran for the assistant's reply above, from the real runs. AIDA wrote this; the assistant never writes one.";
+  return `${open}\n\n${blocks.join('\n\n')}\n[/record]`;
+}
+
+/** Does this text write a command record of its own (D456)? A line that starts with a marker. */
+function madeUpRecord(text) {
+  return typeof text === 'string'
+    && /^[ \t]*\[(?:ran\b[^\]\n]*\]|\/ran\]|output\]|result\]|record\]|\/record\])/m.test(text);
+}
+
+/**
+ * A reply's prose with any record it wrote itself taken out (D456). Kept on
+ * disk and on screen as written; only the wire is changed. Sent back whole, a
+ * made-up block reads to the next turn exactly like a real one.
+ */
+function disarm(prose) {
+  if (!madeUpRecord(prose)) return prose;
+  return prose.replace(
+    /^[ \t]*\[(?:ran\b[^\]\n]*|record)\][\s\S]*?(?:^[ \t]*\[\/(?:ran|record)\][ \t]*$|(?![\s\S]))/gm,
+    '(AIDA removed a command record the assistant wrote itself here. Nothing was run for it.)',
+  ).replace(/^([ \t]*)\[(\/ran|output|result|record|\/record)\]/gm, '$1($2)');
+}
+
+/** A user line with AIDA's record in front of it. */
+function withRecord(content, record) {
+  if (Array.isArray(content)) return [{ type: 'text', text: record }, ...content];
+  return typeof content === 'string' && content ? `${record}\n\n${content}` : record;
 }
 
 /**
@@ -1472,9 +1528,10 @@ function withEvidence(m, { thinking = false, describedBy = null } = {}) {
  * adapter does not expect is how a strict vendor starts rejecting turns for a
  * reason nobody can see.
  *
- * A turn cut before it said a word is dropped whole. It is kept on disk for the
- * commands it ran; on the wire an assistant message with no content is not a
- * record of anything, it is a 400 from the vendor.
+ * What a reply ran leads the user line after it, as AIDA's record (D456). A
+ * reply that ran things and said nothing is not sent — an assistant message
+ * with no content is a 400 from the vendor — but its record still is. One left
+ * at the end, with no user line after it, is a user line of its own.
  */
 function forWire(list, { thinking = false } = {}) {
   // Which record describes each collapsed run. Indexed once for the whole
@@ -1483,13 +1540,26 @@ function forWire(list, { thinking = false } = {}) {
   // scale collapsing exists for.
   const byId = new Map(compactions.map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
-  return list
+  const out = [];
+  let pending = [];
+  for (const m of list) {
     // A scheduled ping's or command's line (D394): shown, never sent.
-    .filter((m) => !m.aside)
-    // A turn that said nothing *and* ran nothing. One that ran something is a
-    // record of what it did, and now carries it in its content.
-    .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
-    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, describedBy }) }));
+    if (m.aside) continue;
+    // A turn that said nothing *and* ran nothing.
+    if (m.role === 'assistant' && !m.content && !m.tools?.length) continue;
+    if (m.role === 'assistant') {
+      const record = recordOf(m, { describedBy });
+      if (record) pending.push(record);
+      const content = withEvidence(m, { thinking, describedBy });
+      if (content) out.push({ role: 'assistant', content });
+      continue;
+    }
+    const content = withEvidence(m, { thinking, describedBy });
+    out.push({ role: m.role, content: pending.length ? withRecord(content, pending.join('\n\n')) : content });
+    pending = [];
+  }
+  if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
+  return out;
 }
 
 /**
@@ -3231,6 +3301,8 @@ function runTurn({ followId = null } = {}) {
       effort: turnEffort ?? undefined,
       // The model it moved from at a rate limit (D385), as the agent writes it.
       ...(turnFallback ? { fallback: turnFallback } : {}),
+      // As the agent counts it (D456), so a save does not unmark it.
+      ...(turnMadeUp ? { madeUp: turnMadeUp } : {}),
       // Kept as the agent wrote it (D394), so a save does not unmark it.
       ...(turnAside ? { aside: turnAside } : {}),
       at,
@@ -3283,6 +3355,8 @@ function runTurn({ followId = null } = {}) {
   let turnEffort = null;
   // The model this turn moved from at a rate limit, once it has (D385).
   let turnFallback = null;
+  // Rounds of this turn whose words made up a command record (D456).
+  let turnMadeUp = 0;
   // A scheduled ping's turn (D394), as the agent says: its reply is written
   // aside, and its usage is not the conversation's.
   let turnAside = null;
@@ -3330,6 +3404,7 @@ function runTurn({ followId = null } = {}) {
         if (snap.provider) turnProvider = snap.provider;
         if (snap.effort !== undefined) turnEffort = snap.effort;
         if (snap.fallback?.from) turnFallback = snap.fallback;
+        if (Number.isInteger(snap.madeUp) && snap.madeUp > 0) turnMadeUp = snap.madeUp;
         if (snap.aside === 'ping') turnAside = 'ping';
         if (snap.scheduled === true) turnScheduled = true;
         // A turn that finished while nobody was watching reports no `done` to
@@ -3354,6 +3429,7 @@ function runTurn({ followId = null } = {}) {
         // reattach mid-run happens after any number of round boundaries.
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
         markFallback(first, turnFallback);
+        markMadeUp(first, turnMadeUp);
         /*
          * The reasoning. An agent that gives each command its round's reasoning
          * (`thought` on the run) also says what no command has claimed yet —
@@ -3780,6 +3856,13 @@ function runTurn({ followId = null } = {}) {
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
         markFallback(first, turnFallback);
         working.set(`Moved to ${event.model ?? 'the fallback'}`);
+        break;
+
+      // The model wrote a command record itself (D456): the agent ran nothing
+      // that round asked for, and the reply says so where it is read.
+      case 'made_up':
+        turnMadeUp = Number.isInteger(event.rounds) ? event.rounds : turnMadeUp + 1;
+        markMadeUp(first, turnMadeUp);
         break;
 
       case 'rate_limited': {
@@ -4457,6 +4540,28 @@ function markFallback(t, fallback) {
   if (!t.fallbackLine) {
     t.wrap.insertBefore(line, t.bubble);
     t.fallbackLine = line;
+  }
+}
+
+/**
+ * A reply that wrote a command record itself (D456).
+ *
+ * A `[ran] … [output] … [/ran]` block in the words of a reply is never AIDA's:
+ * the model wrote output for a command nobody ran. The agent runs nothing that
+ * round asked for, and this line says so above the reply, so the block is not
+ * read as something that happened.
+ */
+function markMadeUp(t, rounds) {
+  if (!t?.wrap || !t.bubble || !rounds) return;
+  const line = t.madeUpLine ?? document.createElement('div');
+  line.className = 'turn-made-up';
+  line.textContent = rounds > 1
+    ? `Made-up command results in ${rounds} rounds · nothing those rounds asked for was run`
+    : 'Made-up command results · nothing that round asked for was run';
+  line.title = 'The model wrote a command and its output in its reply without running it. Any command block inside the reply text is invented; AIDA held back the tool calls it made in that round.';
+  if (!t.madeUpLine) {
+    t.wrap.insertBefore(line, t.bubble);
+    t.madeUpLine = line;
   }
 }
 
@@ -8552,6 +8657,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       ...(m.effort ? { effort: m.effort } : {}),
       // Named here for the reason the comments around it give (D385).
       ...(m.fallback?.from ? { fallback: m.fallback } : {}),
+      // Named here for the same reason (D456).
+      ...(Number.isInteger(m.madeUp) && m.madeUp > 0 ? { madeUp: m.madeUp } : {}),
       ...(Number.isFinite(m.at) ? { at: m.at } : {}),
       // Every field the store keeps has to be named here, and this list is the
       // reason the comment above it exists — `rounds` was written to disk,
@@ -9343,6 +9450,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     // and stamps as it always did: the row shows what the record holds.
     stampWho(t, m);
     if (m.role === 'assistant' && m.fallback?.from) markFallback(t, m.fallback);
+    if (m.role === 'assistant' && m.madeUp) markMadeUp(t, m.madeUp);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
     if (m.role === 'user' && m.continued === true) markContinued(t);
     const commandLine = userCommandLine(m);

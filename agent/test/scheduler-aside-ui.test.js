@@ -112,7 +112,7 @@ test('Reply reads the line as it is when pressed; into an empty draft, just the 
 test('counted, compacted and metered without lines written aside', () => {
   const h = lift();
   assert.equal(h.chatCount([ping, pong, ran(), { role: 'user', content: 'q' }]), 1);
-  assert.match(source('forWire'), /\.filter\(\(m\) => !m\.aside\)/);
+  assert.match(source('forWire'), /if \(m\.aside\) continue;/);
   assert.match(source('compactChat'), /if \(!provider \|\| forWire\(tail\)\.length === 0 \|\| !session\?\.id\) return;/);
   assert.match(source('syncChatBar'), /const empty = chatCount\(liveView\(\)\.tail\) === 0;/);
   assert.match(source('maybeAutoCompact'), /chatCount\(liveView\(\)\.tail\) === 0\) return;/);

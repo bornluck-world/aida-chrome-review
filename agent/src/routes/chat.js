@@ -22,7 +22,7 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord } from '../chat/wire.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
 } from '../chat/compact-split.js';
@@ -279,6 +279,15 @@ function workdirBlock(ctx, session, tools) {
     `Commands run in ${dir}, which belongs to this conversation.`,
     'Anything written with a relative path lands there, and files you create stay for the next command.',
     'Use an absolute path when the user names somewhere else.',
+    // D456: a model copying the record format wrote a listing for a command it
+    // never ran, and deleted files on the strength of it.
+    '',
+    '## Command results',
+    '',
+    'A command\'s output exists only in the tool result you get back when you call the tool.',
+    'Never write a [ran], [result] or [output] block yourself, and never say what a folder holds, what a file says or what a command printed unless a tool result in front of you says so. If you need to know, run the command.',
+    'Lines between [record] and [/record] in the user\'s messages are AIDA\'s record of what you really ran in an earlier reply; you never write them.',
+    'If a reply of yours writes a command record itself, AIDA runs none of the tool calls in that round.',
   ].join('\n');
 }
 
@@ -941,6 +950,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   // times running is, and that is what this watches for.
   const guard = createLoopGuard();
   let textChars = 0;
+  /*
+   * Rounds whose words wrote a command record themselves (D456): a `[ran]` …
+   * `[output]` block for a command nobody ran. That round's calls are answered
+   * without running — they were decided on output the model invented — and a
+   * second such round ends the turn.
+   */
+  let madeUp = 0;
+  const NOT_RUN = 'Not run: your reply wrote a command record itself, and a command result only comes from a tool call. '
+    + 'Nothing in this round was run. Run the command you need, read its real output, then decide.';
   // Calls run by the adapter itself rather than handed back as tool_use.
   // Outside the loop because that runtime has no loop here to count with.
   let executed = 0;
@@ -1139,6 +1157,18 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       const toolCalls = [];
       let assistantContent = null;
       stopReason = null;
+      // This round's words, for the check above (D456).
+      let roundText = '';
+      let roundMadeUp = false;
+      const checkMadeUp = () => {
+        if (roundMadeUp || !madeUpRecord(roundText)) return roundMadeUp;
+        roundMadeUp = true;
+        madeUp += 1;
+        turn.madeUp = madeUp;
+        log.warn('made_up_record', { id: turn.id, provider: provider.name, model, rounds: madeUp });
+        turn.emit({ type: 'made_up', rounds: madeUp });
+        return true;
+      };
       // Whether this round has said or asked anything yet: only a round that
       // has not can be asked again of the fallback.
       let roundSpoke = false;
@@ -1182,6 +1212,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
           // only adapter that takes this path. A call is its own round
           // here: this runtime executes them one at a time as it goes,
           // and there is no round for it to belong to.
+          if (checkMadeUp()) return { content: NOT_RUN, isError: true };
           const ran = await dispatchTool({ name, input }, (executed += 1));
           return ran ?? { content: `Unknown tool: ${name}`, isError: true };
         },
@@ -1201,6 +1232,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         if (event.type === 'done') {
           stopReason = event.stopReason;
           assistantContent = event.content ?? null;
+          // Said before `done`, so the reply is marked while it is still open.
+          checkMadeUp();
           // Counted on every round, including the ones whose `done` is
           // withheld below - those rounds cost the same as this one and
           // used to be reported by nobody.
@@ -1239,7 +1272,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
           }
           continue;
         }
-        if (event.type === 'text') textChars += event.text.length;
+        if (event.type === 'text') {
+          textChars += event.text.length;
+          roundText += event.text;
+        }
         turn.emit(event);
       }
 
@@ -1269,13 +1305,18 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         break;
       }
 
+      // A round whose words made up a command record (D456): none of its
+      // calls run. Each is answered, so the model reads why, in its place.
+      const faked = checkMadeUp();
       // Agent calls in the round run together, everything else in turn, and
       // the results come back in the order the model asked (`runToolRound`).
-      const outcomes = await runToolRound(
-        toolCalls.map((call) => ({ name: call.name, input: call.input })),
-        (call) => dispatchTool(call, seen.round),
-        { stopped: () => turn.stopped },
-      );
+      const outcomes = faked
+        ? toolCalls.map(() => ({ result: { content: NOT_RUN, isError: true } }))
+        : await runToolRound(
+          toolCalls.map((call) => ({ name: call.name, input: call.input })),
+          (call) => dispatchTool(call, seen.round),
+          { stopped: () => turn.stopped },
+        );
       const results = [];
       toolCalls.forEach((call, i) => {
         if (!outcomes[i]) return;
@@ -1314,6 +1355,14 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });
 
       if (turn.stopped) break;
+      // The second time in one turn is not a slip; it ends here (D456).
+      if (faked && madeUp >= 2) {
+        turn.emit(errorEvent({
+          code: 'made_up_record',
+          message: 'Stopped: the model wrote command results itself twice instead of running the commands. Nothing it asked for in those rounds was run.',
+        }));
+        break;
+      }
     }
   } catch (err) {
     // An abort is not a failure — it is how a stopped turn unwinds, and the

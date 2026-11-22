@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { wireMessages } from '../src/chat/wire.js';
+import { wireMessages, madeUpRecord as agentMadeUp, disarm as agentDisarm } from '../src/chat/wire.js';
 import { DEFAULT_INSTRUCTION } from '../src/chat/default-instruction.js';
 
 /**
@@ -27,6 +27,11 @@ function panelWire(session, { thinking = false } = {}) {
   const run = new Function('messages', 'compactions', 'thinking', `
     ${source('liveView')}
     ${source('withEvidence')}
+    ${source('runBlocks')}
+    ${source('recordOf')}
+    ${source('madeUpRecord')}
+    ${source('disarm')}
+    ${source('withRecord')}
     ${source('forWire')}
     return forWire(liveView().tail, { thinking });
   `);
@@ -121,6 +126,22 @@ const conversations = {
     ],
     compactions: [],
   },
+  'a reply that wrote a command record itself, and runs in a row (D456)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'tidy the folder' },
+      { id: 'm-2', role: 'assistant', content: '', tools: [{ jobId: 'j1', command: 'ls', status: 'Exit 0', output: 'a.jpg' }] },
+      {
+        id: 'm-3',
+        role: 'assistant',
+        content: '[ran] Get-ChildItem\n[result] Exit 0\n[output]\nold.jpg\n[/ran]\n\nLet me clear the old files.',
+        madeUp: 1,
+        tools: [{ jobId: 'j2', command: 'Remove-Item old.jpg', status: 'Not run' }],
+      },
+      { id: 'm-4', role: 'user', content: [{ type: 'image', mediaType: 'image/png', data: 'AAAA' }] },
+      { id: 'm-5', role: 'assistant', content: 'ok', tools: [{ jobId: 'j3', command: 'pwd', status: 'Exit 0', output: 'D:/x' }] },
+    ],
+    compactions: [],
+  },
 };
 
 for (const [name, session] of Object.entries(conversations)) {
@@ -144,9 +165,13 @@ test('the reasoning is in what a compaction reads, and only there', () => {
 
 test('what is sent leaves out the covered lines and the reasoning, and keeps the evidence', () => {
   const wire = wireMessages(conversations['a compaction and compacted runs']);
-  assert.equal(wire.length, 2, 'the two lines the summary stands for are not sent');
-  assert.match(wire[1].content, /\[ran, compacted, 2 commands\] Ran a and b; both fine\./);
-  assert.match(wire[1].content, /\[ran\] c\n\[result\] Exit 1\n\[output\]\nboom/);
+  assert.deepEqual(wire.map((m) => m.role), ['user', 'assistant', 'user'], 'the two lines the summary stands for are not sent');
+  assert.equal(wire[1].content, 'done', 'the reply is its words alone (D456)');
+  // The record is AIDA's, on the user side, and says so.
+  assert.match(wire[2].content, /^\[record\] What AIDA ran for the assistant's reply above/);
+  assert.match(wire[2].content, /\[ran, compacted, 2 commands\] Ran a and b; both fine\./);
+  assert.match(wire[2].content, /\[ran\] c\n\[result\] Exit 1\n\[output\]\nboom/);
+  assert.match(wire[2].content, /\[\/record\]$/);
   assert.ok(!JSON.stringify(wireMessages(conversations.plain)).includes('secret reasoning'));
 });
 
@@ -154,4 +179,49 @@ test('a conversation with no instruction gets the same default from the agent as
   const declared = panelJs.match(/const DEFAULT_INSTRUCTIONS =\s*([\s\S]*?);\n/)[1];
   // eslint-disable-next-line no-new-func
   assert.equal(new Function(`return ${declared};`)(), DEFAULT_INSTRUCTION);
+});
+
+/*
+ * D456: a model whose earlier replies all began with `[ran] … [output] …
+ * [/ran]` wrote one more, for a command it never ran, and deleted files on
+ * the strength of it. The record moved out of the reply.
+ */
+test('no reply carries a command record; each record leads the user line after it (D456)', () => {
+  const wire = wireMessages(conversations['a reply that wrote a command record itself, and runs in a row (D456)']);
+  assert.deepEqual(wire.map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'user']);
+  for (const m of wire.filter((x) => x.role === 'assistant')) {
+    assert.equal(agentMadeUp(m.content), false, `a reply reads as words only: ${m.content}`);
+  }
+  // The silent reply is not sent; its record is, together with the next one's,
+  // in front of the picture.
+  const [record, picture] = wire[2].content;
+  assert.equal(record.type, 'text');
+  assert.ok(record.text.indexOf('[ran] ls') < record.text.indexOf('[ran] Remove-Item old.jpg'));
+  assert.equal(picture.type, 'image');
+  // The made-up block is gone from the wire; the words around it stay.
+  assert.match(wire[1].content, /AIDA removed a command record the assistant wrote itself/);
+  assert.ok(!wire[1].content.includes('old.jpg'), 'the invented output is not sent back');
+  assert.match(wire[1].content, /Let me clear the old files\.$/);
+  // One left at the end is a user line of its own.
+  assert.match(wire[4].content, /^\[record\][\s\S]*\[ran\] pwd/);
+});
+
+test("a headless question carries the last reply's record in front of it (D456)", () => {
+  const session = conversations['runs and an empty reply'];
+  const asked = wireMessages({ ...session, messages: session.messages.slice(0, 2) }, { ask: 'next?' });
+  assert.equal(asked.length, 3, 'no separate line for the record');
+  assert.match(asked[2].content, /^\[record\][\s\S]*\[\/record\]\n\nnext\?$/);
+});
+
+test('what counts as writing a record, and what is only talking about one (D456)', () => {
+  for (const text of ['[ran] ls', '  [output]\nx', 'ok\n[/ran]', '[ran, compacted] x', '[record] x', '[result] Exit 0']) {
+    assert.equal(agentMadeUp(text), true, text);
+  }
+  for (const text of ['AIDA writes `[ran]` blocks', 'the [output] marker', '', null]) {
+    assert.equal(agentMadeUp(text), false, String(text));
+  }
+  // An unclosed block is removed to the end; a stray marker is defused.
+  assert.equal(agentDisarm('before\n[ran] x\n[output]\ny'), 'before\n(AIDA removed a command record the assistant wrote itself here. Nothing was run for it.)');
+  assert.equal(agentDisarm('[output]\ny'), '(output)\ny');
+  assert.equal(agentDisarm('plain words'), 'plain words');
 });

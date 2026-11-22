@@ -4525,6 +4525,8 @@ html[data-web] body.panel {
 .key-uses { margin: 0 0 2px; }
 /* Over a reply the conversation's fallback answered (D385). */
 .turn-fallback { font-size: 10px; color: var(--muted); margin: 0 0 2px; }
+/* A reply that wrote command results itself (D456): a warning, not a footnote. */
+.turn-made-up { font-size: 11px; color: var(--bad); font-weight: 600; margin: 0 0 2px; }
 
 /*
   Manage → Image (D420): square tiles, as many across as the panel's width

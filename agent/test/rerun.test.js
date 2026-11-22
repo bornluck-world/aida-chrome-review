@@ -98,7 +98,8 @@ test('a model reads a rerun as what the user did, not as its own run', () => {
     ],
   });
   assert.equal(line.role, 'user');
-  assert.match(line.content, /^\[rerun\] The user ran this command again themselves/);
+  // The reply's own record leads it (D456), then the user's rerun, as theirs.
+  assert.match(line.content, /^\[record\][\s\S]*\[\/record\]\n\n\[rerun\] The user ran this command again themselves/);
   assert.match(line.content, /\[ran\] make\n\[result\] Exit 0\n\[output\]\nok\n\[\/ran\]/);
   const running = wireMessages({ messages: [{ id: 'm', role: 'user', content: '', rerun: { of: 'j1' }, tools: [{ jobId: 'j2', command: 'make' }] }] });
   assert.match(running[0].content, /\[result\] Still running/);

@@ -181,6 +181,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       effort: turn.effort,
       // The model it moved from, once the conversation's fallback took over (D385).
       ...(turn.fallback ? { fallback: turn.fallback } : {}),
+      // Rounds whose words made up a command record (D456).
+      ...(turn.madeUp ? { madeUp: turn.madeUp } : {}),
       ...(turn.scheduled ? { scheduled: true } : {}),
       ...(turn.aside ? { aside: turn.aside } : {}),
       startedAt: turn.startedAt,

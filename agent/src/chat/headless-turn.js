@@ -65,7 +65,8 @@ export function headlessBody(session, { provider, model, effort = null, ask, wir
     sessionId: session.id,
     messageId: `m-${randomUUID()}`,
     question: { id: `m-${randomUUID()}`, content: ask, ...question },
-    messages: [...wireMessages(session), { role: 'user', content: wire }],
+    // The question carries the last reply's record in front of it (D456).
+    messages: wireMessages(session, { ask: wire }),
     provider: provider.name,
     model,
     ...(effort ? { effort } : {}),

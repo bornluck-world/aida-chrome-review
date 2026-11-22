@@ -918,7 +918,8 @@ test('every message carries when it was said, and it never reaches a provider', 
 
   // The wire still carries role and content only.
   assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
-  assert.match(panelJs, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{[^}]*\}\) \}\)\)/);
+  assert.match(panelJs, /out\.push\(\{ role: m\.role, content: pending\.length \? withRecord\(content, pending\.join\('\\n\\n'\)\) : content \}\)/);
+  assert.match(panelJs, /if \(content\) out\.push\(\{ role: 'assistant', content \}\);/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message at must be a timestamp in milliseconds/);
 });
@@ -1235,9 +1236,9 @@ test('a turn cut before it spoke is kept on disk and dropped at the wire', () =>
   assert.match(sessions, /const evidenceOnly = \(m\.role === 'assistant'/);
   assert.match(sessions, /Array\.isArray\(m\.tools\) && m\.tools\.length > 0/);
   // Dropped only when it ran nothing either. A turn that ran commands and said
-  // no words now carries them in its content, and that is a record worth
-  // sending — it is the thing that stops the next turn running them again.
-  assert.match(panelJs, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\)\)/);
+  // no words is not sent as a reply, but its record is, in front of the next
+  // user line (D456) — it is the thing that stops the next turn running them again.
+  assert.match(panelJs, /if \(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\) continue;/);
 
   // And it is drawn as what it is, rather than as an empty bubble under two
   // tool cards, which reads as a reply that failed to render.

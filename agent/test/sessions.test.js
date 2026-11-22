@@ -457,19 +457,22 @@ test('none of it reaches a provider', () => {
   // field would slip past `validateTranscript`, which counts `m.content`.
   // Pinned to the shape rather than to the argument list, which grew a
   // `covered` set the moment a run could be collapsed on its own.
-  assert.match(body, /\.map\(\(m\) => \(\{ role: m\.role, content: withEvidence\(m, \{[^}]*\}\) \}\)\)/);
-  // Read off the mapped object, not the whole function: the body also resolves
-  // which runs were collapsed, and that lookup legitimately mentions a group's
-  // `id`. What matters is that none of it reaches the object being sent.
-  const mapped = body.slice(body.indexOf('.map((m) =>'));
-  for (const field of ['id', 'rounds', 'model', 'provider', 'effort', 'at']) {
-    assert.ok(!mapped.includes(`${field}:`), `${field} must not reach the wire`);
+  // Each line goes out as `{ role, content }` and nothing else; a reply's record
+  // leads the next user line (D456).
+  assert.match(body, /out\.push\(\{ role: m\.role, content: pending\.length \? withRecord\(content, pending\.join\('\\n\\n'\)\) : content \}\)/);
+  assert.match(body, /if \(content\) out\.push\(\{ role: 'assistant', content \}\);/);
+  // Read off the objects being sent, not the whole function: the body also
+  // resolves which runs were collapsed, and that lookup legitimately mentions a
+  // group's `id`. What matters is that none of it reaches what is sent.
+  const sent = body.match(/out\.push\(\{[^\n]*\}\)/g).join('\n');
+  for (const field of ['id', 'rounds', 'model', 'provider', 'effort', 'at', 'madeUp']) {
+    assert.ok(!new RegExp(`\\b${field}:`).test(sent), `${field} must not reach the wire`);
   }
   // And a turn cut before it said anything is dropped whole: it is a record of
   // what ran, and an assistant message with no content is a vendor error.
   // Cut *and* having run nothing. A turn that ran commands and never got to
-  // its words carries them in its content now, and that is worth sending.
-  assert.match(body, /filter\(\(m\) => !\(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\)\)/);
+  // its words still has its record sent, ahead of the next user line (D456).
+  assert.match(body, /if \(m\.role === 'assistant' && !m\.content && !m\.tools\?\.length\) continue;/);
 });
 
 test('a turn cut before it spoke is stored for what it ran', async (t) => {

@@ -16,6 +16,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Made-up command results — 2026-11-23
+
+Settled in [D456](SUMMARIZE.md#d456). A reply's `[ran]` record leads the next
+user line as AIDA's instead of opening the reply, so a model no longer reads
+its own replies as starting with one. A turn that can run commands is told
+results only come from tool calls, and a round whose words write a record
+runs none of its calls, is marked on the reply, and a second ends the turn.
+
 ### Compact with attached pictures — 2026-11-22
 
 Settled in [D455](SUMMARIZE.md#d455). Compaction's size check counts what

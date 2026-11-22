@@ -452,6 +452,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D453](#d453) | The drawboard from the chat, step 2: `board_add` (a drawing layer, a mask, text, a Tray picture) applied by the agent with the new id, `board_place` the same, `board_layer` changes text; the page draws text and a non-PNG picture when it has the board open | 2026-11-22 |
 | [D454](#d454) | The drawboard from the chat, step 3: `board_draw` (brush, eraser, shapes, fill, lasso) and `board_export` done by the open page with its own tools, the call waiting up to 15 s for its result or saying it is queued; exports usable as this chat's pictures; the page takes actions queued before its first look | 2026-11-22 |
 | [D455](#d455) | Compaction's size check counts what the summariser reads, each attached picture a one-line note, not its bytes: a conversation filled by screenshots could not be compacted, the one thing that would take them off the wire | 2026-11-22 |
+| [D456](#d456) | A reply no longer carries its `[ran]` record in its own words; the record leads the next user line as AIDA's. A turn that can run commands is told results only come from tool calls, and a round whose words write a record itself runs none of its calls, is marked, and a second ends the turn: a model copying the format invented a listing and deleted files on it | 2026-11-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25576,3 +25577,72 @@ Checked:
   messages as a turn are still refused, naming the images.
 - `compaction.test.js`, `compact-split.test.js`, `chat-ui.test.js`: 150
   passing.
+
+## D456
+
+**Made-up command results.** 2026-11-23.
+
+A reply (antigravity-cli, Gemini) wrote, as its own words:
+
+```
+[ran] Get-ChildItem "…\3x4-v6\" | Select-Object Name, Length, LastWriteTime
+[result] Exit 0
+[output]
+… six files, with sizes and times …
+[/ran]
+```
+
+No such command ran: the card showed one call, the `Remove-Item` that
+followed, which acted on the listing it had invented. The user stopped it.
+
+**Why:** [D164](#d164) put a reply's runs *in its own content*, ahead of its
+words, so every earlier reply a model read began with `[ran] … [output] …
+[/ran]` in its own voice. A model continuing its own pattern writes one more,
+output included. Nothing said it must not, and nothing checked.
+
+**Now, three layers:**
+
+1. **The record moves out of the reply.** `forWire` (panel) and
+   `wireMessages` (agent, `chat/wire.js`) send a reply as its words alone
+   (reasoning for compaction, as before). Its `[ran]` blocks lead the **next
+   user line**, between `[record] What AIDA ran for the assistant's reply
+   above, from the real runs. AIDA wrote this; the assistant never writes one.`
+   and `[/record]`. A picture line gets it as a text part in front. A reply
+   that ran things and said nothing is not sent; its record still is. One at
+   the end with no user line after it is a user line of its own; a headless
+   turn (`wireMessages(session, { ask })`) puts it in front of its question.
+   Still all in `content`, so `validateTranscript` still counts it (D164's
+   reason holds). A made-up block found in a stored reply's words is replaced
+   on the wire by a note that AIDA removed it (`disarm`), so it does not teach
+   the next turn the pattern again; disk and screen keep what was written.
+2. **The rule.** The working directory block (sent whenever the shell is on
+   offer) gains *Command results*: output only comes from a tool result; never
+   write `[ran]`/`[result]`/`[output]`; `[record]` lines are AIDA's; a reply
+   that writes a record has none of its round's calls run.
+3. **The guard.** `madeUpRecord(text)`: a line *starting* with `[ran`,
+   `[/ran]`, `[output]`, `[result]`, `[record]` or `[/record]` (a mention
+   mid-line is not one). Checked on each round's words, at `done` and before
+   the round's calls run, and on the inline path (`executeTool`). A round
+   that wrote one: every call is answered `Not run: your reply wrote a command
+   record itself …` without running, the turn emits `made_up`, and the reply
+   is stored with `madeUp` (rounds). The panel draws *Made-up command results
+   · nothing that round asked for was run* above it, live and on reopen. A
+   second such round in the turn ends it with `made_up_record`.
+
+Not covered, said plainly: a made-up claim in plain words ("the v5 files are
+still there") with no marker, or a fake listing in a bare code block. The rule
+makes them less likely; only an approval on deleting commands would catch them
+whatever the model wrote, and that was offered and not taken.
+
+Checked:
+- **Test** (`made-up-record.test.js`, through `/chat` with a scripted model):
+  a round with a fake block and a `Remove-Item` call runs nothing and asks
+  nothing, the model reads `Not run: …`, `made_up` comes before `done`, and the
+  reply is stored `madeUp: 1`; honest words with the same call are dispatched;
+  a second fake round stops the turn with `made_up_record` and no third round;
+  the system prompt carries the rule; the store takes `madeUp` on replies only.
+- **Test** (`wire-parity.test.js`): panel and agent send the same for every
+  conversation, including a fake block, a silent reply's record, records
+  carried in front of a picture and one left at the end; no reply on the wire
+  matches `madeUpRecord`.
+- Full agent suite: 2629 passing, 0 failing.

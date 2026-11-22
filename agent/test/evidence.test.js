@@ -85,7 +85,7 @@ test('a run is kept whole however long, so a later turn reads all of it (D343)',
   assert.equal(old.clipped, 9_000, 'the cut is carried, not recounted');
 
   // And it goes out whole: what the record holds is what the wire carries.
-  const wire = lift('withEvidence')({ role: 'assistant', content: 'done', tools: [once] });
+  const wire = lift(['recordOf', 'runBlocks'])({ role: 'assistant', content: 'done', tools: [once] });
   assert.ok(wire.includes(output));
   assert.doesNotMatch(wire, /not kept/);
 });
@@ -103,7 +103,8 @@ tail`;
 });
 
 test('a reply carries what it ran, and the model can read it', () => {
-  const withEvidence = lift('withEvidence');
+  const withEvidence = lift(['withEvidence', 'disarm', 'madeUpRecord']);
+  const recordOf = lift(['recordOf', 'runBlocks']);
 
   const message = {
     role: 'assistant',
@@ -115,7 +116,9 @@ test('a reply carries what it ran, and the model can read it', () => {
     ],
   };
 
-  const content = withEvidence(message);
+  // AIDA's record of it (D456), which leads the next user line.
+  const content = recordOf(message);
+  assert.match(content, /^\[record\] What AIDA ran/, 'said to be AIDA\'s');
   assert.match(content, /\[ran\] node --version/);
   assert.match(content, /\[why\] check the version/);
   assert.match(content, /\[result\] Exit 0/);
@@ -125,14 +128,16 @@ test('a reply carries what it ran, and the model can read it', () => {
   // A model that cannot tell a clipped output from a short one reads four
   // thousand characters of a build log as the whole of it.
   assert.match(content, /900 characters of this run were not kept/);
-  // The evidence comes before the words, the same order a replayed turn is
-  // drawn in: what it did, then what it concluded.
-  assert.ok(content.indexOf('[ran]') < content.indexOf('Node is up to date.'));
+  // Not in the reply's own words (D456): a model reading its earlier replies
+  // opening with `[ran]` blocks wrote one more for a command it never ran.
+  const reply = withEvidence(message);
+  assert.equal(reply, 'Node is up to date.');
+  assert.ok(!content.includes('Node is up to date.'), 'and the record is not the reply');
 
   // Reasoning is not on the wire by default: it is the working the model
   // already spent to produce the prose, and replaying it pays twice for the
   // least reusable part of a reply.
-  assert.ok(!content.includes('I should check'), 'reasoning stays off the ordinary wire');
+  assert.ok(!reply.includes('I should check'), 'reasoning stays off the ordinary wire');
   assert.match(withEvidence(message, { thinking: true }), /\[reasoning\]\nI should check/);
 
   // And it is still content a provider will take.
@@ -140,7 +145,7 @@ test('a reply carries what it ran, and the model can read it', () => {
 });
 
 test('a user turn is passed through untouched, pictures and all', () => {
-  const withEvidence = lift('withEvidence');
+  const withEvidence = lift(['withEvidence', 'runBlocks', 'disarm', 'madeUpRecord']);
   const text = { role: 'user', content: 'what version is node?' };
   assert.equal(withEvidence(text), 'what version is node?');
 
@@ -153,14 +158,14 @@ test('the evidence is counted against the size limit, because it is in the conte
   // `validateTranscript` counts `contentChars(m.content)` — evidence in a
   // sibling field would ride to the vendor without ever being counted, which is
   // a budget that does not measure what is actually sent ([D147]).
-  const withEvidence = lift('withEvidence');
+  const recordOf = lift(['recordOf', 'runBlocks']);
   const message = {
     role: 'assistant',
     content: 'Done.',
     tools: [{ command: 'npm run build', status: 'Exit 0', output: 'y'.repeat(3_000) }],
   };
 
-  const counted = contentChars(withEvidence(message));
+  const counted = contentChars(recordOf(message));
   assert.ok(counted > 3_000, `the output is counted (${counted})`);
   assert.ok(counted > contentChars(message.content), 'and it is more than the prose alone');
 });
@@ -194,7 +199,7 @@ test('a run keeps the id it was given, however many times it is condensed', () =
 });
 
 test('a collapsed run sends what it established, and says that is what it is', () => {
-  const withEvidence = lift('withEvidence');
+  const withEvidence = lift(['recordOf', 'runBlocks']);
   const message = {
     role: 'assistant',
     content: 'Node is up to date.',
@@ -215,7 +220,7 @@ test('a collapsed run sends what it established, and says that is what it is', (
   assert.match(wire, /\[ran, compacted\] the build succeeded in 41s/);
   assert.ok(!wire.includes('npm run build'), 'the command goes with the output');
   assert.ok(!wire.includes('x'.repeat(100)), 'and the output is not on the wire');
-  assert.ok(wire.length < 500, 'which is the entire point');
+  assert.ok(wire.length < 650, 'which is the entire point');
 
   // Marked, never passed off as the whole record: a model that cannot tell a
   // summary from an output answers about the wrong thing.
@@ -231,7 +236,7 @@ test('a run that names no record is never treated as collapsed', () => {
   // Every run written before any of this existed. A message whose runs point
   // at nothing must read as a message with nothing collapsed rather than as
   // one where everything is.
-  const withEvidence = lift('withEvidence');
+  const withEvidence = lift(['recordOf', 'runBlocks']);
   const message = {
     role: 'assistant',
     content: 'done',
@@ -246,7 +251,7 @@ test('one record covering many runs says its piece once', () => {
   // The eight-hundred-round turn. A group covering every run in it is one
   // description of what the turn established; repeating it per run would
   // rebuild the wall it was written to replace.
-  const withEvidence = lift('withEvidence');
+  const withEvidence = lift(['recordOf', 'runBlocks']);
   const tools = Array.from({ length: 300 }, (_, i) => ({
     id: `t-${i}`,
     compactId: 'k-1',
@@ -261,6 +266,5 @@ test('one record covering many runs says its piece once', () => {
 
   assert.equal((wire.match(/\[ran, compacted/g) ?? []).length, 1, 'one block, not three hundred');
   assert.match(wire, /300 commands\] built 300 targets; no failures/);
-  assert.match(wire, /All done\./);
-  assert.ok(wire.length < 300, `${wire.length} characters for a turn that carried 150,000`);
+  assert.ok(wire.length < 450, `${wire.length} characters for a turn that carried 150,000`);
 });

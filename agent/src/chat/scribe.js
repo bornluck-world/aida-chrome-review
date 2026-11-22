@@ -199,6 +199,8 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(turn.effort ? { effort: turn.effort } : {}),
       // The model it moved from, when the conversation's fallback answered (D385).
       ...(turn.fallback ? { fallback: turn.fallback } : {}),
+      // How many of its rounds wrote a command record themselves (D456).
+      ...(turn.madeUp ? { madeUp: turn.madeUp } : {}),
       // No time of its own. The store stamps a line with the agent's clock
       // when it first writes it down and holds it still afterwards, so every
       // message in a conversation is timed by one clock and the transcript

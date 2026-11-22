@@ -572,6 +572,14 @@ offered on commands that ran, not on denied ones, subagent calls or house tools,
 and it is refused while a turn is running in that conversation
 (`POST /sessions/:id/rerun {jobId}`, [D318](SUMMARIZE.md#d318)).
 
+**A model cannot act on command results it wrote itself.** What earlier
+replies ran reaches the model as AIDA's record, in front of your next message
+between `[record]` and `[/record]`, never inside its own replies, and it is told
+that output only comes from running a command. If a reply still writes a
+`[ran]`/`[output]` block of its own, none of the commands that round asked for
+are run, the reply is marked **Made-up command results**, and a second time in
+one turn ends the turn ([D456](SUMMARIZE.md#d456)).
+
 **A Flow run is pinned to one shell**, chosen at Start, and its setup prompt is
 written in that shell's language. The page cannot name a shell for the same
 reason it cannot name a working directory or a policy mode.

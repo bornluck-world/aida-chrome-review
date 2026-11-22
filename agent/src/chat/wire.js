@@ -27,23 +27,46 @@ export function liveTail(session) {
 }
 
 /**
- * An assistant line with the commands it ran written in front of it —
- * `withEvidence`, with reasoning left out as a turn sends it.
+ * The opening line of AIDA's record of what a reply ran (D456).
+ *
+ * The record used to open the reply itself, in the model's own voice, so every
+ * earlier reply a model read began with `[ran] … [output] … [/ran]` — and a
+ * model continuing its own pattern wrote one more, output and all, for a
+ * command it never ran. It now rides at the head of the next user line, says
+ * who wrote it, and a reply never contains one.
  */
-export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
-  // A command the person ran again from its card (D318), or one a task they
-  // scheduled ran (D321): their line, read as what they did rather than as
-  // something the model ran.
-  const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
-  const scheduledRun = m.role === 'user' && Boolean(m.scheduled) && !m.content && Array.isArray(m.tools) && m.tools.length > 0;
-  const byUser = rerun || scheduledRun;
-  if ((m.role !== 'assistant' && !byUser) || typeof m.content !== 'string') return m.content;
+export const RECORD_OPEN = "[record] What AIDA ran for the assistant's reply above, from the real runs. AIDA wrote this; the assistant never writes one.";
+export const RECORD_CLOSE = '[/record]';
+
+/**
+ * Does this text write a command record of its own (D456)?
+ *
+ * A line that *starts* with one of the record's markers. Mid-line mentions —
+ * explaining the format, quoting `[ran]` in backticks — are not one.
+ */
+export function madeUpRecord(text) {
+  return typeof text === 'string'
+    && /^[ \t]*\[(?:ran\b[^\]\n]*\]|\/ran\]|output\]|result\]|record\]|\/record\])/m.test(text);
+}
+
+/**
+ * A reply's prose with any record it wrote itself taken out (D456).
+ *
+ * Kept on disk and on screen as written; only the wire is changed. Sent back
+ * whole, a made-up block reads to the next turn exactly like a real one — the
+ * pattern this decision removes, put back by the model that broke it.
+ */
+export function disarm(prose) {
+  if (!madeUpRecord(prose)) return prose;
+  return prose.replace(
+    /^[ \t]*\[(?:ran\b[^\]\n]*|record)\][\s\S]*?(?:^[ \t]*\[\/(?:ran|record)\][ \t]*$|(?![\s\S]))/gm,
+    '(AIDA removed a command record the assistant wrote itself here. Nothing was run for it.)',
+  ).replace(/^([ \t]*)\[(\/ran|output|result|record|\/record)\]/gm, '$1($2)');
+}
+
+/** The `[ran]` blocks for a line's runs, collapsed ones as their one line. */
+function runBlocks(m, describedBy) {
   const parts = [];
-  if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
-  if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
-  // Only for a compaction, which is the one reader the reasoning is worth the
-  // tokens for (D353); a turn leaves it out.
-  if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
   const spoken = new Set();
   for (const run of m.tools ?? []) {
     if (run.compactId) {
@@ -60,26 +83,96 @@ export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
     const lines = [`[ran] ${run.command}`];
     if (run.purpose) lines.push(`[why] ${run.purpose}`);
     if (run.status) lines.push(`[result] ${run.status}`);
-    else if (byUser) lines.push('[result] Still running');
+    else if (m.role === 'user') lines.push('[result] Still running');
     if (run.output) lines.push('[output]', run.output);
     if (run.clipped) lines.push(`[note] ${run.clipped.toLocaleString()} characters of this run were not kept`);
     parts.push(`${lines.join('\n')}\n[/ran]`);
   }
-  if (m.content) parts.push(m.content);
+  return parts;
+}
+
+/**
+ * A line as the model reads it — `withEvidence`.
+ *
+ * A command the person ran again or a task ran (D318, D321) carries its runs
+ * in its own content: it is their line. An assistant line carries its words
+ * and, for a compaction only, its reasoning (D353); what it ran goes on the
+ * user line after it, through `forWire` (D456).
+ */
+export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
+  const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
+  const scheduledRun = m.role === 'user' && Boolean(m.scheduled) && !m.content && Array.isArray(m.tools) && m.tools.length > 0;
+  if (typeof m.content !== 'string') return m.content;
+  if (rerun || scheduledRun) {
+    const parts = [];
+    if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');
+    if (scheduledRun) parts.push('[scheduled] A task the user scheduled ran this command, in a window on their machine. The result is theirs.');
+    parts.push(...runBlocks(m, describedBy));
+    if (m.content) parts.push(m.content);
+    return parts.join('\n\n');
+  }
+  if (m.role !== 'assistant') return m.content;
+  const parts = [];
+  if (thinking && m.thinking) parts.push(`[reasoning]\n${m.thinking}\n[/reasoning]`);
+  if (m.content) parts.push(disarm(m.content));
   return parts.join('\n\n');
+}
+
+/** AIDA's record of what an assistant line ran, or '' (D456). */
+export function recordOf(m, { describedBy = null } = {}) {
+  if (m.role !== 'assistant') return '';
+  const blocks = runBlocks(m, describedBy);
+  return blocks.length ? `${RECORD_OPEN}\n\n${blocks.join('\n\n')}\n${RECORD_CLOSE}` : '';
+}
+
+/** A user line with AIDA's record in front of it. */
+function withRecord(content, record) {
+  if (Array.isArray(content)) return [{ type: 'text', text: record }, ...content];
+  return typeof content === 'string' && content ? `${record}\n\n${content}` : record;
+}
+
+/**
+ * `forWire`, over lines already filtered to the ones that are sent.
+ *
+ * An assistant line goes as its words; the record of what it ran waits for
+ * the next user line and leads it. A line that ran things and said nothing is
+ * not sent at all — its record still is. One left at the end with no user
+ * line after it is a user line of its own, unless `ask` names the question
+ * that comes next.
+ */
+export function carryRecords(list, { thinking = false, describedBy = null, ask } = {}) {
+  const out = [];
+  let pending = [];
+  for (const m of list) {
+    if (m.role === 'assistant') {
+      const record = recordOf(m, { describedBy });
+      if (record) pending.push(record);
+      const content = withEvidence(m, { thinking, describedBy });
+      if (content) out.push({ role: 'assistant', content });
+      continue;
+    }
+    const content = withEvidence(m, { thinking, describedBy });
+    out.push({ role: m.role, content: pending.length ? withRecord(content, pending.join('\n\n')) : content });
+    pending = [];
+  }
+  if (ask !== undefined) out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask });
+  else if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
+  return out;
 }
 
 /**
  * `forWire(liveView().tail)`: what a turn in this conversation is sent. With
  * `thinking`, `forWire(tail, { thinking: true })`: what a compaction is sent.
+ * With `ask`, the question a headless turn adds, carrying the last reply's
+ * record in front of it.
  */
-export function wireMessages(session, { thinking = false } = {}) {
+export function wireMessages(session, { thinking = false, ask } = {}) {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
   const byId = new Map(compactions.map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
-  return liveTail(session)
+  const sent = liveTail(session)
     // A scheduled ping's or command's line (D394): shown, never sent.
     .filter((m) => !m.aside)
-    .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length))
-    .map((m) => ({ role: m.role, content: withEvidence(m, { thinking, describedBy }) }));
+    .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length));
+  return carryRecords(sent, { thinking, describedBy, ...(ask !== undefined ? { ask } : {}) });
 }
