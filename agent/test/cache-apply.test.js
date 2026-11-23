@@ -151,10 +151,6 @@ test('Overview lists what waits and offers Apply; the rung and the reset line na
   assert.match(html, /id="sentApply"[\s\S]{0,300}>Apply now · resets the cache<\/button>/);
   assert.match(panelJs, /function waitingChanges\(\)/);
   assert.match(panelJs, /items\.push\(`effort picker locked at \$\{run\.effort\} \(Apply unlocks it\)`\)/);
-  // A tick makes the next message start a run: the panel follows the preview,
-  // freeing the rung and showing nothing to apply.
-  assert.match(panelJs, /const run = lastPreview\.cacheRun \?\? null;\n\s+if \(JSON\.stringify\(run\) !== JSON\.stringify\(session\.cacheRun \?\? null\)\) \{/);
-  assert.match(panelJs, /session = run \? \{ \.\.\.rest, cacheRun: run \} : rest;\n\s+renderChatEffort\(providerCache, \{ carry: shownEffort\(\) \}\);/);
   assert.match(panelJs, /told as an update, not yet in the system prompt: /);
   assert.match(panelJs, /const res = await send\(MSG\.SESSION_APPLY, \{ id \}\);/);
   assert.match(panelJs, /el\('sentApply'\)\?\.addEventListener\('click', applyWaiting\);/);
@@ -166,4 +162,60 @@ test('Overview lists what waits and offers Apply; the rung and the reset line na
   assert.match(handlers, /\[MSG\.SESSION_APPLY\]: \(\{ id \}\) => agent\.applySession\(id\),/);
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
   assert.match(client, /request\(`\/sessions\/\$\{encodeURIComponent\(id\)\}\/apply`, \{ method: 'POST', body: \{\} \}\)/);
+});
+
+test('the preview names what resets the cache: a tick unticked, and ticked back the run returns (D469)', async (t) => {
+  const { agent, id, ask } = await setup(t);
+  const patch = (body) => agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify(body) });
+  // "Let the model manage tasks" on, then a run.
+  assert.equal((await patch({ autoTasks: true })).status, 200);
+  await ask();
+  const preview = async () => (await agent.fetch('/chat/preview', { method: 'POST', headers: auth(agent), body: JSON.stringify({ provider: 'p', sessionId: id, system: 'You help.' }) })).json();
+  const first = await preview();
+  assert.equal(first.headReset, false);
+  assert.deepEqual(first.resets, []);
+  assert.ok(first.cacheRun);
+  assert.ok(first.tools.includes('schedule_task'));
+  // Unticked: named, by the tools it takes away.
+  assert.equal((await patch({ autoTasks: false })).status, 200);
+  const unticked = await preview();
+  assert.equal(unticked.headReset, true);
+  assert.equal(unticked.resets.length, 1);
+  assert.match(unticked.resets[0], /^tools off: .*schedule_task/);
+  assert.equal(unticked.cacheRun, null, 'no run held: the panel frees the rung');
+  // Ticked back: the same head, its run and rung held again.
+  assert.equal((await patch({ autoTasks: true })).status, 200);
+  const back = await preview();
+  assert.equal(back.headReset, false);
+  assert.deepEqual(back.resets, []);
+  assert.equal(back.cacheRun.since, first.cacheRun.since);
+});
+
+test('the reasons, in words: model, tools, skills, agents, compaction, and no head', async () => {
+  const { resetReasons } = await import('../src/chat/head.js');
+  const key = (over = {}) => JSON.stringify({ provider: 'p', model: 'p-1', tools: ['a', 'b'], skills: ['s1'], agents: ['x'], compacted: [0, null], ...over });
+  assert.deepEqual(resetReasons({ key: key() }, key({ model: 'p-2' })), ['model: p/p-1 → p/p-2']);
+  assert.deepEqual(resetReasons({ key: key() }, key({ tools: ['b', 'c'] })), ['tools off: a', 'tools on: c']);
+  assert.deepEqual(resetReasons({ key: key() }, key({ skills: [] })), ['skills off: s1']);
+  assert.deepEqual(resetReasons({ key: key() }, key({ agents: [] }), { title: () => 'Helper' }), ['agents removed or switched off: Helper']);
+  assert.deepEqual(resetReasons({ key: key() }, key({ compacted: [1, 'k-1'] })), ['compacted']);
+  assert.deepEqual(resetReasons(null, key(), { applied: { at: 1 } }), ['Apply was pressed']);
+  assert.deepEqual(resetReasons(null, key()), ['nothing has been sent in this cache run yet']);
+});
+
+test('the panel asks the preview after a tick is saved, follows its run, and shows what resets the cache', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  // Saved first, then asked: before, the preview read the tools not yet saved.
+  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, tools: picked \}\);\n\s+if \(res\.ok\) session = \{ \.\.\.session, \.\.\.res\.data \};\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
+  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, skills: picked \}\);\n\s+if \(res\.ok\) session = \{ \.\.\.session, \.\.\.res\.data \};\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
+  assert.doesNotMatch(panelJs, /renderTools\(\);\n\s+if \(overviewOpen\(\)\) refreshSentBody\(\);/);
+  // The run from the preview, not from a save's answer.
+  assert.match(panelJs, /previewRun = \{ id: session\.id, run: lastPreview\.cacheRun \?\? null \};/);
+  assert.match(panelJs, /if \(previewRun\.id === session\.id\) return previewRun\.run;/);
+  assert.match(panelJs, /  const run = heldRun\(\);\n  if \(!session\?\.id \|\| !run\) return null;/);
+  // What resets it, by name, with no Apply.
+  assert.match(panelJs, /`the next message resets the cache:\\n\$\{resets\.map\(\(x\) => `  · \$\{x\}`\)\.join\('\\n'\)\}`/);
+  assert.match(panelJs, /if \(apply\) apply\.hidden = true;/);
+  // A turn's end asks again.
+  assert.match(panelJs, /if \(!busy && previewRun\.id\) \{\n\s+previewRun = \{ id: null, run: null \};\n\s+afterTick\(\);/);
 });

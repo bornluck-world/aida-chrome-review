@@ -340,7 +340,7 @@ test('a collapsed run is described on the wire from the next compaction on (D464
 test('the panel holds the rung while the run lasts and Overview names the run (D464)', async () => {
   const { readFileSync } = await import('node:fs');
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  assert.match(panelJs, /const run = session\?\.cacheRun && session\.provider === provider && session\.model === model \? session\.cacheRun : null;/);
+  assert.match(panelJs, /const held = heldRun\(\);\n\s+const run = held && session\.provider === provider && session\.model === model \? held : null;/);
   assert.match(panelJs, /select\.disabled = disabled \|\| Boolean\(run\);/);
   assert.match(panelJs, /cache run: since \$\{new Date\(run\.since\)\.toLocaleString\(\)\}/);
   assert.match(panelJs, /const covering = compactions\.reduce/, 'collapse waits for a compaction in the panel too');

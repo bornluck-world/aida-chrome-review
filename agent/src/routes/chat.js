@@ -24,7 +24,7 @@ import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, ca
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo } from '../chat/wire.js';
-import { headKey, newHead, updateFor } from '../chat/head.js';
+import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
@@ -572,11 +572,13 @@ function turnHead(ctx, provider, requestSystem, session, model = null, { delegat
   const clock = null;
   let head = current.head;
   if (!head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools)) {
+    // What resets it, in words, for Overview (D469).
+    const resets = resetReasons(head, key, { applied: current.applied ?? null, title: (id) => ctx.sessions?.get?.(id)?.title ?? null });
     // Dated by the question that starts it, so the run counts that question (D464).
     head = newHead(key, now, at, effort);
     if (store) ctx.sessions.update(session.id, { head });
     const update = clock ? updateFor(head, now, { clock }) : { text: null, told: head.told };
-    return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true };
+    return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true, resets };
   }
   const update = updateFor(head, now, { clock });
   return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: false };
@@ -2034,7 +2036,7 @@ export function chatRoutes(ctx) {
       : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
     // From the conversation's cached head, as the next turn will send it, and
     // the update its question would carry (D462). Read only: nothing is stored.
-    const { system, systemParts, tools, used, trimmed, update, fresh, head } = turnHead(ctx, provider, req.body?.system, session, model, { store: false, effort });
+    const { system, systemParts, tools, used, trimmed, update, fresh, head, resets } = turnHead(ctx, provider, req.body?.system, session, model, { store: false, effort });
     // A line the adapter puts ahead of everything — Claude's billing line on
     // its subscription — is the first part, and it is stable.
     const lead = provider.wireSystem ? provider.wireSystem('') : '';
@@ -2061,6 +2063,8 @@ export function chatRoutes(ctx) {
       // whether the next turn starts a new head (the cache starts again).
       update: update ?? null,
       headReset: Boolean(session?.id && fresh),
+      // What resets it, in words: the ticks, agents, model or compaction (D469).
+      resets: session?.id && fresh ? resets ?? [] : [],
       // The run of turns this head has been sent for (D464): since when, how
       // many questions, and the rung it holds.
       cacheRun: session?.id && head && !fresh ? cacheRunOf(session, head) : null,

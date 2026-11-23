@@ -98,6 +98,8 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
   };
   const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
     let { session, sessionList, providerCache, chatChoices, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
+    // The preview asked again after a tick (D469).
+    const afterTick = () => {};
     ${line(/^let maxAgents = .*$/m)}
     if (scope.maxAgents) maxAgents = scope.maxAgents;
     const openSession = async (id) => { scope.steps.push(['open', id]); session = { id }; };
@@ -306,6 +308,7 @@ test('saveAgents sends a rung and an hour-long cache only with a model the row c
     let session = { id: 'c-a' };
     let sessionList = [];
     const { send, notice, explainReply, renderAgents, overviewOpen, refreshSentBody, MSG } = scope;
+    const afterTick = () => {};
     ${source('saveAgents')}
     return saveAgents;
   `)({
@@ -729,6 +732,7 @@ function liftSave({ list, own, reply = { ok: true, data: {} }, sessions = null }
     const explainReply = () => '';
     const overviewOpen = () => false;
     const refreshSentBody = () => {};
+    const afterTick = () => {};
     const renderAgents = () => { scope.drawn += 1; };
     const renderSessionPicker = () => { scope.picker += 1; };
     ${source('saveAgents')}

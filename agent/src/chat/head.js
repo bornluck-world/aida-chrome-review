@@ -56,6 +56,40 @@ export function headKey({ provider, model, tools = [], skills = [], session = nu
   });
 }
 
+/**
+ * Why the next turn starts a new head, in words (D469): what differs between
+ * the stored head's key and the one it would be sent with. Ticks name the
+ * tools and skills by name, on or off; agents by their conversation's title.
+ * With no head stored: Apply, or nothing sent yet.
+ */
+export function resetReasons(head, key, { applied = null, title = () => null } = {}) {
+  if (!head?.key) return [applied ? 'Apply was pressed' : 'nothing has been sent in this cache run yet'];
+  let a;
+  let b;
+  try {
+    a = JSON.parse(head.key);
+    b = JSON.parse(key);
+  } catch {
+    return ['the tools, skills or model changed'];
+  }
+  const out = [];
+  if (a.provider !== b.provider || a.model !== b.model) out.push(`model: ${a.provider}/${a.model} → ${b.provider}/${b.model}`);
+  const diff = (was = [], now = []) => ({ on: now.filter((x) => !was.includes(x)), off: was.filter((x) => !now.includes(x)) });
+  const tools = diff(a.tools, b.tools);
+  if (tools.off.length) out.push(`tools off: ${tools.off.join(', ')}`);
+  if (tools.on.length) out.push(`tools on: ${tools.on.join(', ')}`);
+  const skills = diff(a.skills, b.skills);
+  if (skills.off.length) out.push(`skills off: ${skills.off.join(', ')}`);
+  if (skills.on.length) out.push(`skills on: ${skills.on.join(', ')}`);
+  const agents = diff(a.agents, b.agents);
+  const named = (ids) => ids.map((id) => title(id) || id).join(', ');
+  if (agents.off.length) out.push(`agents removed or switched off: ${named(agents.off)}`);
+  if (agents.on.length) out.push(`agents attached or switched on: ${named(agents.on)}`);
+  if (JSON.stringify(a.compacted) !== JSON.stringify(b.compacted)) out.push('compacted');
+  if (JSON.stringify(a.parentTools ?? null) !== JSON.stringify(b.parentTools ?? null)) out.push('the asking conversation\'s tools changed');
+  return out.length ? out : ['the tools, skills or model changed'];
+}
+
 /** The texts a run of turns can see change: each system part by its label, each tool by its name. */
 function sourcesOf(systemParts, tools) {
   const out = {};

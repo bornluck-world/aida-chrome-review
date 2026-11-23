@@ -46,6 +46,9 @@ function picker({ choice, session }) {
   };
   const api = new Function(...Object.keys(scope), `
     let appliedEffort = null;
+    // The run the preview last said (D469): none here, so the session's own.
+    let previewRun = { id: null, run: null };
+    ${source('heldRun')}
     ${source('effortOptionsFor')}
     ${source('shownEffort')}
     ${source('renderChatEffort')}

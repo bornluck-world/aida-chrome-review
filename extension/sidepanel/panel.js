@@ -2757,6 +2757,12 @@ function clearNotice() {
  */
 let turnInFlight = false;
 /**
+ * The run the last preview said this conversation's next message is sent in
+ * (D469), by conversation; read through `heldRun`. Up here because the rung
+ * picker reads it from the first draw.
+ */
+let previewRun = { id: null, run: null };
+/**
  * Conversations with a turn still running, by session id → turn id.
  *
  * The panel can only draw one at a time, but the agent can run several — so
@@ -2895,6 +2901,11 @@ function setBusy(busy) {
   const hint = document.querySelector('.composer-hint');
   if (hint && !busy) hint.textContent = COMPOSER_HINT;
   syncChatBar();
+  // The turn may have started a run: what the preview said before it is old (D469).
+  if (!busy && previewRun.id) {
+    previewRun = { id: null, run: null };
+    afterTick();
+  }
 }
 
 /**
@@ -11958,7 +11969,7 @@ async function applyChatModel() {
   updateAttachmentUI();
   // A different model can qualify for different skills, so the body that
   // would be sent is not the same body it was a moment ago.
-  if (overviewOpen()) refreshSentBody();
+  afterTick();
   // Send was refusing while this conversation was unbound, or bound to
   // something no longer offered. It is neither now.
   syncChatBar();
@@ -12056,7 +12067,8 @@ function renderChatEffort(providers, { carry = null } = {}) {
   // shared, so reading it here would show one session another's rung.
   // Held until the next compaction while the conversation is on this model
   // (D464): another rung would miss the cached history.
-  const run = session?.cacheRun && session.provider === provider && session.model === model ? session.cacheRun : null;
+  const held = heldRun();
+  const run = held && session.provider === provider && session.model === model ? held : null;
   const effort = run
     ? run.effort ?? offered.effort
     : carry && efforts.includes(carry)
@@ -12267,14 +12279,34 @@ async function refreshSentBody() {
    * back, the run is held again, and so is its rung.
    */
   if (session?.id && lastPreview.sessionId === session.id) {
-    const run = lastPreview.cacheRun ?? null;
-    if (JSON.stringify(run) !== JSON.stringify(session.cacheRun ?? null)) {
-      const { cacheRun: _was, ...rest } = session;
-      session = run ? { ...rest, cacheRun: run } : rest;
-      renderChatEffort(providerCache, { carry: shownEffort() });
-    }
+    const was = heldRun();
+    // Kept apart from `session`: a save's or a read's answer carries the run
+    // of the head the agent has stored, which a tick has not yet replaced.
+    previewRun = { id: session.id, run: lastPreview.cacheRun ?? null };
+    if (JSON.stringify(was) !== JSON.stringify(heldRun())) renderChatEffort(providerCache, { carry: shownEffort() });
   }
   renderSentBody();
+}
+
+/**
+ * The run this conversation's next message would be sent in (D464, D469):
+ * the preview's, once there is one since the conversation last changed, and
+ * else the one the agent last told. Null when the next message starts a new
+ * one. `previewRun` is declared with `turnInFlight`.
+ */
+function heldRun() {
+  if (!session?.id) return null;
+  if (previewRun.id === session.id) return previewRun.run;
+  return session.cacheRun ?? null;
+}
+
+/**
+ * A tick, an agent or a model changed what the next message is sent with
+ * (D469): the preview is asked again whether Overview is open or not, after
+ * the change is saved, so the rung picker and the waiting line follow it.
+ */
+function afterTick() {
+  refreshSentBody();
 }
 
 /**
@@ -12508,7 +12540,7 @@ function renderSentBody() {
  *   or the tools: each source once, by the label the update gave it.
  */
 function waitingChanges() {
-  const run = session?.cacheRun;
+  const run = heldRun();
   if (!session?.id || !run) return null;
   const items = [];
   // Not a change of yours: the picker is locked at the run's rung, and Apply frees it.
@@ -12538,6 +12570,24 @@ function waitingChanges() {
 function renderWaiting() {
   const box = el('sentWaiting');
   if (!box) return;
+  const apply = el('sentApply');
+  /*
+   * What resets the cache on the next message, when something does (D469):
+   * the ticks, agents, model or compaction the preview found, by name. No
+   * Apply then — the next message composes everything fresh anyway.
+   */
+  const resets = lastPreview?.sessionId === session?.id && lastPreview?.headReset && Array.isArray(lastPreview.resets)
+    ? lastPreview.resets
+    : [];
+  if (resets.length) {
+    box.hidden = false;
+    box.classList.add('is-reset');
+    if (apply) apply.hidden = true;
+    el('sentWaitingText').textContent = `the next message resets the cache:\n${resets.map((x) => `  · ${x}`).join('\n')}`;
+    return;
+  }
+  box.classList.remove('is-reset');
+  if (apply) apply.hidden = false;
   const items = waitingChanges();
   box.hidden = !items;
   if (!items) return;
@@ -13349,7 +13399,7 @@ async function saveAgents(next) {
   if (session?.id !== id) return;
   session = { ...session, agents: agents.length ? agents : null };
   renderAgents();
-  if (overviewOpen()) refreshSentBody();
+  afterTick();
 }
 
 /**
@@ -13390,8 +13440,9 @@ async function saveAutoTick(field, on) {
   renderAutoTicks();
   // Refine is drawn only while the model may change memory (D403).
   if (field === 'autoMemory') drawMemory();
-  // The tools the next turn is offered changed; Overview lists them.
-  if (overviewOpen()) refreshSentBody();
+  // The tools the next turn is offered changed; Overview lists them, and the
+  // rung picker follows whether the run is held (D469).
+  afterTick();
 }
 
 for (const [id, field] of autoTicks()) {
@@ -14797,9 +14848,10 @@ async function chooseSkills() {
     .map((row) => row.dataset.skill);
   session = { ...session, skills: picked };
   renderSkills();
-  if (overviewOpen()) refreshSentBody();
   const res = await send(MSG.SESSION_PATCH, { id: session.id, skills: picked });
   if (res.ok) session = { ...session, ...res.data };
+  // After the save, so the preview composes with the skills now chosen (D469).
+  afterTick();
 }
 
 /**
@@ -15099,9 +15151,10 @@ async function chooseTools() {
     .map((row) => row.dataset.tool);
   session = { ...session, tools: picked };
   renderTools();
-  if (overviewOpen()) refreshSentBody();
   const res = await send(MSG.SESSION_PATCH, { id: session.id, tools: picked });
   if (res.ok) session = { ...session, ...res.data };
+  // After the save, so the preview composes with the tools now chosen (D469).
+  afterTick();
 }
 
 /* ---------- Chat: Settings (D385) ---------- */

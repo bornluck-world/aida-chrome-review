@@ -26323,12 +26323,28 @@ not chosen; a tick still resets on the next message.
   `head`), and a transcript save keeps it. Refused while a turn runs or the
   conversation is asked as an agent, and while it is compacted, since either
   is sent on the head it started with.
-- **A tick needs no Apply.** It already makes the next message start a new
-  run, on the rung chosen then. The panel follows the preview's run
-  (`cacheRun`, null when the next message starts one): after a tick, an agent
-  or another model the picker is free and the waiting line is hidden; ticked
-  back, the run and its locked rung return. First shipped without this, the
-  line kept showing `held at high` after an untick, read as a change of rung.
+- **A tick needs no Apply; Overview says what it resets.** A tick already
+  makes the next message start a new run, on the rung chosen then. The
+  preview names why (`resets`, from `resetReasons` in head.js: the stored
+  head's key against the one the next message would have): `tools off:
+  schedule_task, …`, `tools on: …`, `skills off/on: …`, `agents removed or
+  switched off: <title>`, `model: a → b`, `compacted`, `Apply was pressed`.
+  Overview then reads *the next message resets the cache:* with those lines,
+  in the warning colour, and no Apply.
+- **The panel follows the preview, not the session.** `heldRun()` is the
+  preview's run for this conversation once there is one (`previewRun`), else
+  `session.cacheRun`; the rung picker and the waiting line read it. A save's
+  or read's answer carries the run of the head the agent has stored, which a
+  tick has not replaced yet, so it is kept apart. The preview is asked again
+  after a tick is saved, on any tab (`afterTick`: Tools, Skills, Agents, the
+  house-tool ticks, a model change), and when a turn ends. Ticked back, the
+  run and its locked rung return.
+- **Two fixes on the way:** first shipped, the waiting line kept saying
+  `reasoning effort held at high` after an untick, read as a change of rung;
+  it now says `effort picker locked at high (Apply unlocks it)`. The first fix
+  for the untick did not hold: Tools and Skills asked the preview *before*
+  the tick was saved, so it composed the old tools, and the save's answer put
+  the stored run back.
 - The panel frees the rung at once, and the reset line now names Apply among
   what starts a new run. The rung's hover says *Compact, Apply in Overview, or
   pick another model, to change it*.
@@ -26343,4 +26359,4 @@ Checked:
   progress refuses it, a save keeps it; the panel's line, button and wiring.
 - `wire-parity.test.js`: a conversation with an Apply between two collapsed
   runs is sent the same by the agent and the panel.
-- Full agent suite: 2,724 passing, 0 failing.
+- Full agent suite: 2,727 passing, 0 failing.

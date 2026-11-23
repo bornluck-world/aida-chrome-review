@@ -1120,6 +1120,8 @@ body.panel { min-width: 360px; }
   word-break: break-word;
 }
 .sent-waiting-text { white-space: pre-wrap; }
+/* What resets the cache on the next message (D469): said in the warning colour. */
+.sent-waiting.is-reset .sent-waiting-text { color: var(--warn); }
 .sent-apply {
   margin-top: 2px;
   padding: 0;

@@ -606,7 +606,9 @@ until the next compaction: the rung, runs collapsed since, and edits told to
 the model as updates. **Apply now · resets the cache** puts them into effect on
 your next message: the system prompt and tools are composed again, the rung is
 free to change, and the cache is written fresh once. Nothing is summarised
-([D469](SUMMARIZE.md#d469)).
+([D469](SUMMARIZE.md#d469)). After you tick or untick a tool, skill or agent,
+the same place says *the next message resets the cache* and names what you
+changed (`tools off: …`), since that reset needs no Apply.
 
 **Earlier turns are sent as they went.** A turn that ran commands goes back to
 the model on later turns as its calls, their results and its reasoning, exactly
