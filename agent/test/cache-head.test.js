@@ -87,12 +87,14 @@ test('memory, the instruction, the schedule and the time change, and every reque
   const { agent, model, id, ask } = await setup(t);
 
   const first = await ask('hello');
-  // The time rides on the question, not in the system text.
-  assert.doesNotMatch(model.calls[0].system, /Local time now/);
+  // No clock anywhere (D465): not in the system text, not on the line. The
+  // first line of a run has nothing to be told, and is marked as told.
+  assert.doesNotMatch(JSON.stringify(model.calls[0]), /Local time now/);
   const update = first.find((e) => e.type === 'update');
   assert.equal(update.messageId, 'm-q1');
-  assert.match(update.text, /^\[update\] [\s\S]*Local time now: /);
-  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q1').update, update.text, 'kept on the line');
+  assert.equal(update.text, '');
+  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q1').update, '', 'kept on the line, empty');
+  assert.equal(model.calls[0].messages.at(-1).content, 'hello', 'the words alone');
 
   // What used to change the system text or the tools between two turns.
   agent.ctx.sessions.addLong({ text: 'The user keeps photos in D:/pics.' });
@@ -182,20 +184,22 @@ test('the update goes after the records leading a line and before its words, as 
 test('the store keeps a line\'s update and the head; a panel can write neither away', async (t) => {
   const { agent, id, ask } = await setup(t);
   await ask('hello');
+  agent.ctx.sessions.addLong({ text: 'Something to tell.' });
+  await ask('two');
   const before = agent.ctx.sessions.get(id);
-  const kept = before.messages.find((m) => m.id === 'm-q1').update;
-  assert.ok(kept);
+  const kept = before.messages.find((m) => m.id === 'm-q2').update;
+  assert.match(kept, /Something to tell/);
   // A panel saving the line as it drew it, without the update.
   const lines = before.messages.map(({ update: _u, ...m }) => m);
   const res = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: lines }) });
   assert.equal(res.status, 200);
-  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q1').update, kept);
+  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q2').update, kept);
   // The head is the agent's: never written by a save, never sent to a panel.
   const forged = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ head: { key: 'x' } }) });
   assert.equal(forged.status, 400);
   const read = await (await agent.fetch(`/sessions/${id}`, { headers: auth(agent) })).json();
   assert.equal(read.head, undefined);
-  assert.equal(read.messages.find((m) => m.id === 'm-q1').update, kept, 'the update is the panel\'s to send');
+  assert.equal(read.messages.find((m) => m.id === 'm-q2').update, kept, 'the update is the panel\'s to send');
   const bad = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: [{ id: 'm-z', role: 'assistant', content: 'x', update: 'no' }] }) });
   assert.equal(bad.status, 400, 'an update only on a user line');
 });

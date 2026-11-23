@@ -63,10 +63,15 @@ export const SCHEDULE_TOOL = 'schedule_task';
 export const CANCEL_TOOL = 'cancel_task';
 export const LIST_TOOL = 'list_tasks';
 export const UPDATE_TOOL = 'update_task';
+/**
+ * The time now, asked for when a task needs it (D465), rather than written
+ * into every message: a clock on every line was text the model rarely needed.
+ */
+export const TIME_TOOL = 'current_time';
 export const UPDATE_AGENT_TOOL = 'update_agent';
 export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
-  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
+  ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, TIME_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
   BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS,
 ]);
@@ -344,8 +349,8 @@ function scheduleTool(ctx, session) {
         ? 'A command task runs a shell command in a window at the time — it is saved switched off, '
           + 'and only the user can turn it on in the Scheduler tab: you cannot run it. '
         : '')
-      + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (the time now is in the '
-      + '[update] in front of the latest message); `when: "every"` repeats on a five-field cron line in local time, like '
+      + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (call current_time for '
+      + 'the time now); `when: "every"` repeats on a five-field cron line in local time, like '
       + `"0 9 * * 1-5". A time already past is refused. At most ${TASKS_PER_TURN} per turn. `
       + 'Check the list below, or a newer one in an [update], first rather than adding the same task twice; to change one, use '
       + 'update_task.\n\nTasks here now:\n'
@@ -369,6 +374,17 @@ function scheduleTool(ctx, session) {
       },
       required: ['text', 'when'],
     },
+  };
+}
+
+/** The local time now, for working out a task's time (D465). */
+function timeTool() {
+  return {
+    name: TIME_TOOL,
+    description:
+      'The local date, time, weekday and time zone now. Call it before scheduling or changing a task '
+      + 'whose time depends on now ("in two hours", "tomorrow at 9"), and use the time it gives.',
+    input_schema: { type: 'object', properties: {} },
   };
 }
 
@@ -451,7 +467,7 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
     }
   }
   if (session.autoTasks === true && ctx.scheduler) {
-    out.push(scheduleTool(ctx, session));
+    out.push(scheduleTool(ctx, session), timeTool());
     // Read, change and remove whenever scheduling is on (D462), with or
     // without a task yet: the tools stay the same from one reset to the next.
     for (const tool of [listTool(ctx, session), updateTool(ctx, session), cancelTool(ctx, session)]) {
@@ -684,6 +700,19 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         return done({ status: 'missing', detail: names?.length ? `No agent ${names.join(', ')} is switched on here.` : 'This conversation has no agents switched on.' }, 'Not listed');
       }
       return done({ status: 'listed', count: agents.length, agents }, `Listed ${agents.length} agent${agents.length === 1 ? '' : 's'}`);
+    });
+  }
+
+  async function currentTime(input) {
+    return call(TIME_TOOL, input, async (done) => {
+      const now = Date.now();
+      return done({
+        status: 'now',
+        now: localStamp(now),
+        weekday: new Date(now).toLocaleDateString('en-US', { weekday: 'long' }),
+        timeZone: zoneName(now),
+        note: 'Times for schedule_task and update_task are in this time zone.',
+      }, 'Read the time');
     });
   }
 
@@ -1048,6 +1077,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (name === LIST_AGENTS_TOOL) return listAgents(input);
       if (name === SCHEDULE_TOOL) return scheduleTask(input);
       if (name === LIST_TOOL) return listTasks(input);
+      if (name === TIME_TOOL) return currentTime(input);
       if (name === UPDATE_TOOL) return updateTask(input);
       if (name === CANCEL_TOOL) return cancelTask(input);
       return null;

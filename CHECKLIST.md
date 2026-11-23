@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a restart and reload, send an ordinary message: Overview should show no `Local time now` anywhere. Then ask "remind me in two hours to stretch": the reply should call `current_time` before `schedule_task`, and the task's time should be two hours from now — D465
 - **easy** · After a restart and reload, send a message, then open the rung picker beside the model: it should be greyed at the rung you sent with, its hover saying it is held until the next compaction; Overview should show `cache run: since … · 1 question`. Press Compact, and the rung picker should be free again — D464
 - **easy** · After a restart and reload, on the Claude subscription, ask for something that runs a command, then ask a follow-up within five minutes: Overview's **last reply · cache** for the follow-up should read nearly all of its prompt back (only the answer and the new question written), and Overview should show the earlier turn as `[tool_use …]` and `[tool_result]` lines — D463
 - **easy** · After a restart and reload, send three messages in one conversation a minute or more apart, adding a memory line between the first two: Overview's **last reply · cache** for the third should read most of its prompt back, and the second message should carry an `[update]` naming the memory line — D462

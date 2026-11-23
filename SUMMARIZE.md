@@ -461,6 +461,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D462](#d462) | A conversation's tools and system text are held still from one reset to the next (a compaction, a tick, an agent attached or removed, another model) and stored as its head; what changes in between (memory, the instruction, skills' text, the working directory, the drawboard, the tools' lists, the time) goes in an `[update]` in front of the next question, kept on that line. The clock leaves the system text; task and memory tools are offered whenever their tick is on, ids as text | 2026-11-24 |
 | [D463](#d463) | A turn that ran tools is sent back on every later turn as its rounds were sent — the calls, their results and signed reasoning, then its last words — kept on the reply as `sent`, instead of its words and a record; only to the model that sent them, never to a compaction. So the next turn starts with exactly what the last call sent and reads it from the cache | 2026-11-24 |
 | [D464](#d464) | The effort rung is held as a conversation's run of turns started it until the next compaction (the picker is greyed, a model change still resets); a collapsed run's description goes on the wire from the next compaction on; Overview's parameters say when the run began, how many questions it has had and the rung it holds, or that the next message starts one | 2026-11-24 |
+| [D465](#d465) | The time is no longer sent with every message: a `current_time` tool, offered with the scheduling tools, gives the local time, weekday and time zone when a task needs it. A question with nothing to be told is stored with an empty update, so a retry sends it the same way | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26136,3 +26137,33 @@ Checked:
   compaction goes as it was first sent and is described once a compaction
   follows; the panel greys the rung and names the run.
 - Full agent suite: 2,697 passing, 0 failing.
+
+## D465
+
+**The clock only when a task needs it.** 2026-11-24.
+
+[D462](#d462) moved the clock from the system text to each question's
+`[update]`, so every message in a conversation with scheduling on (the default)
+carried `Local time now: …`. The user: no need to always send it; only when a
+task is asked for.
+
+- **`current_time`** (`house-tools.js`): no input; answers `{ status: 'now', now:
+  'YYYY-MM-DD HH:MM', weekday, timeZone, note }` in local time. Offered with
+  the scheduling tools, whenever the tick is on, so it changes no tool between
+  resets. `schedule_task` says to call it for the time now, and `current_time`'s
+  own description says to call it before a task whose time depends on now.
+- **No clock in the update**: `turnHead` passes none. A question with nothing
+  else to be told now carries nothing: the words alone.
+- **An empty update is kept**: a question sent with nothing to be told is
+  stored with `update: ''`, so a retry of it is sent without one rather than
+  with what changed since (the rule D462 kept for a line that had one).
+- The time reaches the model as a tool result inside the turn, which D463
+  keeps and sends back as it was, so it moves no prefix either.
+
+Checked:
+- **Test** (`house-tools.test.js`): `current_time` answers the local time,
+  weekday and zone, is offered with scheduling and not without, and
+  `schedule_task` points to it; no clock on the question or in the system text.
+- **Test** (`cache-head.test.js`): the first question goes as its words alone,
+  stored with an empty update; the rest as before.
+- Full agent suite: 2,698 passing, 0 failing.

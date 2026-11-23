@@ -576,9 +576,10 @@ and it is refused while a turn is running in that conversation
 system text are held as they were first sent, until a compaction, a tick (tools,
 skills, the "model may add…" ticks), an agent attached or removed, or another
 model. Anything else that changes — memory, the instruction, the drawboard, the
-schedule, the time — is told to the model in an `[update]` in front of your
-next message, and Overview shows the one your next message will carry
-([D462](SUMMARIZE.md#d462)).
+schedule — is told to the model in an `[update]` in front of your next
+message, and Overview shows the one your next message will carry
+([D462](SUMMARIZE.md#d462)). The time is not sent with every message: when you
+ask for a task, the model reads it with `current_time` ([D465](SUMMARIZE.md#d465)).
 
 **The rung is held until you compact.** Once a conversation has sent a message,
 its reasoning effort stays as it was until the next compaction (or until you

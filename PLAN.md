@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Clock only when a task needs it — 2026-11-24
+
+Settled in [D465](SUMMARIZE.md#d465). No time on every message; the model calls
+`current_time` when scheduling.
+
 ### Rung held, collapse deferred, run shown — 2026-11-24
 
 Settled in [D464](SUMMARIZE.md#d464). Completes the plan for "only a tick or a

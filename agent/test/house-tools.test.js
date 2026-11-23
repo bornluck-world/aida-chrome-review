@@ -460,7 +460,9 @@ test('schedule_task adds a prompt task that is on, marked as the model\'s, and c
   // The time rides on the question now, not in the system text, which is
   // held still between resets (D462).
   assert.doesNotMatch(model.seen.systems[0], /Local time now/);
-  assert.match(model.seen.questions[0], /Local time now: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(\w+day, /);
+  // Nor on the question (D465): the model asks for it when a task needs it.
+  assert.doesNotMatch(String(model.seen.questions[0]), /Local time now/);
+  assert.ok(model.seen.tools[0].includes('current_time'));
   assert.ok(model.seen.tools[0].includes('schedule_task'));
   assert.ok(model.seen.tools[0].includes('cancel_task'), 'offered from the start, so the first task changes no tool (D462)');
 
@@ -876,4 +878,23 @@ test('a task the model added wears a chip that says so', () => {
   assert.match(panelJs, /actions\.append\(by, chip, now, copy, remove\);/);
   // And the settings a device reads again on a moved timecode carry both ticks.
   assert.match(liftSource('refreshSessionSettings'), /autoAgents: next\.autoAgents === true,\s*autoTasks: next\.autoTasks === true,[\s\S]*renderAutoTicks\(\);/);
+});
+
+test('current_time gives the local time when a task needs it, offered with scheduling only (D465)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const model = scripted([[{ name: 'current_time', input: {} }]]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+  await send(agent, a.id);
+  const [now] = model.seen.results[0];
+  assert.equal(now.status, 'now');
+  assert.match(now.now, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/);
+  assert.match(now.weekday, /day$/);
+  assert.ok(now.timeZone);
+  const schedule = model.seen.defs[0].find((d) => d.name === 'schedule_task');
+  assert.match(schedule.description, /call current_time for the time now/);
+  const off = conversation(agent, { autoTasks: false });
+  await send(agent, off.id);
+  assert.ok(!model.seen.tools.at(-1).includes('current_time'), 'not offered without scheduling');
 });

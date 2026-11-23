@@ -524,7 +524,9 @@ function turnHead(ctx, provider, requestSystem, session, model = null, { delegat
     session: current,
     parentTools: delegated ? delegated.parentTools ?? [] : null,
   });
-  const clock = clockLine(now.tools, at);
+  // No clock in the update (D465): the model asks `current_time` when a task
+  // needs the time, and nothing else is told it on every line.
+  const clock = null;
   let head = current.head;
   if (!head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools)) {
     // Dated by the question that starts it, so the run counts that question (D464).
@@ -1044,11 +1046,13 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * never sent again, so its update is sent and not kept.
    */
   let lineUpdate = typeof asked?.update === 'string' ? asked.update : composed.update ?? null;
-  if (lineUpdate && asked && asked.update === undefined && !turn.aside) {
+  // Written even when there is nothing to say (an empty one), so a retry of a
+  // line first sent without an update is sent without one again.
+  if (asked && asked.update === undefined && !turn.aside && !bare && composed.head) {
     try {
-      ctx.sessions.writeMessage(session.id, { ...asked, update: lineUpdate });
-      if (composed.head) ctx.sessions.update(session.id, { head: { ...composed.head, told: composed.told } });
-      turn.emit({ type: 'update', messageId: asked.id, text: lineUpdate });
+      ctx.sessions.writeMessage(session.id, { ...asked, update: lineUpdate ?? '' });
+      if (lineUpdate) ctx.sessions.update(session.id, { head: { ...composed.head, told: composed.told } });
+      turn.emit({ type: 'update', messageId: asked.id, text: lineUpdate ?? '' });
     } catch (err) {
       log.warn('update_not_written', { id: turn.id, sessionId: session.id, message: err?.message });
     }
