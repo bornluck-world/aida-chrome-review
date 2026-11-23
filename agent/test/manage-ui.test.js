@@ -51,7 +51,7 @@ function makeDocument() {
 }
 
 const LIFTED = [
-  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageSpentLine', 'manageChatRow', 'manageTaskRow',
   'modelTitle', 'providerShown', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
@@ -1235,4 +1235,25 @@ test('Chat List: a conversation working as an agent says for whom, and amber sti
   assert.match(css.slice(agentRule, agentRule + 80), /background: var\(--ansi-blue\);/, 'blue, its own colour');
   assert.ok(agentRule > css.indexOf('.manage-chat.is-running .manage-dot {'), 'its colour wins over running');
   assert.ok(agentRule < css.indexOf('.manage-chat.is-compacting .manage-dot {'), 'and amber over it');
+});
+
+test('a row says how many tokens the conversation has spent, with in and out on hover; nothing when none was counted (D460)', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', title: 'A', updatedAt: T0, spent: { in: 1_180_402, out: 61_377, total: 1_241_779, replies: 38 } }),
+        chat({ id: 'c-b', title: 'B', updatedAt: T0 - HOUR, spent: { in: 0, out: 0, total: 5_120, replies: 1 } }),
+        chat({ id: 'c-c', title: 'C', updatedAt: T0 - 2 * HOUR }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const [a, b, c] = t.chats();
+  const line = a.querySelector('.manage-spent');
+  assert.equal(line.textContent, '1,241,779 tokens spent');
+  assert.equal(line.title, 'In 1,180,402 · Out 61,377 · 38 replies');
+  assert.equal(a.children.indexOf(line), 2, 'between the model line and the chips');
+  assert.equal(b.querySelector('.manage-spent').title, '1 reply', 'a local model: how far it moved, no in and out');
+  assert.equal(c.querySelector('.manage-spent'), null, 'nothing counted, nothing drawn');
 });

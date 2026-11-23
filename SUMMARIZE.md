@@ -456,6 +456,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D457](#d457) | Failures inside a stream are asked again by every provider while the round has shown nothing: Codex's `response.failed` (overloaded), Claude's SSE `error` event and Gemini and OpenRouter error frames, which were dropped unread and ended as empty replies, and broken or empty streams. An overload (those, or HTTP 503/529) waits 5 s, 10 s, 15 s; once spent it moves the turn to the conversation's fallback | 2026-11-23 |
 | [D458](#d458) | A subagent is summarised after a task only at 70% of its window, otherwise after 10 minutes idle (`agents.idleCompactMs`); any turn in it cancels the countdown, which the Agents tab shows beside the count. It belongs to its asker only while that task runs; a summary is nobody's, every caller waits for it (`settling`, new `idle_compacting`) and no one can stop it | 2026-11-23 |
 | [D459](#d459) | `ask_agent` with `queue: true`: the task joins the agent's queue and the asker goes on. Each agent runs its queue one at a time when free; each answer goes back to the asker as its own line and turn, one per turn in arrival order; the person's queued messages go first. A queue card with Cancel, approvals in the agent's own conversation, saved across restarts, no limit | 2026-11-23 |
+| [D460](#d460) | Manage → Chat shows each conversation's tokens spent as a line, "1,241,779 tokens spent" (in, out and replies on hover): every reply's `spend` over the whole archive, summed by `/manage` | 2026-11-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25876,3 +25877,34 @@ Checked:
   a task, which `askAgent`'s own refusal and the requeue cover (tested).
 - Related suites (133 files): 1,985 tests, 1,984 passing, 0 failing, 1
   skipped. Not yet tried live with real models.
+
+## D460
+
+**Tokens spent in Manage → Chat.** 2026-11-23.
+
+Every reply already carries `spend` (in, out, moved, rounds, summed over its
+tool rounds, D173), and the Chat tab sums it for the open conversation. Manage
+said nothing of it.
+
+**Now**: `/manage` gives each conversation `spent: { in, out, total, replies }`
+(`spentOf`, `routes/manage.js`), summed over the whole archive, compacted lines
+included, so it only goes up; a reply counts in + out, or `moved` on a local
+model; null when nothing was counted. Each Chat List row draws one line under
+its model line, "1,241,779 tokens spent", with "In … · Out … · N replies" on
+hover (`manageSpentLine`), and nothing when null. Asked for as just that line:
+no header total, no dollars, no sorting. A subagent's tokens count on its own
+row; summaries are not recorded and not counted.
+
+Also: three D458 tests read a child's summary state right after its summary
+was saved, a step before the state is let go, and failed once under a
+concurrent run; they now wait for it.
+
+Checked:
+- **Test** (`manage-spent.test.js`): the sum over every reply, `moved` for a
+  local model, empty and junk spends skipped, null with nothing; `/manage`
+  carries it with compacted lines included.
+- **Test** (`manage-ui.test.js`): the line's text, its hover, its place
+  between the model line and the chips, a local model's hover, no line with
+  nothing counted. Mutations caught but the panel's own zero guard, which the
+  agent's null already covers.
+- Related suites (80 files): 1,288 tests, 0 failing after the race fix.

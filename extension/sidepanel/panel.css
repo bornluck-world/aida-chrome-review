@@ -4716,3 +4716,6 @@ html[data-web] body.panel {
 .queue-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-state { color: var(--muted); white-space: nowrap; }
 .queue-handled .queue-what, .queue-handled .queue-who { color: var(--muted); }
+
+/* Manage → Chat: tokens a conversation has spent (D460). */
+.manage-spent { padding-left: 15px; font-size: 10.5px; color: var(--muted); }

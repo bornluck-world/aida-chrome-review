@@ -7,6 +7,33 @@ import { workingFor, summaryState } from '../chat/delegate.js';
 const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
 /**
+ * What a conversation has spent, over every reply it has ever had (D460):
+ * each reply's `spend`, summed across its rounds by the chat route (D173).
+ * Over the whole archive, compacted lines included, so it only goes up, as
+ * the Chat tab's own total does. A local model's figure is how far its
+ * sequence moved. Null when nothing was counted.
+ */
+export function spentOf(session) {
+  let input = 0;
+  let output = 0;
+  let total = 0;
+  let replies = 0;
+  for (const m of Array.isArray(session?.messages) ? session.messages : []) {
+    const s = m?.spend;
+    if (!s || typeof s !== 'object') continue;
+    const inn = Number.isFinite(s.in) ? s.in : 0;
+    const out = Number.isFinite(s.out) ? s.out : 0;
+    const counted = inn + out || (Number.isFinite(s.moved) ? s.moved : 0);
+    if (!counted) continue;
+    input += inn;
+    output += out;
+    total += counted;
+    replies += 1;
+  }
+  return total ? { in: input, out: output, total, replies } : null;
+}
+
+/**
  * Manage: every conversation and every scheduled task, in one read.
  *
  * One route rather than `/sessions` plus a `/scheduler` per conversation,
@@ -59,6 +86,8 @@ export function manageRoutes(ctx) {
         // Lines of the chat only (D394).
         toCompact: tail.filter((m) => !m.aside).length,
         compactable: tail.length > 0 && wireMessages(whole).length > 0,
+        // Tokens spent, over every reply (D460).
+        spent: spentOf(whole),
       };
     });
     const titles = new Map(sessions.map((s) => [s.id, s.title]));

@@ -194,7 +194,8 @@ test('at 70% or more, the summary is written right after the task, with no count
   await ask(agent, a.id);
   await waitFor(() => compactions() === 1);
   assert.equal(kid.seen.summaries, 1);
-  assert.equal(summaryState(agent.ctx, b.id), null, 'no countdown left behind');
+  // Saved a step before its state is let go; no countdown is left behind.
+  await waitFor(() => summaryState(agent.ctx, b.id) === null);
 });
 
 test('just below 70%, the countdown, not the summary', async (t) => {
@@ -276,7 +277,8 @@ test('a stop ends a parent\'s wait for the idle summary, never the summary (D458
   assert.equal(compactions(), 0, 'the summary is still being written');
   kid.release();
   await waitFor(() => compactions() === 1);
-  assert.equal(summaryState(agent.ctx, b.id), null);
+  // The summary is saved a step before its state is let go.
+  await waitFor(() => summaryState(agent.ctx, b.id) === null);
 });
 
 test('a child busy when its countdown runs out is left alone; a failed task starts none (D458)', async (t) => {
@@ -306,7 +308,7 @@ test('zero writes the summary right after every task, as before (D458)', async (
   await ask(agent, a.id);
   await waitFor(() => compactions() === 1);
   assert.equal(kid.seen.summaries, 1);
-  assert.equal(summaryState(agent.ctx, b.id), null);
+  await waitFor(() => summaryState(agent.ctx, b.id) === null);
 });
 
 test('while its task runs the child is its parent\'s: another parent is told busy, until the task ends (D444, D458)', async (t) => {

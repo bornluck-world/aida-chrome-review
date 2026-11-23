@@ -1720,8 +1720,16 @@ Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 **Chat List's dot** says what each conversation is doing: grey idle, green
 running a turn, amber compacting, and blue while it works as an
 agent for another conversation, where the line under it reads "working for
-‹that conversation›" (or "compacting for ‹…›" during the summary after its
-task) ([D445](SUMMARIZE.md#d445)).
+‹that conversation›" while that task runs ([D445](SUMMARIZE.md#d445),
+[D458](SUMMARIZE.md#d458)).
+
+**Tokens spent**: each row has a line, "1,241,779 tokens spent", the sum
+over every reply the conversation has had, compacted ones included, so it only
+goes up (the same total as the Chat tab's "· … spent"). Hover for in, out and
+how many replies. A conversation on a local model counts how far its sequence
+moved. A subagent's work counts on its own row; summaries (Compact, auto,
+idle) aren't counted. Nothing shows when nothing was counted
+([D460](SUMMARIZE.md#d460)).
 
 **Image** ([D420](SUMMARIZE.md#d420)):
 - **What's listed:** pictures `generate_image` made, still in

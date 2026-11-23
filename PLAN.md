@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Tokens spent in Manage → Chat — 2026-11-23
+
+Settled in [D460](SUMMARIZE.md#d460). Each Chat List row shows "… tokens
+spent", the sum of every reply's spend over the whole archive, with in, out
+and replies on hover.
+
 ### Queued agent tasks — 2026-11-23
 
 Settled in [D459](SUMMARIZE.md#d459). `ask_agent` with `queue: true` puts the

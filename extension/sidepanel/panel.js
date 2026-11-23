@@ -17623,8 +17623,27 @@ function manageChatRow(item) {
   const chips = document.createElement('div');
   chips.className = 'manage-chips';
   chips.append(talk, agents, tasks, del);
-  row.append(head, meta, chips);
+  row.append(head, meta);
+  const spent = manageSpentLine(item.spent);
+  if (spent) row.append(spent);
+  row.append(chips);
   return row;
+}
+
+/**
+ * Tokens a conversation has spent, over every reply (D460): one line, with
+ * in and out on hover. Nothing when nothing was counted, rather than a zero.
+ */
+function manageSpentLine(spent) {
+  if (!spent || !(spent.total > 0)) return null;
+  const line = document.createElement('div');
+  line.className = 'manage-spent';
+  line.textContent = `${spent.total.toLocaleString()} tokens spent`;
+  const parts = [];
+  if (spent.in || spent.out) parts.push(`In ${(spent.in ?? 0).toLocaleString()} · Out ${(spent.out ?? 0).toLocaleString()}`);
+  if (spent.replies) parts.push(`${spent.replies.toLocaleString()} repl${spent.replies === 1 ? 'y' : 'ies'}`);
+  line.title = parts.join(' · ');
+  return line;
 }
 
 /**
