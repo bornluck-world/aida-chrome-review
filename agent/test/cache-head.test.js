@@ -345,3 +345,23 @@ test('the panel holds the rung while the run lasts and Overview names the run (D
   assert.match(panelJs, /cache run: since \$\{new Date\(run\.since\)\.toLocaleString\(\)\}/);
   assert.match(panelJs, /const lastCover = compactions\.reduce/, 'collapse waits for a compaction in the panel too');
 });
+
+test('a full window shrinks only this turn\'s results; earlier turns\' stay as sent (D466)', async () => {
+  const { compactHouseTools } = await import('../src/chat/compact-tools.js');
+  const big = 'x'.repeat(40_000);
+  const earlier = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'old', content: big }] };
+  const conversation = [
+    { role: 'user', content: 'q1' },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'old', name: 'run_shell', input: {} }] },
+    earlier,
+    { role: 'assistant', content: [{ type: 'text', text: 'a1' }] },
+    { role: 'user', content: 'q2' },
+    ...['n1', 'n2', 'n3'].flatMap((id) => [
+      { role: 'assistant', content: [{ type: 'tool_use', id, name: 'run_shell', input: {} }] },
+      { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: big }] },
+    ]),
+  ];
+  const shrunk = compactHouseTools(conversation, { contextLimit: 30_000, from: 5 });
+  assert.ok(shrunk.compacted > 0, 'past half the window, this turn\'s older results shrink');
+  assert.equal(earlier.content[0].content, big, 'the earlier turn\'s result is as it was sent');
+});

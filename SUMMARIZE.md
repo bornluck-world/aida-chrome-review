@@ -462,6 +462,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D463](#d463) | A turn that ran tools is sent back on every later turn as its rounds were sent — the calls, their results and signed reasoning, then its last words — kept on the reply as `sent`, instead of its words and a record; only to the model that sent them, never to a compaction. So the next turn starts with exactly what the last call sent and reads it from the cache | 2026-11-24 |
 | [D464](#d464) | The effort rung is held as a conversation's run of turns started it until the next compaction (the picker is greyed, a model change still resets); a collapsed run's description goes on the wire from the next compaction on; Overview's parameters say when the run began, how many questions it has had and the rung it holds, or that the next message starts one | 2026-11-24 |
 | [D465](#d465) | The time is no longer sent with every message: a `current_time` tool, offered with the scheduling tools, gives the local time, weekday and time zone when a task needs it. A question with nothing to be told is stored with an empty update, so a retry sends it the same way | 2026-11-24 |
+| [D466](#d466) | Past half the window, a turn shrinks only its own older tool results: since D463 the history carried earlier turns' results as sent, and shrinking them changed lines already sent, so every turn from 50% to the 70% compaction missed the cache from there | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26167,3 +26168,24 @@ Checked:
 - **Test** (`cache-head.test.js`): the first question goes as its words alone,
   stored with an empty update; the rest as before.
 - Full agent suite: 2,698 passing, 0 failing.
+
+## D466
+
+**A full window shrinks only this turn's results.** 2026-11-24.
+
+Found answering what happens as a conversation outgrows its model. The route
+halves older tool results once a turn is past half the window (D278), over the
+whole conversation it sends. Before [D463](#d463) the history had no
+`tool_result` blocks, so that meant the turn's own. Since, it also halved
+earlier turns' results, which are sent as they went: the turn changed lines
+already sent, and the next turn, built from the record, sent them whole again.
+From 50% of the window to the 70% compaction, every turn missed the cache from
+the first shrunk result.
+
+Now `compactHouseTools(conversation, { from })` takes its results from `from`
+on (the route passes where the turn's own lines begin), and still measures the
+whole conversation against the window. Earlier turns change at a compaction.
+
+Checked: `cache-head.test.js` — past half the window this turn's older results
+shrink and the earlier turn's is as it was sent. Full agent suite: 2,699
+passing, 0 failing.

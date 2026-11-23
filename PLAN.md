@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Full window, earlier results kept — 2026-11-24
+
+Settled in [D466](SUMMARIZE.md#d466). Past half the window a turn shrinks only
+its own results.
+
 ### Clock only when a task needs it — 2026-11-24
 
 Settled in [D465](SUMMARIZE.md#d465). No time on every message; the model calls

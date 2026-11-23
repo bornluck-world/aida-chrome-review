@@ -1485,7 +1485,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // the rounds that need it. Assistant turns are never touched: their
       // signatures are what the next request is refused for losing.
       const contextLimit = contextWindowFor(provider, model);
-      const shrunk = compactHouseTools(conversation, { contextLimit });
+      const shrunk = compactHouseTools(conversation, { contextLimit, from: body.messages.length });
       if (shrunk.compacted) log.info('tool_history_compacted', { round: seen.round, ...shrunk });
 
       log.info('tool_iteration', { n: guard.rounds, calls: toolCalls.length, stopReason });

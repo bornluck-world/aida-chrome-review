@@ -237,9 +237,14 @@ function condenseOlder(slots, { keep, budget, contextLimit, container, tokenBudg
  * every assistant turn through a new object, and those turns are exactly what
  * must arrive unchanged; not copying them is the cheapest way to be sure.
  */
-export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
+export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget, from = 0 } = {}) {
   const slots = [];
-  for (const message of conversation ?? []) {
+  // From `from` on: a turn's own results (D466). Earlier turns' results are
+  // in the history as they were sent (D463) and change only at a compaction;
+  // shrinking them here changed lines already sent, and the next turn, sent
+  // them whole again from the record, missed the cache from there. The whole
+  // conversation still measures how full the window is.
+  for (const message of (conversation ?? []).slice(from)) {
     // Assistant turns are not read, not copied, not touched.
     if (message?.role !== 'user' || !Array.isArray(message.content)) continue;
     for (const block of message.content) {
