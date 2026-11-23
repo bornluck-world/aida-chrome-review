@@ -200,7 +200,7 @@ test('the panel takes the lock from the agent and will not send under it', () =>
   assert.match(panelJs, /sessionId,\n\s+provider,/);
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
   assert.match(client, /export async function compactChat\(\{[^}]*\bsessionId\b/);
-  assert.match(client, /body: \{ provider, model, messages, summary, id, sessionId \}/);
+  assert.match(client, /body: \{ provider, model, messages, summary, id, sessionId, \.\.\.\(keepParts === true \? \{ keepParts: true \} : \{\}\) \}/);
 });
 
 test('a compaction can be stopped from any device, by the conversation it holds (D237)', async (t) => {

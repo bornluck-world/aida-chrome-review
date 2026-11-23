@@ -23,8 +23,8 @@ function source(name) {
 }
 
 /** The panel's `forWire(liveView().tail)`, over one conversation's record. */
-function panelWire(session, { thinking = false } = {}) {
-  const run = new Function('messages', 'compactions', 'thinking', 'binding', `
+function panelWire(session, { thinking = false, ends = null } = {}) {
+  const run = new Function('messages', 'compactions', 'thinking', 'binding', 'ends', `
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('runBlocks')}
@@ -34,11 +34,11 @@ function panelWire(session, { thinking = false } = {}) {
     ${source('withRecord')}
     ${source('disarmBlocks')}
     ${source('forWire')}
-    return forWire(liveView().tail, { thinking, binding });
+    return forWire(liveView().tail, { thinking, binding, ends });
   `);
   // The model the conversation is on, as the panel's \`session\` holds it (D463).
   const binding = session.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return run(session.messages, session.compactions ?? [], thinking, binding);
+  return run(session.messages, session.compactions ?? [], thinking, binding, ends);
 }
 
 const conversations = {
@@ -193,6 +193,26 @@ for (const [name, session] of Object.entries(conversations)) {
     assert.deepEqual(wireMessages(session, { thinking: true }), panelWire(session, { thinking: true }));
   });
 }
+
+// Which message each line ends with (D468): a compaction stopped partway
+// covers up to there, on the agent as in the panel.
+for (const [name, session] of Object.entries(conversations)) {
+  test(`a compaction's lines end on the same messages in both: ${name}`, () => {
+    const agentEnds = [];
+    const panelEnds = [];
+    const lines = wireMessages(session, { thinking: true, ends: agentEnds });
+    panelWire(session, { thinking: true, ends: panelEnds });
+    assert.equal(agentEnds.length, lines.length, 'one for every line');
+    assert.deepEqual(agentEnds, panelEnds);
+  });
+}
+
+test('a record rides with the line after its reply, so that line is where the reply ends (D468)', () => {
+  const ends = [];
+  wireMessages(conversations['runs and an empty reply'], { thinking: true, ends });
+  // m-2 ran things: its words are line 2, its record leads m-3's line.
+  assert.deepEqual(ends, ['m-1', null, 'm-3', 'm-5']);
+});
 
 test('the reasoning is in what a compaction reads, and only there', () => {
   assert.match(JSON.stringify(wireMessages(conversations.plain, { thinking: true })), /\[reasoning\]\\nsecret reasoning/);

@@ -588,6 +588,12 @@ needs; the Compact button shows `part 2/5` as it goes. If it cannot be
 compacted, your message stays in the box and the reason is shown. Scheduled
 prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
 
+**A compaction stopped partway keeps what it finished.** If part 4 of 5 fails,
+or you press Stop there, parts 1–3 are kept: their summary replaces the
+messages they covered, and the rest stays as it was. Compacting again (or the
+next Send) carries on from there instead of starting over
+([D468](SUMMARIZE.md#d468)).
+
 **The rung is held until you compact.** Once a conversation has sent a message,
 its reasoning effort stays as it was until the next compaction (or until you
 pick another model), because another rung would miss the cache; the picker

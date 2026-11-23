@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
@@ -8,15 +8,15 @@ import { ProviderError } from '../src/providers/base.js';
 import { saveSub } from '../src/subs/store.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import {
-  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
+  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../src/chat/compact-split.js';
 
 /**
  * A compaction too big for one request, done in parts (D434): divided in two
  * at the turn nearest the middle, the first part compacted, then its summary
  * with the second; a part still too big divided again; a part the model
- * refuses as too long divided and asked again; nothing kept unless every part
- * is done.
+ * refuses as too long divided and asked again. One that fails or is stopped
+ * partway keeps the parts done, for the messages they finished (D468).
  */
 
 /** About `n` tokens of text: one token a word, as the estimate counts them. */
@@ -232,20 +232,42 @@ test('D434: one message bigger than a part is cut in two, each half saying so', 
   assert.match(seen[1].text, /Conversation since:\n\nAssistant \(continued\): row \d+ /);
 });
 
-test('D434: a part that fails, or a stop partway, keeps nothing', async (t) => {
+/** The ids of the messages a part sent: its questions and their answers. */
+const askedIn = (text) => [...text.matchAll(/User: question (\d+)/g)].flatMap((m) => [`q-${m[1]}`, `a-${m[1]}`]);
+
+test('D468: a part that fails, or a stop partway, keeps the parts done, and the next compaction carries on', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const { provider, seen } = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
   withProvider(agent, provider);
   const s = conversation(agent, 8, 3_000);
   const res = await compact(agent, s.id);
+  // Still the failure it is, saying what was kept.
   assert.equal(res.status, 502);
-  assert.equal(res.body.detail, 'Part 2 of 4: sum-1: sum-1: HTTP 500 overloaded');
+  assert.match(res.body.detail, /^Part 2 of 4: sum-1: sum-1: HTTP 500 overloaded The first 4 messages \(1 of 4 parts\) were compacted and kept; compacting again carries on from there\.$/);
   assert.equal(seen.length, 2, 'no further part asked');
+  // The first part's summary, for the first part's messages only.
+  const first = askedIn(seen[0].text);
   const record = agent.ctx.sessions.get(s.id);
-  assert.deepEqual([record.compactions?.length ?? 0, record.shortMemory ?? ''], [0, '']);
+  assert.equal(record.compactions.length, 1);
+  assert.deepEqual(record.compactions[0].covers, first);
+  assert.equal(record.compactions[0].summary, 'summary 1');
+  assert.equal(record.shortMemory, 'summary 1');
 
-  // Stopped while the second part is written.
+  // Again, with a model that answers: from the summary kept, over the rest only.
+  const again = summariser();
+  withProvider(agent, again.provider);
+  const res2 = await compact(agent, s.id);
+  assert.equal(res2.status, 200, JSON.stringify(res2.body));
+  assert.match(again.seen[0].text, /^<transcript>\nSummary of earlier conversation:\nsummary 1\n\nConversation since:\n\nUser: question 2\n/);
+  const asked = again.seen.flatMap((c) => askedIn(c.text));
+  assert.equal(asked.length, 12, 'the parts done are not asked again');
+  const record2 = agent.ctx.sessions.get(s.id);
+  assert.equal(record2.compactions.length, 2);
+  assert.equal(record2.compactions[1].previous, record2.compactions[0].id);
+  assert.deepEqual([...record2.compactions[0].covers, ...record2.compactions[1].covers], record2.messages.map((m) => m.id));
+
+  // Stopped while the second part is written: the first is kept.
   const held = summariser({ hold: (n) => n === 2 });
   withProvider(agent, held.provider);
   const s2 = conversation(agent, 8, 3_000);
@@ -255,8 +277,91 @@ test('D434: a part that fails, or a stop partway, keeps nothing', async (t) => {
   const stopped = await running;
   assert.equal(stopped.body.error, 'compact_stopped');
   assert.equal(held.seen.length, 2);
-  const record2 = agent.ctx.sessions.get(s2.id);
-  assert.deepEqual([record2.compactions?.length ?? 0, record2.shortMemory ?? ''], [0, '']);
+  const record3 = agent.ctx.sessions.get(s2.id);
+  assert.deepEqual(record3.compactions.map((g) => g.covers), [askedIn(held.seen[0].text)]);
+  assert.equal(record3.shortMemory, 'summary 1');
+});
+
+test('D468: a failure on the first part keeps nothing, and half of one message is not kept as all of it', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider, seen } = summariser({ fail: (n) => (n === 1 ? 'sum-1: HTTP 500 overloaded' : null) });
+  withProvider(agent, provider);
+  const s = conversation(agent, 8, 3_000);
+  const res = await compact(agent, s.id);
+  assert.equal(res.status, 502);
+  assert.equal(res.body.detail, 'Part 1 of 4: sum-1: sum-1: HTTP 500 overloaded');
+  assert.equal(seen.length, 1);
+  assert.equal(agent.ctx.sessions.get(s.id).compactions?.length ?? 0, 0);
+
+  // One message cut across parts, the second piece failing: the question
+  // before it was finished, the message itself was not.
+  const cut = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
+  withProvider(agent, cut.provider);
+  const big = agent.ctx.sessions.create({ title: 'One big output' });
+  const rows = Array.from({ length: 300 }, (_, i) => `row ${i} ${words(60, 'r')}`).join('\n');
+  agent.ctx.sessions.update(big.id, {
+    provider: 'sum',
+    model: 'sum-1',
+    messages: [{ id: 'q', role: 'user', content: 'read it' }, { id: 'a', role: 'assistant', content: rows }],
+  });
+  await compact(agent, big.id);
+  assert.match(cut.seen[0].text, /\[This message continues in the next part\.\]/);
+  const groups = agent.ctx.sessions.get(big.id).compactions ?? [];
+  assert.ok(groups.every((g) => !g.covers.includes('a')), 'the cut message is not covered');
+});
+
+test('D468: /chat/compact answers the parts done to a caller that keeps them, and refuses any other as before', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider, seen } = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
+  withProvider(agent, provider);
+  const messages = [];
+  for (let k = 0; k < 8; k += 1) {
+    messages.push({ role: 'user', content: `question ${k}` });
+    messages.push({ role: 'assistant', content: `answer ${k}: ${words(3_000, `t${k}x`)}` });
+  }
+  const post = (body) => agent.fetch('/chat/compact', { method: 'POST', headers: auth(agent), body: JSON.stringify(body) })
+    .then(async (r) => ({ status: r.status, body: await r.json() }));
+  const kept = await post({ provider: 'sum', model: 'sum-1', messages, keepParts: true });
+  assert.equal(kept.status, 200, JSON.stringify(kept.body));
+  assert.equal(kept.body.summary, 'summary 1');
+  assert.equal(kept.body.covered, askedIn(seen[0].text).length);
+  assert.deepEqual([kept.body.parts, kept.body.of], [1, 4]);
+  assert.equal(kept.body.incomplete.error, 'backend_error');
+  assert.match(kept.body.incomplete.detail, /^Part 2 of 4: /);
+  // Without it, the refusal it always was: its summary would be put over every message.
+  const plain = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
+  withProvider(agent, plain.provider);
+  const refused = await post({ provider: 'sum', model: 'sum-1', messages });
+  assert.equal(refused.status, 502);
+  assert.equal(refused.body.summary, undefined);
+});
+
+test('D468: the panel keeps the parts done for the lines they finished, and a Send waiting on it still does not go', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends \}\),\n(?:.*\n){2}\s+keepParts: true,/);
+  assert.match(panelJs, /const covered = incomplete \? coversUpTo\(tail, ends, res\.data\.covered\) : tail;/);
+  assert.match(panelJs, /covers: covered\.map\(\(m\) => m\.id\),/);
+  assert.match(panelJs, /Compacting again carries on from there\./);
+  assert.match(panelJs, /return !incomplete;\n\}/);
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(client, /\.\.\.\(keepParts === true \? \{ keepParts: true \} : \{\}\)/);
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(handlers, /agent\.compactChat\(\{ provider, model, messages, summary, id, sessionId, keepParts \}\)/);
+});
+
+test('D468: the pieces say which message each part finished', () => {
+  const entries = transcriptEntries([
+    { role: 'user', content: 'a' },
+    { role: 'assistant', content: Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n') },
+  ]);
+  assert.deepEqual(entries.map((e) => [e.line, e.whole]), [[0, true], [1, true]]);
+  const [front, back] = splitInTwo([entries[1]]);
+  assert.deepEqual([front[0].line, front[0].whole, back[0].line, back[0].whole], [1, false, 1, true]);
+  assert.equal(wholeLines([entries[0]]), 1);
+  assert.equal(wholeLines(front, 1), 1, 'half of a message finishes nothing more');
+  assert.equal(wholeLines(back, 1), 2);
 });
 
 test(`D434: a model that refuses every part stops at ${SUMMARY_PARTS_MAX} parts, said in words`, async (t) => {

@@ -1565,7 +1565,7 @@ function withRecord(content, record) {
  * with no content is a 400 from the vendor — but its record still is. One left
  * at the end, with no user line after it, is a user line of its own.
  */
-function forWire(list, { thinking = false, binding = wireBinding() } = {}) {
+function forWire(list, { thinking = false, binding = wireBinding(), ends = null } = {}) {
   // Which record describes each collapsed run. Indexed once for the whole
   // list rather than searched per run: a turn can carry hundreds of runs, and
   // a scan inside the map is the shape that stops working at exactly the
@@ -1578,33 +1578,57 @@ function forWire(list, { thinking = false, binding = wireBinding() } = {}) {
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   const out = [];
   let pending = [];
+  // Which message each line sent ends with (D468), into `ends` when asked, as
+  // `carryRecords` does in wire.js: a compaction that finished only its first
+  // lines covers up to there. A record rides on the line after its reply.
+  const ended = (id) => { if (ends) ends.push(id ?? null); };
+  let last = null;
   for (const m of list) {
     // A scheduled ping's or command's line (D394): shown, never sent.
     if (m.aside) continue;
     // A turn that said nothing *and* ran nothing.
     if (m.role === 'assistant' && !m.content && !m.tools?.length) continue;
+    last = m.id ?? null;
     // A reply whose rounds were kept as sent goes back as them (D463): only to
     // the model that sent them, and never to a compaction.
     if (m.role === 'assistant' && !thinking && Array.isArray(m.sent) && m.sent.length
       && binding?.provider && m.provider === binding.provider && m.model === binding.model) {
-      for (const line of m.sent) out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+      m.sent.forEach((line, i) => {
+        out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+        ended(i === m.sent.length - 1 ? last : null);
+      });
       continue;
     }
     if (m.role === 'assistant') {
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
       const content = withEvidence(m, { thinking, describedBy });
-      if (content) out.push({ role: 'assistant', content });
+      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last); }
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
     // The records first, then the line's own update (D462), then its words.
     const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
     out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
+    ended(last);
     pending = [];
   }
-  if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
+  if (pending.length) { out.push({ role: 'user', content: pending.join('\n\n') }); ended(last); }
   return out;
+}
+
+/**
+ * The messages of `tail` a compaction of its first `covered` lines stands for
+ * (D468): up to the one the last of them ends with, asides between included.
+ * `coversUpTo` in wire.js.
+ */
+function coversUpTo(tail, ends, covered) {
+  for (let i = Math.min(covered, ends?.length ?? 0) - 1; i >= 0; i -= 1) {
+    if (!ends[i]) continue;
+    const at = tail.findIndex((m) => m.id === ends[i]);
+    if (at >= 0) return tail.slice(0, at + 1);
+  }
+  return [];
 }
 
 /**
@@ -7671,6 +7695,9 @@ async function compactChat({ auto = null, fit = null } = {}) {
   button.title = 'Stop compacting';
   const ticking = setInterval(tick, 1_000);
 
+  // Which message each line sent ends with: stopped or failed partway, the
+  // parts done are kept for the messages they finished (D468).
+  const ends = [];
   const res = await send(MSG.CHAT_COMPACT, {
     // Which conversation this is about: the agent locks it while the summary
     // is written, on every device (D236).
@@ -7685,7 +7712,10 @@ async function compactChat({ auto = null, fit = null } = {}) {
     // A turn's own working does not go back to the model on every later turn —
     // it already spent it — but a summariser deciding what a turn was *for*
     // has nothing else to read it from.
-    messages: forWire(tail, { thinking: true }),
+    messages: forWire(tail, { thinking: true, ends }),
+    // A part that fails, or Stop, keeps the parts done (D468): answered with
+    // their summary and how many of these lines it stands for.
+    keepParts: true,
     // The working copy rather than the record: what is under Memory is what
     // this conversation is currently running on, and an edit made there is a
     // correction the next summary has to inherit. The record keeps what the
@@ -7719,6 +7749,15 @@ async function compactChat({ auto = null, fit = null } = {}) {
   }
 
   const { summary } = res.data;
+  // Stopped or failed partway (D468): only the messages its finished parts
+  // stand for are covered; the rest stays as it was, for the next compaction.
+  const incomplete = res.data.incomplete ?? null;
+  const covered = incomplete ? coversUpTo(tail, ends, res.data.covered) : tail;
+  if (incomplete && covered.length === 0) {
+    if (incomplete.error !== 'compact_stopped') notice(`Could not compact: ${incomplete.detail ?? incomplete.error}`);
+    syncChatBar();
+    return false;
+  }
   /*
    * The record, and it is written before anything acts on it.
    *
@@ -7730,7 +7769,7 @@ async function compactChat({ auto = null, fit = null } = {}) {
   const group = {
     id: newId('k'),
     at: Date.now(),
-    covers: tail.map((m) => m.id),
+    covers: covered.map((m) => m.id),
     // Null is the first compaction of this conversation, and it is not the same
     // as absent: a chain that cannot say where it begins cannot be walked.
     previous: previous?.id ?? null,
@@ -7766,11 +7805,18 @@ async function compactChat({ auto = null, fit = null } = {}) {
   }).catch((err) => notice(`Could not save this conversation's memory: ${err.message}`));
   saveTranscript(target);
   const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
+  // What a compaction stopped or failed partway says (D468): what was kept,
+  // why the rest was not done, and that the next one carries on from there.
+  const partly = incomplete
+    ? `Compacted the first ${many} (${res.data.parts} of ${res.data.of ?? '?'} parts) and kept them; ${incomplete.error === 'compact_stopped'
+      ? 'it was stopped before the rest'
+      : `the rest could not be done: ${incomplete.detail ?? incomplete.error}`}. Compacting again carries on from there.`
+    : null;
   if (!onScreen()) {
     // Nothing on screen is about it, so it is said once, by name.
-    notice(`Compacted ${many} in “${own.session.title || 'New session'}”.`);
+    notice(partly ? `${partly} (“${own.session.title || 'New session'}”)` : `Compacted ${many} in “${own.session.title || 'New session'}”.`);
     syncChatBar();
-    return true;
+    return !incomplete;
   }
   // Redrawn rather than emptied: the log now shows the summary where the lines
   // it covers used to be, with those lines still one "Show earlier" away.
@@ -7785,7 +7831,9 @@ async function compactChat({ auto = null, fit = null } = {}) {
   // where it is. Plus, when nobody pressed the button, that the panel did this
   // and what made it.
   const inParts = Number.isInteger(res.data.parts) && res.data.parts > 1 ? ` in ${res.data.parts} parts` : '';
-  turn('note', fit
+  turn('note', partly
+    ? `${partly} The summary is under Memory, where you can edit it; the messages themselves are kept.`
+    : fit
     ? `Compacted ${many}${inParts} to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window before sending. The summary is under Memory, where you can edit it; the messages themselves are kept.`
     : auto
       ? `Context reached ${Math.round(auto * 100)}% — compacted ${many}${inParts} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
@@ -7793,7 +7841,8 @@ async function compactChat({ auto = null, fit = null } = {}) {
   renderContextUsage(null);
   if (overviewOpen()) refreshSentBody();
   syncChatBar();
-  return true;
+  // Partway is not done: a Send waiting on it still does not go (D467).
+  return !incomplete;
 }
 
 /**

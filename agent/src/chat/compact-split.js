@@ -53,14 +53,29 @@ export function partLimit({ window, maxTokens, earlierTokens = 0 }) {
   return Math.max(MIN_PART, input - carry);
 }
 
-/** The conversation as the summariser reads it: one entry per message, with its size. */
+/**
+ * The conversation as the summariser reads it: one entry per message, with its
+ * size, which message it is (`line`), and whether it is the whole of it or its
+ * last piece (`whole`) — what a compaction stopped partway keeps (D468).
+ */
 export function transcriptEntries(messages) {
-  return (messages ?? []).map((m) => {
+  return (messages ?? []).map((m, line) => {
     const speaker = m.role === 'user' ? 'User' : 'Assistant';
     // `flatten`, not the value: content may be parts rather than a string.
     const text = flatten(m.content);
-    return { speaker, text, turn: m.role === 'user', tokens: estimateTokens(`${speaker}: ${text}`) };
+    return { speaker, text, turn: m.role === 'user', tokens: estimateTokens(`${speaker}: ${text}`), line, whole: true };
   });
+}
+
+/**
+ * How many messages the parts done so far stand for whole (D468): up to the
+ * last entry of the part just finished, less that message when only its first
+ * pieces are done.
+ */
+export function wholeLines(part, before = 0) {
+  const end = part?.at(-1);
+  if (!end || !Number.isInteger(end.line)) return before;
+  return Math.max(before, end.whole === false ? end.line : end.line + 1);
 }
 
 /** The entries as one transcript. */
@@ -84,10 +99,13 @@ function cutMessage(entry) {
   const near = [before, after].filter((i) => i > 0 && i < entry.text.length - 1)
     .sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
   const at = near ?? middle;
-  const make = (speaker, text, turn) => ({ speaker, text, turn, tokens: estimateTokens(`${speaker}: ${text}`) });
+  // The same message either way; only the last piece finishes it.
+  const make = (speaker, text, turn, whole) => ({
+    speaker, text, turn, tokens: estimateTokens(`${speaker}: ${text}`), line: entry.line, whole,
+  });
   return [
-    make(entry.speaker, `${entry.text.slice(0, at)}\n[This message continues in the next part.]`, entry.turn),
-    make(`${entry.speaker.replace(/ \(continued\)$/, '')} (continued)`, entry.text.slice(at).replace(/^\s+/, ''), false),
+    make(entry.speaker, `${entry.text.slice(0, at)}\n[This message continues in the next part.]`, entry.turn, false),
+    make(`${entry.speaker.replace(/ \(continued\)$/, '')} (continued)`, entry.text.slice(at).replace(/^\s+/, ''), false, entry.whole),
   ];
 }
 

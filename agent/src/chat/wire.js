@@ -208,31 +208,57 @@ function disarmBlocks(content) {
  * line after it is a user line of its own, unless `ask` names the question
  * that comes next.
  */
-export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null } = {}) {
+export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null, ends = null } = {}) {
   const out = [];
   let pending = [];
+  // Which stored message each line sent ends with (D468), into `ends` when
+  // asked: a compaction that finished only its first lines covers up to there.
+  // A record rides on the line after its reply, so that line ends with it; a
+  // reply sent as several rounds ends on its last; the asked question on none.
+  const ended = (id) => { if (ends) ends.push(id ?? null); };
+  let last = null;
   for (const m of list) {
+    last = m.id ?? null;
     // A reply whose rounds were kept as sent goes back as them (D463).
     if (m.role === 'assistant' && replaysSent(m, { thinking, binding })) {
-      for (const line of m.sent) out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+      m.sent.forEach((line, i) => {
+        out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+        ended(i === m.sent.length - 1 ? last : null);
+      });
       continue;
     }
     if (m.role === 'assistant') {
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
       const content = withEvidence(m, { thinking, describedBy });
-      if (content) out.push({ role: 'assistant', content });
+      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last); }
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
     // The records first, then the line's own update (D462), then its words.
     const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
     out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
+    ended(last);
     pending = [];
   }
-  if (ask !== undefined) out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask });
-  else if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
+  if (ask !== undefined) { out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask }); ended(null); }
+  else if (pending.length) { out.push({ role: 'user', content: pending.join('\n\n') }); ended(last); }
   return out;
+}
+
+/**
+ * The stored messages a compaction of the first `covered` lines it sent stands
+ * for (D468): every message of `tail` up to the one the last of those lines
+ * ends with (`ends`, from `carryRecords`), asides between them included. None
+ * when no such line ends on a message.
+ */
+export function coversUpTo(tail, ends, covered) {
+  for (let i = Math.min(covered, ends?.length ?? 0) - 1; i >= 0; i -= 1) {
+    if (!ends[i]) continue;
+    const at = tail.findIndex((m) => m.id === ends[i]);
+    if (at >= 0) return tail.slice(0, at + 1).map((m) => m.id);
+  }
+  return [];
 }
 
 /**
@@ -272,7 +298,7 @@ export function insertUpdate(content, update) {
  * With `ask`, the question a headless turn adds, carrying the last reply's
  * record in front of it.
  */
-export function wireMessages(session, { thinking = false, ask } = {}) {
+export function wireMessages(session, { thinking = false, ask, ends = null } = {}) {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
   // A collapsed run's description goes on the wire from the next compaction
   // on (D464): sent before it, it would change a line already sent, and the
@@ -286,5 +312,5 @@ export function wireMessages(session, { thinking = false, ask } = {}) {
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length));
   // The model the conversation is on, which a reply's kept rounds go back to (D463).
   const binding = session?.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return carryRecords(sent, { thinking, describedBy, binding, ...(ask !== undefined ? { ask } : {}) });
+  return carryRecords(sent, { thinking, describedBy, binding, ends, ...(ask !== undefined ? { ask } : {}) });
 }

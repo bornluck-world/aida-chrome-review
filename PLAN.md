@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Partway compaction kept — 2026-11-24
+
+Settled in [D468](SUMMARIZE.md#d468). A compaction in parts that fails or is
+stopped keeps the parts done; the next one carries on from there.
+
 ### Compact to fit the next model — 2026-11-24
 
 Settled in [D467](SUMMARIZE.md#d467). Too big for the model it goes to, a

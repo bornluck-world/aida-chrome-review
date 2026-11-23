@@ -137,7 +137,7 @@ test('compacting no longer empties the transcript', () => {
   const from = panelJs.indexOf('async function compactChat');
   const body = panelJs.slice(from, panelJs.indexOf('\nlet autoCompacted', from));
   assert.ok(!/messages\.length = 0/.test(body), 'the archive must survive a compaction');
-  assert.match(body, /covers: tail\.map\(\(m\) => m\.id\)/, 'the group says which lines it stands for');
+  assert.match(body, /covers: covered\.map\(\(m\) => m\.id\)/, 'the group says which lines it stands for');
   assert.match(body, /previous: previous\?\.id \?\? null/, 'and which summary it was built on');
   // Superseded rather than appended: the summariser can see the previous
   // summary now, so stacking them would send the same facts twice.

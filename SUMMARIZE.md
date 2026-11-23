@@ -464,6 +464,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D465](#d465) | The time is no longer sent with every message: a `current_time` tool, offered with the scheduling tools, gives the local time, weekday and time zone when a task needs it. A question with nothing to be told is stored with an empty update, so a retry sends it the same way | 2026-11-24 |
 | [D466](#d466) | Past half the window, a turn shrinks only its own older tool results: since D463 the history carried earlier turns' results as sent, and shrinking them changed lines already sent, so every turn from 50% to the 70% compaction missed the cache from there | 2026-11-24 |
 | [D467](#d467) | A conversation too big for the model it goes to (moved from a 1M-window model to a 200k or 500k one) is compacted on the next Send before the message goes, in as many parts as that model needs, the Compact button saying `part 2/5`; one that cannot be compacted is not sent and says why. Scheduled prompts, agent tasks and the API fit first too; a fallback too small for the conversation is not moved to | 2026-11-24 |
+| [D468](#d468) | A compaction in parts that fails or is stopped partway keeps the parts it finished: their summary stands for the messages they covered, the rest stays as it was, and the next compaction carries on from there instead of starting again. A message stays unsent until the conversation fits | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26244,3 +26245,49 @@ Checked:
   `compact-lock.test.js` updated for `compactChat`'s answer and the frame's
   progress.
 - Full agent suite: 2,703 passing, 0 failing.
+
+## D468
+
+**A compaction stopped partway keeps the parts done.** 2026-11-24.
+
+Asked: a compaction in five parts that fails on part 4, or is stopped there —
+do parts 1–3 stay? They did not: nothing was kept unless every part was done
+(D434), and the next try began again at part 1, paying for the same parts
+twice. Each part is written from the summary before it, so the summary after
+part 3 already stands for every message parts 1–3 finished, and for those
+alone. It is kept now.
+
+- **What is kept** (`compactTranscript`): on a failure or a Stop after at least
+  one part, the last summary written and how many of the lines sent it
+  finished (`covered`). A transcript entry carries its line and whether it is
+  the whole message or its last piece (`transcriptEntries`, `wholeLines`), so a
+  message cut across parts whose first piece alone was done is not counted.
+  A failure on the first part keeps nothing, as before.
+- **Which messages that is:** `carryRecords` (agent) and `forWire` (panel) say
+  which stored message each line sent ends with (`ends`). A reply's record
+  rides on the next user line, so a reply that ran things ends there; asides
+  between are covered with their neighbours (`coversUpTo`). The two are
+  checked against each other on the same conversations.
+- **The panel** sends `keepParts: true`; `/chat/compact` then answers a partial
+  result as `{ summary, covered, parts, of, incomplete: { error, detail } }`.
+  Any caller that does not ask is refused as before, since it would put the
+  summary over every message it sent. The compaction record covers those
+  messages only; the note says *Compacted the first N messages (3 of 5 parts)
+  and kept them; the rest could not be done: … Compacting again carries on
+  from there.* `compactChat` still answers false, so a Send waiting to fit
+  (D467) does not go.
+- **A stored conversation** (`compactStoredSession`: the Chat List's Compact,
+  a task's follow-up, the fit for scheduled and agent turns) saves the same
+  record and answers the failure with the kept part said in its detail. A
+  turn fitted first goes on what is stored after it.
+
+Checked:
+- **Test** (`compact-split.test.js`): part 2 of 4 fails — the record covers
+  part 1's messages with part 1's summary, the detail says so, and compacting
+  again reads from that summary over the other twelve messages only, chained
+  to the first record; a Stop on part 2 keeps part 1; a failure on part 1
+  keeps nothing; half of one cut message is not covered; `/chat/compact`
+  answers the parts done only with `keepParts`; the panel's wiring.
+- `wire-parity.test.js`: the line ends agree between agent and panel on every
+  conversation, a reply with a record ending on the line after it.
+- Full agent suite: 2,717 passing, 0 failing.

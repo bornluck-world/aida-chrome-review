@@ -23,11 +23,11 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo } from '../chat/wire.js';
 import { headKey, newHead, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
-  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
+  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
 import { log } from '../logger.js';
 
@@ -479,7 +479,8 @@ export async function fitForModel(ctx, session, provider, model) {
   const done = await compactStoredSession(ctx, session.id, { provider: provider.name, model });
   if (done?.error) {
     log.warn('compact_to_fit_failed', { sessionId: session.id, provider: provider.name, model, error: done.error, detail: done.detail });
-    return session;
+    // The parts done were kept (D468): the turn goes on what is stored now.
+    return done.compaction ? (ctx.sessions.get(session.id) ?? session) : session;
   }
   return ctx.sessions.get(session.id) ?? session;
 }
@@ -1799,8 +1800,11 @@ async function compactTranscript(ctx, body) {
    * the second, and a part still too big divided the same way. Measured
    * first; and a model that refuses a part as too long all the same (the
    * estimate is not its own count) has that part divided and asked again.
-   * Nothing is kept unless every part is done: a summary of half the
-   * conversation would stand for all of it.
+   * A part that fails, or a Stop, ends it there, and the parts already done
+   * are kept (D468): each was written from the summary before it, so the last
+   * one stands for every message they finished, and only those — `partial`,
+   * with how many (`covered`). The rest is left as it was, and the next
+   * compaction carries on from it instead of starting again.
    */
   const window = contextWindowFor(provider, model);
   const earlierTokens = earlier ? estimateTokens(earlier) : 0;
@@ -1810,6 +1814,7 @@ async function compactTranscript(ctx, body) {
   let answer;
   let written = earlier;
   let done = 0;
+  let covered = 0;
   let derailedSplits = 0;
   try {
     while (parts.length) {
@@ -1842,11 +1847,14 @@ async function compactTranscript(ctx, body) {
           detail: halves && !asked.endedEarly
             ? `It is too long for ${model ?? provider.name} even in ${SUMMARY_PARTS_MAX} parts. ${asked.detail ?? ''}`.trim()
             : more ? `Part ${done + 1} of ${done + parts.length}: ${asked.detail ?? ''}`.trim() : asked.detail,
+          // What the finished parts wrote, for the messages they finished (D468).
+          ...(done > 0 && covered > 0 ? { partial: { summary: written, parts: done, covered, of: done + parts.length } } : {}),
         };
         break;
       }
       written = asked.summary;
       done += 1;
+      covered = wholeLines(part, covered);
       parts.shift();
     }
     if (!answer) answer = { summary: written, parts: done };
@@ -1862,7 +1870,19 @@ async function compactTranscript(ctx, body) {
       ctx.live?.announceActivity?.(sessionId, 'compact');
     }
   }
-  if (answer.error) return { status: answer.status, error: answer.error, detail: answer.detail };
+  if (answer.error) {
+    if (answer.partial) {
+      log.info('chat_compacted_partly', {
+        provider: provider.name, model, messages: body.messages.length, covered: answer.partial.covered, parts: answer.partial.parts, of: answer.partial.of, error: answer.error,
+      });
+    }
+    return {
+      status: answer.status,
+      error: answer.error,
+      detail: answer.detail,
+      ...(answer.partial ? { partial: { ...answer.partial, model, provider: provider.name } } : {}),
+    };
+  }
 
   log.info('chat_compacted', { provider: provider.name, model, messages: body.messages.length, chars: answer.summary.length, parts: answer.parts });
   // Which model wrote it, so the compaction record can say. A summary that
@@ -1890,7 +1910,9 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     return refuse(409, 'turn_running', 'A turn is running in it. Compact it when the turn ends.');
   }
   const tail = liveTail(session);
-  const messages = wireMessages(session, { thinking: true });
+  // Which stored message each line ends with, for a compaction that finishes only its first ones (D468).
+  const ends = [];
+  const messages = wireMessages(session, { thinking: true, ends });
   if (tail.length === 0 || messages.length === 0) return refuse(409, 'nothing_to_compact', 'Everything in it is in the summary already.');
   const writer = provider ?? session.provider;
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
@@ -1904,7 +1926,11 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     id,
     sessionId,
   });
-  if (done.error) return refuse(done.status, done.error, done.detail);
+  // Stopped or failed partway (D468): the parts done are kept for the messages
+  // they finished, and it is still answered as the failure it is, saying so.
+  const partly = done.error && done.partial ? coversUpTo(tail, ends, done.partial.covered) : [];
+  if (done.error && partly.length === 0) return refuse(done.status, done.error, done.detail);
+  const written = partly.length ? { ...done.partial, covers: partly } : { ...done, covers: tail.map((m) => m.id) };
 
   // Read again: a rename or a setting may have landed while it was written.
   const now = ctx.sessions.get(sessionId);
@@ -1914,20 +1940,24 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const group = {
     id: `k-${randomUUID()}`,
     at: Date.now(),
-    covers: tail.map((m) => m.id),
+    covers: written.covers,
     previous: previous?.id ?? null,
-    summary: done.summary,
-    provider: done.provider,
-    ...(done.model ? { model: done.model } : {}),
+    summary: written.summary,
+    provider: written.provider,
+    ...(written.model ? { model: written.model } : {}),
     // How many requests it took, when one was not enough (D434).
-    ...(done.parts > 1 ? { parts: done.parts } : {}),
+    ...(written.parts > 1 ? { parts: written.parts } : {}),
   };
-  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: done.summary });
+  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary });
   await ctx.sessions.flush(sessionId);
   ctx.live?.announce?.(sessionId, saved.at, null);
   // Short-term memory's first line is the summary (D399).
   ctx.live?.announceActivity?.(sessionId, 'memory');
-  log.info('session_compacted', { id: sessionId, covers: group.covers.length });
+  log.info('session_compacted', { id: sessionId, covers: group.covers.length, ...(partly.length ? { partly: true } : {}) });
+  if (partly.length) {
+    const kept = `The first ${partly.length} message${partly.length === 1 ? '' : 's'} (${written.parts} of ${written.of} parts) were compacted and kept; compacting again carries on from there.`;
+    return { ...refuse(done.status, done.error, `${done.detail ?? ''} ${kept}`.trim()), compaction: group, replaced: group.covers.length };
+  }
   return { ok: true, compaction: group, replaced: group.covers.length };
 }
 
@@ -2124,6 +2154,14 @@ export function chatRoutes(ctx) {
     }
 
     const done = await compactTranscript(ctx, req.body);
+    // Stopped or failed partway (D468), to a caller that keeps what was done
+    // (`keepParts`): the finished parts' summary, for the first `covered`
+    // messages it sent, and why the rest was not done. Any other caller is
+    // refused as before — it would put this summary over every message.
+    if (done.error && done.partial && req.body.keepParts === true) {
+      const { summary, covered, parts, of, model } = done.partial;
+      return res.json({ summary, replaced: covered, covered, model, parts, of, incomplete: { error: done.error, detail: done.detail } });
+    }
     if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
     res.json({ summary: done.summary, replaced: done.replaced, model: done.model, ...(Number.isInteger(done.parts) ? { parts: done.parts } : {}) });
   });
