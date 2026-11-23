@@ -51,6 +51,8 @@ export const MSG = {
   SESSION_COMPACT: 'aida/sessionCompact',
   // Overview's Apply (D469): what waits for the next compaction, put into effect now.
   SESSION_APPLY: 'aida/sessionApply',
+  // Overview's Discard (D471): the held ticks cancelled.
+  SESSION_DISCARD: 'aida/sessionDiscard',
   // Say what one command established, so the panel can drop its output.
   CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
   // Draft an instruction for a conversation from what it has done, for an

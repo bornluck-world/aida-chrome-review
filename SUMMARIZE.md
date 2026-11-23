@@ -467,6 +467,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D468](#d468) | A compaction in parts that fails or is stopped partway keeps the parts it finished: their summary stands for the messages they covered, the rest stays as it was, and the next compaction carries on from there instead of starting again. A message stays unsent until the conversation fits | 2026-11-24 |
 | [D469](#d469) | Overview lists what waits for the next compaction (the rung the run holds, runs collapsed since, edits told as updates) and offers *Apply now · resets the cache*: the next message is composed fresh, on the rung then chosen, with no summary and one fresh cache write | 2026-11-24 |
 | [D470](#d470) | Overview has a Refresh beside *Sent to the model*: it reads the conversation's cache run again from the agent, then Now, Agents and the request, and redraws the waiting line and the rung picker | 2026-11-24 |
+| [D471](#d471) | Ticks are held until Apply while a cache run is going: Tools, Skills, the four house-tool boxes, agents and the rung are saved as pending, every turn keeps the applied settings, and the model is told in an `[update]` at once. Only Apply, a compaction or another model breaks the cache. Overview lists what is held, with Apply and Discard; the tabs draw the held ticks and say so | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26383,3 +26384,73 @@ Checked:
 - **Test** (`cache-apply.test.js`): the button, its handler, the read before
   the preview, and the label while it runs.
 - Full agent suite: 2,728 passing, 0 failing.
+
+## D471
+
+**Settings held until Apply.** 2026-11-24.
+
+Asked: hold the settings until Apply. Then, as the plan was reviewed: the
+`[update]` note exists so a change can reach the model without breaking the
+cache, so it is still sent; what is held is the change's being in effect. The
+choices taken: tools, skills, the house-tool ticks, agents, the rung and text
+edits all covered; a tool unticked and held still runs; a compaction applies
+what is held; Apply and Discard both offered.
+
+- **Held** (`holdSettings`, store.js): while the conversation has a cache run
+  (`session.head`), a save of `tools`, `skills`, `agents`, `autoAgents`,
+  `autoTasks`, `autoMemory` or `autoBoard` goes to `session.pending` rather
+  than to its field; one put back to the applied value leaves it. With no run
+  — a new conversation, or right after Apply — there is nothing to hold and
+  it applies at once. A save cannot send `pending` itself. Held ticks move
+  `metaAt`, so every device draws them.
+- **The turn** keeps the applied settings, so the tool list, the system text
+  and the key are the run's, and the cache holds. A held untick still runs:
+  the tools' own checks read the applied settings. A held tick on cannot be
+  called until Apply: the model can only call what is in its list.
+- **Told at once** (`heldOf`, `updateFor`'s `held`): the skills part as it
+  will be, so a skill ticked on is followed from the next message and one
+  ticked off is dropped; and a notice — *Pending — settings the user changed,
+  in effect once the user presses Apply (or at the next compaction)*, naming
+  tools turned off (still work; not to be used unless asked), tools turned on
+  (cannot be called yet), agents removed (can still be asked) and agents
+  attached (cannot be asked yet). Told once per change; a change cancelled
+  (Discard, or ticked back) is told too. Edits to the instruction, memory or
+  working directory go as updates as before.
+- **The rung:** the picker is free again (D464 had it greyed). A rung chosen
+  is saved as the conversation's, and the turns keep the run's rung until
+  Apply; the hover says so.
+- **In effect at:** Apply (the held ticks into their fields, the head dropped);
+  a compaction, saved by a panel (more covering groups) or written by the
+  agent (`compactStoredSession`); another model or provider saved; and, for a
+  reset nothing else caught, the next turn (`turnHead` brings them in before
+  it composes a fresh head). After an Apply, the updates on earlier lines are
+  not sent again (`updatesAfter`, `applied.at`): the fresh head has what they
+  said. Agent and panel builders agree (wire-parity).
+- **Overview:** *held until Apply (or the next compaction):* with the held
+  ticks against the applied ones and the rung (`held` from the preview: `tools
+  off: …`, `skills on: …`, `agents attached or switched on: …`, `effort: low →
+  high`), the edits told as updates, and collapsed runs; then **Apply · resets
+  the cache** and **Discard** (`/sessions/:id/discard`: the held ticks
+  cleared, the rung chosen again at the run's). The reset line stays for
+  another model, a compaction, an Apply, or nothing sent yet.
+- **The tabs** (Tools, Skills, Agents, Memory, Scheduler) draw the ticks as
+  they will be (`ticked()`), with a note in each that changes there are held
+  until Apply and that the model is told now. Saves take the agent's answer,
+  so a tick shows as held or applied as it was saved.
+- **The model's own agent tools** (`add_agent`, `update_agent`,
+  `remove_agent`) are not held: asked for in the chat, they are in effect at
+  once and reset the cache on the next message, as before. They build on the
+  held agent rows, so neither edit is lost.
+
+Checked:
+- **Test** (`cache-hold.test.js`, 8): with no run a tick applies; in a run an
+  untick is held, the next message has the same tools and system, carries the
+  notice once, and a call to a held-off tool still runs; ticked back, the
+  cancellation is told; Apply brings it in with no old updates sent; Discard
+  keeps the applied ticks and the run; a compaction and another model bring
+  it in; the rung is held and listed; `holdSettings` and the helpers; PATCH
+  refuses `pending`; the panel's tabs, note, Overview, Discard and wiring.
+- `wire-parity.test.js`: updates before an Apply are not sent, the same in
+  both builders. `cache-apply.test.js` and `cache-head.test.js` updated: an
+  untick is held, not a reset; the picker is free.
+- Full agent suite: 2,740 passing, 0 failing.

@@ -797,6 +797,11 @@ export async function applySession(id) {
   return request(`/sessions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: {} });
 }
 
+/** Cancel the conversation's held ticks (D471). Answers `{ session }`. */
+export async function discardSession(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/discard`, { method: 'POST', body: {} });
+}
+
 /** Run a command from this conversation again, from its card (D318). */
 /** A conversation's queue (D459): its queued agent tasks, and what waits for its next turn. */
 export async function getQueue(id) {

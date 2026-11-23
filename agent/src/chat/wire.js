@@ -208,7 +208,11 @@ function disarmBlocks(content) {
  * line after it is a user line of its own, unless `ask` names the question
  * that comes next.
  */
-export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null, ends = null } = {}) {
+export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null, ends = null, updatesAfter = null } = {}) {
+  // A line's update from before the last Apply is not sent (D471): the head
+  // composed since has everything it told, and the cache was written fresh.
+  const updateOf = (m) => (typeof m.update === 'string' && m.update
+    && !(Number.isFinite(updatesAfter) && Number.isFinite(m.at) && m.at <= updatesAfter) ? m.update : null);
   const out = [];
   let pending = [];
   // Which stored message each line sent ends with (D468), into `ends` when
@@ -236,7 +240,8 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask, 
     }
     const content = withEvidence(m, { thinking, describedBy });
     // The records first, then the line's own update (D462), then its words.
-    const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
+    const update = updateOf(m);
+    const lead = [...pending, ...(update ? [update] : [])];
     out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
     ended(last);
     pending = [];
@@ -315,5 +320,5 @@ export function wireMessages(session, { thinking = false, ask, ends = null } = {
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length));
   // The model the conversation is on, which a reply's kept rounds go back to (D463).
   const binding = session?.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return carryRecords(sent, { thinking, describedBy, binding, ends, ...(ask !== undefined ? { ask } : {}) });
+  return carryRecords(sent, { thinking, describedBy, binding, ends, updatesAfter: session?.applied?.at ?? null, ...(ask !== undefined ? { ask } : {}) });
 }

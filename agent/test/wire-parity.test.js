@@ -43,6 +43,15 @@ function panelWire(session, { thinking = false, ends = null } = {}) {
 }
 
 const conversations = {
+  'updates before an Apply are not sent, those after are (D471)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'one', at: 10, update: '[update] old\n[/update]' },
+      { id: 'm-2', role: 'assistant', content: 'a', at: 11 },
+      { id: 'm-3', role: 'user', content: 'two', at: 30, update: '[update] new\n[/update]' },
+    ],
+    compactions: [],
+    applied: { at: 20, through: null },
+  },
   'a run collapsed, then Apply (D469)': {
     messages: [
       { id: 'm-1', role: 'user', content: 'build it' },
@@ -316,4 +325,10 @@ test('a reply kept as sent goes back as its rounds, to its own model only, never
   // A compaction reads the words.
   const summarised = wireMessages(session, { thinking: true });
   assert.equal(summarised.filter((m) => m.role === 'assistant').every((m) => typeof m.content === 'string'), true);
+});
+
+test('an Apply drops the updates said before it from the wire (D471)', () => {
+  const sent = JSON.stringify(wireMessages(conversations['updates before an Apply are not sent, those after are (D471)']));
+  assert.doesNotMatch(sent, /old/);
+  assert.match(sent, /new/);
 });

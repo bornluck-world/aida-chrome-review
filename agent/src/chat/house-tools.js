@@ -16,6 +16,24 @@ import {
   readBoardFor, changeLayer, changeGenerator, changeSize, changeTray, addToBoard,
 } from './board-tools.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { withPending } from '../sessions/store.js';
+
+/**
+ * A conversation's agent rows as the model changes them (D471): the held
+ * rows when the user has changed them and not applied, so neither edit is
+ * lost; written as applied, with the held rows cleared, since the model's own
+ * change goes into effect at once.
+ */
+const rowsOf = (session) => {
+  const shown = withPending(session);
+  return Array.isArray(shown?.agents) ? shown.agents : [];
+};
+const writeRows = (session, next) => {
+  const pending = session?.pending && Object.hasOwn(session.pending, 'agents')
+    ? (({ agents: _held, ...rest }) => (Object.keys(rest).length ? rest : null))(session.pending)
+    : undefined;
+  return { agents: next, ...(pending !== undefined ? { pending } : {}) };
+};
 
 /** How far back an attached picture still counts as chosen for `reference_images` (D408). */
 const ATTACHED_ALLOWED = 100;
@@ -565,7 +583,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (!session) return done({ status: 'missing', detail: 'This conversation is gone.' }, 'Not added');
       if (session.autoAgents !== true) return done({ status: 'refused', detail: 'Adding agents is switched off for this conversation.' }, 'Not added');
       const { maxAttached } = agentLimits(ctx.config);
-      const rows = Array.isArray(session.agents) ? session.agents : [];
+      const rows = rowsOf(session);
       if (rows.length >= maxAttached) {
         return done({ status: 'limit', detail: `This conversation already has ${maxAttached} agents.` }, 'Not added: the agents are full');
       }
@@ -615,7 +633,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
 
       const metaAtBefore = session.metaAt;
       const next = [...rows, { id: child.id, provider: null, model: null }];
-      ctx.sessions.update(session.id, { agents: next });
+      ctx.sessions.update(session.id, writeRows(session, next));
       await announceSettings(ctx, session.id, metaAtBefore);
       refresh();
 
@@ -838,7 +856,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     if (session.autoAgents !== true) {
       return { refused: { status: 'refused', detail: `${verb} agents is switched off for this conversation.` } };
     }
-    return { session, rows: Array.isArray(session.agents) ? session.agents : [] };
+    return { session, rows: rowsOf(session) };
   };
   /** The row an `agent` name points at, by the same numbering `ask_agent` uses. */
   const rowOf = (session, rows, name) => {
@@ -847,7 +865,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
   };
   const saveRows = async (session, next) => {
     const metaAtBefore = session.metaAt;
-    ctx.sessions.update(session.id, { agents: next });
+    ctx.sessions.update(session.id, writeRows(session, next));
     await announceSettings(ctx, session.id, metaAtBefore);
     refresh();
     return attachedAgents(ctx, ctx.sessions.get(session.id));

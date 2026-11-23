@@ -1611,7 +1611,9 @@ function forWire(list, { thinking = false, binding = wireBinding(), ends = null,
     }
     const content = withEvidence(m, { thinking, describedBy });
     // The records first, then the line's own update (D462), then its words.
-    const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
+    // An update from before the last Apply is not sent (D471).
+    const stale = Number.isFinite(applied?.at) && Number.isFinite(m.at) && m.at <= applied.at;
+    const lead = [...pending, ...(typeof m.update === 'string' && m.update && !stale ? [m.update] : [])];
     out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
     ended(last);
     pending = [];
@@ -8349,6 +8351,9 @@ async function refreshSessionSettings() {
       autoMemory: next.autoMemory !== false,
       autoBoard: next.autoBoard === true,
       longOff: Array.isArray(next.longOff) ? next.longOff : null,
+      // The ticks held until Apply (D471), set on any device.
+      pending: next.pending && typeof next.pending === 'object' ? next.pending : undefined,
+      cacheRun: next.cacheRun ?? undefined,
     };
     renderAutoTicks();
     conversationSummary = session.shortMemory;
@@ -12065,17 +12070,16 @@ function renderChatEffort(providers, { carry = null } = {}) {
   // This conversation's own rung wins, when it has one. What the provider
   // stores is the default for a conversation that never chose — and it is
   // shared, so reading it here would show one session another's rung.
-  // Held until the next compaction while the conversation is on this model
-  // (D464): another rung would miss the cached history.
+  // The run's rung is held until Apply or the next compaction while the
+  // conversation is on this model (D464); the picker is free and shows the
+  // rung chosen, which is held until then (D471).
   const held = heldRun();
   const run = held && session.provider === provider && session.model === model ? held : null;
-  const effort = run
-    ? run.effort ?? offered.effort
-    : carry && efforts.includes(carry)
-      ? carry
-      : (session?.effort && session.provider === provider && session.model === model
-        ? session.effort
-        : offered.effort);
+  const effort = carry && efforts.includes(carry)
+    ? carry
+    : (session?.effort && session.provider === provider && session.model === model
+      ? session.effort
+      : run?.effort ?? offered.effort);
   select.innerHTML = '';
   // A stored rung the model does not offer is shown rather than silently
   // replaced — the same treatment the api provider's own row gives it, because
@@ -12090,11 +12094,11 @@ function renderChatEffort(providers, { carry = null } = {}) {
     option.selected = rung === effort;
     select.append(option);
   }
-  select.disabled = disabled || Boolean(run);
+  select.disabled = disabled;
   select.title = disabled
     ? 'This model has no reasoning effort to set'
-    : run
-      ? `Reasoning effort for ${model}: held at ${select.value} until the next compaction, so the cache holds. Compact, Apply in Overview, or pick another model, to change it`
+    : run?.effort && run.effort !== select.value
+      ? `Reasoning effort for ${model}: ${select.value} is held until you press Apply in Overview (or the next compaction); messages go at ${run.effort} until then, so the cache holds`
       : `Reasoning effort for ${model}`;
   if (!carry) appliedEffort = select.value;
   renderChatFast(providers, provider, model);
@@ -12531,9 +12535,10 @@ function renderSentBody() {
 }
 
 /**
- * What waits for the next compaction in this conversation's run of turns
- * (D469), as lines, or null when no run is held:
- * - the rung the run holds (the picker is greyed until a reset);
+ * What is held until Apply in this conversation's run of turns (D469, D471),
+ * as lines, or null when no run is held:
+ * - the ticks, agents and rung changed and not yet applied, as the preview
+ *   says them against what is applied (`held`);
  * - runs collapsed since the last compaction or Apply, still sent as they
  *   were first sent;
  * - what has been told as an `[update]` and is not yet in the system prompt
@@ -12543,8 +12548,7 @@ function waitingChanges() {
   const run = heldRun();
   if (!session?.id || !run) return null;
   const items = [];
-  // Not a change of yours: the picker is locked at the run's rung, and Apply frees it.
-  if (run.effort) items.push(`effort picker locked at ${run.effort} (Apply unlocks it)`);
+  if (lastPreview?.sessionId === session.id && Array.isArray(lastPreview.held)) items.push(...lastPreview.held);
   const covering = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
   const through = session.applied?.through ? compactions.findIndex((g) => g?.id === session.applied.through) : -1;
   const cut = Math.max(covering, through);
@@ -12562,19 +12566,28 @@ function waitingChanges() {
   for (const text of texts) {
     for (const hit of text.matchAll(/^Now — (?:the (\S+) tool \(|([^\n:]+):$)/gm)) told.add(hit[1] ? `the ${hit[1]} tool` : hit[2]);
   }
-  if (told.size) items.push(`told as an update, not yet in the system prompt: ${[...told].join(', ')}`);
+  if (told.size) items.push(`told as an update, in the system prompt from Apply: ${[...told].join(', ')}`);
   return items.length ? items : null;
 }
 
-/** Overview's waiting line and its Apply (D469). */
+/** Whether Discard has something to cancel (D471): held ticks, or a rung other than the run's. */
+function discardable() {
+  const run = heldRun();
+  const ticks = Boolean(session?.pending && Object.keys(session.pending).length);
+  const rung = Boolean(run?.effort && appliedEffort && appliedEffort !== run.effort);
+  return ticks || rung;
+}
+
+/** Overview's held line, its Apply and its Discard (D469, D471). */
 function renderWaiting() {
   const box = el('sentWaiting');
   if (!box) return;
   const apply = el('sentApply');
+  const discard = el('sentDiscard');
   /*
    * What resets the cache on the next message, when something does (D469):
-   * the ticks, agents, model or compaction the preview found, by name. No
-   * Apply then — the next message composes everything fresh anyway.
+   * another model, a compaction, an Apply, or nothing sent yet. No Apply then
+   * — the next message composes everything fresh anyway.
    */
   const resets = lastPreview?.sessionId === session?.id && lastPreview?.headReset && Array.isArray(lastPreview.resets)
     ? lastPreview.resets
@@ -12583,22 +12596,24 @@ function renderWaiting() {
     box.hidden = false;
     box.classList.add('is-reset');
     if (apply) apply.hidden = true;
+    if (discard) discard.hidden = true;
     el('sentWaitingText').textContent = `the next message resets the cache:\n${resets.map((x) => `  · ${x}`).join('\n')}`;
     return;
   }
   box.classList.remove('is-reset');
   if (apply) apply.hidden = false;
+  if (discard) discard.hidden = !discardable();
   const items = waitingChanges();
   box.hidden = !items;
   if (!items) return;
-  el('sentWaitingText').textContent = `waiting for the next compaction:\n${items.map((x) => `  · ${x}`).join('\n')}`;
+  el('sentWaitingText').textContent = `held until Apply (or the next compaction):\n${items.map((x) => `  · ${x}`).join('\n')}`;
 }
 
 /**
- * Put what waits into effect now (D469): the agent drops the conversation's
- * cached head, so the next message is composed fresh, with the rung then
- * chosen and every collapsed run described. One fresh cache write, no
- * summary.
+ * Put what is held into effect now (D469, D471): the agent applies the held
+ * ticks and drops the conversation's cached head, so the next message is
+ * composed fresh, with the rung then chosen and every collapsed run
+ * described. One fresh cache write, no summary.
  */
 async function applyWaiting() {
   if (!session?.id) return;
@@ -12612,14 +12627,57 @@ async function applyWaiting() {
     return;
   }
   if (session?.id !== id) return;
-  // No run is held now: the rung picker is free, and the next message starts a run.
-  const { cacheRun: _run, ...rest } = session;
-  session = { ...rest, applied: res.data.applied };
+  // No run is held now, and the ticks are the applied ones.
+  const { cacheRun: _run, ...rest } = withoutHeld(session);
+  session = { ...rest, ...(res.data.session ?? {}), applied: res.data.applied };
+  delete session.cacheRun;
   renderChatEffort(providerCache, { carry: shownEffort() });
+  redrawTicks();
   refreshSentBody();
 }
 
+/**
+ * Cancel what is held (D471): the agent clears the held ticks, and the rung
+ * picker goes back to the run's rung. The run goes on; the model is told on
+ * the next message that what was pending is not coming.
+ */
+async function discardWaiting() {
+  if (!session?.id) return;
+  const id = session.id;
+  const button = el('sentDiscard');
+  if (button) button.disabled = true;
+  const res = await send(MSG.SESSION_DISCARD, { id });
+  if (button) button.disabled = false;
+  if (!res.ok) {
+    notice(`Could not discard: ${explainReply(res)}`);
+    return;
+  }
+  if (session?.id !== id) return;
+  session = { ...withoutHeld(session), ...(res.data.session ?? {}) };
+  // The rung the run holds, chosen again and saved as the conversation's.
+  const run = heldRun();
+  if (run?.effort && appliedEffort !== run.effort) {
+    appliedEffort = run.effort;
+    session = { ...session, effort: run.effort };
+    send(MSG.SESSION_PATCH, { id, effort: run.effort }).catch(() => {});
+    renderChatEffort(providerCache, { carry: run.effort });
+  }
+  redrawTicks();
+  refreshSentBody();
+}
+
+/** Every tab's ticks drawn again, as applied and held (D471). */
+function redrawTicks() {
+  renderAutoTicks();
+  if (skillCatalog) {
+    renderSkills();
+    renderTools();
+  }
+  if (chatSection === 'agents') renderAgents();
+}
+
 el('sentApply')?.addEventListener('click', applyWaiting);
+el('sentDiscard')?.addEventListener('click', discardWaiting);
 
 /**
  * Draw the request the way the switch is set.
@@ -13305,7 +13363,9 @@ function renderAgents() {
   const host = el('agentList');
   if (!host) return;
   host.replaceChildren();
-  const rows = Array.isArray(session?.agents) ? session.agents : [];
+  // As they will be: a held change drawn, and saved on from there (D471).
+  const shown = ticked();
+  const rows = Array.isArray(shown?.agents) ? shown.agents : [];
   el('agentCount').textContent = agentCountText(rows, sessionList);
   tickAgentCount();
 
@@ -13436,7 +13496,8 @@ async function saveAgents(next) {
   const listed = sessionList.find((s) => s.id === id);
   if (listed) listed.agents = agents.length ? agents : null;
   if (session?.id !== id) return;
-  session = { ...session, agents: agents.length ? agents : null };
+  // The agent's answer: applied, or held until Apply (D471).
+  session = res.data && typeof res.data === 'object' ? { ...withoutHeld(session), ...res.data } : { ...session, agents: agents.length ? agents : null };
   renderAgents();
   afterTick();
 }
@@ -13458,22 +13519,62 @@ function autoTickOn(field, record) {
 }
 
 function renderAutoTicks() {
+  // As they will be, held ticks included (D471).
+  const shown = ticked();
   for (const [id, field] of autoTicks()) {
     const box = el(id);
     if (!box) continue;
-    box.checked = autoTickOn(field, session);
+    box.checked = autoTickOn(field, shown);
     box.disabled = !session;
+  }
+  renderHeldNotes();
+}
+
+/**
+ * The conversation with its held ticks laid over the applied ones (D471):
+ * what the tabs draw. The applied values stay on `session` itself, which is
+ * what every turn is sent with until Apply.
+ */
+function ticked() {
+  if (!session?.pending || typeof session.pending !== 'object') return session;
+  return { ...session, ...session.pending };
+}
+
+/**
+ * The conversation without its held ticks, before an answer from the agent
+ * is laid over it: an answer with none held carries no `pending` (D471).
+ */
+function withoutHeld(record) {
+  const { pending: _held, ...rest } = record ?? {};
+  return rest;
+}
+
+/** Each tab's note that its ticks are held until Apply (D471), while any are. */
+function renderHeldNotes() {
+  const held = Boolean(session?.pending && Object.keys(session.pending).length);
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+  for (const note of document.querySelectorAll('[data-held]')) {
+    note.hidden = !held;
+    note.textContent = held
+      ? 'Changes here are held until you press Apply in Overview, so the cache is kept. The model is told about them now.'
+      : '';
   }
 }
 
 async function saveAutoTick(field, on) {
   if (!session) return;
   const id = session.id;
-  session = { ...session, [field]: on };
+  // Drawn at once as chosen; the answer says whether it is held (D471).
+  const before = session;
+  session = { ...session, pending: { ...(session.pending ?? {}), [field]: on } };
   const res = await send(MSG.SESSION_PATCH, { id, [field]: on });
   if (!res.ok) {
     notice(`Could not save that: ${explainReply(res)}`);
-    if (session?.id === id) session = { ...session, [field]: !on };
+    if (session?.id === id) session = before;
+  } else if (session?.id === id) {
+    // An answer that says nothing of it is taken as applied.
+    const said = res.data && typeof res.data === 'object' && (Object.hasOwn(res.data, field) || Object.hasOwn(res.data, 'pending'));
+    session = { ...withoutHeld(session), ...(said ? res.data : { [field]: on }) };
   }
   if (session?.id !== id) return;
   renderAutoTicks();
@@ -14585,7 +14686,8 @@ el('skillTabSkills')?.addEventListener('click', () => setSkillShelf('skill'));
 function renderSkills() {
   if (!skillCatalog) return;
   const disabled = new Set(skillCatalog.disabled ?? []);
-  const chosen = session?.skills ?? null;
+  // As they will be, held ticks included (D471).
+  const chosen = ticked()?.skills ?? null;
   const forChat = (skillCatalog.skills ?? []).filter((s) => s.surfaces.includes('chat'));
 
   // What a conversation with no opinion actually gets: config's list and the
@@ -14885,10 +14987,13 @@ async function chooseSkills() {
   const picked = [...document.querySelectorAll('#capabilityList .section-item, #skillList .section-item')]
     .filter((row) => row.querySelector('input').checked)
     .map((row) => row.dataset.skill);
-  session = { ...session, skills: picked };
+  session = { ...session, pending: { ...(session.pending ?? {}), skills: picked } };
   renderSkills();
   const res = await send(MSG.SESSION_PATCH, { id: session.id, skills: picked });
-  if (res.ok) session = { ...session, ...res.data };
+  // The agent's answer: applied, or held until Apply (D471).
+  if (res.ok) session = { ...withoutHeld(session), ...res.data };
+  renderSkills();
+  renderHeldNotes();
   // After the save, so the preview composes with the skills now chosen (D469).
   afterTick();
 }
@@ -14910,7 +15015,8 @@ function renderTools() {
   host.replaceChildren();
 
   const all = skillCatalog.tools ?? [];
-  const chosen = session?.tools ?? null;
+  // As they will be, held ticks included (D471).
+  const chosen = ticked()?.tools ?? null;
   el('toolCount').textContent = chosen ? `${chosen.length} of ${all.length} chosen` : `${all.length} available`;
 
   for (const name of all) {
@@ -14968,7 +15074,7 @@ function boardToolRow() {
   const box = document.createElement('input');
   box.type = 'checkbox';
   box.id = 'boardAuto';
-  box.checked = session?.autoBoard === true;
+  box.checked = ticked()?.autoBoard === true;
   box.disabled = !session;
   box.addEventListener('change', () => saveAutoTick('autoBoard', box.checked));
   const text = document.createElement('span');
@@ -15188,10 +15294,13 @@ async function chooseTools() {
   const picked = [...document.querySelectorAll('#toolList .section-item[data-tool]')]
     .filter((row) => row.querySelector('input').checked)
     .map((row) => row.dataset.tool);
-  session = { ...session, tools: picked };
+  session = { ...session, pending: { ...(session.pending ?? {}), tools: picked } };
   renderTools();
   const res = await send(MSG.SESSION_PATCH, { id: session.id, tools: picked });
-  if (res.ok) session = { ...session, ...res.data };
+  // The agent's answer: applied, or held until Apply (D471).
+  if (res.ok) session = { ...withoutHeld(session), ...res.data };
+  renderTools();
+  renderHeldNotes();
   // After the save, so the preview composes with the tools now chosen (D469).
   afterTick();
 }

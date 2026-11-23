@@ -377,6 +377,7 @@ test('the panel draws each shelf into its own list, with Read on every row and R
     let skillShelf = 'capability';
     ${fn('setSkillShelf')}
     ${fn('renderSkills')}
+    ${fn('ticked')}
     ${fn('skillRow')}
     ${fn('installedFrom')}
     return { setSkillShelf, renderSkills, shelf: () => skillShelf };`);

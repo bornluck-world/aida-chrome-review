@@ -1095,6 +1095,8 @@
         when to use it comes from the conversation's own instruction.
       -->
       <section class="chat-section" id="chatAgentsPanel" hidden>
+        <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
+        <div class="held-note" data-held hidden></div>
         <!-- The Models tab's head, so Add sits where Add endpoint does. -->
         <div class="models-head agents-head">
           <div>
@@ -1149,6 +1151,8 @@
       </section>
 
       <section class="chat-section" id="chatToolsPanel" hidden>
+        <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
+        <div class="held-note" data-held hidden></div>
         <div class="section-head">
           <span>Tools</span>
           <span class="section-count" id="toolCount"></span>
@@ -1168,6 +1172,8 @@
         both, and Overview shows what either adds.
       -->
       <section class="chat-section" id="chatSkillPanel" hidden>
+        <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
+        <div class="held-note" data-held hidden></div>
         <div class="section-head">
           <span>Capabilities &amp; skills</span>
           <span class="section-count" id="skillCount"></span>
@@ -1213,6 +1219,8 @@
         line is always sent and never deleted.
       -->
       <section class="chat-section" id="chatMemoryPanel" hidden>
+        <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
+        <div class="held-note" data-held hidden></div>
         <div class="section-head">
           <span>Memory</span>
           <span class="section-count" id="memoryCount"></span>
@@ -1255,6 +1263,8 @@
         passes while the agent is off is missed, never sent late.
       -->
       <section class="chat-section" id="chatSchedulerPanel" hidden>
+        <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
+        <div class="held-note" data-held hidden></div>
         <!--
           The title and Add task, alone on one row that stays at the top of the
           section while the tasks scroll under it. The help below scrolls away:
@@ -1322,12 +1332,15 @@
           <span class="sent-size" id="sentSize"></span>
         </div>
         <div class="sent-tools" id="sentTools" hidden></div>
-        <!-- What waits for the next compaction, and Apply to put it into
-             effect now at the cost of one fresh cache write (D469). -->
+        <!-- What is held until Apply, Apply to put it into effect now at the
+             cost of one fresh cache write (D469, D471), and Discard. -->
         <div class="sent-waiting" id="sentWaiting" hidden>
           <div class="sent-waiting-text" id="sentWaitingText"></div>
           <button type="button" class="linky sent-apply" id="sentApply"
-            title="Put these into effect on the next message without compacting. The system prompt and tools are composed again and the cache is written fresh once">Apply now · resets the cache</button>
+            title="Put these into effect on the next message without compacting. The system prompt and tools are composed again and the cache is written fresh once">Apply · resets the cache</button>
+          <!-- Cancel the held ticks and rung; the cache run goes on (D471). -->
+          <button type="button" class="linky sent-apply sent-discard" id="sentDiscard" hidden
+            title="Cancel the held ticks, agents and rung. The settings stay as applied and the cache is kept">Discard</button>
         </div>
         <!-- A div, not a pre: the rendered view puts headings, lists and
              tables in here, and `pre` takes phrasing content. The source

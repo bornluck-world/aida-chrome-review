@@ -1111,6 +1111,16 @@ body.panel { min-width: 360px; }
   color: var(--accent);
   word-break: break-word;
 }
+/* A tab's ticks held until Apply (D471). */
+.held-note {
+  margin: 0 0 6px;
+  padding: 4px 6px;
+  border: 1px solid var(--warn);
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--warn);
+}
+.held-note[hidden] { display: none; }
 /* What waits for the next compaction, and its Apply (D469). */
 .sent-waiting {
   margin-top: 6px;
@@ -1129,6 +1139,8 @@ body.panel { min-width: 360px; }
   color: var(--warn);
 }
 .sent-apply:disabled { opacity: 0.5; cursor: default; }
+.sent-discard { margin-left: 10px; color: var(--muted); }
+.sent-apply[hidden] { display: none; }
 /*
   The switch between the two views.
 

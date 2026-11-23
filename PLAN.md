@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings held until Apply — 2026-11-24
+
+Settled in [D471](SUMMARIZE.md#d471). Ticks, agents and the rung are held
+while a cache run goes on and told to the model at once; Apply, a compaction or
+another model brings them into effect.
+
 ### Refresh in Overview — 2026-11-24
 
 Settled in [D470](SUMMARIZE.md#d470). A Refresh beside *Sent to the model*

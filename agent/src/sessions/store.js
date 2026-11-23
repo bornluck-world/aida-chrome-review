@@ -289,7 +289,69 @@ const metaOf = (s) => JSON.stringify([
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
   s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
   s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null,
+  // Held ticks are settings too: another device draws them (D471).
+  s.pending ?? null,
 ]);
+
+/**
+ * The settings a tick changes, held until Apply while a cache run is going
+ * (D471): what the tools and skills are, which agents, and the four
+ * house-tool ticks. Each with the value it has when it was never set.
+ */
+export const HELD_SETTINGS = {
+  tools: null,
+  skills: null,
+  agents: null,
+  autoAgents: false,
+  autoTasks: false,
+  autoMemory: true,
+  autoBoard: false,
+};
+
+const heldValue = (field, value) => JSON.stringify(value ?? HELD_SETTINGS[field]);
+
+/**
+ * A save's patch with the ticks it carries held (D471). While the
+ * conversation has a cache run (`session.head`), a tick goes to
+ * `session.pending` instead of its field, so every turn keeps the settings
+ * the run was composed with; one put back to the applied value leaves
+ * pending. With no run there is nothing to hold, and the patch is as it came.
+ */
+export function holdSettings(session, patch) {
+  if (!session?.head || !patch) return patch;
+  const fields = Object.keys(HELD_SETTINGS).filter((k) => Object.hasOwn(patch, k));
+  if (!fields.length) return patch;
+  const pending = { ...(session.pending ?? {}) };
+  const rest = { ...patch };
+  for (const field of fields) {
+    if (heldValue(field, patch[field]) === heldValue(field, session[field])) delete pending[field];
+    else pending[field] = patch[field];
+    delete rest[field];
+  }
+  return { ...rest, pending: Object.keys(pending).length ? pending : null };
+}
+
+/** The settings as they will be once the held ticks are applied (D471). */
+export function withPending(session) {
+  const pending = session?.pending;
+  if (!pending || typeof pending !== 'object') return session;
+  const out = { ...session };
+  for (const field of Object.keys(HELD_SETTINGS)) {
+    if (Object.hasOwn(pending, field)) out[field] = pending[field];
+  }
+  return out;
+}
+
+/** The patch that puts the held ticks into effect, and clears them (D471). */
+export function pendingPatch(session) {
+  const pending = session?.pending;
+  if (!pending || typeof pending !== 'object') return null;
+  const patch = { pending: null };
+  for (const field of Object.keys(HELD_SETTINGS)) {
+    if (Object.hasOwn(pending, field)) patch[field] = pending[field];
+  }
+  return patch;
+}
 
 /**
  * When it was last chatted in: the newest line's own time (`at`, stamped when
@@ -629,6 +691,13 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
       if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;
+      // The ticks held until Apply (D471), set by `holdSettings`; null clears them.
+      if (patch.pending === null) delete session.pending;
+      else if (patch.pending && typeof patch.pending === 'object' && !Array.isArray(patch.pending)) {
+        const pending = { ...patch.pending };
+        if (Array.isArray(pending.agents)) pending.agents = pending.agents.map(agentRow);
+        session.pending = pending;
+      }
       // Checked by the route; null puts each back to its default (D385).
       if (patch.imageModel === null || patch.imageModel === 'off') session.imageModel = patch.imageModel;
       else if (isModelRef(patch.imageModel)) session.imageModel = { provider: patch.imageModel.provider, model: patch.imageModel.model };

@@ -29,6 +29,10 @@ export const UPDATE_CLOSE = '[/update]';
 
 const digest = (text) => createHash('sha256').update(String(text ?? '')).digest('hex').slice(0, 16);
 
+/** Where `told` keeps what the model was last told of the held ticks (D471). */
+const HELD_KEY = 'held';
+export const HELD_CANCELLED = 'Pending — the user cancelled the settings changes they had not applied. The tools, skills and agents stay as they are now.';
+
 /**
  * What resets the head: everything else is an update.
  *
@@ -123,10 +127,17 @@ export function newHead(key, { systemParts, tools }, now = Date.now(), effort = 
  *
  * `told` is advanced only when the caller stores the update with its line.
  */
-export function updateFor(head, fresh, { clock = null } = {}) {
+export function updateFor(head, fresh, { clock = null, held = null } = {}) {
   const sources = sourcesOf(fresh.systemParts, fresh.tools);
   const told = { ...(head.told ?? {}) };
   const said = [];
+  // Settings the user changed and has not applied (D471), told once per
+  // change; their being cancelled is a change too.
+  const heldText = typeof held === 'string' ? held : '';
+  if (told[HELD_KEY] !== digest(heldText) && (heldText || told[HELD_KEY])) {
+    said.push(heldText || HELD_CANCELLED);
+    told[HELD_KEY] = digest(heldText);
+  }
   // A part the head had that is gone now (memory emptied) is a change too.
   const labels = [
     ...fresh.systemParts.map((p) => `part:${p.label}`),

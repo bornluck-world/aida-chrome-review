@@ -129,6 +129,10 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('instructionView')}
     ${source('autoTicks')}
     ${source('renderAutoTicks')}
+    // Held ticks laid over the applied ones (D471).
+    ${source('ticked')}
+    ${source('renderHeldNotes')}
+    ${source('withoutHeld')}
     // The count line and its countdown (D458), on a clock the test holds.
     const activeView = 'chat';
     const chatSection = 'agents';
@@ -309,6 +313,7 @@ test('saveAgents sends a rung and an hour-long cache only with a model the row c
     let sessionList = [];
     const { send, notice, explainReply, renderAgents, overviewOpen, refreshSentBody, MSG } = scope;
     const afterTick = () => {};
+    ${source('withoutHeld')}
     ${source('saveAgents')}
     return saveAgents;
   `)({
@@ -735,6 +740,7 @@ function liftSave({ list, own, reply = { ok: true, data: {} }, sessions = null }
     const afterTick = () => {};
     const renderAgents = () => { scope.drawn += 1; };
     const renderSessionPicker = () => { scope.picker += 1; };
+    ${source('withoutHeld')}
     ${source('saveAgents')}
     ${source('refreshAgentLinks')}
     return { saveAgents, refreshAgentLinks, get list() { return sessionList; } };

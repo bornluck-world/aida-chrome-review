@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
-import { isSessionId, isModelRef } from '../sessions/store.js';
+import { isSessionId, isModelRef, holdSettings, pendingPatch } from '../sessions/store.js';
 import { canMakeImages, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { readyOffered } from '../chat/ready.js';
@@ -746,6 +746,8 @@ export function sessionRoutes(ctx) {
     const invalid = (req.body?.head !== undefined ? 'head is the agent\'s own' : null)
       // Set by Apply (D469), never by a save.
       ?? (req.body?.applied !== undefined ? 'applied is the agent\'s own' : null)
+      // Held ticks are written by the hold below, never sent (D471).
+      ?? (req.body?.pending !== undefined ? 'pending is the agent\'s own' : null)
       ?? invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
@@ -785,7 +787,19 @@ export function sessionRoutes(ctx) {
     // settings too, and comparing only what fits in the frame is what kept
     // them from ever reaching another device (D235).
     const metaAtBefore = was?.metaAt;
-    const session = ctx.sessions.update(req.params.id, req.body);
+    // A tick while a cache run is going is held until Apply (D471).
+    let patch = holdSettings(was, req.body);
+    /*
+     * A compaction saved by a panel, or another model chosen, resets the cache
+     * anyway: the held ticks go into effect with it, now rather than at the
+     * next message, so every tab shows them applied (D471).
+     */
+    const covering = (list) => (Array.isArray(list) ? list.filter((g) => Array.isArray(g?.covers) && g.covers.length).length : 0);
+    const compacted = Array.isArray(req.body.compactions) && covering(req.body.compactions) > covering(was?.compactions);
+    const switched = ['provider', 'model'].some((k) => Object.hasOwn(req.body, k) && (req.body[k] ?? null) !== (was?.[k] ?? null));
+    const pendingNow = patch?.pending !== undefined ? patch.pending : was?.pending;
+    if ((compacted || switched) && pendingNow) patch = { ...patch, ...pendingPatch({ pending: pendingNow }) };
+    const session = ctx.sessions.update(req.params.id, patch);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
     /*
      * The write is queued rather than synchronous now, so the response waits

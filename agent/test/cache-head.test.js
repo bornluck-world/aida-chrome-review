@@ -209,7 +209,7 @@ test('the panel keeps a line\'s update: from the turn, on reopen, and shows the 
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panelJs, /case 'update': \{\n\s+const asked = messages\.find\(\(m\) => m\.id === event\.messageId && m\.role === 'user'\);/);
   assert.match(panelJs, /\.\.\.\(m\.role === 'user' && typeof m\.update === 'string' && m\.update \? \{ update: m\.update \} : \{\}\),/, 'kept on load');
-  assert.match(panelJs, /const lead = \[\.\.\.pending, \.\.\.\(typeof m\.update === 'string' && m\.update \? \[m\.update\] : \[\]\)\];/, 'sent after the records');
+  assert.match(panelJs, /const lead = \[\.\.\.pending, \.\.\.\(typeof m\.update === 'string' && m\.update && !stale \? \[m\.update\] : \[\]\)\];/, 'sent after the records');
   assert.match(panelJs, /if \(lastPreview\.update\) blocks\.push\(\['update · in front of your next message', lastPreview\.update\]\);/);
 });
 
@@ -341,7 +341,8 @@ test('the panel holds the rung while the run lasts and Overview names the run (D
   const { readFileSync } = await import('node:fs');
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panelJs, /const held = heldRun\(\);\n\s+const run = held && session\.provider === provider && session\.model === model \? held : null;/);
-  assert.match(panelJs, /select\.disabled = disabled \|\| Boolean\(run\);/);
+  // Free since D471: a rung chosen is held until Apply, not refused.
+  assert.match(panelJs, /select\.disabled = disabled;/);
   assert.match(panelJs, /cache run: since \$\{new Date\(run\.since\)\.toLocaleString\(\)\}/);
   assert.match(panelJs, /const covering = compactions\.reduce/, 'collapse waits for a compaction in the panel too');
 });

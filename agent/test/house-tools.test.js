@@ -849,6 +849,9 @@ test('each tab has its tick, drawn from the conversation and saved on change', a
     ${liftSource('autoTicks')}
     ${liftSource('autoTickOn')}
     ${liftSource('renderAutoTicks')}
+    ${liftSource('ticked')}
+    ${liftSource('renderHeldNotes')}
+    ${liftSource('withoutHeld')}
     ${liftSource('saveAutoTick')}
     return { renderAutoTicks, saveAutoTick, session: () => session, set: (s) => { session = s; } };
   `);

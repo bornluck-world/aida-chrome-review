@@ -114,7 +114,7 @@ const LIFTED = [
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
   'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
-  'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks',
+  'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks', 'ticked', 'renderHeldNotes',
 ];
 
 const PROVIDERS = [

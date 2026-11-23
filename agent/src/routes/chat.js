@@ -9,6 +9,7 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
 import { estimateTokens } from '../providers/tokenizer.js';
@@ -17,7 +18,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 // is shared between these two routes precisely so they cannot disagree about
 // what a message is; the count was left duplicated, and a transcript one
 // accepts and the other rejects is a conversation you can hold and never send.
-import { isSessionId, isModelRef } from '../sessions/store.js';
+import { isSessionId, isModelRef, pendingPatch, withPending } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
@@ -443,6 +444,13 @@ export function cacheRunOf(session, head = session?.head) {
   return { since: head.at, turns, effort: head.effort ?? null };
 }
 
+/** A conversation as `GET /sessions/:id` answers it: no head, its workdir and run (`withWorkdir` in sessions.js). */
+function withWorkdirOf(ctx, session) {
+  const { head: _head, ...shown } = session;
+  const cacheRun = cacheRunOf(session);
+  return { ...shown, workdir: sessionWorkdir(ctx.config, session.id), ...(cacheRun ? { cacheRun } : {}) };
+}
+
 /**
  * About how many tokens a conversation's next request takes (D467): its last
  * call's own count and answer when that reply is still sent, else its text.
@@ -557,31 +565,98 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
  */
 function turnHead(ctx, provider, requestSystem, session, model = null, { delegated = null, at = Date.now(), store = true, effort = null } = {}) {
   if (!session?.id) return { ...composeTurn(ctx, provider, requestSystem, session, model, { delegated }), update: null, told: null, fresh: true };
-  const current = ctx.sessions?.get?.(session.id) ?? session;
-  const now = composeTurn(ctx, provider, requestSystem, current, model, { delegated, clock: false });
-  const key = headKey({
+  let current = ctx.sessions?.get?.(session.id) ?? session;
+  const keyOf = (composed, of) => headKey({
     provider: provider.name,
     model,
-    tools: now.tools,
-    skills: now.used,
-    session: current,
+    tools: composed.tools,
+    skills: composed.used,
+    session: of,
     parentTools: delegated ? delegated.parentTools ?? [] : null,
   });
+  let now = composeTurn(ctx, provider, requestSystem, current, model, { delegated, clock: false });
+  let key = keyOf(now, current);
   // No clock in the update (D465): the model asks `current_time` when a task
   // needs the time, and nothing else is told it on every line.
   const clock = null;
   let head = current.head;
-  if (!head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools)) {
+  const stale = !head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools);
+  // A reset anyway — a compaction, another model — brings the held ticks in
+  // with it (D471): one fresh write for both. Stored when the turn is real;
+  // a preview composes as if.
+  if (stale && current.pending) {
+    const patch = pendingPatch(current);
+    if (store) current = ctx.sessions.update(session.id, patch) ?? current;
+    else current = { ...withPending(current), pending: undefined };
+    now = composeTurn(ctx, provider, requestSystem, current, model, { delegated, clock: false });
+    key = keyOf(now, current);
+  }
+  if (stale) {
     // What resets it, in words, for Overview (D469).
     const resets = resetReasons(head, key, { applied: current.applied ?? null, title: (id) => ctx.sessions?.get?.(id)?.title ?? null });
     // Dated by the question that starts it, so the run counts that question (D464).
     head = newHead(key, now, at, effort);
     if (store) ctx.sessions.update(session.id, { head });
     const update = clock ? updateFor(head, now, { clock }) : { text: null, told: head.told };
-    return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true, resets };
+    return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true, resets, held: [] };
   }
-  const update = updateFor(head, now, { clock });
-  return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: false };
+  /*
+   * Held ticks (D471): told now, in effect at Apply. The skills' text goes as
+   * it will be — a skill ticked on is followed from this message — and the
+   * tools and agents as a notice of what is pending, since the tool list the
+   * model can call stays the applied one until then.
+   */
+  const held = heldOf(ctx, provider, requestSystem, current, model, now, { delegated });
+  const withSkills = (parts) => (parts.some((p) => p.label === 'skills')
+    ? parts.map((p) => (p.label === 'skills' ? held.skills : p))
+    : [...parts, held.skills]);
+  const fresh = held.skills ? { ...now, systemParts: withSkills(now.systemParts) } : now;
+  const update = updateFor(head, fresh, { clock, held: held.notice });
+  return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: false, held: held.lines };
+}
+
+/**
+ * What a conversation's held ticks change (D471), against what is applied:
+ * the skills part as it will be, the notice the model is told, and the lines
+ * Overview lists. Nothing when nothing is held.
+ */
+function heldOf(ctx, provider, requestSystem, current, model, now, { delegated = null } = {}) {
+  if (!current?.pending) return { skills: null, notice: null, lines: [] };
+  const would = composeTurn(ctx, provider, requestSystem, withPending(current), model, { delegated, clock: false });
+  const names = (list) => list.map((t) => t.name);
+  const was = names(now.tools);
+  const will = names(would.tools);
+  const toolsOff = was.filter((n) => !will.includes(n)).sort();
+  const toolsOn = will.filter((n) => !was.includes(n)).sort();
+  const skillsOff = now.used.filter((s) => !would.used.includes(s)).sort();
+  const skillsOn = would.used.filter((s) => !now.used.includes(s)).sort();
+  const on = (list) => (Array.isArray(list) ? list : []).filter((a) => a && !a.off).map((a) => a.id);
+  const pendingAgents = Object.hasOwn(current.pending, 'agents') ? current.pending.agents : current.agents;
+  const agentsWere = on(current.agents);
+  const agentsWill = on(pendingAgents);
+  const title = (id) => ctx.sessions?.get?.(id)?.title || id;
+  const agentsOff = agentsWere.filter((id) => !agentsWill.includes(id)).map(title);
+  const agentsOn = agentsWill.filter((id) => !agentsWere.includes(id)).map(title);
+  const lines = [
+    ...(toolsOff.length ? [`tools off: ${toolsOff.join(', ')}`] : []),
+    ...(toolsOn.length ? [`tools on: ${toolsOn.join(', ')}`] : []),
+    ...(skillsOff.length ? [`skills off: ${skillsOff.join(', ')}`] : []),
+    ...(skillsOn.length ? [`skills on: ${skillsOn.join(', ')}`] : []),
+    ...(agentsOff.length ? [`agents removed or switched off: ${agentsOff.join(', ')}`] : []),
+    ...(agentsOn.length ? [`agents attached or switched on: ${agentsOn.join(', ')}`] : []),
+  ];
+  const told = [
+    ...(toolsOff.length ? [`- Tools the user turned off, which still work until then: ${toolsOff.join(', ')}. Do not use them unless the user asks.`] : []),
+    ...(toolsOn.length ? [`- Tools the user turned on, which cannot be called until then: ${toolsOn.join(', ')}.`] : []),
+    ...(agentsOff.length ? [`- Agents the user removed or switched off, which can still be asked until then: ${agentsOff.join(', ')}. Do not ask them unless the user asks.`] : []),
+    ...(agentsOn.length ? [`- Agents the user attached or switched on, which cannot be asked until then: ${agentsOn.join(', ')}.`] : []),
+  ];
+  const notice = told.length
+    ? `Pending — settings the user changed, in effect once the user presses Apply (or at the next compaction):\n${told.join('\n')}`
+    : null;
+  const skillsPart = would.systemParts.find((p) => p.label === 'skills') ?? null;
+  const skills = skillsOff.length || skillsOn.length ? (skillsPart ?? { label: 'skills', text: '', stable: true }) : null;
+  return { skills, notice, lines };
 }
 
 /**
@@ -1950,7 +2025,8 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     // How many requests it took, when one was not enough (D434).
     ...(written.parts > 1 ? { parts: written.parts } : {}),
   };
-  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary });
+  // The held ticks go into effect with it: a compaction resets the cache anyway (D471).
+  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary, ...(pendingPatch(now) ?? {}) });
   await ctx.sessions.flush(sessionId);
   ctx.live?.announce?.(sessionId, saved.at, null);
   // Short-term memory's first line is the summary (D399).
@@ -2036,7 +2112,7 @@ export function chatRoutes(ctx) {
       : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
     // From the conversation's cached head, as the next turn will send it, and
     // the update its question would carry (D462). Read only: nothing is stored.
-    const { system, systemParts, tools, used, trimmed, update, fresh, head, resets } = turnHead(ctx, provider, req.body?.system, session, model, { store: false, effort });
+    const { system, systemParts, tools, used, trimmed, update, fresh, head, resets, held } = turnHead(ctx, provider, req.body?.system, session, model, { store: false, effort });
     // A line the adapter puts ahead of everything — Claude's billing line on
     // its subscription — is the first part, and it is stable.
     const lead = provider.wireSystem ? provider.wireSystem('') : '';
@@ -2065,6 +2141,11 @@ export function chatRoutes(ctx) {
       headReset: Boolean(session?.id && fresh),
       // What resets it, in words: the ticks, agents, model or compaction (D469).
       resets: session?.id && fresh ? resets ?? [] : [],
+      // What is held until Apply (D471): the ticks against what is applied, and
+      // the rung chosen against the one the run holds.
+      held: session?.id && !fresh
+        ? [...(held ?? []), ...(head?.effort && effort && effort !== head.effort ? [`effort: ${head.effort} → ${effort}`] : [])]
+        : [],
       // The run of turns this head has been sent for (D464): since when, how
       // many questions, and the rung it holds.
       cacheRun: session?.id && head && !fresh ? cacheRunOf(session, head) : null,
@@ -2226,12 +2307,35 @@ export function chatRoutes(ctx) {
     }
     const compactions = Array.isArray(session.compactions) ? session.compactions : [];
     const applied = { at: Date.now(), through: compactions.at(-1)?.id ?? null };
-    const saved = ctx.sessions.update(sessionId, { head: null, applied });
+    // The held ticks go into effect with it (D471).
+    const held = pendingPatch(session);
+    const metaAtBefore = session.metaAt;
+    const saved = ctx.sessions.update(sessionId, { head: null, applied, ...(held ?? {}) });
     await ctx.sessions.flush(sessionId);
     // Every device on it reads it again: its rung is no longer held.
     ctx.live?.announce?.(sessionId, saved.at, null);
-    log.info('session_applied', { id: sessionId, through: applied.through });
-    res.json({ applied });
+    if (saved.metaAt !== metaAtBefore) ctx.live?.announceMeta?.(sessionId, { ...sessionMeta(saved), metaAt: saved.metaAt }, null);
+    log.info('session_applied', { id: sessionId, through: applied.through, held: held ? Object.keys(held).filter((k) => k !== 'pending') : [] });
+    res.json({ applied, session: withWorkdirOf(ctx, saved) });
+  });
+
+  /**
+   * Cancel the held ticks (D471): Overview's Discard. The settings stay as
+   * applied, the cache run goes on, and the model is told on the next message
+   * that what was pending is not coming.
+   */
+  router.post('/sessions/:id/discard', async (req, res) => {
+    const sessionId = req.params.id;
+    if (!isSessionId(sessionId)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    const session = ctx.sessions.get(sessionId);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${sessionId}.` });
+    if (!session.pending) return res.json({ session: withWorkdirOf(ctx, session) });
+    const metaAtBefore = session.metaAt;
+    const saved = ctx.sessions.update(sessionId, { pending: null });
+    await ctx.sessions.flush(sessionId);
+    if (saved.metaAt !== metaAtBefore) ctx.live?.announceMeta?.(sessionId, { ...sessionMeta(saved), metaAt: saved.metaAt }, null);
+    log.info('session_discarded', { id: sessionId });
+    res.json({ session: withWorkdirOf(ctx, saved) });
   });
 
   /**

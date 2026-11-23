@@ -148,13 +148,14 @@ test('Overview lists what waits and offers Apply; the rung and the reset line na
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
   assert.match(html, /id="sentWaiting" hidden/);
-  assert.match(html, /id="sentApply"[\s\S]{0,300}>Apply now · resets the cache<\/button>/);
+  assert.match(html, /id="sentApply"[\s\S]{0,300}>Apply · resets the cache<\/button>/);
   assert.match(panelJs, /function waitingChanges\(\)/);
-  assert.match(panelJs, /items\.push\(`effort picker locked at \$\{run\.effort\} \(Apply unlocks it\)`\)/);
-  assert.match(panelJs, /told as an update, not yet in the system prompt: /);
+  // The held ticks and rung as the preview says them (D471).
+  assert.match(panelJs, /if \(lastPreview\?\.sessionId === session\.id && Array\.isArray\(lastPreview\.held\)\) items\.push\(\.\.\.lastPreview\.held\);/);
+  assert.match(panelJs, /told as an update, in the system prompt from Apply: /);
   assert.match(panelJs, /const res = await send\(MSG\.SESSION_APPLY, \{ id \}\);/);
   assert.match(panelJs, /el\('sentApply'\)\?\.addEventListener\('click', applyWaiting\);/);
-  assert.match(panelJs, /Compact, Apply in Overview, or pick another model, to change it/);
+  assert.match(panelJs, /is held until you press Apply in Overview \(or the next compaction\); messages go at \$\{run\.effort\} until then/);
   assert.match(panelJs, /applied = typeof session === 'undefined' \? null : session\?\.applied \?\? null \} = \{\}\) \{/);
   const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
   assert.match(messages, /SESSION_APPLY: 'aida\/sessionApply',/);
@@ -164,7 +165,7 @@ test('Overview lists what waits and offers Apply; the rung and the reset line na
   assert.match(client, /request\(`\/sessions\/\$\{encodeURIComponent\(id\)\}\/apply`, \{ method: 'POST', body: \{\} \}\)/);
 });
 
-test('the preview names what resets the cache: a tick unticked, and ticked back the run returns (D469)', async (t) => {
+test('a tick unticked in a run is held, not a reset; ticked back it is not held (D469, D471)', async (t) => {
   const { agent, id, ask } = await setup(t);
   const patch = (body) => agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify(body) });
   // "Let the model manage tasks" on, then a run.
@@ -176,19 +177,20 @@ test('the preview names what resets the cache: a tick unticked, and ticked back 
   assert.deepEqual(first.resets, []);
   assert.ok(first.cacheRun);
   assert.ok(first.tools.includes('schedule_task'));
-  // Unticked: named, by the tools it takes away.
+  // Unticked: held, named by the tools it takes away, the run going on.
   assert.equal((await patch({ autoTasks: false })).status, 200);
   const unticked = await preview();
-  assert.equal(unticked.headReset, true);
-  assert.equal(unticked.resets.length, 1);
-  assert.match(unticked.resets[0], /^tools off: .*schedule_task/);
-  assert.equal(unticked.cacheRun, null, 'no run held: the panel frees the rung');
-  // Ticked back: the same head, its run and rung held again.
+  assert.equal(unticked.headReset, false);
+  assert.deepEqual(unticked.resets, []);
+  assert.equal(unticked.held.length, 1);
+  assert.match(unticked.held[0], /^tools off: .*schedule_task/);
+  assert.equal(unticked.cacheRun.since, first.cacheRun.since);
+  // Ticked back: nothing held.
   assert.equal((await patch({ autoTasks: true })).status, 200);
   const back = await preview();
   assert.equal(back.headReset, false);
-  assert.deepEqual(back.resets, []);
-  assert.equal(back.cacheRun.since, first.cacheRun.since);
+  assert.deepEqual(back.held, []);
+  assert.equal(agent.ctx.sessions.get(id).pending, undefined);
 });
 
 test('the reasons, in words: model, tools, skills, agents, compaction, and no head', async () => {
@@ -206,8 +208,8 @@ test('the reasons, in words: model, tools, skills, agents, compaction, and no he
 test('the panel asks the preview after a tick is saved, follows its run, and shows what resets the cache', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   // Saved first, then asked: before, the preview read the tools not yet saved.
-  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, tools: picked \}\);\n\s+if \(res\.ok\) session = \{ \.\.\.session, \.\.\.res\.data \};\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
-  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, skills: picked \}\);\n\s+if \(res\.ok\) session = \{ \.\.\.session, \.\.\.res\.data \};\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
+  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, tools: picked \}\);\n(?:\s+\/\/.*\n)?\s+if \(res\.ok\) session = \{ \.\.\.withoutHeld\(session\), \.\.\.res\.data \};\n\s+renderTools\(\);\n\s+renderHeldNotes\(\);\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
+  assert.match(panelJs, /const res = await send\(MSG\.SESSION_PATCH, \{ id: session\.id, skills: picked \}\);\n(?:\s+\/\/.*\n)?\s+if \(res\.ok\) session = \{ \.\.\.withoutHeld\(session\), \.\.\.res\.data \};\n\s+renderSkills\(\);\n\s+renderHeldNotes\(\);\n(?:\s+\/\/.*\n)?\s+afterTick\(\);/);
   assert.doesNotMatch(panelJs, /renderTools\(\);\n\s+if \(overviewOpen\(\)\) refreshSentBody\(\);/);
   // The run from the preview, not from a save's answer.
   assert.match(panelJs, /previewRun = \{ id: session\.id, run: lastPreview\.cacheRun \?\? null \};/);

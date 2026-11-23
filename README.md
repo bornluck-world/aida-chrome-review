@@ -572,13 +572,14 @@ offered on commands that ran, not on denied ones, subagent calls or house tools,
 and it is refused while a turn is running in that conversation
 (`POST /sessions/:id/rerun {jobId}`, [D318](SUMMARIZE.md#d318)).
 
-**A conversation keeps its cache until you compact or tick.** Its tools and
-system text are held as they were first sent, until a compaction, a tick (tools,
-skills, the "model may add…" ticks), an agent attached or removed, or another
-model. Anything else that changes — memory, the instruction, the drawboard, the
-schedule — is told to the model in an `[update]` in front of your next
-message, and Overview shows the one your next message will carry
-([D462](SUMMARIZE.md#d462)). The time is not sent with every message: when you
+**A conversation keeps its cache until you Apply, compact or change model.**
+Its tools and system text are held as they were first sent. Anything that
+changes — memory, the instruction, the drawboard, the schedule — is told to the
+model in an `[update]` in front of your next message, and Overview shows the
+one your next message will carry ([D462](SUMMARIZE.md#d462)). A tick (tools,
+skills, the "Let the model …" boxes, an agent) is held until you press Apply:
+the model is told about it at once, a tool you turned off still works until
+then, and one you turned on can be called from Apply ([D471](SUMMARIZE.md#d471)). The time is not sent with every message: when you
 ask for a task, the model reads it with `current_time` ([D465](SUMMARIZE.md#d465)).
 
 **Switching to a smaller model compacts first.** When a conversation is too big
@@ -594,21 +595,22 @@ messages they covered, and the rest stays as it was. Compacting again (or the
 next Send) carries on from there instead of starting over
 ([D468](SUMMARIZE.md#d468)).
 
-**The rung is held until you compact.** Once a conversation has sent a message,
-its reasoning effort stays as it was until the next compaction (or until you
-pick another model), because another rung would miss the cache; the picker
-shows it greyed. A run you collapse is sent collapsed from the next compaction
-on. Overview's parameters say when the current run began, how many messages it
+**The rung is held until you Apply.** Once a conversation has sent a message,
+its messages keep the reasoning effort they started with until you Apply,
+compact or pick another model, because another rung would miss the cache. You
+can choose a new one any time; it is held until then. A run you collapse is
+sent collapsed from the next compaction or Apply on. Overview's parameters say when the current run began, how many messages it
 has had, and the rung it holds ([D464](SUMMARIZE.md#d464)).
 
-**Apply what is waiting without compacting.** Overview lists what is held back
-until the next compaction: the rung, runs collapsed since, and edits told to
-the model as updates. **Apply now · resets the cache** puts them into effect on
-your next message: the system prompt and tools are composed again, the rung is
-free to change, and the cache is written fresh once. Nothing is summarised
-([D469](SUMMARIZE.md#d469)). After you tick or untick a tool, skill or agent,
-the same place says *the next message resets the cache* and names what you
-changed (`tools off: …`), since that reset needs no Apply. **Refresh**, beside
+**Apply what is held without compacting.** Overview lists what is held until
+Apply: your ticks (`tools off: …`, `skills on: …`, agents), a new rung, runs
+collapsed since, and edits told to the model as updates. **Apply · resets the
+cache** puts them into effect on your next message: the system prompt and tools
+are composed again and the cache is written fresh once; nothing is summarised.
+**Discard** cancels the held ticks and rung, and the cache run goes on
+([D469](SUMMARIZE.md#d469), [D471](SUMMARIZE.md#d471)). When your next message
+resets the cache anyway (another model, a compaction), the same place says *the
+next message resets the cache* and why. **Refresh**, beside
 *Sent to the model*, reads it all again from the agent
 ([D470](SUMMARIZE.md#d470)).
 

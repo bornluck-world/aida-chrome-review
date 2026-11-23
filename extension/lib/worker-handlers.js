@@ -47,6 +47,7 @@ export function createHandlers(extras = {}) {
     [MSG.CHAT_COMPACT_STOP]: ({ id, sessionId }) => agent.stopCompact({ id, sessionId }),
     [MSG.SESSION_COMPACT]: ({ id, compactId }) => agent.compactSession(id, compactId),
     [MSG.SESSION_APPLY]: ({ id }) => agent.applySession(id),
+    [MSG.SESSION_DISCARD]: ({ id }) => agent.discardSession(id),
     [MSG.CHAT_DESCRIBE_RUN]: (body) => agent.describeRun(body),
     [MSG.CHAT_DRAFT_INSTRUCTION]: (body) => agent.draftInstruction(body),
     [MSG.EXEC_STATUS]: ({ jobId }) => agent.jobStatus(jobId),
