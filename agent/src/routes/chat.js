@@ -432,6 +432,16 @@ function composeSystem(ctx, provider, requestSystem, session = null, model = nul
   };
 }
 
+/**
+ * A conversation's current run of turns on one head (D464): when it began,
+ * how many questions have been sent in it, and the rung it holds.
+ */
+export function cacheRunOf(session, head = session?.head) {
+  if (!head || !Number.isFinite(head.at)) return null;
+  const turns = liveTail(session).filter((m) => m?.role === 'user' && !m.aside && Number.isFinite(m.at) && m.at >= head.at).length;
+  return { since: head.at, turns, effort: head.effort ?? null };
+}
+
 /** The session a request names, or null. A bad id is not an error here — it is no session. */
 function sessionOf(ctx, id) {
   return id && ctx.sessions ? ctx.sessions.get(id) : null;
@@ -502,7 +512,7 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
  * longer sits in the system text). Without a conversation there is nothing to
  * hold still, and the turn is composed as it always was.
  */
-function turnHead(ctx, provider, requestSystem, session, model = null, { delegated = null, at = Date.now(), store = true } = {}) {
+function turnHead(ctx, provider, requestSystem, session, model = null, { delegated = null, at = Date.now(), store = true, effort = null } = {}) {
   if (!session?.id) return { ...composeTurn(ctx, provider, requestSystem, session, model, { delegated }), update: null, told: null, fresh: true };
   const current = ctx.sessions?.get?.(session.id) ?? session;
   const now = composeTurn(ctx, provider, requestSystem, current, model, { delegated, clock: false });
@@ -517,7 +527,8 @@ function turnHead(ctx, provider, requestSystem, session, model = null, { delegat
   const clock = clockLine(now.tools, at);
   let head = current.head;
   if (!head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools)) {
-    head = newHead(key, now);
+    // Dated by the question that starts it, so the run counts that question (D464).
+    head = newHead(key, now, at, effort);
     if (store) ctx.sessions.update(session.id, { head });
     const update = clock ? updateFor(head, now, { clock }) : { text: null, told: head.told };
     return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true };
@@ -1020,7 +1031,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   // as the turn before, unless something that resets it happened.
   const composed = bare
     ? { system: '', systemParts: [], tools: [], used: [], update: null }
-    : turnHead(ctx, provider, body.system, session, model, { delegated, at: asked?.at ?? Date.now() });
+    : turnHead(ctx, provider, body.system, session, model, { delegated, at: asked?.at ?? Date.now(), effort: body.effort });
   let { system, systemParts, tools, used: skillsUsed } = composed;
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
@@ -1244,8 +1255,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    */
   const fallback = fallbackFor(ctx, session, provider, model);
   let fellBack = null;
-  // The rung chosen for the conversation's model; the fallback runs at its own default.
-  let streamEffort = body.effort;
+  // The rung chosen for the conversation's model; the fallback runs at its own
+  // default. Held as the head started it until the next reset (D464): a rung
+  // changed in between waits for the next compaction.
+  let streamEffort = !bare && composed.head && !composed.fresh ? composed.head.effort ?? undefined : body.effort;
   const moveToFallback = (reason = 'rate_limited') => {
     const from = { provider: provider.name, model };
     provider = fallback.provider;
@@ -1919,7 +1932,7 @@ export function chatRoutes(ctx) {
       : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
     // From the conversation's cached head, as the next turn will send it, and
     // the update its question would carry (D462). Read only: nothing is stored.
-    const { system, systemParts, tools, used, trimmed, update, fresh } = turnHead(ctx, provider, req.body?.system, session, model, { store: false });
+    const { system, systemParts, tools, used, trimmed, update, fresh, head } = turnHead(ctx, provider, req.body?.system, session, model, { store: false, effort });
     // A line the adapter puts ahead of everything — Claude's billing line on
     // its subscription — is the first part, and it is stable.
     const lead = provider.wireSystem ? provider.wireSystem('') : '';
@@ -1946,6 +1959,9 @@ export function chatRoutes(ctx) {
       // whether the next turn starts a new head (the cache starts again).
       update: update ?? null,
       headReset: Boolean(session?.id && fresh),
+      // The run of turns this head has been sent for (D464): since when, how
+      // many questions, and the rung it holds.
+      cacheRun: session?.id && head && !fresh ? cacheRunOf(session, head) : null,
       // Chosen for this turn and then dropped for want of room. Named rather
       // than swallowed: a skill that is enabled, applies, and still is not in
       // the prompt is otherwise invisible until the model stops doing something.

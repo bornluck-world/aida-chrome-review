@@ -8,7 +8,7 @@ import { isStamp } from '../sessions/stamp.js';
 import { memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
-import { allToolNames } from './chat.js';
+import { allToolNames, cacheRunOf } from './chat.js';
 import { agentLimits, workingFor, summaryState } from '../chat/delegate.js';
 import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
@@ -463,7 +463,9 @@ function withWorkdir(ctx, session) {
   // The cached head (D462) is the agent's working copy of what it sends, tens
   // of kilobytes no panel reads.
   const { head: _head, ...shown } = session;
-  return { ...shown, workdir: sessionWorkdir(ctx.config, session.id) };
+  // What a panel needs of it (D464): the run it is in, and the rung it holds.
+  const cacheRun = cacheRunOf(session);
+  return { ...shown, workdir: sessionWorkdir(ctx.config, session.id), ...(cacheRun ? { cacheRun } : {}) };
 }
 
 export function sessionRoutes(ctx) {

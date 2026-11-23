@@ -69,12 +69,17 @@ export function toldOf(systemParts, tools) {
   return Object.fromEntries(Object.entries(sourcesOf(systemParts, tools)).map(([k, v]) => [k, digest(v)]));
 }
 
-/** A fresh head, from a composition made now. */
-export function newHead(key, { systemParts, tools }, now = Date.now()) {
+/**
+ * A fresh head, from a composition made now, with the rung it starts on.
+ *
+ * The rung is held with it until the next reset (D464): a different effort
+ * is a different request to the model, which misses the cached history.
+ */
+export function newHead(key, { systemParts, tools }, now = Date.now(), effort = null) {
   // A copy as plain data: the head is stored, and sent as it is stored.
   const parts = systemParts.map(({ label, text, stable }) => ({ label, text, stable: Boolean(stable) }));
   const kept = JSON.parse(JSON.stringify(tools));
-  return { key, at: now, systemParts: parts, tools: kept, told: toldOf(parts, kept) };
+  return { key, at: now, effort: typeof effort === 'string' && effort ? effort : null, systemParts: parts, tools: kept, told: toldOf(parts, kept) };
 }
 
 /**

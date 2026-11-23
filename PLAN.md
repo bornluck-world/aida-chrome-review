@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Rung held, collapse deferred, run shown — 2026-11-24
+
+Settled in [D464](SUMMARIZE.md#d464). Completes the plan for "only a tick or a
+compaction costs the cache" (D462–D464). Open, if wanted: a warning on the
+Tools, Skills and Agents tabs before a tick resets the cache.
+
 ### Tool rounds sent back as sent — 2026-11-24
 
 Settled in [D463](SUMMARIZE.md#d463). A turn that ran tools goes back on later

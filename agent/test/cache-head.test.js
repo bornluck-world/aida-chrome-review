@@ -282,3 +282,62 @@ test('the panel keeps a reply\'s rounds: from its done, saved with it, on reopen
   assert.match(panelJs, /\.\.\.\(m\.role === 'assistant' && Array\.isArray\(m\.sent\) && m\.sent\.length \? \{ sent: m\.sent \} : \{\}\),/, 'kept on load');
   assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\) \} = \{\}\)/, 'to the conversation\'s own model');
 });
+
+test('the rung is held as the run started it until a compaction (D464)', async (t) => {
+  const { agent, model, id } = await setup(t);
+  const efforts = [];
+  const stream = model.stream;
+  model.stream = async function* (args) {
+    efforts.push(args.effort ?? null);
+    yield* stream.call(model, args);
+  };
+  let n = 0;
+  const send = async (effort) => {
+    n += 1;
+    const session = agent.ctx.sessions.get(id);
+    const question = { id: `m-e${n}`, role: 'user', content: `q${n}` };
+    const res = await agent.fetch('/chat', {
+      method: 'POST',
+      headers: auth(agent),
+      body: JSON.stringify({ sessionId: id, messageId: `m-f${n}`, effort, question: { id: question.id, content: question.content }, messages: wireMessages({ ...session, messages: [...session.messages, question] }) }),
+    });
+    await res.text();
+    await agent.ctx.sessions.flush(id);
+  };
+  await send('low');
+  await send('high');
+  assert.deepEqual(efforts, ['low', 'low'], 'held at the rung the run started on');
+  // The panel is told, and Overview says so.
+  const read = await (await agent.fetch(`/sessions/${id}`, { headers: auth(agent) })).json();
+  assert.equal(read.cacheRun.effort, 'low');
+  assert.equal(read.cacheRun.turns, 2);
+  const preview = await (await agent.fetch('/chat/preview', { method: 'POST', headers: auth(agent), body: JSON.stringify({ provider: 'p', sessionId: id }) })).json();
+  assert.equal(preview.cacheRun.effort, 'low');
+  // A compaction starts a new run, on the rung now chosen.
+  const covered = agent.ctx.sessions.get(id).messages.map((m) => m.id);
+  agent.ctx.sessions.update(id, { shortMemory: 'Earlier.', compactions: [{ id: 'g-1', covers: covered, summary: 'Earlier.' }] });
+  await send('high');
+  assert.equal(efforts.at(-1), 'high');
+});
+
+test('a collapsed run is described on the wire from the next compaction on (D464)', () => {
+  const reply = { id: 'm-2', role: 'assistant', content: 'built', tools: [{ id: 'r1', jobId: 'j1', command: 'npm run build', status: 'Exit 0', output: 'lots of output', compactId: 'g-run' }] };
+  const lines = [{ id: 'm-1', role: 'user', content: 'build it' }, reply, { id: 'm-3', role: 'user', content: 'ok?' }];
+  const described = { id: 'g-run', kind: 'runs', summary: 'Built fine.', runs: ['r1'] };
+  // Collapsed after the last compaction: the run goes as it was first sent.
+  const before = wireMessages({ messages: lines, compactions: [described] });
+  assert.match(before.at(-1).content, /lots of output/);
+  assert.doesNotMatch(before.at(-1).content, /Built fine/);
+  // Once a compaction follows it, the description stands in for the output.
+  const after = wireMessages({ messages: [...lines, { id: 'm-4', role: 'user', content: 'more' }], compactions: [described, { id: 'g-c', covers: ['m-1'], summary: 'x' }] });
+  assert.match(JSON.stringify(after), /Built fine/);
+});
+
+test('the panel holds the rung while the run lasts and Overview names the run (D464)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /const run = session\?\.cacheRun && session\.provider === provider && session\.model === model \? session\.cacheRun : null;/);
+  assert.match(panelJs, /select\.disabled = disabled \|\| Boolean\(run\);/);
+  assert.match(panelJs, /cache run: since \$\{new Date\(run\.since\)\.toLocaleString\(\)\}/);
+  assert.match(panelJs, /const lastCover = compactions\.reduce/, 'collapse waits for a compaction in the panel too');
+});

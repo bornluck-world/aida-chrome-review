@@ -1570,7 +1570,11 @@ function forWire(list, { thinking = false, binding = wireBinding() } = {}) {
   // list rather than searched per run: a turn can carry hundreds of runs, and
   // a scan inside the map is the shape that stops working at exactly the
   // scale collapsing exists for.
-  const byId = new Map(compactions.map((g) => [g.id, g]));
+  // A collapsed run's description goes on the wire from the next compaction
+  // on (D464): sent before it, it would change a line already sent, and the
+  // cache with it. The groups up to the last one covering lines.
+  const lastCover = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  const byId = new Map(compactions.filter((g, i) => i <= lastCover).map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   const out = [];
   let pending = [];
@@ -11943,11 +11947,16 @@ function renderChatEffort(providers, { carry = null } = {}) {
   // This conversation's own rung wins, when it has one. What the provider
   // stores is the default for a conversation that never chose — and it is
   // shared, so reading it here would show one session another's rung.
-  const effort = carry && efforts.includes(carry)
-    ? carry
-    : (session?.effort && session.provider === provider && session.model === model
-      ? session.effort
-      : offered.effort);
+  // Held until the next compaction while the conversation is on this model
+  // (D464): another rung would miss the cached history.
+  const run = session?.cacheRun && session.provider === provider && session.model === model ? session.cacheRun : null;
+  const effort = run
+    ? run.effort ?? offered.effort
+    : carry && efforts.includes(carry)
+      ? carry
+      : (session?.effort && session.provider === provider && session.model === model
+        ? session.effort
+        : offered.effort);
   select.innerHTML = '';
   // A stored rung the model does not offer is shown rather than silently
   // replaced — the same treatment the api provider's own row gives it, because
@@ -11962,10 +11971,12 @@ function renderChatEffort(providers, { carry = null } = {}) {
     option.selected = rung === effort;
     select.append(option);
   }
-  select.disabled = disabled;
+  select.disabled = disabled || Boolean(run);
   select.title = disabled
     ? 'This model has no reasoning effort to set'
-    : `Reasoning effort for ${model}`;
+    : run
+      ? `Reasoning effort for ${model}: held at ${select.value} until the next compaction, so the cache holds. Compact, or pick another model, to change it`
+      : `Reasoning effort for ${model}`;
   if (!carry) appliedEffort = select.value;
   renderChatFast(providers, provider, model);
   renderChatCache(providers, provider, model);
@@ -12169,7 +12180,7 @@ async function refreshSentBody() {
  * reasoning effort is sent" is an answer, and a missing line reads as a
  * parameter nobody thought about.
  */
-function parameterLines(p) {
+function parameterLines(p, { run = null, reset = false } = {}) {
   const lines = [`model: ${p.model}`];
   if (Number.isFinite(p.maxOutputTokens)) lines.push(`max output: ${p.maxOutputTokens.toLocaleString()} tokens`);
   // The window AIDA opens, where a provider allocates one. Not the model
@@ -12185,6 +12196,9 @@ function parameterLines(p) {
   // How this request is cached, named even when nothing asks for it: a prompt
   // re-read at full price every turn is the cost nobody sees otherwise (D276).
   lines.push(`cache: ${p.cache ?? 'none sent'}`);
+  // The run of turns on one head (D464), or that the next turn starts one.
+  if (run) lines.push(`cache run: since ${new Date(run.since).toLocaleString()} · ${run.turns} ${run.turns === 1 ? 'question' : 'questions'} · rung held${run.effort ? ` at ${run.effort}` : ''} until the next compaction`);
+  else if (reset) lines.push('cache run: the next message starts a new one (a compaction, a tick, an agent or the model changed)');
   // Antigravity's request labels, as far as AIDA sends them (D284).
   if (p.labels) lines.push(`labels: ${p.labels}`);
   // Codex's Fast mode, named as the request names it (D277).
@@ -12323,7 +12337,7 @@ function renderSentBody() {
   // sent, so beside the parameters and out of the count like them.
   const cached = lastCacheLines();
   const head = (parameters
-    ? `── parameters ──\n${parameterLines(parameters)}\n\n`
+    ? `── parameters ──\n${parameterLines(parameters, { run: lastPreview.cacheRun ?? null, reset: Boolean(lastPreview.headReset) })}\n\n`
     : '── parameters ──\nThis provider does not report what it sends.\n\n')
     + (cached ? `── last reply · cache ──\n${cached}\n\n` : '');
   sentSource = head + (body || '(nothing — no instruction, no skills, nothing said)');
@@ -12337,7 +12351,7 @@ function renderSentBody() {
    */
   sentBlocks = [
     ['parameters', parameters
-      ? parameterLines(parameters)
+      ? parameterLines(parameters, { run: lastPreview.cacheRun ?? null, reset: Boolean(lastPreview.headReset) })
       : 'This provider does not report what it sends.', true],
     ...(cached ? [['last reply · cache', cached, true]] : []),
     ...blocks.map(([label, text]) => [label, text, false]),

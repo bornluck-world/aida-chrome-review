@@ -580,6 +580,13 @@ schedule, the time — is told to the model in an `[update]` in front of your
 next message, and Overview shows the one your next message will carry
 ([D462](SUMMARIZE.md#d462)).
 
+**The rung is held until you compact.** Once a conversation has sent a message,
+its reasoning effort stays as it was until the next compaction (or until you
+pick another model), because another rung would miss the cache; the picker
+shows it greyed. A run you collapse is sent collapsed from the next compaction
+on. Overview's parameters say when the current run began, how many messages it
+has had, and the rung it holds ([D464](SUMMARIZE.md#d464)).
+
 **Earlier turns are sent as they went.** A turn that ran commands goes back to
 the model on later turns as its calls, their results and its reasoning, exactly
 as they were first sent, rather than rewritten as a summary of what ran, so the

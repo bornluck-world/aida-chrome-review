@@ -274,7 +274,11 @@ export function insertUpdate(content, update) {
  */
 export function wireMessages(session, { thinking = false, ask } = {}) {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
-  const byId = new Map(compactions.map((g) => [g.id, g]));
+  // A collapsed run's description goes on the wire from the next compaction
+  // on (D464): sent before it, it would change a line already sent, and the
+  // cache with it. The groups up to the last one covering lines.
+  const lastCover = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  const byId = new Map(compactions.filter((g, i) => i <= lastCover).map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   const sent = liveTail(session)
     // A scheduled ping's or command's line (D394): shown, never sent.

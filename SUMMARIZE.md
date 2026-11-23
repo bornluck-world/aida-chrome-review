@@ -460,6 +460,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D461](#d461) | Overview shows what the last reply's calls got back from the cache, one line per call (read, wrote, the hour's part, uncached, out, % from cache) and their sum. Each reply keeps its calls on `spend.calls`; Claude's read of 0 is kept rather than dropped, and its 1h write split is read | 2026-11-24 |
 | [D462](#d462) | A conversation's tools and system text are held still from one reset to the next (a compaction, a tick, an agent attached or removed, another model) and stored as its head; what changes in between (memory, the instruction, skills' text, the working directory, the drawboard, the tools' lists, the time) goes in an `[update]` in front of the next question, kept on that line. The clock leaves the system text; task and memory tools are offered whenever their tick is on, ids as text | 2026-11-24 |
 | [D463](#d463) | A turn that ran tools is sent back on every later turn as its rounds were sent — the calls, their results and signed reasoning, then its last words — kept on the reply as `sent`, instead of its words and a record; only to the model that sent them, never to a compaction. So the next turn starts with exactly what the last call sent and reads it from the cache | 2026-11-24 |
+| [D464](#d464) | The effort rung is held as a conversation's run of turns started it until the next compaction (the picker is greyed, a model change still resets); a collapsed run's description goes on the wire from the next compaction on; Overview's parameters say when the run began, how many questions it has had and the rung it holds, or that the next message starts one | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26097,3 +26098,41 @@ Checked:
 - **Test** (`wire-parity.test.js`): panel and agent alike for a kept reply, one
   from another model (words and record), and a compaction (words).
 - Full agent suite: 2,694 passing, 0 failing.
+
+## D464
+
+**The rung held, collapse deferred, the run shown.** 2026-11-24.
+
+The last of the plan agreed for the user's rule (only a tick or a compaction
+costs the cache; [D462](#d462), [D463](#d463)). The choices taken: the rung
+locked until a compaction; edits to history applied at the next compaction.
+
+- **The rung.** A head is stored with the rung its first turn asked for
+  (`head.effort`), and every turn on that head is sent with it, whatever the
+  request names: a different effort misses the cached history. A new head — a
+  compaction, a tick, an agent, another model — takes the rung chosen then.
+  `GET /sessions/:id` gives the panel `cacheRun: { since, turns, effort }`, and
+  the rung picker shows that rung, greyed, its hover saying it is held until
+  the next compaction and that another model changes it. The run is dated by
+  the question that started it.
+- **Collapse.** A run's description (Collapse, D278's records) is used on the
+  wire only for groups up to the last compaction that covers lines; one made
+  since waits for the next compaction. A reply kept as sent (D463) does not use
+  its record at all, so there it changes nothing until a compaction covers it.
+  The chat has no way to edit or delete an earlier line (Branch starts another
+  conversation), so there was nothing else to defer.
+- **Overview.** Under `cache:`, `cache run: since <time> · N questions · rung
+  held at <rung> until the next compaction`, or `the next message starts a new
+  one (a compaction, a tick, an agent or the model changed)` when the preview's
+  head would be new.
+
+Not done from the plan: a warning on the Tools, Skills and Agents tabs before a
+tick resets the cache; Overview's line says it after the fact.
+
+Checked:
+- **Test** (`cache-head.test.js`, 13): turns asked at `low` then `high` are both
+  sent at `low`, the panel and the preview are told the run (2 questions,
+  `low`), and after a compaction `high` is sent; a run collapsed since the last
+  compaction goes as it was first sent and is described once a compaction
+  follows; the panel greys the rung and names the run.
+- Full agent suite: 2,697 passing, 0 failing.
