@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Cached head — 2026-11-24
+
+Settled in [D462](SUMMARIZE.md#d462). Tools and system text are held still from
+one reset (compaction, tick, agent attached or removed, model) to the next; the
+rest changes by an `[update]` on the next question. Next, as agreed: D463 sends
+a turn's tool rounds back as they went; D464 locks the rung until a compaction,
+applies collapse, edit and delete at the next compaction, and shows the run in
+Overview.
+
 ### Cache counts in Overview — 2026-11-24
 
 Settled in [D461](SUMMARIZE.md#d461). Overview shows what each call of the last

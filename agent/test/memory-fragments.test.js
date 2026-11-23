@@ -384,16 +384,19 @@ function toolKit(t, store, session, { provider = { supportsTools: true } } = {})
   return { ctx, run, names, events };
 }
 
-test('the tools: offered by default, change and remove only once there is a line to; none when the tick is off or delegated', async (t) => {
+test('the tools: all offered by default, before there is a line to change (D462); none when the tick is off or delegated', async (t) => {
   const store = createSessionStore({ home: await withHome(t) });
   const chat = store.create();
   const { ctx, names } = toolKit(t, store, chat);
   const memory = (list) => list.filter((n) => n.endsWith('_memory'));
-  assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL], 'on in a new chat');
+  const all = [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL];
+  // Every one from the start (D462): a first line added changes no tool, so
+  // the conversation's cached head stays as it was.
+  assert.deepEqual(memory(names()), all, 'on in a new chat');
   store.addShort(chat.id, { text: 'something' });
-  assert.deepEqual(memory(names()), [LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL]);
+  assert.deepEqual(memory(names()), all);
   const update = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === UPDATE_MEMORY_TOOL);
-  assert.deepEqual(update.input_schema.properties.id.enum, ['#smf2'], 'by number, and a first line is never offered to change');
+  assert.equal(update.input_schema.properties.id.enum, undefined, 'an id as text, with no list in the schema to move');
   assert.deepEqual(memory(houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true }, delegated: true }).map((x) => x.name)), []);
   store.update(chat.id, { autoMemory: false });
   assert.deepEqual(memory(names()), []);
@@ -484,11 +487,11 @@ test('toggle_memory (D448): a short-term line ticked off and on, this chat only;
   const memory = (list) => list.filter((n) => n.endsWith('_memory'));
   store.update(chat.id, { shortMemory: 'the summary' });
   store.addLong({ text: 'shared' });
-  assert.ok(!names().includes(TOGGLE_MEMORY_TOOL), 'not offered while the summary is the only short-term line');
+  assert.ok(names().includes(TOGGLE_MEMORY_TOOL), 'offered from the start (D462)');
   store.addShort(chat.id, { text: 'call Ann at five' });
   store.addShort(other.id, { text: 'the other chat' });
   const offered = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === TOGGLE_MEMORY_TOOL);
-  assert.deepEqual(offered.input_schema.properties.id.enum, ['#smf2'], 'short-term only, never the summary, never long-term');
+  assert.equal(offered.input_schema.properties.id.enum, undefined, 'no list in the schema; the call refuses what it cannot tick');
   assert.deepEqual(offered.input_schema.required, ['id', 'on']);
   assert.match(offered.description, /Short-term lines only/);
 

@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a restart and reload, send three messages in one conversation a minute or more apart, adding a memory line between the first two: Overview's **last reply · cache** for the third should read most of its prompt back, and the second message should carry an `[update]` naming the memory line — D462
 - **easy** · After a restart and reload, send two messages on the Claude subscription within five minutes, then open Overview: **last reply · cache** should list each call, the second message's first call reading most of its prompt back ("…% from cache"); a call reading 0 is a miss — D461
 - **easy** · After a restart, in a conversation with commands in it, ask for something that needs a listing then a change; the reply should run the listing rather than write one, and Overview should show `[record]` lines on the user side, none inside a reply. If a model still writes a `[ran]` block, its round's calls should not run and the reply should say "Made-up command results" — D456
 - **easy** · After a restart, press Compact in the conversation that said "conversation too large: 4479 KB … most of it is attached images"; it should compact, and the next turn go through — D455

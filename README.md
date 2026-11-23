@@ -572,6 +572,14 @@ offered on commands that ran, not on denied ones, subagent calls or house tools,
 and it is refused while a turn is running in that conversation
 (`POST /sessions/:id/rerun {jobId}`, [D318](SUMMARIZE.md#d318)).
 
+**A conversation keeps its cache until you compact or tick.** Its tools and
+system text are held as they were first sent, until a compaction, a tick (tools,
+skills, the "model may add…" ticks), an agent attached or removed, or another
+model. Anything else that changes — memory, the instruction, the drawboard, the
+schedule, the time — is told to the model in an `[update]` in front of your
+next message, and Overview shows the one your next message will carry
+([D462](SUMMARIZE.md#d462)).
+
 **Overview shows what the cache did.** Under the parameters, **last reply ·
 cache** lists each call the last reply made: how much of the prompt was read
 back from the cache, how much was written to it (and how much of that for an

@@ -458,6 +458,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D459](#d459) | `ask_agent` with `queue: true`: the task joins the agent's queue and the asker goes on. Each agent runs its queue one at a time when free; each answer goes back to the asker as its own line and turn, one per turn in arrival order; the person's queued messages go first. A queue card with Cancel, approvals in the agent's own conversation, saved across restarts, no limit | 2026-11-23 |
 | [D460](#d460) | Manage → Chat shows each conversation's tokens spent as a line, "1,241,779 tokens spent" (in, out and replies on hover): every reply's `spend` over the whole archive, summed by `/manage` | 2026-11-23 |
 | [D461](#d461) | Overview shows what the last reply's calls got back from the cache, one line per call (read, wrote, the hour's part, uncached, out, % from cache) and their sum. Each reply keeps its calls on `spend.calls`; Claude's read of 0 is kept rather than dropped, and its 1h write split is read | 2026-11-24 |
+| [D462](#d462) | A conversation's tools and system text are held still from one reset to the next (a compaction, a tick, an agent attached or removed, another model) and stored as its head; what changes in between (memory, the instruction, skills' text, the working directory, the drawboard, the tools' lists, the time) goes in an `[update]` in front of the next question, kept on that line. The clock leaves the system text; task and memory tools are offered whenever their tick is on, ids as text | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25971,3 +25972,76 @@ Checked:
   `done`.
 - `chat-spend.test.js` now expects `calls` beside the totals.
 - Full agent suite: 2681 passing, 0 failing.
+
+## D462
+
+**The cached head: tools and system text held still between resets.** 2026-11-24.
+
+The user's rule: only ticking tools and compacting may cost the cache; every
+other request must be the one before it with more at the end, until the next
+compaction.
+
+**What moved the prefix** (found for [D461](#d461)), in the order Claude reads
+it, tools → system → messages:
+
+- **Tools**: `ask_agent` listed the agents with titles and models; `add_agent`
+  listed every other conversation; `schedule_task` listed the tasks; the image
+  and show tools listed the conversation's pictures; `update_task`,
+  `cancel_task`, `update_memory`, `remove_memory` and `toggle_memory` appeared
+  with the first task or memory line, with an `enum` of them; and the tools were
+  rebuilt mid-turn after `add_agent` or `schedule_task`.
+- **System text**: memory, the summary, the drawboard, and the clock, after the
+  stable breakpoint but in front of the whole history. **New conversations have
+  scheduling on (`autoTasks: true`)**, so the clock was in almost every
+  conversation: any turn a minute after the last missed its history.
+
+**Now:**
+
+- **The head** (`chat/head.js`, `turnHead` in `routes/chat.js`): the tools and
+  system parts a turn sends, stored on the session as `head` with its `key`.
+  The key is the provider and model, the tool *names*, the skills used, the
+  attached agents that are on, the compaction groups that cover lines, and for
+  a subagent its parent's tools. While the key holds, the stored head is sent
+  as it is; when it moves, a new one is composed and stored. So the resets are
+  exactly: a compaction, a tick (Chat → Tools, a skill, the "model may add…"
+  ticks), an agent attached, removed or switched on or off, another model.
+- **The update**: at each turn, every system part and tool definition of a fresh
+  composition is compared, by digest, with what the model has been told (the
+  head, then each update since: `head.told`). What differs is written in full —
+  `Now — memory:` …, `Now — the schedule_task tool …` with its parameters — in
+  an `[update] … [/update]` block, with `Local time now:` the question's own
+  time when the turn can schedule. It is stored on the question as `update`
+  once (a retry keeps the first), emitted to the panel (`update` event), and
+  sent after the records leading the line and before its words (`insertUpdate`
+  for the line being asked, `carryRecords`/`forWire` for stored ones). A ping's
+  question is sent its update and keeps none.
+- **The clock** leaves the system text of a conversation's head; each line
+  carries its own time. `schedule_task` says the time is in the update.
+- **Fixed tools**: the task tools are offered whenever scheduling is ticked and
+  the memory tools whenever memory is, ids as plain text (the calls already
+  refuse an unknown id). A mid-turn rebuild happens only when the head resets
+  (an agent attached), never for a task added.
+- **The store**: `head` is the agent's alone (a PATCH carrying one is refused,
+  `GET /sessions/:id` leaves it out); a line's `update` is kept when a panel
+  saves the line without it; `update` is text on a user line only.
+- **Overview** shows the frozen head as the system text, and the update the
+  next question would carry (`update · in front of your next message`).
+
+Still moving the prefix, for [D463](#d463) and [D464](#d464): a turn's tool
+rounds are sent as words and a record on the next turn; the effort rung;
+collapsing a run, editing or deleting a line. A headless turn's question is
+stored as its `ask` but sent framed (`wire`), which already differed before.
+
+Checked:
+- **Test** (`cache-head.test.js`, 6): over turns with a memory line added, a
+  task scheduled, the instruction edited and nothing changed, every request is
+  the one before with lines added (tools and system byte for byte); each change
+  is told once; a tick and a compaction start a new head that then grows; a
+  retry sends its first update; `insertUpdate` matches a stored line, text and
+  picture; the store keeps updates and refuses a head; the panel keeps them.
+- `wire-parity.test.js`: a stored update, panel and agent alike.
+- Updated for the new shape: `house-tools.test.js` (the time on the question,
+  the task tools from the start, the next question told the new list),
+  `memory-fragments.test.js`, `chat-fallback.test.js`, `agent-queue.test.js` and
+  the shared stub (`ownWords`), `chat-ui.test.js`, `sessions.test.js`.
+- Full agent suite: 2,687 passing, 0 failing.

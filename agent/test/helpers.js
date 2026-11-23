@@ -128,3 +128,19 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
 
 export const EXT_ORIGIN = `chrome-extension://${'a'.repeat(32)}`;
 export const OTHER_EXT_ORIGIN = `chrome-extension://${'b'.repeat(32)}`;
+
+/**
+ * A user line's own words, without the update AIDA puts in front of a
+ * question (D462). For stub models that answer what they were asked: the
+ * tests they serve are about queues and schedules, not about the update.
+ */
+export function ownWords(content) {
+  const strip = (text) => text.replace(/\[update\] What has changed since the start of these instructions[\s\S]*?\n\[\/update\](?:\n\n)?/, '');
+  if (typeof content === 'string') return strip(content);
+  if (Array.isArray(content)) {
+    return content
+      .map((p) => (p?.type === 'text' && typeof p.text === 'string' ? { ...p, text: strip(p.text) } : p))
+      .filter((p) => !(p?.type === 'text' && p.text === ''));
+  }
+  return content;
+}

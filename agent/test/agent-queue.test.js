@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent, fakeShells } from './helpers.js';
+import { startTestAgent, fakeShells, ownWords } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { workingFor } from '../src/chat/delegate.js';
 
@@ -46,7 +46,8 @@ const lastUser = (messages) => {
   const m = messages.findLast((x) => x.role === 'user');
   if (!m) return '';
   const text = typeof m.content === 'string' ? m.content : m.content.map((p) => p.text ?? '').join('');
-  return text.replace(/^\[record\][\s\S]*?\[\/record\]\s*/, '');
+  // And the update in front of the words (D462).
+  return ownWords(text.replace(/^\[record\][\s\S]*?\[\/record\]\s*/, ''));
 };
 const hasToolResult = (messages) => {
   const last = messages.at(-1);

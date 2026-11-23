@@ -77,6 +77,7 @@ function scripted(rounds, { name = 'p', executing = false } = {}) {
       seen.tools.push((tools ?? []).map((t) => t.name));
       seen.defs.push(structuredClone(tools ?? []));
       seen.systems.push(system);
+      seen.questions = [...(seen.questions ?? []), messages.findLast((m) => m.role === 'user')?.content];
       if (round > 0) seen.results.push(resultsOf(messages));
       const calls = rounds[round];
       round += 1;
@@ -456,16 +457,19 @@ test('schedule_task adds a prompt task that is on, marked as the model\'s, and c
   const a = conversation(agent, { autoTasks: true });
 
   await send(agent, a.id);
-  assert.match(model.seen.systems[0], /Local time now: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(\w+day, /);
+  // The time rides on the question now, not in the system text, which is
+  // held still between resets (D462).
+  assert.doesNotMatch(model.seen.systems[0], /Local time now/);
+  assert.match(model.seen.questions[0], /Local time now: \d{4}-\d{2}-\d{2} \d{2}:\d{2} \(\w+day, /);
   assert.ok(model.seen.tools[0].includes('schedule_task'));
-  assert.ok(!model.seen.tools[0].includes('cancel_task'), 'nothing to cancel yet');
+  assert.ok(model.seen.tools[0].includes('cancel_task'), 'offered from the start, so the first task changes no tool (D462)');
 
   const first = model.seen.results[0][0];
   assert.equal(first.status, 'scheduled');
   assert.equal(first.enabled, true, 'a prompt fires on its time');
-  assert.ok(model.seen.tools[1].includes('cancel_task'), 'offered once there is a task');
-  const listed = model.seen.defs[1].find((d) => d.name === 'schedule_task').description;
-  assert.match(listed, new RegExp(`${first.id}: at .* — prompt inbox: "check the inbox" \\(on\\)`));
+  // The tools are as the turn began (D462): the new task is not written into
+  // them mid-turn, and the model made it itself.
+  assert.deepEqual(model.seen.defs[1], model.seen.defs[0]);
 
   assert.equal(model.seen.results[1][0].status, 'scheduled');
   assert.equal(model.seen.results[1][0].cron, '0 9 * * 1');
@@ -475,6 +479,15 @@ test('schedule_task adds a prompt task that is on, marked as the model\'s, and c
   assert.equal(left.length, 1);
   assert.equal(left[0].createdBy.by, 'model');
   assert.match(left[0].createdBy.turnId, /\S/);
+
+  // The next question is told the list as it is now, in its update (D462),
+  // and the tools are still the ones the conversation began with.
+  await send(agent, a.id);
+  const next = model.seen.questions.at(-1);
+  assert.match(next, /^\[update\] /);
+  assert.match(next, new RegExp(`Now — the schedule_task tool[\\s\\S]*${left[0].id}: every \`0 9 \\* \\* 1\``));
+  assert.doesNotMatch(next, new RegExp(first.id), 'the removed one is gone from it');
+  assert.deepEqual(model.seen.defs.at(-1), model.seen.defs[0]);
 });
 
 test('a command task the model adds is saved off, and the model is told it cannot run it', async (t) => {
@@ -537,7 +550,7 @@ test('cancel_task touches only this conversation\'s tasks', async (t) => {
   assert.equal(agent.ctx.scheduler.list(other.id).length, 1);
 });
 
-test('list_tasks reads this conversation\'s tasks in full, and is offered only once there are some', async (t) => {
+test('list_tasks reads this conversation\'s tasks in full, and is offered from the start (D462)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const other = agent.ctx.sessions.create({ title: 'other' });
@@ -551,9 +564,11 @@ test('list_tasks reads this conversation\'s tasks in full, and is offered only o
   const a = conversation(agent, { autoTasks: true });
 
   await send(agent, a.id);
-  assert.ok(!model.seen.tools[0].includes('list_tasks'), 'nothing to read yet');
-  assert.ok(!model.seen.tools[0].includes('update_task'), 'nothing to change yet');
-  assert.ok(model.seen.tools[1].includes('list_tasks'));
+  // Offered before there is a task (D462): the tools stay the same from one
+  // reset to the next, and a first task is not a reset.
+  assert.ok(model.seen.tools[0].includes('list_tasks'));
+  assert.ok(model.seen.tools[0].includes('update_task'));
+  assert.deepEqual(model.seen.tools[1], model.seen.tools[0], 'the same tools after the task was added');
   const read = model.seen.results[1][0];
   assert.equal(read.status, 'listed');
   assert.equal(read.count, 1, 'only this conversation\'s');
@@ -617,7 +632,8 @@ test('update_task changes only what it is given, and refuses what it cannot read
 
   await send(agent, a.id);
   const offered = model.seen.defs[0].find((d) => d.name === 'update_task');
-  assert.deepEqual(offered.input_schema.properties.id.enum, [added.id]);
+  // An id from list_tasks, with no list in the schema to move (D462).
+  assert.equal(offered.input_schema.properties.id.enum, undefined);
   const results = model.seen.results[0];
   assert.deepEqual(results.map((r) => r.status), ['updated', 'updated', 'updated', 'refused', 'past_time', 'invalid_time', 'invalid_cron']);
   assert.match(results[5].detail, /needs `at`, a local time/, 'told what to send, not the route\'s milliseconds');

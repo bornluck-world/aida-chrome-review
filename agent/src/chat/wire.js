@@ -152,12 +152,45 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask }
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
-    out.push({ role: m.role, content: pending.length ? withRecord(content, pending.join('\n\n')) : content });
+    // The records first, then the line's own update (D462), then its words.
+    const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
+    out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
     pending = [];
   }
   if (ask !== undefined) out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask });
   else if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
   return out;
+}
+
+/**
+ * A user line's content with its update put where `carryRecords` puts a stored
+ * one (D462): after the records leading it, before its own words.
+ *
+ * For the line a turn is asking, which the caller built before the update was
+ * known. The records are recognised by their markers: each opens with
+ * `RECORD_OPEN` and ends on a line of its own with `RECORD_CLOSE`.
+ */
+export function insertUpdate(content, update) {
+  if (!update) return content;
+  if (Array.isArray(content)) {
+    const first = content[0];
+    if (first?.type === 'text' && typeof first.text === 'string' && first.text.startsWith(RECORD_OPEN)) {
+      return [{ ...first, text: `${first.text}\n\n${update}` }, ...content.slice(1)];
+    }
+    return [{ type: 'text', text: update }, ...content];
+  }
+  const text = typeof content === 'string' ? content : '';
+  let at = 0;
+  while (text.startsWith(RECORD_OPEN, at)) {
+    const end = text.indexOf(`\n${RECORD_CLOSE}`, at);
+    if (end === -1) break;
+    at = end + RECORD_CLOSE.length + 1;
+    if (text.startsWith('\n\n', at)) at += 2;
+  }
+  if (at === 0) return text ? `${update}\n\n${text}` : update;
+  const records = text.slice(0, at).replace(/\n\n$/, '');
+  const own = text.slice(at);
+  return own ? `${records}\n\n${update}\n\n${own}` : `${records}\n\n${update}`;
 }
 
 /**

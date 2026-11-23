@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, ownWords } from './helpers.js';
 import { ProviderError, errorEvent } from '../src/providers/base.js';
 import { fallbackFor, rateLimited } from '../src/routes/chat.js';
 
@@ -108,7 +108,8 @@ test('a rate limit moves the turn to the fallback at once, and the reply says wh
   assert.equal(spare.asked.length, 1, 'no wait on the limited model');
   assert.equal(spare.asked[0].model, 'spare-1');
   assert.equal(spare.asked[0].effort, undefined, 'the fallback runs at its own default rung');
-  assert.deepEqual(spare.asked[0].messages, [{ role: 'user', content: 'hi' }]);
+  // The question, with the update in front of it left out (D462).
+  assert.deepEqual(spare.asked[0].messages.map((m) => ({ ...m, content: ownWords(m.content) })), [{ role: 'user', content: 'hi' }]);
   const moved = events.find((e) => e.type === 'fallback');
   assert.deepEqual(moved, { type: 'fallback', provider: 'spare', model: 'spare-1', from: { provider: 'main', model: 'main-1' }, reason: 'rate_limited' });
   assert.equal(events.some((e) => e.type === 'rate_limited'), false, 'no countdown for a wait not taken');

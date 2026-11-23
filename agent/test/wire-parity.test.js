@@ -137,7 +137,8 @@ const conversations = {
         madeUp: 1,
         tools: [{ jobId: 'j2', command: 'Remove-Item old.jpg', status: 'Not run' }],
       },
-      { id: 'm-4', role: 'user', content: [{ type: 'image', mediaType: 'image/png', data: 'AAAA' }] },
+      // A line with the update AIDA put in front of it (D462), after the records.
+      { id: 'm-4', role: 'user', content: [{ type: 'image', mediaType: 'image/png', data: 'AAAA' }], update: '[update] What has changed\n\nLocal time now: x\n[/update]' },
       { id: 'm-5', role: 'assistant', content: 'ok', tools: [{ jobId: 'j3', command: 'pwd', status: 'Exit 0', output: 'D:/x' }] },
     ],
     compactions: [],
@@ -198,6 +199,7 @@ test('no reply carries a command record; each record leads the user line after i
   assert.equal(record.type, 'text');
   assert.ok(record.text.indexOf('[ran] ls') < record.text.indexOf('[ran] Remove-Item old.jpg'));
   assert.equal(picture.type, 'image');
+  assert.match(record.text, /\[\/record\]\n\n\[update\] What has changed[\s\S]*\[\/update\]$/, 'the update after the records (D462)');
   // The made-up block is gone from the wire; the words around it stay.
   assert.match(wire[1].content, /AIDA removed a command record the assistant wrote itself/);
   assert.ok(!wire[1].content.includes('old.jpg'), 'the invented output is not sent back');

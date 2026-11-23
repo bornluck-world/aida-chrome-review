@@ -1,0 +1,208 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { startTestAgent } from './helpers.js';
+import { ProviderError } from '../src/providers/base.js';
+import { wireMessages, insertUpdate, RECORD_OPEN, RECORD_CLOSE } from '../src/chat/wire.js';
+import { UPDATE_OPEN } from '../src/chat/head.js';
+
+/**
+ * The cached head (D462): from one reset to the next, every request is the
+ * one before it with something added at the end.
+ *
+ * A reset is a compaction, a tick (the tools offered, the skills, an agent
+ * attached or removed) or another model. Memory, the instruction, the
+ * schedule, the time — what used to sit in the system text or the tools'
+ * descriptions and moved every turn — reach the model as an update in front of
+ * the next question, kept on that line.
+ */
+
+const auth = (agent) => ({ authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' });
+
+/** A model that answers each turn in one round and keeps what every call carried, as sent. */
+function recorder() {
+  const calls = [];
+  return {
+    calls,
+    name: 'p',
+    type: 'stub',
+    model: 'p-1',
+    supportsTools: true,
+    async *stream({ messages, system, tools }) {
+      calls.push(JSON.parse(JSON.stringify({ system, tools: tools ?? [], messages })));
+      yield { type: 'text', text: `answer ${calls.length}` };
+      yield { type: 'done', stopReason: 'end_turn' };
+    },
+    async test() { return { ok: true }; },
+  };
+}
+
+async function setup(t) {
+  const agent = await startTestAgent({ skills: {} });
+  t.after(() => agent.close());
+  const model = recorder();
+  agent.ctx.providers = {
+    size: 1,
+    default: model,
+    resolve: (name) => {
+      if (name && name !== model.name) throw new ProviderError('unknown_provider', `No provider named "${name}".`);
+      return model;
+    },
+    list: () => [{ name: model.name, type: model.type, model: model.model, ok: true, isDefault: true }],
+  };
+  const s = agent.ctx.sessions.create({ title: 'Head' });
+  agent.ctx.sessions.update(s.id, { provider: 'p', model: 'p-1' });
+  let n = 0;
+  /** One turn, sent the way the panel sends it: the stored lines, then the question. */
+  const ask = async (text, { system = 'You help.' } = {}) => {
+    n += 1;
+    const question = { id: `m-q${n}`, role: 'user', content: text };
+    const session = agent.ctx.sessions.get(s.id);
+    const messages = wireMessages({ ...session, messages: [...session.messages, question] });
+    const res = await agent.fetch('/chat', {
+      method: 'POST',
+      headers: auth(agent),
+      body: JSON.stringify({ sessionId: s.id, messageId: `m-r${n}`, system, question: { id: question.id, content: text }, messages }),
+    });
+    const events = (await res.text()).split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5).trim()));
+    await agent.ctx.sessions.flush(s.id);
+    return events;
+  };
+  return { agent, model, id: s.id, ask };
+}
+
+/** Request `b` is request `a` with something added at its end. */
+function grows(a, b, label) {
+  assert.equal(JSON.stringify(b.tools), JSON.stringify(a.tools), `${label}: the same tools, byte for byte`);
+  assert.equal(b.system, a.system, `${label}: the same system text`);
+  assert.ok(b.messages.length > a.messages.length, `${label}: more lines`);
+  for (const [i, line] of a.messages.entries()) {
+    assert.deepEqual(b.messages[i], line, `${label}: line ${i} sent again as it was`);
+  }
+}
+
+test('memory, the instruction, the schedule and the time change, and every request only grows', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+
+  const first = await ask('hello');
+  // The time rides on the question, not in the system text.
+  assert.doesNotMatch(model.calls[0].system, /Local time now/);
+  const update = first.find((e) => e.type === 'update');
+  assert.equal(update.messageId, 'm-q1');
+  assert.match(update.text, /^\[update\] [\s\S]*Local time now: /);
+  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q1').update, update.text, 'kept on the line');
+
+  // What used to change the system text or the tools between two turns.
+  agent.ctx.sessions.addLong({ text: 'The user keeps photos in D:/pics.' });
+  agent.ctx.scheduler.add({ sessionId: id, text: 'check the inbox', when: 'at', at: Date.now() + 3_600_000 });
+  await ask('second', { system: 'You help, briefly.' });
+  grows(model.calls[0], model.calls[1], 'after a memory, a task and an instruction');
+
+  const told = model.calls[1].messages.at(-1).content;
+  assert.match(told, /Now — memory:[\s\S]*D:\/pics/);
+  assert.match(told, /Now — instruction:\nYou help, briefly\./);
+  assert.match(told, /Now — the schedule_task tool[\s\S]*check the inbox/);
+  assert.match(told, /second$/);
+
+  // Nothing new: the update is the time alone, and the request still grows.
+  await ask('third', { system: 'You help, briefly.' });
+  grows(model.calls[1], model.calls[2], 'with nothing changed');
+  assert.doesNotMatch(model.calls[2].messages.at(-1).content, /Now — /, 'each change is told once');
+});
+
+test('a tick and a compaction start a new head; the next turn grows from it', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  await ask('one');
+  await ask('two');
+  grows(model.calls[0], model.calls[1], 'before the tick');
+
+  // A tick: scheduling switched off takes its tools away.
+  agent.ctx.sessions.update(id, { autoTasks: false });
+  await ask('three');
+  assert.notEqual(JSON.stringify(model.calls[2].tools), JSON.stringify(model.calls[1].tools), 'a tick resets the tools');
+  await ask('four');
+  grows(model.calls[2], model.calls[3], 'after the tick');
+
+  // A compaction: the first lines are covered by a summary.
+  const covered = agent.ctx.sessions.get(id).messages.slice(0, 4).map((m) => m.id);
+  agent.ctx.sessions.update(id, { shortMemory: 'They said one to four.', compactions: [{ id: 'g-1', covers: covered, summary: 'They said one to four.' }] });
+  await ask('five');
+  assert.notEqual(model.calls[4].system, model.calls[3].system, 'a compaction resets the system text');
+  assert.match(model.calls[4].system, /They said one to four\./);
+  await ask('six');
+  grows(model.calls[4], model.calls[5], 'after the compaction');
+});
+
+test('a retry sends the update its question was first sent with', async (t) => {
+  const { agent, model, id } = await setup(t);
+  const send = async (system) => {
+    const session = agent.ctx.sessions.get(id);
+    const asked = session.messages.find((m) => m.id === 'm-x');
+    const question = asked ?? { id: 'm-x', role: 'user', content: 'again' };
+    const messages = wireMessages({ ...session, messages: [...session.messages.filter((m) => m.role === 'user' && m.id !== 'm-x'), question] });
+    await (await agent.fetch('/chat', {
+      method: 'POST',
+      headers: auth(agent),
+      body: JSON.stringify({ sessionId: id, messageId: 'm-y', system, question: { id: 'm-x', content: 'again' }, messages }),
+    })).text();
+  };
+  await send('A');
+  agent.ctx.sessions.addLong({ text: 'Something new.' });
+  await send('B');
+  const [a, b] = model.calls.map((c) => c.messages.at(-1).content);
+  assert.equal(b, a, 'the same line, update and all');
+  assert.doesNotMatch(b, /Something new/);
+});
+
+test('the update goes after the records leading a line and before its words, as a stored one is sent', () => {
+  const update = `${UPDATE_OPEN}\n\nLocal time now: x\n[/update]`;
+  // Built before the update was known, then given it…
+  const built = wireMessages({ messages: [
+    { id: 'a', role: 'assistant', content: 'ok', tools: [{ command: 'ls', status: 'Exit 0' }] },
+    { id: 'q', role: 'user', content: 'next' },
+  ] }).at(-1).content;
+  assert.ok(built.startsWith(RECORD_OPEN) && built.includes(RECORD_CLOSE));
+  // …is the line the next turn sends with it stored.
+  const stored = wireMessages({ messages: [
+    { id: 'a', role: 'assistant', content: 'ok', tools: [{ command: 'ls', status: 'Exit 0' }] },
+    { id: 'q', role: 'user', content: 'next', update },
+  ] }).at(-1).content;
+  assert.equal(insertUpdate(built, update), stored);
+  assert.equal(insertUpdate('just words', update), `${update}\n\njust words`);
+  const picture = [{ type: 'image', mediaType: 'image/png', data: 'AA' }];
+  assert.deepEqual(insertUpdate(picture, update), [{ type: 'text', text: update }, ...picture]);
+  assert.deepEqual(
+    wireMessages({ messages: [{ id: 'q', role: 'user', content: picture, update }] }).at(-1).content,
+    insertUpdate(picture, update),
+  );
+});
+
+test('the store keeps a line\'s update and the head; a panel can write neither away', async (t) => {
+  const { agent, id, ask } = await setup(t);
+  await ask('hello');
+  const before = agent.ctx.sessions.get(id);
+  const kept = before.messages.find((m) => m.id === 'm-q1').update;
+  assert.ok(kept);
+  // A panel saving the line as it drew it, without the update.
+  const lines = before.messages.map(({ update: _u, ...m }) => m);
+  const res = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: lines }) });
+  assert.equal(res.status, 200);
+  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.id === 'm-q1').update, kept);
+  // The head is the agent's: never written by a save, never sent to a panel.
+  const forged = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ head: { key: 'x' } }) });
+  assert.equal(forged.status, 400);
+  const read = await (await agent.fetch(`/sessions/${id}`, { headers: auth(agent) })).json();
+  assert.equal(read.head, undefined);
+  assert.equal(read.messages.find((m) => m.id === 'm-q1').update, kept, 'the update is the panel\'s to send');
+  const bad = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: [{ id: 'm-z', role: 'assistant', content: 'x', update: 'no' }] }) });
+  assert.equal(bad.status, 400, 'an update only on a user line');
+});
+
+test('the panel keeps a line\'s update: from the turn, on reopen, and shows the next one in Overview', async () => {
+  const { readFileSync } = await import('node:fs');
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /case 'update': \{\n\s+const asked = messages\.find\(\(m\) => m\.id === event\.messageId && m\.role === 'user'\);/);
+  assert.match(panelJs, /\.\.\.\(m\.role === 'user' && typeof m\.update === 'string' && m\.update \? \{ update: m\.update \} : \{\}\),/, 'kept on load');
+  assert.match(panelJs, /const lead = \[\.\.\.pending, \.\.\.\(typeof m\.update === 'string' && m\.update \? \[m\.update\] : \[\]\)\];/, 'sent after the records');
+  assert.match(panelJs, /if \(lastPreview\.update\) blocks\.push\(\['update · in front of your next message', lastPreview\.update\]\);/);
+});

@@ -22,7 +22,8 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail, madeUpRecord } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord, insertUpdate } from '../chat/wire.js';
+import { headKey, newHead, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
@@ -459,7 +460,7 @@ function ownTools(ctx, session, { delegated = null, provider = null } = {}) {
   return [...(agents ? [agents] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider })];
 }
 
-function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null } = {}) {
+function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null, clock = true } = {}) {
   const { parts: composed, tools: requested, used, trimmed } = composeSystem(ctx, provider, requestSystem, session, model);
   let shellTools = toolsFor(ctx, provider, requested, session?.tools ?? null);
   if (delegated) {
@@ -477,12 +478,51 @@ function composeTurn(ctx, provider, requestSystem, session, model = null, { dele
     ...composed.slice(0, lastStable + 1),
     { label: 'working directory', text: workdir, stable: true },
     ...composed.slice(lastStable + 1),
-    // Last of all, after the cached prefix: it changes every minute (D313).
-    { label: 'clock', text: clockLine(tools) ?? '', stable: false },
+    // Last of all, after the cached prefix: it changes every minute (D313). A
+    // conversation's head leaves it out and dates each line instead (D462).
+    { label: 'clock', text: clock ? clockLine(tools) ?? '' : '', stable: false },
     // The conversation's drawboard, as it is now (D441): what is ticked, the sections on.
     { label: 'drawboard', text: session ? boardContextText(ctx, session, provider) : '', stable: false },
   ]);
   return { system: joinParts(parts), systemParts: parts, tools, used, trimmed };
+}
+
+/**
+ * The turn's tools and system text from the conversation's cached head (D462),
+ * and the update its question carries.
+ *
+ * A head is composed when the conversation has none, or when its key moved —
+ * a compaction, a tick, an agent attached or removed, another model — and is
+ * stored with the conversation. Otherwise the stored one is sent as it is, and
+ * what changed since is `update`: the text for the question's line, with
+ * `told`, what the head has then been told, to store once the line is.
+ *
+ * `at` dates the line in the update when the turn can schedule (the clock no
+ * longer sits in the system text). Without a conversation there is nothing to
+ * hold still, and the turn is composed as it always was.
+ */
+function turnHead(ctx, provider, requestSystem, session, model = null, { delegated = null, at = Date.now(), store = true } = {}) {
+  if (!session?.id) return { ...composeTurn(ctx, provider, requestSystem, session, model, { delegated }), update: null, told: null, fresh: true };
+  const current = ctx.sessions?.get?.(session.id) ?? session;
+  const now = composeTurn(ctx, provider, requestSystem, current, model, { delegated, clock: false });
+  const key = headKey({
+    provider: provider.name,
+    model,
+    tools: now.tools,
+    skills: now.used,
+    session: current,
+    parentTools: delegated ? delegated.parentTools ?? [] : null,
+  });
+  const clock = clockLine(now.tools, at);
+  let head = current.head;
+  if (!head || head.key !== key || !Array.isArray(head.systemParts) || !Array.isArray(head.tools)) {
+    head = newHead(key, now);
+    if (store) ctx.sessions.update(session.id, { head });
+    const update = clock ? updateFor(head, now, { clock }) : { text: null, told: head.told };
+    return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: true };
+  }
+  const update = updateFor(head, now, { clock });
+  return { ...now, system: joinParts(head.systemParts), systemParts: head.systemParts, tools: head.tools.map((t) => ({ ...t })), update: update.text, told: update.told, head, fresh: false };
 }
 
 /**
@@ -970,13 +1010,46 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * and no tool of any kind. An option of the caller's, never read from the
    * request body.
    */
-  let { system, systemParts, tools, used: skillsUsed } = bare
-    ? { system: '', systemParts: [], tools: [], used: [] }
-    : composeTurn(ctx, provider, body.system, session, model, { delegated });
+  // The question as it was just written down, for its time and any update it
+  // was first sent with (a retry asks the same line again).
+  const asked = !bare && session?.id && body.question
+    ? (ctx.sessions.get(session.id)?.messages ?? []).find((m) => m?.id === body.question.id && m.role === 'user') ?? null
+    : null;
+  // From the conversation's cached head (D462): the same tools and system text
+  // as the turn before, unless something that resets it happened.
+  const composed = bare
+    ? { system: '', systemParts: [], tools: [], used: [], update: null }
+    : turnHead(ctx, provider, body.system, session, model, { delegated, at: asked?.at ?? Date.now() });
+  let { system, systemParts, tools, used: skillsUsed } = composed;
   // Every command this turn runs lands in the conversation's own directory,
   // which is also what the prompt above told the model.
   const cwd = session ? sessionWorkdir(ctx.config, session.id) : null;
   const conversation = [...body.messages];
+  /*
+   * What changed since the head, told in front of the question and kept on
+   * its line (D462), so every later turn sends it again unchanged. Once per
+   * line: a retry sends the update it was first sent with. A ping's line is
+   * never sent again, so its update is sent and not kept.
+   */
+  let lineUpdate = typeof asked?.update === 'string' ? asked.update : composed.update ?? null;
+  if (lineUpdate && asked && asked.update === undefined && !turn.aside) {
+    try {
+      ctx.sessions.writeMessage(session.id, { ...asked, update: lineUpdate });
+      if (composed.head) ctx.sessions.update(session.id, { head: { ...composed.head, told: composed.told } });
+      turn.emit({ type: 'update', messageId: asked.id, text: lineUpdate });
+    } catch (err) {
+      log.warn('update_not_written', { id: turn.id, sessionId: session.id, message: err?.message });
+    }
+  }
+  if (lineUpdate) {
+    const last = conversation.at(-1);
+    const carries = (content) => (Array.isArray(content)
+      ? content.some((p) => p?.type === 'text' && typeof p.text === 'string' && p.text.includes(lineUpdate))
+      : typeof content === 'string' && content.includes(lineUpdate));
+    if (last?.role === 'user' && !carries(last.content)) {
+      conversation[conversation.length - 1] = { ...last, content: insertUpdate(last.content, lineUpdate) };
+    }
+  }
   // No round cap. A model working through a directory a file at a time is not
   // malfunctioning at the ninth file; a model asking the same thing three
   // times running is, and that is what this watches for.
@@ -1011,12 +1084,16 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * task just added can be cancelled. The shell tools are left as they were.
    */
   const rebuildOwnTools = () => {
-    const current = (session?.id && ctx.sessions?.get(session.id)) || session;
-    const own = ownTools(ctx, current, { delegated, provider });
-    for (let i = tools.length - 1; i >= 0; i -= 1) {
-      if (tools[i].name === AGENT_TOOL_NAME || HOUSE_TOOLS.has(tools[i].name)) tools.splice(i, 1);
-    }
-    tools.push(...own);
+    /*
+     * Only when the head resets (D462): an agent attached or removed. A task
+     * added changes no tool's name, and what it changes in a description is
+     * told in the next line's update, so the tools stay as they were sent.
+     */
+    if (bare) return;
+    const next = turnHead(ctx, provider, body.system, session, model, { delegated });
+    if (!next.fresh) return;
+    ({ system, systemParts } = next);
+    tools.splice(0, tools.length, ...next.tools);
     offered.clear();
     for (const t of tools) offered.add(t.name);
   };
@@ -1835,7 +1912,9 @@ export function chatRoutes(ctx) {
     const effort = typeof req.body?.effort === 'string' && req.body.effort
       ? req.body.effort
       : (onThisProvider && typeof session?.effort === 'string' && session.effort ? session.effort : null);
-    const { system, systemParts, tools, used, trimmed } = composeTurn(ctx, provider, req.body?.system, session, model);
+    // From the conversation's cached head, as the next turn will send it, and
+    // the update its question would carry (D462). Read only: nothing is stored.
+    const { system, systemParts, tools, used, trimmed, update, fresh } = turnHead(ctx, provider, req.body?.system, session, model, { store: false });
     // A line the adapter puts ahead of everything — Claude's billing line on
     // its subscription — is the first part, and it is stable.
     const lead = provider.wireSystem ? provider.wireSystem('') : '';
@@ -1858,6 +1937,10 @@ export function chatRoutes(ctx) {
       // ends (D276).
       systemParts: [...(lead ? [{ label: 'billing line', text: lead, stable: true }] : []), ...systemParts],
       skills: used,
+      // What the next question would be sent with in front of it (D462), and
+      // whether the next turn starts a new head (the cache starts again).
+      update: update ?? null,
+      headReset: Boolean(session?.id && fresh),
       // Chosen for this turn and then dropped for want of room. Named rather
       // than swallowed: a skill that is enabled, applies, and still is not in
       // the prompt is otherwise invisible until the model stops doing something.

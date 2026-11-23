@@ -345,9 +345,9 @@ function scheduleTool(ctx, session) {
           + 'and only the user can turn it on in the Scheduler tab: you cannot run it. '
         : '')
       + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (the time now is in the '
-      + 'instructions); `when: "every"` repeats on a five-field cron line in local time, like '
+      + '[update] in front of the latest message); `when: "every"` repeats on a five-field cron line in local time, like '
       + `"0 9 * * 1-5". A time already past is refused. At most ${TASKS_PER_TURN} per turn. `
-      + 'Check the list below first rather than adding the same task twice; to change one, use '
+      + 'Check the list below, or a newer one in an [update], first rather than adding the same task twice; to change one, use '
       + 'update_task.\n\nTasks here now:\n'
       + listed,
     input_schema: {
@@ -373,8 +373,8 @@ function scheduleTool(ctx, session) {
 }
 
 function listTool(ctx, session) {
-  const tasks = ctx.scheduler?.list?.(session.id) ?? [];
-  if (!tasks.length) return null;
+  // Offered whenever scheduling is (D462): appearing with the first task
+  // changed the tools, which resets the conversation's cache.
   return {
     name: LIST_TOOL,
     description:
@@ -386,8 +386,6 @@ function listTool(ctx, session) {
 }
 
 function updateTool(ctx, session) {
-  const tasks = ctx.scheduler?.list?.(session.id) ?? [];
-  if (!tasks.length) return null;
   const shells = ctx.shells?.ids ?? [];
   return {
     name: UPDATE_TOOL,
@@ -402,7 +400,9 @@ function updateTool(ctx, session) {
     input_schema: {
       type: 'object',
       properties: {
-        id: { type: 'string', enum: tasks.map((t) => t.id), description: 'The task to change.' },
+        // No `enum` (D462): the list moves with every task added, and the
+        // tools are held still between resets. An unknown id is refused.
+        id: { type: 'string', description: 'The task to change, by its id from list_tasks.' },
         kind: { type: 'string', enum: shells.length ? ['prompt', 'ping', 'command'] : ['prompt', 'ping'], description: 'prompt, ping or command.' },
         text: { type: 'string', description: 'The new prompt or ping, or the new command.' },
         ...(shells.length ? { shell: { type: 'string', enum: shells, description: 'For a command: which shell.' } } : {}),
@@ -418,14 +418,12 @@ function updateTool(ctx, session) {
 }
 
 function cancelTool(ctx, session) {
-  const tasks = ctx.scheduler?.list?.(session.id) ?? [];
-  if (!tasks.length) return null;
   return {
     name: CANCEL_TOOL,
     description: 'Remove a scheduled task from this conversation, by its id (the list is in schedule_task).',
     input_schema: {
       type: 'object',
-      properties: { id: { type: 'string', enum: tasks.map((t) => t.id), description: 'The task to remove.' } },
+      properties: { id: { type: 'string', description: 'The task to remove, by its id from list_tasks.' } },
       required: ['id'],
     },
   };
@@ -454,7 +452,8 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   }
   if (session.autoTasks === true && ctx.scheduler) {
     out.push(scheduleTool(ctx, session));
-    // Read, change and remove only once there is something to.
+    // Read, change and remove whenever scheduling is on (D462), with or
+    // without a task yet: the tools stay the same from one reset to the next.
     for (const tool of [listTool(ctx, session), updateTool(ctx, session), cancelTool(ctx, session)]) {
       if (tool) out.push(tool);
     }

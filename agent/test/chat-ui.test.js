@@ -918,7 +918,7 @@ test('every message carries when it was said, and it never reaches a provider', 
 
   // The wire still carries role and content only.
   assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/);
-  assert.match(panelJs, /out\.push\(\{ role: m\.role, content: pending\.length \? withRecord\(content, pending\.join\('\\n\\n'\)\) : content \}\)/);
+  assert.match(panelJs, /out\.push\(\{ role: m\.role, content: lead\.length \? withRecord\(content, lead\.join\('\\n\\n'\)\) : content \}\)/);
   assert.match(panelJs, /if \(content\) out\.push\(\{ role: 'assistant', content \}\);/);
   const sessions = readFileSync(new URL('../src/routes/sessions.js', import.meta.url), 'utf8');
   assert.match(sessions, /message at must be a timestamp in milliseconds/);

@@ -565,6 +565,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
        * part of months ago.
        */
       const line = { ...message };
+      // The update AIDA put in front of this line (D462) is the agent's, and a
+      // question written again (a retry) keeps the one it was first sent with.
+      if (typeof before?.update === 'string' && line.update === undefined) line.update = before.update;
       if (!before) line.at = Date.now();
       else if (Object.hasOwn(before, 'at')) line.at = before.at;
       else delete line.at;
@@ -656,9 +659,16 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // Sorted before the comparison, not after: a save that only puts two
       // lines back in the order they were said *is* a change to the
       // transcript, and the other devices are owed the news.
+      // A line's update (D462) is the agent's to write: a panel that saves the
+      // line without it, not having heard of it yet, does not take it away.
+      const updates = new Map((Array.isArray(session.messages) ? session.messages : [])
+        .filter((m) => typeof m?.update === 'string')
+        .map((m) => [m.id, m.update]));
       const nextMessages = Array.isArray(patch.messages)
-        ? inTimeOrder(patch.messages)
+        ? inTimeOrder(patch.messages.map((m) => (m && m.update === undefined && updates.has(m.id) ? { ...m, update: updates.get(m.id) } : m)))
         : null;
+      // The cached head (D462), the agent's alone; the route never passes one.
+      if (patch.head === null || (patch.head && typeof patch.head === 'object' && !Array.isArray(patch.head))) session.head = patch.head;
       const nextCompactions = Array.isArray(patch.compactions)
         ? patch.compactions
         : null;

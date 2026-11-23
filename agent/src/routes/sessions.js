@@ -217,6 +217,11 @@ function invalidPatch(body) {
       if (m.madeUp !== undefined && (m.role !== 'assistant' || !Number.isInteger(m.madeUp) || m.madeUp < 1 || m.madeUp > 1000)) {
         return 'message madeUp must be a positive whole number on an assistant line';
       }
+      // What AIDA told the model in front of a question (D462), which the
+      // agent writes and a panel saves back unchanged.
+      if (m.update !== undefined && (m.role !== 'user' || typeof m.update !== 'string' || m.update.length > 400_000)) {
+        return 'message update must be text on a user line';
+      }
       // Which command a rerun line ran again (D318), named by its job id.
       if (m.rerun !== undefined) {
         if (m.role !== 'user' || !m.rerun || typeof m.rerun !== 'object' || Array.isArray(m.rerun)) {
@@ -446,7 +451,10 @@ function invalidAgents(ctx, id, agents) {
 }
 
 function withWorkdir(ctx, session) {
-  return { ...session, workdir: sessionWorkdir(ctx.config, session.id) };
+  // The cached head (D462) is the agent's working copy of what it sends, tens
+  // of kilobytes no panel reads.
+  const { head: _head, ...shown } = session;
+  return { ...shown, workdir: sessionWorkdir(ctx.config, session.id) };
 }
 
 export function sessionRoutes(ctx) {
@@ -723,7 +731,9 @@ export function sessionRoutes(ctx) {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
-    const invalid = invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
+    // The cached head (D462) is written by the agent's turns, never by a save.
+    const invalid = (req.body?.head !== undefined ? 'head is the agent\'s own' : null)
+      ?? invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 
     /*

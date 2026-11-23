@@ -459,7 +459,7 @@ test('none of it reaches a provider', () => {
   // `covered` set the moment a run could be collapsed on its own.
   // Each line goes out as `{ role, content }` and nothing else; a reply's record
   // leads the next user line (D456).
-  assert.match(body, /out\.push\(\{ role: m\.role, content: pending\.length \? withRecord\(content, pending\.join\('\\n\\n'\)\) : content \}\)/);
+  assert.match(body, /out\.push\(\{ role: m\.role, content: lead\.length \? withRecord\(content, lead\.join\('\\n\\n'\)\) : content \}\)/);
   assert.match(body, /if \(content\) out\.push\(\{ role: 'assistant', content \}\);/);
   // Read off the objects being sent, not the whole function: the body also
   // resolves which runs were collapsed, and that lookup legitimately mentions a

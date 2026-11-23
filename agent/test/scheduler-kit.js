@@ -1,4 +1,4 @@
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, ownWords } from './helpers.js';
 import { createScheduler } from '../src/chat/scheduler.js';
 import { runChatTurn, validateBody } from '../src/routes/chat.js';
 import { ProviderError } from '../src/providers/base.js';
@@ -41,7 +41,8 @@ export function stubProvider({ name = 'stub', model = 's-1', reply = (prompt) =>
       open = null;
     },
     async *stream({ messages, signal }) {
-      const last = messages.at(-1)?.content;
+      // The person's words, without the update in front of them (D462).
+      const last = ownWords(messages.at(-1)?.content);
       asked.push(typeof last === 'string' ? last : JSON.stringify(last));
       if (gate) await gate;
       if (signal?.aborted) return;

@@ -1574,7 +1574,9 @@ function forWire(list, { thinking = false } = {}) {
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
-    out.push({ role: m.role, content: pending.length ? withRecord(content, pending.join('\n\n')) : content });
+    // The records first, then the line's own update (D462), then its words.
+    const lead = [...pending, ...(typeof m.update === 'string' && m.update ? [m.update] : [])];
+    out.push({ role: m.role, content: lead.length ? withRecord(content, lead.join('\n\n')) : content });
     pending = [];
   }
   if (pending.length) out.push({ role: 'user', content: pending.join('\n\n') });
@@ -3890,6 +3892,14 @@ function runTurn({ followId = null } = {}) {
         turnMadeUp = Number.isInteger(event.rounds) ? event.rounds : turnMadeUp + 1;
         markMadeUp(first, turnMadeUp);
         break;
+
+      // What AIDA told the model in front of the question (D462): kept on the
+      // line, so every later turn sends it exactly as this one did.
+      case 'update': {
+        const asked = messages.find((m) => m.id === event.messageId && m.role === 'user');
+        if (asked && typeof event.text === 'string') asked.update = event.text;
+        break;
+      }
 
       case 'rate_limited': {
         target().wrap.classList.remove('is-quiet');
@@ -8721,6 +8731,10 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // A queued agent task's answer (D459), which the line is drawn with.
       // Named here for the reason above.
       ...(m.answer?.sessionId ? { answer: m.answer } : {}),
+      // What AIDA told the model in front of this line (D462): sent with it on
+      // every turn after, so a line that dropped it here would change the
+      // conversation's cached prefix. Named here for the reason above.
+      ...(m.role === 'user' && typeof m.update === 'string' && m.update ? { update: m.update } : {}),
       // A command run again from its card (D318). Named here for the reason
       // above: dropped, the line would read as an empty question and be sent
       // to a model as nothing.
@@ -12242,6 +12256,9 @@ function renderSentBody() {
    * so the composer is hidden whenever this is showing. It is read at the
    * moment the pane opens, which is the only moment there is.
    */
+  // What AIDA will put in front of the next question (D462): what changed
+  // since the conversation's tools and system text were last composed.
+  if (lastPreview.update) blocks.push(['update · in front of your next message', lastPreview.update]);
   if (draft) blocks.push(['you · unsent', draft]);
   // The other breakpoint is on whatever is last when the turn goes out.
   if (markers.includes('end')) blocks.push(['◆ cache breakpoint · end of request', '']);

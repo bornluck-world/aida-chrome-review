@@ -36,28 +36,20 @@ export const MEMORY_ADDS_PER_TURN = 1_000;
 /** Whether this chat's model may keep memory: on unless the Memory tab turned it off. */
 export const memoryOffered = (session) => Boolean(session) && session.autoMemory !== false;
 
-/** The lines the model may change or remove, by name: every line but each list's first. */
-function changeable(ctx, session) {
-  const lists = ctx.sessions.memoryLists?.(session.id);
-  if (!lists) return [];
-  return [...lists.long, ...lists.short].filter((f) => !f.first).map((f) => f.label);
-}
-
 const FIRST_LINES = [memoryLabel('long', 1), memoryLabel('short', 1)].join(' and ');
 
 const SCOPE_WORDS = 'Short-term (the default) is this conversation only. Long-term is shared by every conversation: use it only '
   + 'when the user says the memory is for all chats, every conversation, always or globally.';
 
-/** The short-term lines the model may tick on or off (D448): every one but the summary. */
-function toggleable(ctx, session) {
-  const lists = ctx.sessions.memoryLists?.(session.id);
-  return lists ? lists.short.filter((f) => !f.first).map((f) => f.label) : [];
-}
-
-/** The tools, in a fixed order; change, remove and toggle only once there is a line to. */
+/** The tools, in a fixed order, all of them whenever memory is offered (D462). */
 export function memoryTools(ctx, session) {
   if (!memoryOffered(session) || typeof ctx.sessions?.memoryLists !== 'function') return [];
-  const ids = changeable(ctx, session);
+  /*
+   * Every memory tool whenever memory is offered (D462), with ids as plain
+   * text: appearing with the first line, and an `enum` of the lines, changed
+   * the tools with every line added, which resets the conversation's cache.
+   * An id that is not a line is refused by the call.
+   */
   const out = [
     {
       name: LIST_MEMORY_TOOL,
@@ -83,8 +75,7 @@ export function memoryTools(ctx, session) {
       },
     },
   ];
-  if (ids.length) {
-    out.push({
+  out.push({
       name: UPDATE_MEMORY_TOOL,
       description: 'Rewrite one memory line, by its id: #lmfN or #smfN, as list_memory and your memory show it. '
         + 'When the user asks you to refine one, rewrite it here rather than adding another. '
@@ -92,7 +83,7 @@ export function memoryTools(ctx, session) {
       input_schema: {
         type: 'object',
         properties: {
-          id: { type: 'string', enum: ids, description: 'The line to rewrite, e.g. #smf3.' },
+          id: { type: 'string', description: 'The line to rewrite, e.g. #smf3.' },
           text: { type: 'string', description: 'Its new text.' },
         },
         required: ['id', 'text'],
@@ -103,14 +94,11 @@ export function memoryTools(ctx, session) {
         + `The first line of each list (${FIRST_LINES}) cannot be removed.`,
       input_schema: {
         type: 'object',
-        properties: { id: { type: 'string', enum: ids, description: 'The line to remove, e.g. #smf3.' } },
+        properties: { id: { type: 'string', description: 'The line to remove, e.g. #smf3.' } },
         required: ['id'],
       },
     });
-  }
-  const shortIds = toggleable(ctx, session);
-  if (shortIds.length) {
-    out.push({
+  out.push({
       name: TOGGLE_MEMORY_TOOL,
       description: 'Tick a short-term memory line (#smfN) on or off, by its id: on, it is sent with every message in this '
         + 'conversation; off, it is kept but not sent, until ticked on again. Short-term lines only: a long-term line\'s '
@@ -118,13 +106,12 @@ export function memoryTools(ctx, session) {
       input_schema: {
         type: 'object',
         properties: {
-          id: { type: 'string', enum: shortIds, description: 'The short-term line, e.g. #smf3.' },
+          id: { type: 'string', description: 'The short-term line, e.g. #smf3.' },
           on: { type: 'boolean', description: 'true to send it with every message, false to keep it unsent.' },
         },
         required: ['id', 'on'],
       },
     });
-  }
   return out;
 }
 
