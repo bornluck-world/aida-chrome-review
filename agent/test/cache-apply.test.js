@@ -150,7 +150,11 @@ test('Overview lists what waits and offers Apply; the rung and the reset line na
   assert.match(html, /id="sentWaiting" hidden/);
   assert.match(html, /id="sentApply"[\s\S]{0,300}>Apply now · resets the cache<\/button>/);
   assert.match(panelJs, /function waitingChanges\(\)/);
-  assert.match(panelJs, /items\.push\(`reasoning effort held at \$\{run\.effort\}`\)/);
+  assert.match(panelJs, /items\.push\(`effort picker locked at \$\{run\.effort\} \(Apply unlocks it\)`\)/);
+  // A tick makes the next message start a run: the panel follows the preview,
+  // freeing the rung and showing nothing to apply.
+  assert.match(panelJs, /const run = lastPreview\.cacheRun \?\? null;\n\s+if \(JSON\.stringify\(run\) !== JSON\.stringify\(session\.cacheRun \?\? null\)\) \{/);
+  assert.match(panelJs, /session = run \? \{ \.\.\.rest, cacheRun: run \} : rest;\n\s+renderChatEffort\(providerCache, \{ carry: shownEffort\(\) \}\);/);
   assert.match(panelJs, /told as an update, not yet in the system prompt: /);
   assert.match(panelJs, /const res = await send\(MSG\.SESSION_APPLY, \{ id \}\);/);
   assert.match(panelJs, /el\('sentApply'\)\?\.addEventListener\('click', applyWaiting\);/);

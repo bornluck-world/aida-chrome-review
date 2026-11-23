@@ -12260,6 +12260,20 @@ async function refreshSentBody() {
   }
 
   lastPreview = res.data;
+  /*
+   * The run as the next message would find it (D469). A tick, an agent or
+   * another model makes the next message start a new run, and it takes the
+   * rung chosen then: the picker is free, and nothing waits for Apply. Ticked
+   * back, the run is held again, and so is its rung.
+   */
+  if (session?.id && lastPreview.sessionId === session.id) {
+    const run = lastPreview.cacheRun ?? null;
+    if (JSON.stringify(run) !== JSON.stringify(session.cacheRun ?? null)) {
+      const { cacheRun: _was, ...rest } = session;
+      session = run ? { ...rest, cacheRun: run } : rest;
+      renderChatEffort(providerCache, { carry: shownEffort() });
+    }
+  }
   renderSentBody();
 }
 
@@ -12497,7 +12511,8 @@ function waitingChanges() {
   const run = session?.cacheRun;
   if (!session?.id || !run) return null;
   const items = [];
-  if (run.effort) items.push(`reasoning effort held at ${run.effort}`);
+  // Not a change of yours: the picker is locked at the run's rung, and Apply frees it.
+  if (run.effort) items.push(`effort picker locked at ${run.effort} (Apply unlocks it)`);
   const covering = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
   const through = session.applied?.through ? compactions.findIndex((g) => g?.id === session.applied.through) : -1;
   const cut = Math.max(covering, through);

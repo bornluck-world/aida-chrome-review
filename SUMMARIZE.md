@@ -26304,7 +26304,8 @@ not chosen; a tick still resets on the next message.
 
 - **What waits** (`waitingChanges`, panel), under Overview's tool line, only
   while a run is held (`session.cacheRun`):
-  - `reasoning effort held at <rung>`: the picker is greyed for the run;
+  - `effort picker locked at <rung> (Apply unlocks it)`: not a change of
+    the user's, the rung the run holds;
   - `N collapsed runs, still sent in full`: runs whose description was made
     after the last compaction or Apply;
   - `told as an update, not yet in the system prompt: memory, instruction, the
@@ -26322,6 +26323,12 @@ not chosen; a tick still resets on the next message.
   `head`), and a transcript save keeps it. Refused while a turn runs or the
   conversation is asked as an agent, and while it is compacted, since either
   is sent on the head it started with.
+- **A tick needs no Apply.** It already makes the next message start a new
+  run, on the rung chosen then. The panel follows the preview's run
+  (`cacheRun`, null when the next message starts one): after a tick, an agent
+  or another model the picker is free and the waiting line is hidden; ticked
+  back, the run and its locked rung return. First shipped without this, the
+  line kept showing `held at high` after an untick, read as a change of rung.
 - The panel frees the rung at once, and the reset line now names Apply among
   what starts a new run. The rung's hover says *Compact, Apply in Overview, or
   pick another model, to change it*.
