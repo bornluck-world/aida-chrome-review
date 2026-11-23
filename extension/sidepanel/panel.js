@@ -12158,6 +12158,45 @@ function parameterLines(p) {
   return lines.join('\n');
 }
 
+/**
+ * What each call of the last reply got from the cache, as its provider
+ * counted it (D461), or null before any reply.
+ *
+ * The parameters say what is asked for, the breakpoints where; this is what
+ * came back, which neither of them can say: a prefix that changed reads as a
+ * write where a read was expected. One line per call — the turn's rounds
+ * each send the whole prompt again — and the turn's sum under them.
+ */
+function lastCacheLines(list = messages) {
+  const reply = [...list].reverse().find((m) => m.role === 'assistant' && !m.aside && m.spend && typeof m.spend === 'object');
+  if (!reply) return null;
+  const calls = Array.isArray(reply.spend.calls) ? reply.spend.calls.filter((c) => c && Number.isFinite(c.in)) : [];
+  if (!calls.length) return 'Not reported for the last reply.';
+  const n = (x) => Number(x).toLocaleString();
+  const line = (c) => {
+    const said = c.read !== undefined || c.write !== undefined;
+    if (!said) return `in ${n(c.in)} · cache not reported${c.out !== undefined ? ` · out ${n(c.out)}` : ''}`;
+    const bits = [`read ${n(c.read ?? 0)}`];
+    const hour = c.write1h ? (c.write1h === c.write ? ' (1h)' : ` (${n(c.write1h)} for 1h)`) : '';
+    bits.push(`wrote ${n(c.write ?? 0)}${hour}`);
+    bits.push(`uncached ${n(Math.max(0, c.in - (c.read ?? 0) - (c.write ?? 0)))}`);
+    if (c.out !== undefined) bits.push(`out ${n(c.out)}`);
+    if (c.in > 0) bits.push(`${Math.round(((c.read ?? 0) / c.in) * 100)}% from cache`);
+    return bits.join(' · ');
+  };
+  const lines = calls.map((c, i) => `call ${i + 1}${c.n ? ` (${c.n} calls together)` : ''}: ${line(c)}`);
+  if (calls.length > 1) {
+    const sum = (field) => (calls.some((c) => c[field] !== undefined) ? calls.reduce((t, c) => t + (c[field] ?? 0), 0) : undefined);
+    const total = { in: sum('in'), read: sum('read'), write: sum('write'), write1h: sum('write1h'), out: sum('out') };
+    lines.push(`all ${calls.length}: ${line(total)}`);
+  }
+  const kept = calls.reduce((t, c) => t + (c.n ?? 1), 0);
+  if (Number.isFinite(reply.spend.rounds) && reply.spend.rounds > kept) {
+    lines.push(`${n(reply.spend.rounds - kept)} later calls not kept`);
+  }
+  return lines.join('\n');
+}
+
 function renderSentBody() {
   const pre = el('sentText');
   if (!pre || !lastPreview) return;
@@ -12218,9 +12257,13 @@ function renderSentBody() {
    * A provider that does not report them says so. An unreported parameter read
    * as an absent one is how a request grows a knob nobody knows about.
    */
-  const head = parameters
+  // What the last reply's calls got back from the cache (D461): measured, not
+  // sent, so beside the parameters and out of the count like them.
+  const cached = lastCacheLines();
+  const head = (parameters
     ? `── parameters ──\n${parameterLines(parameters)}\n\n`
-    : '── parameters ──\nThis provider does not report what it sends.\n\n';
+    : '── parameters ──\nThis provider does not report what it sends.\n\n')
+    + (cached ? `── last reply · cache ──\n${cached}\n\n` : '');
   sentSource = head + (body || '(nothing — no instruction, no skills, nothing said)');
   /*
    * The same parts again, unjoined, for the rendered view.
@@ -12234,6 +12277,7 @@ function renderSentBody() {
     ['parameters', parameters
       ? parameterLines(parameters)
       : 'This provider does not report what it sends.', true],
+    ...(cached ? [['last reply · cache', cached, true]] : []),
     ...blocks.map(([label, text]) => [label, text, false]),
   ];
   paintSentBody();

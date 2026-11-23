@@ -457,6 +457,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D458](#d458) | A subagent is summarised after a task only at 70% of its window, otherwise after 10 minutes idle (`agents.idleCompactMs`); any turn in it cancels the countdown, which the Agents tab shows beside the count. It belongs to its asker only while that task runs; a summary is nobody's, every caller waits for it (`settling`, new `idle_compacting`) and no one can stop it | 2026-11-23 |
 | [D459](#d459) | `ask_agent` with `queue: true`: the task joins the agent's queue and the asker goes on. Each agent runs its queue one at a time when free; each answer goes back to the asker as its own line and turn, one per turn in arrival order; the person's queued messages go first. A queue card with Cancel, approvals in the agent's own conversation, saved across restarts, no limit | 2026-11-23 |
 | [D460](#d460) | Manage → Chat shows each conversation's tokens spent as a line, "1,241,779 tokens spent" (in, out and replies on hover): every reply's `spend` over the whole archive, summed by `/manage` | 2026-11-23 |
+| [D461](#d461) | Overview shows what the last reply's calls got back from the cache, one line per call (read, wrote, the hour's part, uncached, out, % from cache) and their sum. Each reply keeps its calls on `spend.calls`; Claude's read of 0 is kept rather than dropped, and its 1h write split is read | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25908,3 +25909,65 @@ Checked:
   nothing counted. Mutations caught but the panel's own zero guard, which the
   agent's null already covers.
 - Related suites (80 files): 1,288 tests, 0 failing after the race fix.
+
+## D461
+
+**Overview shows each call's cache.** 2026-11-24.
+
+Asked: on the Claude subscription, what each call reads from the cache and
+what it sends back. Overview showed only what is *asked for* (the `cache:`
+parameter and the two `◆ cache breakpoint` markers), never what came back. The
+counts arrived on every call and went nowhere: the panel read only the prompt
+and completion counts, the reply kept only `spend: {in, out}`, and nothing was
+logged.
+
+**How Anthropic counts it**, for reading the lines: a prefix match over tools →
+system → messages, saved only at a marker, read back from the longest saved
+prefix that matches byte for byte. Each call reports `cache_read_input_tokens`
+(read back, 0.1× on the API), `cache_creation_input_tokens` (written, 1.25× for
+5 minutes, 2× for an hour, split by `cache_creation`) and `input_tokens` (after
+the last marker, 1×); the three add up to the prompt. The subscription is not
+billed per token, and how reads weigh against its limits is not published.
+
+**Now:**
+
+- `chat/spend.js` `callOf(usage)`: one call as `{ in, read, write, write1h,
+  out, n }`. `in` is the whole prompt; `read`/`write` only where the provider
+  said them (silence is not a read of 0); an adapter that runs its own loop
+  (Codex, OpenAI-compatible) reports the loop's sums (`turn*`) as one entry of
+  `n` calls.
+- The chat route adds one per round to `spend.calls` (at most 200, `rounds`
+  still counts them all); `done` carries it, and the panel and the scribe store
+  it with the reply as before. The store takes only those six fields, each a
+  count.
+- Claude: a read or write of 0 is kept (it was dropped as falsy, so a miss read
+  as "not reported"), and `cache_creation.ephemeral_1h_input_tokens` is read and
+  passed on as Anthropic's own `cache_creation` split.
+- Overview: a **last reply · cache** block under the parameters, in both
+  views, left out of the character count like them:
+  `call 1: read 0 · wrote 5,000 (1h) · uncached 3 · out 20 · 0% from cache`,
+  one per call, then `all N:` their sum. A reply with no counts says *Not
+  reported for the last reply.*; a ping's reply is not the conversation's.
+
+What the lines are expected to show, found while answering (not changed here):
+
+- Memory, the summary, the clock (with the schedule tool) and the drawboard sit
+  in the system prompt after the stable marker and *before* the messages, so a
+  change to any of them misses the whole history: with the clock on, every turn
+  more than a minute after the last.
+- A turn's tool rounds end in `tool_use`/`tool_result` blocks; the next turn
+  sends that reply as words with its record on the user side, so what the
+  rounds wrote past the question is written again each turn.
+- "Spent" (the context line, Manage → Chat) adds every round's whole prompt,
+  reads included, at full weight.
+
+Checked:
+- **Test** (`cache-calls.test.js`, 4): `callOf` over Claude's, Anthropic's,
+  OpenAI's and a looping adapter's usage; a two-round turn through `/chat`
+  keeps both calls on `done` and on the stored reply, totals unchanged; the
+  store's checks; Overview's lines for a miss, a hit, the sum, the hour, an
+  unreported cache, calls not kept, and a ping skipped.
+- **Test** (`cache-order.test.js`): Claude's read of 0 and its 1h split reach
+  `done`.
+- `chat-spend.test.js` now expects `calls` beside the totals.
+- Full agent suite: 2681 passing, 0 failing.

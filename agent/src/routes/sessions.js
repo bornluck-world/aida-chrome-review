@@ -15,6 +15,7 @@ import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
 import { isTaskId } from '../chat/scheduler.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
+import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -284,6 +285,19 @@ function invalidPatch(body) {
           const n = m.spend[field];
           if (n === undefined) continue;
           if (!Number.isFinite(n) || n < 0) return `message spend ${field} must be a count`;
+        }
+        // Each call's cache counts (D461), for Overview.
+        if (m.spend.calls !== undefined) {
+          if (!Array.isArray(m.spend.calls) || m.spend.calls.length > MAX_CALLS) {
+            return `message spend calls must be a list of at most ${MAX_CALLS}`;
+          }
+          for (const call of m.spend.calls) {
+            if (!call || typeof call !== 'object' || Array.isArray(call)) return 'each spend call must be an object';
+            for (const [field, n] of Object.entries(call)) {
+              if (!CALL_FIELDS.includes(field)) return `spend call field ${field} is not one AIDA keeps`;
+              if (!Number.isFinite(n) || n < 0) return `spend call ${field} must be a count`;
+            }
+          }
         }
       }
       if (m.tools !== undefined) {

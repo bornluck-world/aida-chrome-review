@@ -572,6 +572,13 @@ offered on commands that ran, not on denied ones, subagent calls or house tools,
 and it is refused while a turn is running in that conversation
 (`POST /sessions/:id/rerun {jobId}`, [D318](SUMMARIZE.md#d318)).
 
+**Overview shows what the cache did.** Under the parameters, **last reply ·
+cache** lists each call the last reply made: how much of the prompt was read
+back from the cache, how much was written to it (and how much of that for an
+hour), what was sent uncached, the reply's length, and the share read back,
+then the sum of them all. A provider that says nothing about its cache is
+shown as *cache not reported* ([D461](SUMMARIZE.md#d461)).
+
 **A model cannot act on command results it wrote itself.** What earlier
 replies ran reaches the model as AIDA's record, in front of your next message
 between `[record]` and `[/record]`, never inside its own replies, and it is told

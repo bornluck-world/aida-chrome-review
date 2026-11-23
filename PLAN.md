@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Cache counts in Overview — 2026-11-24
+
+Settled in [D461](SUMMARIZE.md#d461). Overview shows what each call of the last
+reply read from and wrote to the cache, and their sum; replies keep their calls.
+Still open, for the user to decide: moving memory, summary, clock and drawboard
+after the cached history, and counting cache reads apart in "spent".
+
 ### Tokens spent in Manage → Chat — 2026-11-23
 
 Settled in [D460](SUMMARIZE.md#d460). Each Chat List row shows "… tokens

@@ -107,7 +107,12 @@ test('a turn reports what all of its rounds cost, not what its last one did', as
 
   // `spend` is both rounds. Without this the first round - a hundred and ten
   // tokens that were charged for - was reported by nobody.
-  assert.deepEqual(dones[0].spend, { in: 250, out: 30, moved: 0, rounds: 2 });
+  // And each call on its own, for Overview (D461); this provider says nothing
+  // about its cache, so neither does a call.
+  assert.deepEqual(dones[0].spend, {
+    in: 250, out: 30, moved: 0, rounds: 2,
+    calls: [{ in: 100, out: 10 }, { in: 150, out: 20 }],
+  });
 });
 
 test('a local runtime is counted by how far its sequence moved', async (t) => {

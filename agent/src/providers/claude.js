@@ -607,6 +607,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                   if (Number.isFinite(u.output_tokens)) usage.output_tokens = u.output_tokens;
                   if (Number.isFinite(u.cache_creation_input_tokens)) usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
                   if (Number.isFinite(u.cache_read_input_tokens)) usage.cache_read_input_tokens = u.cache_read_input_tokens;
+                  if (Number.isFinite(u.cache_creation?.ephemeral_1h_input_tokens)) usage.write1h = u.cache_creation.ephemeral_1h_input_tokens;
                   usage.reported = true;
                 }
               } else if (data.type === 'content_block_start') {
@@ -709,6 +710,7 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                   if (Number.isFinite(data.usage.input_tokens)) usage.input_tokens = data.usage.input_tokens;
                   if (Number.isFinite(data.usage.cache_creation_input_tokens)) usage.cache_creation_input_tokens = data.usage.cache_creation_input_tokens;
                   if (Number.isFinite(data.usage.cache_read_input_tokens)) usage.cache_read_input_tokens = data.usage.cache_read_input_tokens;
+                  if (Number.isFinite(data.usage.cache_creation?.ephemeral_1h_input_tokens)) usage.write1h = data.usage.cache_creation.ephemeral_1h_input_tokens;
                   usage.reported = true;
                 }
               }
@@ -735,8 +737,20 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
                 completion_tokens: usage.output_tokens,
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
-                ...(usage.cache_creation_input_tokens ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
-                ...(usage.cache_read_input_tokens ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+                /*
+                 * Kept when zero (D461): Anthropic says both on every call, and
+                 * a read of 0 is the miss Overview exists to show. Dropped, it
+                 * read as a call that said nothing about its cache.
+                 */
+                ...(Number.isFinite(usage.cache_creation_input_tokens) ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
+                ...(Number.isFinite(usage.cache_read_input_tokens) ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+                // How much of the write was for an hour, as Anthropic splits it.
+                ...(Number.isFinite(usage.write1h) ? {
+                  cache_creation: {
+                    ephemeral_5m_input_tokens: Math.max(0, (usage.cache_creation_input_tokens ?? 0) - usage.write1h),
+                    ephemeral_1h_input_tokens: usage.write1h,
+                  },
+                } : {}),
               }
             : null;
           yield { ...doneEvent(stopReason, finalUsage), content: contentBlocks };

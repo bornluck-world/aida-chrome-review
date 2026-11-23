@@ -231,6 +231,22 @@ test('an hour, when the conversation chose it: ttl "1h" on both breakpoints, and
   assert.equal(claude.describe().cacheTtl, '5m');
 });
 
+test('Claude keeps a read of 0, and how much of a write was for an hour (D461)', async (t) => {
+  const claude = claudeSignedIn(t);
+  const reply = () => sse([
+    { type: 'message_start', message: { usage: { input_tokens: 3, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 5000, cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 5000 } } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 7 } },
+    { type: 'message_stop' },
+  ]);
+  const { done } = await run(claude, { system: 'x', systemParts: PARTS, effort: 'none', cacheTtl: '1h' }, [reply]);
+  assert.equal(done.usage.cache_read_input_tokens, 0, 'a miss is said, not left out');
+  assert.equal(done.usage.cache_creation_input_tokens, 5000);
+  assert.deepEqual(done.usage.cache_creation, { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 5000 });
+  assert.equal(done.usage.prompt_tokens, 5003, 'the whole prompt, as before');
+});
+
 test('Claude, asked by a gateway caller with a plain system string, sends it as it came', async (t) => {
   const claude = claudeSignedIn(t);
   const reply = () => sse([{ type: 'message_stop' }]);

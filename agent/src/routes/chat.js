@@ -23,6 +23,7 @@ import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, ca
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord } from '../chat/wire.js';
+import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries,
 } from '../chat/compact-split.js';
@@ -1134,8 +1135,11 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * sequence moved, which is the same fact for a persistent session and is
    * the only exact one available there.
    */
-  const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false };
+  const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false, calls: [] };
   const addSpend = (usage) => {
+    // Each call's cache, as the provider counted it, for Overview (D461).
+    const call = callOf(usage);
+    if (call && spend.calls.length < MAX_CALLS) spend.calls.push(call);
     // An adapter that runs its own tool loop says how many requests it
     // made; one that hands each round back is worth exactly one.
     spend.rounds += Number.isFinite(usage?.turnCalls) ? usage.turnCalls : 1;
@@ -1300,7 +1304,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
               ...(turn.aside ? { aside: turn.aside } : {}),
             };
             turn.emit(spend.reported
-              ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds } }
+              ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) } }
               : finished);
           }
           continue;
