@@ -463,6 +463,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D464](#d464) | The effort rung is held as a conversation's run of turns started it until the next compaction (the picker is greyed, a model change still resets); a collapsed run's description goes on the wire from the next compaction on; Overview's parameters say when the run began, how many questions it has had and the rung it holds, or that the next message starts one | 2026-11-24 |
 | [D465](#d465) | The time is no longer sent with every message: a `current_time` tool, offered with the scheduling tools, gives the local time, weekday and time zone when a task needs it. A question with nothing to be told is stored with an empty update, so a retry sends it the same way | 2026-11-24 |
 | [D466](#d466) | Past half the window, a turn shrinks only its own older tool results: since D463 the history carried earlier turns' results as sent, and shrinking them changed lines already sent, so every turn from 50% to the 70% compaction missed the cache from there | 2026-11-24 |
+| [D467](#d467) | A conversation too big for the model it goes to (moved from a 1M-window model to a 200k or 500k one) is compacted on the next Send before the message goes, in as many parts as that model needs, the Compact button saying `part 2/5`; one that cannot be compacted is not sent and says why. Scheduled prompts, agent tasks and the API fit first too; a fallback too small for the conversation is not moved to | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26189,3 +26190,57 @@ whole conversation against the window. Earlier turns change at a compaction.
 Checked: `cache-head.test.js` — past half the window this turn's older results
 shrink and the earlier turn's is as it was sent. Full agent suite: 2,699
 passing, 0 failing.
+
+## D467
+
+**Compacted to fit the model it goes to.** 2026-11-24.
+
+Asked: a conversation on a 1M-window model, switched to a 200k one (or 500k).
+Nothing compacted at the switch: auto-compact reads the usage a reply reports
+(70% of the window), and the next request was simply refused as too long. The
+choices taken: compact on the next Send; a part the model cannot summarise
+stops the compaction and says why.
+
+- **Before Send** (`needsFit`, panel): the next request's size — the last
+  call's own count and answer while that reply is still sent, else the text
+  (about four characters a token, a picture as 1,600), the larger — against the
+  chosen model's stated window. Past 70% of it, `compactChat({ fit })` runs
+  first and the message goes once it is done. Failed or stopped, the message
+  stays in the box, unsent: *Not sent: the conversation is too big for X's N-token
+  window and could not be compacted to fit.* The note after says *Compacted N
+  messages in K parts to fit X's N-token window before sending.*
+- **Parts, sized for the new model:** compaction already ran on the
+  conversation's model and divided itself to fit (D434), one oversized message
+  cut across parts with "continues in the next part". The 32-part cap is now
+  1,000, a guard against a runaway rather than a size: a million tokens onto a
+  32k model is about seventy parts. A part refused or derailed is divided and
+  asked again as before; any other failure stops the compaction with which
+  part failed and why, and nothing is replaced.
+- **Progress:** each part is announced on the socket while it runs
+  (`session_compacting` with `part` and `parts`), and the Compact button reads
+  `Stop · part 2/5 · 34s`. `/chat/compact` answers with `parts`.
+- **Turns no panel drives:** a scheduled prompt, a task handed to an agent
+  (`ask_agent`) and the API's turns go through `ctx.fitForModel` before their
+  body is built, which compacts the stored conversation (`compactStoredSession`)
+  the same way. A compaction that fails is logged and the turn goes as it is.
+  A queued agent answer is not: the queue claims the conversation in the same
+  step as it checks it, and its asker's own turns fit when sent.
+- **Fallback:** a rate-limited turn does not move to a fallback whose stated
+  window the conversation would fill past 90%; the rate limit is reported as
+  it would be with no fallback (`fallback_too_small` in the log).
+- **Stated windows only** (`statedWindowFor`): the model's listed window, the
+  provider's, or a local runtime's. `contextWindowFor`'s 128k guess stays for
+  shrinking a turn's own results and is not a reason to compact or refuse.
+
+Checked:
+- **Test** (`compact-fit.test.js`, 4): a ~150k conversation onto a 50k-window
+  model is compacted in more than two parts, each fitting the window, every
+  part announced in order, and then fits on its summary; onto a 500k window
+  ~100k is left alone and ~480k is compacted until it fits; a model whose
+  window nobody stated is left alone; the scheduled, agent and API turns fit
+  first; the fallback check; the panel compacts before Send, keeps the message
+  when it cannot, and the button names the part.
+- `compact-per-conversation.test.js`, `scheduler-aside-ui.test.js`,
+  `compact-lock.test.js` updated for `compactChat`'s answer and the frame's
+  progress.
+- Full agent suite: 2,703 passing, 0 failing.

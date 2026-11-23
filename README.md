@@ -581,6 +581,13 @@ message, and Overview shows the one your next message will carry
 ([D462](SUMMARIZE.md#d462)). The time is not sent with every message: when you
 ask for a task, the model reads it with `current_time` ([D465](SUMMARIZE.md#d465)).
 
+**Switching to a smaller model compacts first.** When a conversation is too big
+for the model you switch to (say from a 1M-window model to a 200k one), the
+next Send compacts it before your message goes, in as many parts as that model
+needs; the Compact button shows `part 2/5` as it goes. If it cannot be
+compacted, your message stays in the box and the reason is shown. Scheduled
+prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
+
 **The rung is held until you compact.** Once a conversation has sent a message,
 its reasoning effort stays as it was until the next compaction (or until you
 pick another model), because another rung would miss the cache; the picker

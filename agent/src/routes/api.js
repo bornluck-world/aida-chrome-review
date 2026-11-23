@@ -127,7 +127,9 @@ export function apiRoutes(ctx, { runTurn = (options) => runChatTurn(ctx, options
       return res.status(409).json({ error: 'model_unavailable', detail: err?.message ?? session.provider });
     }
     const model = session.model ?? provider.model;
-    const body = headlessBody(session, { provider, model, effort: session.effort ?? null, ask: message });
+    // Compacted first when it no longer fits its model (D467).
+    const fitted = ((await ctx.fitForModel?.(session, provider, model)) ?? session);
+    const body = headlessBody(fitted, { provider, model, effort: fitted.effort ?? null, ask: message });
     const invalid = validate(body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 

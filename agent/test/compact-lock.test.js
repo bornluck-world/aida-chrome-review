@@ -179,7 +179,7 @@ test('the panel takes the lock from the agent and will not send under it', () =>
   // It never decides for itself that a conversation is locked — it is told,
   // by the frame on the socket and by the sync answer for a panel that
   // arrived after the compaction started.
-  assert.match(panelJs, /if \(event\?\.type === 'session_compacting'\) \{[\s\S]{0,300}?noteCompacting\(event\.id, event\.compacting\)/);
+  assert.match(panelJs, /if \(event\?\.type === 'session_compacting'\) \{[\s\S]{0,300}?noteCompacting\(event\.id, event\.compacting, event\)/);
   assert.match(panelJs, /noteCompacting\(id, res\.data\?\.compacting === true\)/);
 
   const refusal = panelJs.slice(panelJs.indexOf('function sendRefusal('));

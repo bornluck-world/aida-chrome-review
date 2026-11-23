@@ -828,7 +828,9 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const parentTitle = parentSession?.title ?? 'another conversation';
   const framed = `${task}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
     + 'Do the task, then end with a short answer for it: the result, not how you got there.)';
-  const body = headlessBody(child, {
+  // Compacted first when it no longer fits its model (D467).
+  const fittedChild = ((await ctx.fitForModel?.(child, provider, model)) ?? child);
+  const body = headlessBody(fittedChild, {
     provider,
     model,
     // A model the row chose comes with the row's rung; with its own model,

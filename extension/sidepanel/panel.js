@@ -4825,7 +4825,7 @@ input.addEventListener('keydown', (e) => {
 // The page is written with the desktop line; a phone gets its own from the start.
 for (const hint of document.querySelectorAll('.composer-hint')) hint.textContent = COMPOSER_HINT;
 
-el('composer').addEventListener('submit', (e) => {
+el('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = input.value.trim();
   if (!text) return;
@@ -4842,6 +4842,20 @@ el('composer').addEventListener('submit', (e) => {
     notice(refusal);
     focusChatEntry();
     return;
+  }
+  /*
+   * Too big for the model it goes to (D467): compacted first, in parts as it
+   * needs, and sent once that is done. A compaction that fails or is stopped
+   * leaves the message in the box, unsent, and says why.
+   */
+  const fit = needsFit();
+  if (fit) {
+    const fitted = await compactChat({ fit });
+    if (!fitted) {
+      notice(`Not sent: the conversation is too big for ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window and could not be compacted to fit. Your message is still in the box.`);
+      focusChatEntry();
+      return;
+    }
   }
   input.value = '';
   // Back to one line after sending — unless a height was chosen, which sending
@@ -7605,7 +7619,7 @@ function apiMetaRow(model) {
  * summary it was built on. A compacted conversation can be read back, branched
  * from before the cut, and traced from any summary to the lines it replaced.
  */
-async function compactChat({ auto = null } = {}) {
+async function compactChat({ auto = null, fit = null } = {}) {
   const provider = selectedProvider ?? defaultProvider;
   // The live portion is what there is to compact. After a compaction the
   // archive is still full and this is empty, which is the difference between
@@ -7613,9 +7627,9 @@ async function compactChat({ auto = null } = {}) {
   const { summary: previous, tail } = liveView();
   // Nothing of the chat since (D394): a scheduled ping's or command's lines
   // alone are nothing to summarise.
-  if (!provider || forWire(tail).length === 0 || !session?.id) return;
+  if (!provider || forWire(tail).length === 0 || !session?.id) return false;
   // One at a time per conversation; another conversation may have its own.
-  if (ownCompaction()) return;
+  if (ownCompaction()) return false;
 
   const button = el('chatCompact');
   /*
@@ -7647,7 +7661,10 @@ async function compactChat({ auto = null } = {}) {
   const tick = () => {
     if (!onScreen()) return;
     const seconds = Math.round((Date.now() - since) / 1000);
-    button.textContent = seconds < 2 ? 'Stop' : `Stop · ${seconds}s`;
+    // Which part, when it is done in parts (D467): "Stop · part 2/5 · 34s".
+    const at = compactParts.get(sessionId);
+    const part = at ? ` · part ${at.part}/${at.parts}` : '';
+    button.textContent = seconds < 2 && !part ? 'Stop' : `Stop${part}${seconds < 2 ? '' : ` · ${seconds}s`}`;
   };
   tick();
   button.disabled = false;
@@ -7678,6 +7695,7 @@ async function compactChat({ auto = null } = {}) {
   });
   clearInterval(ticking);
   compactingHere.delete(sessionId);
+  compactParts.delete(sessionId);
   if (onScreen()) {
     button.textContent = 'Compact';
     button.title = '';
@@ -7697,7 +7715,7 @@ async function compactChat({ auto = null } = {}) {
       notice(`Could not compact: ${explainReply(res)}`);
     }
     syncChatBar();
-    return;
+    return false;
   }
 
   const { summary } = res.data;
@@ -7752,7 +7770,7 @@ async function compactChat({ auto = null } = {}) {
     // Nothing on screen is about it, so it is said once, by name.
     notice(`Compacted ${many} in “${own.session.title || 'New session'}”.`);
     syncChatBar();
-    return;
+    return true;
   }
   // Redrawn rather than emptied: the log now shows the summary where the lines
   // it covers used to be, with those lines still one "Show earlier" away.
@@ -7766,12 +7784,44 @@ async function compactChat({ auto = null } = {}) {
   // Two facts the reader needs: how many lines the summary now stands for, and
   // where it is. Plus, when nobody pressed the button, that the panel did this
   // and what made it.
-  turn('note', auto
-    ? `Context reached ${Math.round(auto * 100)}% — compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
-    : `Compacted ${many} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`);
+  const inParts = Number.isInteger(res.data.parts) && res.data.parts > 1 ? ` in ${res.data.parts} parts` : '';
+  turn('note', fit
+    ? `Compacted ${many}${inParts} to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window before sending. The summary is under Memory, where you can edit it; the messages themselves are kept.`
+    : auto
+      ? `Context reached ${Math.round(auto * 100)}% — compacted ${many}${inParts} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
+      : `Compacted ${many}${inParts} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`);
   renderContextUsage(null);
   if (overviewOpen()) refreshSentBody();
   syncChatBar();
+  return true;
+}
+
+/**
+ * Whether the next request would not fit the model it goes to (D467), and
+ * what that model holds. Past the auto-compact line of its window — as when
+ * a conversation is moved from a 1M-window model to a 200k or 500k one — it
+ * is compacted before Send, in parts as it needs.
+ *
+ * The size is the last call's own count and answer when that reply is still
+ * sent, else the text, about four characters a token, and a picture as 1,600:
+ * the larger of the two.
+ */
+function needsFit() {
+  const provider = selectedProvider ?? defaultProvider;
+  const model = selectedModel ?? null;
+  const { size } = usageOf({ prompt_tokens: 1 }, provider, model);
+  if (!size) return null;
+  const { tail } = liveView();
+  const wire = forWire(tail);
+  if (!wire.length) return null;
+  const reply = [...tail].reverse().find((m) => m.role === 'assistant' && !m.aside && Array.isArray(m.spend?.calls) && m.spend.calls.length);
+  const last = reply?.spend.calls.at(-1);
+  const measured = last && Number.isFinite(last.in) ? last.in + (last.out ?? 0) : 0;
+  const pictures = wire.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'image').length : 0), 0);
+  const chars = wire.reduce((n, m) => n + sentText(m.content).length, 0)
+    + (conversationSummary?.length ?? 0) + (systemForTurn()?.length ?? 0) + (input?.value.length ?? 0);
+  const used = Math.max(measured, Math.ceil(chars / 4) + pictures * 1_600);
+  return used > size * AUTO_COMPACT_AT ? { model, size, used } : null;
 }
 
 /**
@@ -7837,8 +7887,13 @@ const conversationLocked = (id = session?.id) => Boolean(id) && compactingElsewh
  * `compacting` field on the sync answer for a panel on the poll or one that
  * has only just arrived.
  */
-function noteCompacting(id, on) {
+/** Which part a compaction in parts is on, by conversation (D467), from the socket. */
+const compactParts = new Map();
+
+function noteCompacting(id, on, progress = null) {
   if (!id) return;
+  if (on && Number.isInteger(progress?.part) && Number.isInteger(progress?.parts)) compactParts.set(id, { part: progress.part, parts: progress.parts });
+  else if (!on) compactParts.delete(id);
   const was = compactingElsewhere.has(id);
   if (on) compactingElsewhere.add(id);
   else compactingElsewhere.delete(id);
@@ -10576,7 +10631,7 @@ function startLive() {
     }
     if (event?.type === 'session_compacting') {
       liveNote(`${event.compacting ? 'Compacting' : 'Finished compacting'} ${liveWhich(event.id)}`);
-      noteCompacting(event.id, event.compacting);
+      noteCompacting(event.id, event.compacting, event);
       return;
     }
     if (event?.type === 'sessions_changed') {

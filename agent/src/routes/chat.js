@@ -10,6 +10,7 @@ import { contentProblem, contentChars, flatten, hasImage } from '../providers/co
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
+import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
 import { estimateTokens } from '../providers/tokenizer.js';
 // Imported, not re-declared. There were two of these — one here and one in the
 // store — with the same value and nothing keeping them equal. `contentProblem`
@@ -442,6 +443,47 @@ export function cacheRunOf(session, head = session?.head) {
   return { since: head.at, turns, effort: head.effort ?? null };
 }
 
+/**
+ * About how many tokens a conversation's next request takes (D467): its last
+ * call's own count and answer when that reply is still sent, else its text.
+ * The larger of the two, since a count from another model's tokenizer is
+ * near enough and text alone misses pictures.
+ */
+export function nextPromptTokens(ctx, session) {
+  const tail = liveTail(session).filter((m) => !m.aside);
+  const reply = [...tail].reverse().find((m) => m.role === 'assistant' && Array.isArray(m.spend?.calls) && m.spend.calls.length);
+  const last = reply?.spend.calls.at(-1);
+  const measured = last && Number.isFinite(last.in) ? last.in + (last.out ?? 0) : 0;
+  const memory = session?.id ? memoryParts(ctx, session.id) : { long: '', short: '' };
+  const counted = estimateTokens(`${memory.long}\n${memory.short}`) + estimateVolume(wireMessages(session));
+  return Math.max(measured, counted);
+}
+
+/**
+ * A conversation compacted first when its next request would not fit the
+ * model about to answer it (D467): past the auto-compact line of that
+ * model's window, as when it moves from a 1M-window model to a 200k one. For
+ * a turn no panel drives (a scheduled prompt, an agent's task, the API); the
+ * panel does the same before Send. In parts as it needs. Returns the
+ * conversation as it is after, or as it was when nothing was needed or the
+ * compaction could not be done (logged; the turn then says what the model
+ * said).
+ */
+export async function fitForModel(ctx, session, provider, model) {
+  if (!session?.id || !provider) return session;
+  const window = statedWindowFor(provider, model);
+  if (!window) return session;
+  const used = nextPromptTokens(ctx, session);
+  if (used <= window * AUTO_COMPACT_AT) return session;
+  log.info('compact_to_fit', { sessionId: session.id, provider: provider.name, model, used, window });
+  const done = await compactStoredSession(ctx, session.id, { provider: provider.name, model });
+  if (done?.error) {
+    log.warn('compact_to_fit_failed', { sessionId: session.id, provider: provider.name, model, error: done.error, detail: done.detail });
+    return session;
+  }
+  return ctx.sessions.get(session.id) ?? session;
+}
+
 /** The session a request names, or null. A bad id is not an error here — it is no session. */
 function sessionOf(ctx, id) {
   return id && ctx.sessions ? ctx.sessions.get(id) : null;
@@ -640,6 +682,19 @@ function contextWindowFor(provider, model) {
     ?? positive(provider.contextTokens)
     ?? positive(described?.contextSize)
     ?? 128_000;
+}
+
+/**
+ * A model's window only where someone stated it (D467): the model's listed
+ * one, the provider's, or what a local runtime opened. Null otherwise —
+ * `contextWindowFor`'s 128k guess is a fair floor for shrinking a turn's own
+ * results, and the wrong reason to compact a conversation or refuse a fallback.
+ */
+function statedWindowFor(provider, model) {
+  const positive = (n) => (Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : null);
+  const listed = (provider?.models ?? []).find((m) => (m?.id ?? m) === model);
+  const described = typeof provider?.describe === 'function' ? provider.describe({ model }) : {};
+  return positive(listed?.contextTokens) ?? positive(provider?.contextTokens) ?? positive(described?.contextSize);
 }
 
 /** The output ceiling is independent of the context window (D192). */
@@ -1349,7 +1404,18 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       }))) {
         if (turn.stopped) break;
 
-        const moving = fallback && !fellBack && !roundSpoke ? fallbackReason(event) : null;
+        let moving = fallback && !fellBack && !roundSpoke ? fallbackReason(event) : null;
+        // Not to a fallback whose window cannot hold the conversation (D467):
+        // it would be refused as too long, and the rate limit is the truer
+        // thing to report.
+        if (moving) {
+          const room = statedWindowFor(fallback.provider, fallback.model);
+          const need = startTokens + resultTokens;
+          if (room && need > room * 0.9) {
+            log.warn('fallback_too_small', { id: turn.id, to: `${fallback.provider.name}/${fallback.model}`, need, window: room });
+            moving = null;
+          }
+        }
         if (moving) {
           limited = moving;
           break;
@@ -1748,6 +1814,8 @@ async function compactTranscript(ctx, body) {
   try {
     while (parts.length) {
       const part = parts[0];
+      // Which part, for every device watching (D467): "part 2 of 5".
+      if (sessionId && done + parts.length > 1) ctx.live?.announceCompacting?.(sessionId, true, { part: done + 1, parts: done + parts.length });
       const asked = await askForSummary(ctx, provider, {
         text: transcriptOf(written, part),
         system: systemFor(written),
@@ -2057,7 +2125,7 @@ export function chatRoutes(ctx) {
 
     const done = await compactTranscript(ctx, req.body);
     if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
-    res.json({ summary: done.summary, replaced: done.replaced, model: done.model });
+    res.json({ summary: done.summary, replaced: done.replaced, model: done.model, ...(Number.isInteger(done.parts) ? { parts: done.parts } : {}) });
   });
 
   /**

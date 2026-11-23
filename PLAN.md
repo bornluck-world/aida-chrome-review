@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compact to fit the next model — 2026-11-24
+
+Settled in [D467](SUMMARIZE.md#d467). Too big for the model it goes to, a
+conversation is compacted on the next Send, in parts, before the message goes.
+
 ### Full window, earlier results kept — 2026-11-24
 
 Settled in [D466](SUMMARIZE.md#d466). Past half the window a turn shrinks only

@@ -427,9 +427,12 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
      * state rather than a "go and look", because there is nothing to look at
      * — the conversation on disk has not changed yet (D236).
      */
-    announceCompacting(sessionId, compacting) {
+    announceCompacting(sessionId, compacting, progress = null) {
       if (!sessionId) return 0;
-      const frame = JSON.stringify({ type: 'session_compacting', id: sessionId, compacting: Boolean(compacting) });
+      // Which part of a compaction in parts is being written (D467), while it runs.
+      const parts = compacting && progress && Number.isInteger(progress.part) && Number.isInteger(progress.parts)
+        ? { part: progress.part, parts: progress.parts } : {};
+      const frame = JSON.stringify({ type: 'session_compacting', id: sessionId, compacting: Boolean(compacting), ...parts });
       let told = 0;
       for (const member of rooms.others(sessionId)) {
         if (member.readyState !== 1) continue;

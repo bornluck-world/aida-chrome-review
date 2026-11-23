@@ -17,8 +17,13 @@ import { flatten } from '../providers/content.js';
  * it. One that fits is one request, as before.
  */
 
-/** At most this many requests for one compaction; past it, it is refused in words. */
-export const SUMMARY_PARTS_MAX = 32;
+/**
+ * At most this many requests for one compaction; past it, it is refused in
+ * words. Large (D467): a conversation of a million tokens moved onto a model
+ * with a 32k window needs about seventy parts, and a compaction to fit a new
+ * model has to be able to finish. It is a guard against a runaway, not a size.
+ */
+export const SUMMARY_PARTS_MAX = 1_000;
 
 /** Room for the instruction and the request's own wrapping, in tokens. */
 const SYSTEM_ROOM = 4_096;

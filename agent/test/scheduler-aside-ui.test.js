@@ -113,7 +113,7 @@ test('counted, compacted and metered without lines written aside', () => {
   const h = lift();
   assert.equal(h.chatCount([ping, pong, ran(), { role: 'user', content: 'q' }]), 1);
   assert.match(source('forWire'), /if \(m\.aside\) continue;/);
-  assert.match(source('compactChat'), /if \(!provider \|\| forWire\(tail\)\.length === 0 \|\| !session\?\.id\) return;/);
+  assert.match(source('compactChat'), /if \(!provider \|\| forWire\(tail\)\.length === 0 \|\| !session\?\.id\) return false;/);
   assert.match(source('syncChatBar'), /const empty = chatCount\(liveView\(\)\.tail\) === 0;/);
   assert.match(source('maybeAutoCompact'), /chatCount\(liveView\(\)\.tail\) === 0\) return;/);
   assert.match(panelJs, /row\.messageCount = chatCount\(target\.messages\);/);

@@ -35,6 +35,8 @@ function harness() {
     defaultProvider: 'gw',
     selectedModel: 'm',
     compactingHere: new Map(),
+    // Which part a compaction in parts is on (D467).
+    compactParts: new Map(),
     MSG: { CHAT_COMPACT: 'compact', SESSION_PATCH: 'patch', SESSION_SYNC: 'sync' },
     el: (id) => (id === 'chatCompact' ? button : null),
     newId: (k) => `${k}-1`,
