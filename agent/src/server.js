@@ -47,6 +47,7 @@ import { flowRoutes } from './routes/flow.js';
 import { createSubs } from './subs/index.js';
 import { subsRoutes, subsCallbackRoutes } from './routes/subs.js';
 import { createScheduler } from './chat/scheduler.js';
+import { createAgentQueue } from './chat/agent-queue.js';
 import { schedulerRoutes } from './routes/scheduler.js';
 import { createLimitsRefresher } from './subs/refresh.js';
 import { manageRoutes } from './routes/manage.js';
@@ -160,7 +161,15 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
     // approval and no reader has to park it — nothing may run unattended that
     // needed a human, whatever else a detached turn is allowed to do.
     // Every device hears a turn start and end, for Manage's running dot.
-    turns: createTurns({ jobs, awake, onChange: (sessionId) => ctx.live?.announceActivity?.(sessionId, 'turn') }),
+    turns: createTurns({
+      jobs,
+      awake,
+      onChange: (sessionId) => {
+        ctx.live?.announceActivity?.(sessionId, 'turn');
+        // A turn ending may free a conversation for its queue (D459).
+        ctx.agentQueue?.wake?.();
+      },
+    }),
     // Which conversations are being compacted. On the context because two
     // routes need it: `/chat/compact` holds one while it runs, and the
     // session sync route answers with it so a device that was not connected
@@ -211,6 +220,17 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
     runTurn: (options) => runChatTurn(ctx, options),
     validate: validateBody,
     // A conversation a scheduled prompt filled is compacted here (D394).
+    compact: (id, options) => compactStoredSession(ctx, id, options),
+  });
+  /**
+   * Queued agent tasks and the answers they send back (D459). Built here and
+   * started by `index.js`, like the scheduler; it is also woken by every turn
+   * ending, hold or summary ending, and every change to a queue, which is
+   * all an in-process test needs.
+   */
+  ctx.agentQueue = createAgentQueue(ctx, {
+    runTurn: (options) => runChatTurn(ctx, options),
+    validate: validateBody,
     compact: (id, options) => compactStoredSession(ctx, id, options),
   });
   // Tests connect over loopback and describe a network caller through this;

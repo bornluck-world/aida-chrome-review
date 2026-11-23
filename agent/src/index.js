@@ -88,6 +88,8 @@ function main() {
   ctx.scheduler.start();
   // Saved model lists missing a ticked model are fetched again (D307).
   ctx.subLimits.check();
+  // Queued agent tasks and their answers (D459), from where they were.
+  ctx.agentQueue.start();
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

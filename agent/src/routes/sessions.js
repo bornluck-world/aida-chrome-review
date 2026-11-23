@@ -182,6 +182,17 @@ function invalidPatch(body) {
           return 'message from title must be a short string';
         }
       }
+      // A queued agent task's answer, sent to its parent (D459), which the
+      // agent writes and a panel saves back unchanged.
+      if (m.answer !== undefined) {
+        if (m.role !== 'user') return 'message answer is only on a question line';
+        if (!m.answer || typeof m.answer !== 'object' || Array.isArray(m.answer)) return 'message answer must be an object';
+        if (!isSessionId(m.answer.sessionId)) return 'message answer needs the agent\'s conversation id';
+        for (const field of ['agent', 'title', 'taskId', 'status']) {
+          const v = m.answer[field];
+          if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 200)) return `message answer ${field} must be a short string`;
+        }
+      }
       // The scheduled task that sent this question, which the agent writes
       // (chat/scheduler.js) and a panel saves back unchanged. Accepted here
       // because a save sends the whole archive: refusing a line the agent
@@ -554,6 +565,9 @@ export function sessionRoutes(ctx) {
         ...(held ? { workingFor: held } : {}),
         ...(after?.compactAt ? { compactInMs: Math.max(0, after.compactAt - Date.now()) } : {}),
         ...(after?.summary === 'idle' ? { idleCompacting: true } : {}),
+        // Queued agent tasks (D459): waiting for it as a child, and answers or
+        // the person's messages waiting for it as a parent. Only when any.
+        ...queueCounts(s.id),
       };
     });
     res.json({ sessions, longMemory: ctx.sessions.longMemory });
@@ -564,6 +578,53 @@ export function sessionRoutes(ctx) {
    * agent runs the recorded command and writes it down as the person's line.
    * Answered as soon as it has started; the line says how it ended.
    */
+  /** The non-zero queue counts for one conversation (D459). */
+  function queueCounts(id) {
+    const c = ctx.agentQueue?.counts?.(id);
+    if (!c) return {};
+    return Object.fromEntries(Object.entries(c).filter(([, n]) => n > 0));
+  }
+
+  /**
+   * A conversation's queue (D459): the agent tasks it queued and where each
+   * is, the answers waiting for its turn, and the person's queued messages.
+   */
+  router.get('/sessions/:id/queue', (req, res) => {
+    if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    if (!ctx.sessions.get(req.params.id)) return res.status(404).json({ error: 'unknown_session', detail: 'No such conversation.' });
+    return res.json(ctx.agentQueue.view(req.params.id));
+  });
+
+  /** Queue the person's message, sent when the conversation is next free, ahead of any answer. */
+  router.post('/sessions/:id/queue', (req, res) => {
+    if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    if (!ctx.sessions.get(req.params.id)) return res.status(404).json({ error: 'unknown_session', detail: 'No such conversation.' });
+    const text = req.body?.text;
+    if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'empty_prompt', detail: 'The message is empty.' });
+    if (text.length > 200_000) return res.status(400).json({ error: 'prompt_too_long', detail: 'The message is too long to queue.' });
+    const item = ctx.agentQueue.queuePrompt(req.params.id, text);
+    return res.status(201).json({ item, queue: ctx.agentQueue.view(req.params.id) });
+  });
+
+  /** Take back a queued message of the person's. */
+  router.delete('/sessions/:id/queue/:itemId', (req, res) => {
+    if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    const removed = ctx.agentQueue.removePrompt(req.params.id, req.params.itemId);
+    if (!removed) return res.status(404).json({ error: 'not_queued', detail: 'It is not waiting any more.' });
+    return res.json({ queue: ctx.agentQueue.view(req.params.id) });
+  });
+
+  /** Cancel a queued agent task this conversation asked for, or all of them with no `taskId`. */
+  router.post('/sessions/:id/queue/cancel', (req, res) => {
+    if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    const taskId = req.body?.taskId ?? null;
+    if (taskId !== null && (typeof taskId !== 'string' || taskId.length > ID_LIMIT)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'taskId must name a queued task' });
+    }
+    const cancelled = ctx.agentQueue.cancel(req.params.id, taskId);
+    return res.json({ cancelled, queue: ctx.agentQueue.view(req.params.id) });
+  });
+
   router.post('/sessions/:id/rerun', (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });

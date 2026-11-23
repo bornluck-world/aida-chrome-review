@@ -1,0 +1,553 @@
+import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { readFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { aidaHome } from '../config.js';
+import { createWriter } from '../sessions/writer.js';
+import { log } from '../logger.js';
+import { headlessBody, runHeadless } from './headless-turn.js';
+import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isFree } from './delegate.js';
+
+/**
+ * Queued agent tasks (D459): a parent hands a task to a subagent and does not
+ * wait for it.
+ *
+ * Two queues, both kept here and saved to `agent-queue.json`:
+ *
+ *   - **A child's task queue.** `ask_agent` with `queue: true` puts the task
+ *     at the end and answers at once. Tasks run first in, first out, one at a
+ *     time, whenever the child is free: no turn, no summary, not held, not
+ *     claimed. Parents share it. A waiting (ordinary) `ask_agent` into a
+ *     child with anything queued joins the end too (`joinBlocking`) and its
+ *     parent's turn waits for its go. No limit on how many wait.
+ *   - **A parent's queue.** A finished task's answer always goes to the
+ *     parent that queued it, and the child is free at once. Each answer is
+ *     sent to the parent as its own turn, one per turn, in arrival order,
+ *     whenever the parent is free. The person's own messages queued while a
+ *     turn runs (`queuePrompt`) go first.
+ *
+ * A queued task runs with no parent turn reading it: the child's approvals
+ * are asked in the child's own conversation, as a scheduled turn's are, and
+ * the parent's card says so. Stop on the parent stops only that turn; queued
+ * tasks go on until cancelled. A failed or stopped task still answers.
+ */
+
+const FILE = 'agent-queue.json';
+/** The backstop pump; turns ending, holds and summaries ending wake it sooner. */
+export const PUMP_MS = 1_000;
+/** Done rows kept on a parent's card while anything else is still pending. */
+const DONE_KEPT = 50;
+
+const isQueueId = (id) => typeof id === 'string' && /^q-[0-9a-f-]{36}$/.test(id);
+
+export function createAgentQueue(ctx, { runTurn, validate, compact = null, home = ctx.config?.home ?? aidaHome(), every = PUMP_MS } = {}) {
+  const path = join(home, FILE);
+  const writer = createWriter();
+  /**
+   * Every task, in the order queued. `state`: `waiting`, `running`,
+   * `answered` (its answer waits for the parent), `handled` (the parent has
+   * had its turn on it). A blocking entry (`blocking: true`) is an ordinary
+   * call holding its place; it is never saved.
+   */
+  let tasks = [];
+  /** Per parent, what waits to be sent to it: the person's prompts, then answers. */
+  const inbox = new Map();
+  /** Per parent, the item being sent now. */
+  const sending = new Map();
+  let timer = null;
+  let pumping = false;
+  let woken = false;
+
+  load();
+
+  /* ---------- the file ---------- */
+
+  function stored(task) {
+    const { control: _c, go: _g, release: _r, progress: _p, ...kept } = task;
+    return kept;
+  }
+
+  function load() {
+    let parsed;
+    try {
+      parsed = JSON.parse(readFileSync(path, 'utf8'));
+    } catch (err) {
+      if (err?.code === 'ENOENT') return;
+      const aside = `${path}.unreadable-${Date.now()}`;
+      log.warn('agent_queue_unreadable', { message: err?.message, aside });
+      try { renameSync(path, aside); } catch { /* left where it is */ }
+      return;
+    }
+    const raw = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
+    // A task that was running when the agent stopped goes back to the front
+    // of its child's queue: it never finished, and nobody had its answer.
+    const restarted = raw.filter((t) => t?.state === 'running').map((t) => ({ ...t, state: 'waiting' }));
+    const rest = raw.filter((t) => t?.state !== 'running');
+    tasks = [...restarted, ...rest].filter((t) => isQueueId(t?.id) && t.childId && t.parentId && typeof t.task === 'string');
+    for (const [parentId, items] of Object.entries(parsed?.inbox ?? {})) {
+      if (Array.isArray(items) && items.length) inbox.set(parentId, items.filter((i) => isQueueId(i?.id)));
+    }
+  }
+
+  function save() {
+    const kept = tasks.filter((t) => !t.blocking).map(stored);
+    return writer.write(path, () => `${JSON.stringify({ tasks: kept, inbox: Object.fromEntries(inbox) }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  /** Every device: this conversation's queue changed (its card, its badges). */
+  function announce(...ids) {
+    for (const id of new Set(ids.filter(Boolean))) ctx.live?.announceActivity?.(id, 'queue');
+  }
+
+  /* ---------- free ---------- */
+
+  /** Nothing in it and nothing about to be: the one test both runners use. */
+  function free(id) {
+    return Boolean(ctx.sessions?.get(id)) && isFree(ctx, id) && !isClaimed(ctx, id) && !agentOccupied(ctx, id);
+  }
+
+  /* ---------- the child's task queue ---------- */
+
+  const forChild = (childId) => tasks.filter((t) => t.childId === childId && (t.state === 'waiting' || t.state === 'running'));
+
+  /** Whether a child has anything queued or running from its queue. */
+  function hasWork(childId) {
+    return forChild(childId).length > 0;
+  }
+
+  /**
+   * Queue a task. `parentTools` are the names the parent's turn was offered,
+   * which the child's tools are cut to when it runs, as for a waiting call.
+   * Answers its id and its place: 1 is next.
+   */
+  function queueTask({ parentId, parentTitle = null, childId, task, parentTools = [] }) {
+    const entry = {
+      id: `q-${randomUUID()}`,
+      parentId,
+      parentTitle,
+      childId,
+      task,
+      parentTools: Array.isArray(parentTools) ? parentTools.filter((n) => typeof n === 'string') : [],
+      state: 'waiting',
+      queuedAt: Date.now(),
+    };
+    tasks.push(entry);
+    save();
+    announce(parentId, childId);
+    wake();
+    return { id: entry.id, position: forChild(childId).filter((t) => t.state === 'waiting').length };
+  }
+
+  /**
+   * An ordinary call into a child with a queue (D459): it holds a place at
+   * the end, and `go` resolves when that place comes up and the child is
+   * free. `done()` gives the place back when the call ends, however it ends;
+   * `position` is its place when it joined.
+   */
+  function joinBlocking({ parentId, childId, task }) {
+    let go;
+    const ready = new Promise((resolve) => { go = resolve; });
+    const entry = { id: `q-${randomUUID()}`, parentId, childId, task, state: 'waiting', queuedAt: Date.now(), blocking: true, go };
+    tasks.push(entry);
+    announce(parentId, childId);
+    wake();
+    const position = forChild(childId).filter((t) => t.state === 'waiting').length;
+    let ended = false;
+    return {
+      ready,
+      position,
+      done() {
+        if (ended) return;
+        ended = true;
+        tasks = tasks.filter((t) => t !== entry);
+        announce(parentId, childId);
+        wake();
+      },
+    };
+  }
+
+  /** A queued task's run, as a parent turn the call reports to. */
+  function turnFor(task) {
+    const control = new AbortController();
+    task.control = control;
+    return {
+      id: `n-queue-${task.id}`,
+      signal: control.signal,
+      get stopped() { return control.signal.aborted; },
+      // Nobody reads it: the child's approvals stay in the child (D459).
+      subscribers: 0,
+      events: new EventEmitter(),
+      emit(event) {
+        if (event?.type !== 'agent_progress') return;
+        const next = { phase: event.phase };
+        if (Number.isFinite(event.chars)) next.chars = event.chars;
+        if (event.phase === 'approval') next.approval = event.request?.command ?? true;
+        if (event.phase === 'tool' && event.state === 'started') next.command = event.command ?? null;
+        task.progress = { ...(task.progress ?? {}), ...next };
+        if (event.phase !== 'approval') delete task.progress.approval;
+        if (event.phase === 'approval' || event.phase === 'started' || event.phase === 'ended') announce(task.parentId);
+      },
+    };
+  }
+
+  function start(task) {
+    if (task.blocking) {
+      task.state = 'running';
+      task.go();
+      announce(task.parentId, task.childId);
+      return;
+    }
+    const parentSession = ctx.sessions?.get(task.parentId);
+    if (!parentSession) {
+      // The asker is gone: nobody to answer, nothing to do.
+      tasks = tasks.filter((t) => t !== task);
+      save();
+      return;
+    }
+    const found = attachedAgents(ctx, parentSession).find((a) => a.id === task.childId);
+    task.state = 'running';
+    task.startedAt = Date.now();
+    delete task.progress;
+    save();
+    announce(task.parentId, task.childId);
+    if (!found) {
+      deliver(task, { status: 'missing', detail: 'It is no longer attached to this conversation.' }, null);
+      return;
+    }
+    const parentTurn = turnFor(task);
+    Promise.resolve()
+      .then(() => askAgent(ctx, {
+        parentTurn,
+        parentSession,
+        parentTools: task.parentTools ?? [],
+        input: { agent: found.name, task: task.task },
+        runTurn,
+        validate,
+        compact,
+        room: null,
+        fromQueue: true,
+      }))
+      .then((result) => {
+        let payload = {};
+        try { payload = JSON.parse(result?.content ?? '{}'); } catch { payload = {}; }
+        if (task.cancelled) return;
+        // Not started after all: back to its place, tried again when free.
+        if (payload.status === 'limit' || payload.status === 'busy') {
+          task.state = 'waiting';
+          delete task.startedAt;
+          delete task.control;
+          save();
+          announce(task.parentId, task.childId);
+          return;
+        }
+        deliver(task, payload, found);
+      })
+      .catch((err) => {
+        if (!task.cancelled) deliver(task, { status: 'failed', detail: err?.message ?? 'The task did not run.' }, found);
+      });
+  }
+
+  /** The answer goes to the parent that queued it, always (D459). */
+  function deliver(task, payload, found) {
+    task.state = 'answered';
+    task.answeredAt = Date.now();
+    task.status = payload.status ?? 'failed';
+    delete task.control;
+    delete task.progress;
+    const child = ctx.sessions?.get(task.childId);
+    const items = inbox.get(task.parentId) ?? [];
+    items.push({
+      id: `q-${randomUUID()}`,
+      kind: 'answer',
+      taskId: task.id,
+      childId: task.childId,
+      agent: found?.name ?? null,
+      title: child?.title ?? payload.conversation?.title ?? null,
+      task: task.task,
+      status: task.status,
+      reply: typeof payload.reply === 'string' ? payload.reply : '',
+      ...(payload.replyFile ? { replyFile: payload.replyFile } : {}),
+      ...(payload.detail ? { detail: payload.detail } : {}),
+      at: task.answeredAt,
+    });
+    inbox.set(task.parentId, items);
+    save();
+    announce(task.parentId, task.childId);
+    wake();
+  }
+
+  /* ---------- the parent's queue ---------- */
+
+  /** The person's message, queued while a turn runs: ahead of every answer. */
+  function queuePrompt(sessionId, text) {
+    const items = inbox.get(sessionId) ?? [];
+    const item = { id: `q-${randomUUID()}`, kind: 'prompt', text, at: Date.now() };
+    const firstAnswer = items.findIndex((i) => i.kind !== 'prompt');
+    if (firstAnswer === -1) items.push(item);
+    else items.splice(firstAnswer, 0, item);
+    inbox.set(sessionId, items);
+    save();
+    announce(sessionId);
+    wake();
+    return item;
+  }
+
+  /** Take back a queued message of the person's; whether there was one. */
+  function removePrompt(sessionId, id) {
+    const items = inbox.get(sessionId) ?? [];
+    const next = items.filter((i) => !(i.kind === 'prompt' && i.id === id));
+    if (next.length === items.length) return false;
+    if (next.length) inbox.set(sessionId, next);
+    else inbox.delete(sessionId);
+    save();
+    announce(sessionId);
+    return true;
+  }
+
+  /** What an answer says to the parent's model, and on its line. */
+  function answerText(item) {
+    const who = `${item.agent ?? 'An agent'}${item.title ? ` ("${item.title}")` : ''}`;
+    const head = `${who} answered the task you queued:\n> ${item.task.split('\n').join('\n> ')}`;
+    const ended = item.status === 'done' ? '' : `\n\nIt ended ${item.status}${item.detail ? `: ${item.detail}` : '.'}`;
+    const body = item.reply ? `\n\n${item.reply}` : '';
+    const file = item.replyFile ? `\n\n[The whole reply is saved at ${item.replyFile}]` : '';
+    return `${head}${ended}${body}${file}`;
+  }
+
+  function sendNext(parentId) {
+    const items = inbox.get(parentId);
+    const item = items?.[0];
+    if (!item) return;
+    const session = ctx.sessions?.get(parentId);
+    if (!session) {
+      inbox.delete(parentId);
+      save();
+      return;
+    }
+    let provider = null;
+    try {
+      provider = session.provider ? ctx.providers.resolve(session.provider) : null;
+    } catch {
+      provider = null;
+    }
+    // No model to answer with: it waits, and the card says why.
+    if (!provider) {
+      if (!item.blocked) {
+        item.blocked = 'This conversation has no model chosen, so nothing was sent.';
+        save();
+        announce(parentId);
+      }
+      return;
+    }
+    delete item.blocked;
+    const model = session.model ?? provider.model;
+    const answer = item.kind === 'answer'
+      ? { agent: item.agent, sessionId: item.childId, title: item.title, taskId: item.taskId, status: item.status }
+      : null;
+    const text = answer ? answerText(item) : item.text;
+    const body = headlessBody(session, { provider, model, effort: session.effort ?? null, ask: text });
+    const invalid = validate(body);
+    if (invalid) {
+      item.blocked = `It could not be sent: ${invalid}.`;
+      save();
+      announce(parentId);
+      return;
+    }
+    // Claimed in the same step as the check, as the scheduler does.
+    claim(ctx, parentId);
+    items.shift();
+    if (items.length) inbox.set(parentId, items);
+    else inbox.delete(parentId);
+    sending.set(parentId, item);
+    save();
+    announce(parentId);
+    runHeadless({ body, provider, runTurn, answer })
+      .catch((err) => log.warn('agent_queue_send_failed', { sessionId: parentId, message: err?.message }))
+      .finally(() => {
+        unclaim(ctx, parentId);
+        sending.delete(parentId);
+        if (answer) {
+          const done = tasks.find((t) => t.id === item.taskId);
+          if (done) done.state = 'handled';
+          prune(parentId);
+        }
+        save();
+        announce(parentId);
+        wake();
+      });
+  }
+
+  /** Done rows stay on the card while anything else is pending, then go. */
+  function prune(parentId) {
+    const mine = tasks.filter((t) => t.parentId === parentId && !t.blocking);
+    const pending = mine.some((t) => t.state !== 'handled');
+    if (!pending) {
+      tasks = tasks.filter((t) => !(t.parentId === parentId && t.state === 'handled'));
+      return;
+    }
+    const handled = mine.filter((t) => t.state === 'handled');
+    const over = handled.length - DONE_KEPT;
+    if (over > 0) {
+      const drop = new Set(handled.slice(0, over));
+      tasks = tasks.filter((t) => !drop.has(t));
+    }
+  }
+
+  /* ---------- cancel ---------- */
+
+  /**
+   * Cancel a parent's task, or all of them with no id. Waiting ones are
+   * dropped, a running one is stopped in the child and answers nothing, and
+   * an answer not yet sent is taken back. Answers how many.
+   */
+  function cancel(parentId, taskId = null) {
+    let count = 0;
+    for (const task of tasks) {
+      if (task.parentId !== parentId || task.blocking) continue;
+      if (taskId && task.id !== taskId) continue;
+      if (task.state === 'handled') continue;
+      if (task.state === 'running') {
+        task.cancelled = true;
+        task.control?.abort();
+      }
+      task.state = 'cancelled';
+      count += 1;
+    }
+    const ids = new Set(tasks.filter((t) => t.state === 'cancelled').map((t) => t.id));
+    const items = (inbox.get(parentId) ?? []).filter((i) => !(i.kind === 'answer' && ids.has(i.taskId)));
+    if (items.length) inbox.set(parentId, items);
+    else inbox.delete(parentId);
+    const touched = tasks.filter((t) => t.state === 'cancelled').map((t) => t.childId);
+    tasks = tasks.filter((t) => t.state !== 'cancelled');
+    prune(parentId);
+    save();
+    announce(parentId, ...touched);
+    wake();
+    return count;
+  }
+
+  /* ---------- the pump ---------- */
+
+  /** Start whatever can start. Synchronous: each check and its claim are one step. */
+  function pump() {
+    if (pumping) return;
+    pumping = true;
+    try {
+      const children = [...new Set(tasks.filter((t) => t.state === 'waiting').map((t) => t.childId))];
+      for (const childId of children) {
+        if (!ctx.sessions?.get(childId)) {
+          // Deleted: what waited for it answers that it is gone.
+          for (const task of tasks.filter((t) => t.childId === childId && t.state === 'waiting')) {
+            if (task.blocking) { task.state = 'running'; task.go(); continue; }
+            deliver(task, { status: 'missing', detail: 'That conversation no longer exists.' }, null);
+          }
+          continue;
+        }
+        if (tasks.some((t) => t.childId === childId && t.state === 'running')) continue;
+        if (!free(childId)) continue;
+        const head = tasks.find((t) => t.childId === childId && t.state === 'waiting');
+        if (head) start(head);
+      }
+      for (const parentId of [...inbox.keys()]) {
+        if (sending.has(parentId) || !free(parentId)) continue;
+        sendNext(parentId);
+      }
+    } finally {
+      pumping = false;
+    }
+  }
+
+  /** Pump soon: after whatever just happened has finished its own step. */
+  function wake() {
+    if (woken) return;
+    woken = true;
+    setImmediate(() => {
+      woken = false;
+      try {
+        pump();
+      } catch (err) {
+        log.error('agent_queue_pump_failed', { message: err?.message });
+      }
+    });
+  }
+
+  /* ---------- what the routes read ---------- */
+
+  /**
+   * A parent's card (D459): each task it queued and where it is, the answers
+   * waiting for its turn, and the person's queued messages.
+   */
+  function view(parentId) {
+    const session = ctx.sessions?.get(parentId);
+    const names = new Map(session ? attachedAgents(ctx, session).map((a) => [a.id, a.name]) : []);
+    const rows = tasks.filter((t) => t.parentId === parentId && !t.blocking).map((t) => {
+      const child = ctx.sessions?.get(t.childId);
+      const waiting = t.state === 'waiting'
+        ? forChild(t.childId).filter((x) => x.state === 'waiting').indexOf(t) + 1
+        : null;
+      return {
+        id: t.id,
+        agent: names.get(t.childId) ?? null,
+        childId: t.childId,
+        title: child?.title ?? null,
+        task: t.task,
+        state: t.state,
+        ...(waiting ? { position: waiting } : {}),
+        ...(t.progress ? { progress: t.progress } : {}),
+        ...(t.status ? { status: t.status } : {}),
+        queuedAt: t.queuedAt,
+        ...(t.answeredAt ? { answeredAt: t.answeredAt } : {}),
+      };
+    });
+    const items = inbox.get(parentId) ?? [];
+    const now = sending.get(parentId);
+    return {
+      tasks: rows,
+      prompts: items.filter((i) => i.kind === 'prompt').map((i) => ({ id: i.id, text: i.text, at: i.at })),
+      answers: items.filter((i) => i.kind === 'answer').length,
+      sending: now ? { kind: now.kind, ...(now.taskId ? { taskId: now.taskId } : {}) } : null,
+      blocked: items[0]?.blocked ?? null,
+    };
+  }
+
+  /** For the lists' badges: how many wait for a child, and for a parent. */
+  function counts(id) {
+    const queued = forChild(id).filter((t) => t.state === 'waiting' && !t.blocking).length;
+    const items = inbox.get(id) ?? [];
+    return {
+      queued,
+      answersWaiting: items.filter((i) => i.kind === 'answer').length,
+      promptsQueued: items.filter((i) => i.kind === 'prompt').length,
+    };
+  }
+
+  return {
+    queueTask,
+    joinBlocking,
+    hasWork,
+    queuePrompt,
+    removePrompt,
+    cancel,
+    view,
+    counts,
+    wake,
+    pump,
+    answerText,
+    start() {
+      if (timer || !every) return;
+      timer = setInterval(() => {
+        try { pump(); } catch (err) { log.error('agent_queue_pump_failed', { message: err?.message }); }
+      }, every);
+      timer.unref?.();
+      wake();
+    },
+    stop() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+    flush() {
+      return writer.flush(path);
+    },
+  };
+}

@@ -216,6 +216,9 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
       + 'it does the task in its own context, which this conversation never sees, and returns '
       + 'only its final answer. Use one when the task fits it, or when the user asks for it by name. '
       + 'One that is busy answers "busy" at once. '
+      + 'Set `queue` to true when you do not need the answer to go on: the task joins that agent\'s queue, '
+      + 'this call returns at once, and the answer comes back to this conversation later as a message of '
+      + 'its own, with a turn to handle it. Queue several to have them work while you do. '
       + `When the line below is not enough to choose by, ${LIST_AGENTS_TOOL} reads each one's `
       + 'whole instruction and memory.\n\nAvailable:\n'
       + listed,
@@ -230,6 +233,10 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
         task: {
           type: 'string',
           description: 'Everything it needs to do the task. It cannot see this conversation.',
+        },
+        queue: {
+          type: 'boolean',
+          description: 'True: queue it and go on without waiting; its answer arrives later as its own message (D459). Leave out to wait for the answer.',
         },
       },
       required: ['agent', 'task'],
@@ -469,6 +476,15 @@ function untilStopped(promise, signal) {
   });
 }
 
+/**
+ * Held for a parent's task, or writing its summary after one (D444, D458):
+ * the two states a conversation is in as an agent that `isFree` cannot see.
+ */
+export function agentOccupied(ctx, id) {
+  const state = runningByCtx.get(ctx);
+  return Boolean(state && (state.holds.has(id) || state.summaries.has(id)));
+}
+
 /** Not running a turn and not compacting. */
 export function isFree(ctx, id) {
   if (!ctx.sessions?.get(id)) return false;
@@ -497,7 +513,11 @@ function runningCalls(ctx) {
     // `timers`: the idle countdowns to that summary (D458).
     // `announce`: every device, that a hold began or ended, so the Chat List's
     // "working for" is redrawn (D445).
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), summaries: new Map(), timers: new Map(), announce: (id) => ctx.live?.announceActivity?.(id, 'working') };
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), summaries: new Map(), timers: new Map(), announce: (id) => {
+      ctx.live?.announceActivity?.(id, 'working');
+      // A hold or a summary ending may free a child or a parent for its queue (D459).
+      ctx.agentQueue?.wake?.();
+    } };
     runningByCtx.set(ctx, state);
   }
   return state;
@@ -583,6 +603,12 @@ async function takeSlot(state, callId, parentTurn, bucket) {
   }
 }
 
+/** `1st`, `2nd`, `3rd`, `4th`: a place in a queue. */
+function ordinal(n) {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+  return `${n}${tail}`;
+}
+
 /** The asking turn's free tokens, or null when it cannot say. */
 function roomFor(room) {
   if (typeof room !== 'function') return null;
@@ -632,7 +658,7 @@ function saveReply(ctx, { parentSession, who, task, reply, callId }) {
  * passed in rather than imported: they live in `routes/chat.js`, which imports
  * this file.
  */
-export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null }) {
+export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null, fromQueue = false }) {
   const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
   const task = typeof input?.task === 'string' ? input.task.trim() : '';
   const callId = `a-${randomUUID()}`;
@@ -649,20 +675,23 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
 
   parentTurn.emit({ type: 'tool_started', jobId: callId, command: `${AGENT_TOOL_NAME} ${who.name}: ${task}`, agent: { ...who } });
 
+  // This call's place in the child's queue, when it had to join one (D459).
+  let ticket = null;
   const finish = (payload) => {
+    ticket?.done();
     // The file's path goes last, after the reply.
     const saved = payload.replyFile ? `\n\n[The whole reply is saved at ${payload.replyFile}]` : '';
     const output = `${payload.reply ?? payload.detail ?? ''}${saved}`;
     parentTurn.emit({
       type: 'tool_finished',
       jobId: callId,
-      exitCode: payload.status === 'done' ? 0 : 1,
+      exitCode: payload.status === 'done' || payload.status === 'queued' ? 0 : 1,
       status: payload.status,
       output,
       agent: { ...who },
     });
     log.info('agent_call', { callId, agent: who.name, sessionId: who.sessionId, status: payload.status });
-    return { content: JSON.stringify(payload, null, 2), isError: payload.status !== 'done' };
+    return { content: JSON.stringify(payload, null, 2), isError: payload.status !== 'done' && payload.status !== 'queued' };
   };
 
   if (!task) return finish({ status: 'refused', agent: who.name, detail: 'The task is empty: say what the other conversation should do.' });
@@ -709,6 +738,39 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const bucket = runningBucket(provider, agentLimits(ctx.config));
   const state = runningCalls(ctx);
   const me = parentSession?.id ?? null;
+
+  // Queued (D459): into the child's queue, and the parent goes on. Its answer
+  // comes back later as a message of its own in this conversation.
+  if (input?.queue === true && !fromQueue) {
+    if (!ctx.agentQueue || !me) {
+      return finish({ status: 'failed', agent: who.name, detail: 'Queuing needs a saved conversation to send the answer back to.' });
+    }
+    const placed = ctx.agentQueue.queueTask({
+      parentId: me,
+      parentTitle: parentSession?.title ?? null,
+      childId: child.id,
+      task,
+      parentTools,
+    });
+    return finish({
+      status: 'queued',
+      agent: who.name,
+      conversation: { id: child.id, title: child.title },
+      position: placed.position,
+      detail: `Queued, ${ordinal(placed.position)} in "${child.title}"'s queue. Its answer comes back to this conversation as a message of its own, with a turn to handle it; nothing to wait for now.`,
+    });
+  }
+
+  // A waiting call into a child with a queue joins the end of it (D459), and
+  // goes when its place comes up and the child is free.
+  if (!fromQueue && ctx.agentQueue?.hasWork(child.id)) {
+    ticket = ctx.agentQueue.joinBlocking({ parentId: me, childId: child.id, task });
+    parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: 'in_queue', position: ticket.position });
+    await untilStopped(ticket.ready, parentTurn.signal);
+    if (parentTurn.stopped || parentTurn.signal?.aborted) {
+      return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while waiting in "${child.title}"'s queue.` });
+    }
+  }
   const someoneElse = (held) => finish({
     status: 'busy',
     agent: who.name,

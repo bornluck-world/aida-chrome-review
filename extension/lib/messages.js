@@ -93,6 +93,12 @@ export const MSG = {
   SCHEDULER_COPY: 'aida/schedulerCopy',
   SCHEDULER_SEND_NOW: 'aida/schedulerSendNow',
   SCHEDULER_REMOVE: 'aida/schedulerRemove',
+  // A conversation's queue (D459): the agent tasks it queued, the answers and
+  // the person's messages waiting for its next turn.
+  QUEUE_GET: 'aida/queueGet',
+  QUEUE_ADD: 'aida/queueAdd',
+  QUEUE_REMOVE: 'aida/queueRemove',
+  QUEUE_CANCEL: 'aida/queueCancel',
   // Manage: every conversation and every task, in one read.
   MANAGE: 'aida/manage',
   UPLOADS: 'aida/uploads',

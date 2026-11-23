@@ -4692,3 +4692,27 @@ html[data-web] body.panel {
 }
 .image-preview-pic img { display: block; max-width: 100%; max-height: calc(100vh - 120px); object-fit: contain; }
 .image-preview-facts { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+
+/* The queue (D459): the agent tasks this conversation queued, and the
+   person's messages waiting for its next turn, under the conversation. */
+.queue-card {
+  margin: 6px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 12px;
+}
+.queue-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 4px; }
+.queue-head strong { flex: 1; font-weight: 600; }
+.queue-blocked { color: var(--muted); margin-bottom: 4px; }
+.queue-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 2px 0;
+}
+.queue-who { font-weight: 600; }
+.queue-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-state { color: var(--muted); white-space: nowrap; }
+.queue-handled .queue-what, .queue-handled .queue-who { color: var(--muted); }

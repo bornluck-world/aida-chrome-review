@@ -782,7 +782,7 @@ export function fallbackFor(ctx, session, provider, model) {
   return { provider: target, model: chosen.model };
 }
 
-export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, aside = null, bare = false, cacheTtl = undefined, onTurn = null }) {
+export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, aside = null, bare = false, cacheTtl = undefined, answer = null, onTurn = null }) {
 
   /**
    * The turn owns the loop; this response only watches it.
@@ -887,10 +887,13 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // somebody else's. `scheduled` — the task that sent it — likewise, and
       // it comes from the scheduler's own argument, never from the body.
       // `aside` (D394) the same: a ping's question, marked by the scheduler.
-      const { from, scheduled: _claimed, aside: _aside, ...asked } = body.question;
+      // `answer` (D459) likewise: a queued agent task's answer, from the queue's
+      // own argument, never the body.
+      const { from, scheduled: _claimed, aside: _aside, answer: _answer, ...asked } = body.question;
       const line = {
         ...asked,
         ...(delegated && from ? { from } : {}),
+        ...(answer ? { answer } : {}),
         ...(scheduled ? { scheduled } : {}),
         ...(turn.aside ? { aside: turn.aside } : {}),
       };

@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Queued agent tasks — 2026-11-23
+
+Settled in [D459](SUMMARIZE.md#d459). `ask_agent` with `queue: true` puts the
+task in the agent's queue and the asker goes on. Each answer comes back as its
+own line and turn, one per turn in arrival order; the person's queued messages
+(Send becomes Queue while a turn runs) go first. A queue card with Cancel;
+approvals stay in the agent's conversation; saved across restarts; no limit.
+Not yet tried live with real models.
+
 ### Subagent summary after 10 minutes idle — 2026-11-23
 
 Settled in [D458](SUMMARIZE.md#d458). A subagent is summarised right after a

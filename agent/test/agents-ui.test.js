@@ -941,9 +941,115 @@ test('beside the count: each child\'s idle countdown, or its summary being writt
 });
 
 test('the count line reads again when an agent\'s task, summary or countdown begins or ends (D458)', () => {
-  assert.match(panelJs, /if \(event\.change === 'working' && activeView === 'chat' && chatSection === 'agents'\) refreshAgentLinks\(\);/);
+  assert.match(panelJs, /if \(event\.change === 'working' && agentsShowing\) refreshAgentLinks\(\);/);
+  assert.match(panelJs, /refreshAgentLinks\(\);\s*agentActivity\(event\);/);
   assert.match(panelJs, /el\('agentCount'\)\.textContent = agentCountText\(rows, sessionList\);\s*tickAgentCount\(\);/);
   // The card and the Chat List name the idle summary.
   assert.match(panelJs, /event\.phase === 'idle_compacting'\) \{[\s\S]{0,400}?to finish its idle compaction/);
   assert.match(panelJs, /item\.idleCompacting \? 'compacting \(idle\)' : 'compacting now'/);
+});
+
+/* ---------- the queue (D459) ---------- */
+
+function liftQueue({ view = null, sent = [] } = {}) {
+  const host = node('section');
+  host.hidden = true;
+  const opened = [];
+  const fn = new Function('document', 'el', 'scope', `
+    const send = async (type, body) => { scope.sent.push({ type, body }); return { ok: true, data: { queue: scope.next ?? null } }; };
+    const MSG = { QUEUE_CANCEL: 'cancel', QUEUE_REMOVE: 'remove' };
+    const notice = () => {};
+    const explainReply = (r) => r.error;
+    const openSession = (id) => scope.opened.push(id);
+    let session = { id: 'c-p' };
+    let queueView = null;
+    ${source('oneLine')}
+    ${source('placeLabel')}
+    ${source('queueTaskState')}
+    ${source('queueButton')}
+    ${source('cancelQueued')}
+    ${source('unqueueMessage')}
+    ${source('renderQueueCard')}
+    return { renderQueueCard, queueTaskState };
+  `)(document, (id) => (id === 'queueCard' ? host : null), { sent, opened });
+  if (view) fn.renderQueueCard(view);
+  return { host, opened, sent, ...fn };
+}
+const texts = (n) => (n.children ?? []).map((k) => (typeof k === 'string' ? k : k.textContent));
+
+test('the queue card: your messages first, then each agent task where it is, with Cancel; hidden with nothing queued (D459)', async () => {
+  const view = {
+    tasks: [
+      { id: 'q-1', agent: '#a2', childId: 'c-b', title: 'B', task: 'check stock', state: 'handled', status: 'done' },
+      { id: 'q-2', agent: '#a3', childId: 'c-c', title: 'C', task: 'compare warranty', state: 'answered', status: 'done' },
+      { id: 'q-3', agent: '#a1', childId: 'c-a', title: 'A', task: 'full market report', state: 'running', progress: { chars: 1240 } },
+      { id: 'q-4', agent: '#a2', childId: 'c-b', title: 'B', task: 'recheck', state: 'running', progress: { approval: 'echo hi' } },
+      { id: 'q-5', agent: '#a2', childId: 'c-b', title: 'B', task: 'third', state: 'waiting', position: 2 },
+    ],
+    prompts: [{ id: 'q-9', text: 'stop and summarise' }],
+    answers: 1,
+    sending: null,
+  };
+  const card = liftQueue({ view });
+  assert.equal(card.host.hidden, false);
+  const [head, you, ...rows] = card.host.children;
+  assert.deepEqual(texts(head).slice(0, 2), ['Queue · 1 message · 5 agent tasks', 'Cancel all']);
+  assert.deepEqual(texts(you).slice(0, 3), ['You', 'stop and summarise', 'sent next']);
+  assert.deepEqual(rows.map((r) => texts(r)[2]), [
+    'answered · handled',
+    'answered · waiting for its turn',
+    'running · 1,240 chars',
+    'waiting for approval in “B”',
+    'waiting · 2nd for #a2',
+  ]);
+  assert.ok(!texts(rows[0]).includes('Cancel'), 'nothing to cancel once handled');
+  assert.deepEqual(texts(rows[3]).slice(3), ['Open', 'Cancel'], 'the approval is answered in B');
+  rows[3].children[3].handlers.click();
+  assert.deepEqual(card.opened, ['c-b']);
+  await rows[4].children.at(-1).handlers.click();
+  assert.deepEqual(card.sent.at(-1), { type: 'cancel', body: { id: 'c-p', taskId: 'q-5' } });
+  await head.children[1].handlers.click();
+  assert.deepEqual(card.sent.at(-1), { type: 'cancel', body: { id: 'c-p' } });
+  await you.children.at(-1).handlers.click();
+  assert.deepEqual(card.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-9' } });
+
+  assert.equal(card.queueTaskState({ id: 'q-2', state: 'answered', status: 'failed' }, { sending: { taskId: 'q-2' } }), 'answered (failed) · being handled');
+  const empty = liftQueue({ view: { tasks: [], prompts: [] } });
+  assert.equal(empty.host.hidden, true);
+});
+
+test('an answer line says which agent answered and goes there; the record keeps it (D459)', () => {
+  const wrap = node('div');
+  const who = node('div');
+  who.className = 'who';
+  const label = node('span');
+  who.append(label);
+  wrap.append(who);
+  const opened = [];
+  const answeredBy = new Function('document', 'openSession', `${source('answeredBy')}\nreturn answeredBy;`)(document, (id) => opened.push(id));
+  answeredBy({ wrap }, { agent: '#a2', sessionId: 'c-b', title: 'Price Scout', status: 'failed' });
+  assert.equal(label.textContent, 'Answer from #a2 ');
+  assert.equal(label.children[0].textContent, 'Price Scout');
+  assert.equal(label.children[1], ' · failed');
+  label.children[0].handlers.click();
+  assert.deepEqual(opened, ['c-b']);
+  assert.match(panelJs, /if \(m\.role === 'user' && m\.answer\?\.sessionId\) answeredBy\(t, m\.answer\);/);
+  assert.match(panelJs, /\.\.\.\(m\.answer\?\.sessionId \? \{ answer: m\.answer \} : \{\}\),/);
+  assert.match(source('lineKey'), /m\.answer \?\? null,/);
+});
+
+test('while a turn runs the box stays open and Send queues; the Agents count and the picker show what waits (D459)', () => {
+  assert.match(panelJs, /el\('input'\)\.disabled = false;/);
+  assert.match(panelJs, /if \(el\('queueSend'\)\) el\('queueSend'\)\.hidden = !busy;/);
+  assert.match(panelJs, /if \(port \|\| turnInFlight\) \{\s*queueMessage\(text\);\s*return;\s*\}/);
+  assert.match(panelHtml, /<button id="queueSend" type="submit"[^>]*>Queue<\/button>/);
+  assert.match(panelHtml, /<section id="queueCard" class="queue-card" hidden/);
+  // Text only: attachments stay for the next thing sent.
+  assert.match(source('queueMessage'), /if \(attachedTabsContext\.length\) \{/);
+
+  const lifted = liftAgents({ agents: [{ id: 'c-b' }], list: [{ id: 'c-a' }, { id: 'c-b', title: 'B', queued: 3 }], choices, maxAgents: 32 });
+  assert.equal(lifted.ids.agentCount.textContent, '1 of 32 · #a1 3 queued');
+  const pickerBusy = new Function('liveTurns', `${source('pickerBusy')}\nreturn pickerBusy;`)(new Map());
+  assert.equal(pickerBusy({ id: 's', answersWaiting: 2, promptsQueued: 1 }), '3 waiting in its queue');
+  assert.equal(pickerBusy({ id: 's' }), '');
 });

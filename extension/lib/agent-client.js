@@ -788,6 +788,26 @@ export async function compactSession(id, compactId) {
 }
 
 /** Run a command from this conversation again, from its card (D318). */
+/** A conversation's queue (D459): its queued agent tasks, and what waits for its next turn. */
+export async function getQueue(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue`);
+}
+
+/** Queue the person's message, sent when the conversation is next free (D459). */
+export async function queuePrompt(id, text) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue`, { method: 'POST', body: { text } });
+}
+
+/** Take back a queued message (D459). */
+export async function unqueuePrompt(id, itemId) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+}
+
+/** Cancel one queued agent task, or all of this conversation's with no `taskId` (D459). */
+export async function cancelQueued(id, taskId = null) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue/cancel`, { method: 'POST', body: taskId ? { taskId } : {} });
+}
+
 export async function rerunCommand(id, jobId) {
   return request(`/sessions/${encodeURIComponent(id)}/rerun`, { method: 'POST', body: { jobId } });
 }

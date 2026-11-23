@@ -455,6 +455,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D456](#d456) | A reply no longer carries its `[ran]` record in its own words; the record leads the next user line as AIDA's. A turn that can run commands is told results only come from tool calls, and a round whose words write a record itself runs none of its calls, is marked, and a second ends the turn: a model copying the format invented a listing and deleted files on it | 2026-11-23 |
 | [D457](#d457) | Failures inside a stream are asked again by every provider while the round has shown nothing: Codex's `response.failed` (overloaded), Claude's SSE `error` event and Gemini and OpenRouter error frames, which were dropped unread and ended as empty replies, and broken or empty streams. An overload (those, or HTTP 503/529) waits 5 s, 10 s, 15 s; once spent it moves the turn to the conversation's fallback | 2026-11-23 |
 | [D458](#d458) | A subagent is summarised after a task only at 70% of its window, otherwise after 10 minutes idle (`agents.idleCompactMs`); any turn in it cancels the countdown, which the Agents tab shows beside the count. It belongs to its asker only while that task runs; a summary is nobody's, every caller waits for it (`settling`, new `idle_compacting`) and no one can stop it | 2026-11-23 |
+| [D459](#d459) | `ask_agent` with `queue: true`: the task joins the agent's queue and the asker goes on. Each agent runs its queue one at a time when free; each answer goes back to the asker as its own line and turn, one per turn in arrival order; the person's queued messages go first. A queue card with Cancel, approvals in the agent's own conversation, saved across restarts, no limit | 2026-11-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25793,3 +25794,85 @@ Checked:
   call takes the child, which the turn's own cancel covers by the time the
   child runs; it only matters while a call waits for a slot. Not tested.
 - Related suites (70 files): 1,189 tests, 1,188 passing, 0 failing, 1 skipped.
+
+## D459
+
+**Queued agent tasks: the asker doesn't wait.** 2026-11-23.
+
+A parent that asked several agents waited for all of them: a round's
+`ask_agent` calls ran together and the round ended with the slowest, so one
+long task held the parent while the short ones' answers sat unread.
+
+**Now**: the user's scenario, which the main test runs end to end. The parent
+queues A (long), B and C (short). B answers and the parent handles it, sending
+B a follow-up, while A runs; C answers while the parent is busy, is free at
+once, and its answer waits for that turn to end, then gets its own; B's
+follow-up and A follow. The parent never waits on A.
+
+- **`queue: true` on `ask_agent`** (`delegate.js`): the task goes into the
+  child's queue (`ctx.agentQueue.queueTask`) and the call answers `queued`
+  with its place, as a success. Its description tells the model when to use
+  it and that answers come back as their own turns.
+- **`chat/agent-queue.js`**, saved to `agent-queue.json` (0600):
+  - **A child's task queue.** First in first out, one at a time, started when
+    the child is free (no turn, not claimed, not held, no summary, D458).
+    Parents share it. No limit (the user's choice). A queued task runs through
+    `askAgent` with a parent turn nobody reads (`turnFor`, `subscribers: 0`),
+    so its approval stays in the child, as a scheduled turn's does (user's
+    choice 1b), and its progress goes to the card. A task that finds the child
+    taken or the running cap full (`busy`, `limit`) goes back to its place.
+  - **An ordinary call joins the queue** (user's 4a): `askAgent` into a child
+    with anything queued takes a place at the end (`joinBlocking`) and waits
+    for it, said on the card as `in_queue`; it never jumps ahead.
+  - **The parent's queue.** A finished task's answer always goes to the
+    parent that queued it (user's rule), and the child is free at once. Each
+    answer is sent as its own headless turn (`runHeadless`, like a scheduled
+    prompt), one per turn, in arrival order, when the parent is free, claimed
+    in the same step. The line is marked `answer` (agent, conversation, task,
+    status), written by the route from the queue's own argument; a caller's
+    `question.answer` is dropped, and a save checks the field. The text names
+    the agent, quotes the task, says how it ended and gives the reply (and
+    its file when long).
+  - **The person's message first** (user's 3a): while a turn runs the message
+    box stays open and Send becomes Queue (`POST /sessions/:id/queue`); the
+    message goes ahead of every waiting answer. This was the only way to make
+    "first" hold, since an answer turn starts the moment the parent is free.
+    Text only.
+  - **No cap on automatic turns** (user's 2b).
+  - **Cancel** one task or all (`POST /sessions/:id/queue/cancel`): waiting
+    ones dropped, a running one stopped in the child with no answer, an answer
+    not yet sent taken back. Stop on the parent stops only its turn.
+  - **Failed, stopped, gone**: a failed or stopped task still answers, saying
+    so; a task for a deleted child answers `missing`.
+  - **Restart**: both queues come back; a task that was running goes first.
+  - Woken by every turn starting or ending (`createTurns`' `onChange`), every
+    hold or summary starting or ending (`delegate.js` `announce`), and every
+    queue change; a one-second pump is the backstop, started by `index.js`.
+- **Panel**: the queue card under the conversation (`renderQueueCard`): the
+  person's messages, then each task waiting (its place), running (chars, or
+  waiting for approval with Open), answered (waiting for its turn, being
+  handled) or handled, with Cancel and Cancel all; hidden with nothing queued.
+  Answer lines say "Answer from #a2 ‹conversation›" and go there
+  (`answeredBy`); the record keeps `answer`. The Agents tab's count line says
+  `#a2 3 queued`; the picker says how many wait in a conversation's queue.
+  `activity` frames with `queue` reload the card (`agentActivity`).
+
+Checked:
+- **Test** (`agent-queue.test.js`, through `/chat` with stub models): the
+  scenario above, answers in the order B, C, B, A, each a marked line; two
+  parents sharing one child, one task at a time; a waiting call joining the
+  end; the person's queued message before a waiting answer; an approval held
+  in the child, answered there, not put to the parent; cancel of a running
+  task sends nothing while the other answers; a failed task answers why and a
+  deleted child answers `missing`; the saved queues read back with the running
+  task first; the list's counts and the card's view; a forged `answer` dropped
+  and a bad one refused on save; an answer waiting for the person's own turn
+  and a task waiting while its child runs the person's turn; a full running
+  cap waiting instead of answering `limit`.
+- **Test** (`agents-ui.test.js`): the card's rows, states, Cancel, Cancel all,
+  take back, Open; the answer line; the composer queueing while busy; the
+  count line and the picker.
+- Mutations of each rule caught but one: the child-free check before starting
+  a task, which `askAgent`'s own refusal and the requeue cover (tested).
+- Related suites (133 files): 1,985 tests, 1,984 passing, 0 failing, 1
+  skipped. Not yet tried live with real models.

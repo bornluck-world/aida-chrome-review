@@ -973,6 +973,7 @@
                 <span>Attach the active page when context matters, then send a focused request.</span>
               </div>
             </main>
+            <section id="queueCard" class="queue-card" hidden aria-label="Queue"></section>
             <!--
               Magnify the transcript: larger text, wrapped to the panel (D305).
               Top left, over the transcript rather than in a row of its own: it
@@ -1077,6 +1078,7 @@
               </div>
               <div class="composer-send-actions">
                 <button id="stop" type="button" class="secondary" hidden>Stop</button>
+                <button id="queueSend" type="submit" class="secondary" hidden title="Sent when this turn ends, before any agent answer waiting (D459)">Queue</button>
                 <button id="send" type="submit">Send</button>
               </div>
             </div>

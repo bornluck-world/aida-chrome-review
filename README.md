@@ -1503,6 +1503,42 @@ skills, tools, memory and history. The question is marked "Asked by
     it waits ("…to finish compacting", or "…to finish its idle compaction");
     when it is done, the first to get in runs, and any other then finds that
     task running. Stop ends a wait, never the summary; no one can stop it.
+- **Queued tasks: the asker doesn't wait** ([D459](SUMMARIZE.md#d459)). The
+  model can call `ask_agent` with `queue: true`: the task joins that agent's
+  queue, the call returns at once, and the asking conversation carries on, or
+  ends its turn.
+  - Each agent runs its queue one task at a time, first in first out,
+    whenever it is free; conversations asking the same agent share its queue.
+    There is no limit on how many wait. An ordinary (waiting) `ask_agent`
+    into an agent with a queue joins the end of it too.
+  - When a task ends, the agent is free at once and the answer goes to the
+    conversation that queued it, always. Each answer arrives there as its own
+    line, "Answer from #a2 ‹conversation›", with a turn of its own to handle
+    it: right away when the conversation is free, otherwise after the turn
+    running in it, one answer per turn, in the order they arrived. That turn
+    can queue more.
+  - Example: a long task to A and short ones to B and C. B answers and the
+    asker handles it (and may send B a follow-up) while A runs; C's answer
+    waits for that turn to end, then gets its own; A's comes when A is done.
+  - A queued task's approval is asked in the agent's own conversation, as a
+    scheduled task's is; the card says so, with a link to open it.
+  - A task that failed or stopped still answers, saying so. One for an agent
+    that was deleted answers that it is gone.
+  - The **queue card** under the conversation lists everything it queued:
+    waiting (and its place), running (and how far), waiting for approval,
+    answered (waiting for its turn, or handled). **Cancel** stops one,
+    **Cancel all** every one still pending; a cancelled task answers nothing.
+    Stop on the asking conversation stops only its turn: queued tasks go on.
+  - The Agents tab says `#a2 3 queued` beside the count, and the picker says
+    when answers wait for a conversation.
+  - Both queues are saved on the agent (`agent-queue.json`), so they survive
+    closing the panel or restarting the agent; a task that was running when
+    it stopped runs again first.
+- **Queue a message while a turn runs.** The message box stays open during a
+  turn, and Send becomes **Queue**: the message waits on the queue card
+  ("You · … · sent next", × to take it back) and is sent when the turn ends,
+  ahead of any agent answer waiting. Text only; attachments stay for the next
+  thing sent.
 - **One level.** A conversation answering as a subagent cannot ask its own.
 - **Never more than the asker.** It is offered only the tools the asking turn
   was offered.

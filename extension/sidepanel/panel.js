@@ -344,6 +344,25 @@ function askedBy(t, from) {
   label.append(link);
 }
 
+/**
+ * An agent's answer to a task this conversation queued (D459): not you, so
+ * not "You"; it names the agent and goes to its conversation.
+ */
+function answeredBy(t, answer) {
+  const label = t.wrap.querySelector('.who > span');
+  if (!label) return;
+  t.wrap.classList.add('asked-by', 'agent-answer');
+  label.textContent = `Answer from ${answer.agent ? `${answer.agent} ` : ''}`;
+  const link = document.createElement('button');
+  link.type = 'button';
+  link.className = 'linky asked-by-link';
+  link.textContent = answer.title || 'an agent';
+  link.title = 'Open the conversation that answered';
+  link.addEventListener('click', () => openSession(answer.sessionId));
+  label.append(link);
+  if (answer.status && answer.status !== 'done') label.append(` · ${answer.status}`);
+}
+
 function turn(role, text = '', modelName = '', index = null, at = null) {
   el('empty')?.remove();
   const wrap = document.createElement('div');
@@ -2808,7 +2827,9 @@ function setBusy(busy) {
   turnInFlight = busy;
   el('send').hidden = busy;
   el('stop').hidden = !busy;
-  el('input').disabled = busy;
+  // Typing goes on while a turn runs: what is sent then is queued (D459).
+  if (el('queueSend')) el('queueSend').hidden = !busy;
+  el('input').disabled = false;
   if (!busy) el('input').focus();
   // The round counter and the rate-limit countdown both borrow this line while
   // a turn is in flight, so the end of the turn has to give it back —
@@ -4769,7 +4790,12 @@ for (const hint of document.querySelectorAll('.composer-hint')) hint.textContent
 el('composer').addEventListener('submit', (e) => {
   e.preventDefault();
   const text = input.value.trim();
-  if (!text || port) return;
+  if (!text) return;
+  // A turn is running: queued, sent when it ends, ahead of any agent answer (D459).
+  if (port || turnInFlight) {
+    queueMessage(text);
+    return;
+  }
   // Nothing is answered on a guess. The button is already disabled for both of
   // these, so this is the second gate — Enter reaches `requestSubmit` without
   // going near the button ([D188](../../SUMMARIZE.md#d188)).
@@ -8061,6 +8087,9 @@ function pickerBusy(s) {
   if (liveTurns.get(s.id)?.working === true) return 'Running a turn';
   if (s.workingFor) return `${s.compacting ? 'Compacting' : 'Working'} for \u201c${s.workingFor.title || 'another conversation'}\u201d`;
   if (s.compacting) return s.idleCompacting ? 'Compacting (idle)' : 'Compacting';
+  // Agent answers or the person's messages waiting for its next turn (D459).
+  const waiting = (s.answersWaiting ?? 0) + (s.promptsQueued ?? 0);
+  if (waiting > 0) return `${waiting} waiting in its queue`;
   return '';
 }
 
@@ -8601,6 +8630,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   // The board follows the conversation (D441); the side panel says what its board sends.
   tellBoard({ type: 'aida-session', id: session.id, title: session.title ?? '' });
   loadBoardInfo();
+  // Its queue (D459): what it queued for its agents, and what waits for it.
+  loadQueueCard();
   /*
    * The name box, unconditionally.
    *
@@ -8687,6 +8718,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // is drawn with. Named here for the reason above: the store kept it and
       // this list dropped it, so the label never appeared.
       ...(m.from?.sessionId ? { from: m.from } : {}),
+      // A queued agent task's answer (D459), which the line is drawn with.
+      // Named here for the reason above.
+      ...(m.answer?.sessionId ? { answer: m.answer } : {}),
       // A command run again from its card (D318). Named here for the reason
       // above: dropped, the line would read as an empty question and be sent
       // to a model as nothing.
@@ -9462,6 +9496,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     if (m.role === 'assistant' && m.fallback?.from) markFallback(t, m.fallback);
     if (m.role === 'assistant' && m.madeUp) markMadeUp(t, m.madeUp);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
+    if (m.role === 'user' && m.answer?.sessionId) answeredBy(t, m.answer);
     if (m.role === 'user' && m.continued === true) markContinued(t);
     const commandLine = userCommandLine(m);
     if (commandLine) markRerunLine(t, commandLine);
@@ -9751,6 +9786,7 @@ function lineKey(m) {
     m.thinking ?? '',
     m.tools ?? null,
     m.from ?? null,
+    m.answer ?? null,
   ]);
 }
 
@@ -10512,9 +10548,7 @@ function startLive() {
       // conversation's agents changing may make it this one's parent, or not.
       refreshManageSoon();
       if (event.change === 'agents' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
-      // An agent's task, its summary or its idle countdown began or ended
-      // (D445, D458): the Agents tab's count line says so.
-      if (event.change === 'working' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
+      agentActivity(event);
       // A turn here starting or ending, or its agents changing, is Now's too.
       if (activeView === 'chat' && overviewOpen()) refreshOverviewNow();
       // And the picker's working dots, for every conversation (D310): a turn
@@ -12827,6 +12861,11 @@ function agentCountText(rows, list = [], now = Date.now()) {
       counting = true;
     }
   });
+  // Agent tasks waiting in a child's queue (D459).
+  rows.forEach((row, index) => {
+    const n = (list ?? []).find((s) => s.id === row.id)?.queued;
+    if (Number.isInteger(n) && n > 0) parts.push(`#a${index + 1} ${n} queued`);
+  });
   return parts.join(' · ');
 }
 
@@ -13062,6 +13101,184 @@ el('agentAdd')?.addEventListener('click', () => {
   const first = agentChoices(rows)[0];
   if (first) saveAgents([...rows, { id: first.id, provider: null, model: null }]);
 });
+
+/* ---------- Chat: the queue (D459) ---------- */
+
+/**
+ * An `activity` frame about agents: a task, a summary or an idle countdown
+ * beginning or ending (D445, D458) redraws the Agents tab's count line; a
+ * queue changing (D459) redraws this conversation's card and that line.
+ */
+function agentActivity(event) {
+  const agentsShowing = activeView === 'chat' && chatSection === 'agents';
+  if (event.change === 'working' && agentsShowing) refreshAgentLinks();
+  if (event.change === 'queue') {
+    if (event.id === session?.id) loadQueueCard();
+    if (agentsShowing) refreshAgentLinks();
+  }
+}
+
+/**
+ * The open conversation's queue, as the agent last said: the agent tasks it
+ * queued and where each is, the person's queued messages, and how many
+ * answers wait for its next turn. Drawn as a card under the conversation.
+ */
+let queueView = null;
+
+/** `1st`, `2nd`, `3rd`, `4th`. */
+function placeLabel(n) {
+  const tail = n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] ?? 'th');
+  return `${n}${tail}`;
+}
+
+/**
+ * Queue the person's message while a turn runs: sent when the conversation is
+ * next free, ahead of any agent answer waiting. Text only: pictures and pages
+ * attached stay attached for the next thing sent.
+ */
+async function queueMessage(text) {
+  if (!session?.id) return;
+  if (attachedTabsContext.length) {
+    notice('A queued message is text only. Send it with its attachments once this turn ends, or remove them.');
+    return;
+  }
+  input.value = '';
+  const res = await send(MSG.QUEUE_ADD, { id: session.id, text });
+  if (!res.ok) {
+    input.value = text;
+    notice(`Could not queue it: ${explainReply(res)}`);
+    return;
+  }
+  renderQueueCard(res.data?.queue ?? null);
+}
+
+async function loadQueueCard() {
+  const id = session?.id;
+  if (!id) {
+    renderQueueCard(null);
+    return;
+  }
+  const res = await send(MSG.QUEUE_GET, { id });
+  if (session?.id !== id) return;
+  renderQueueCard(res.ok ? res.data : null);
+}
+
+/** Where one queued task is, in words, for its row. */
+function queueTaskState(row, view = queueView) {
+  const ended = row.status && row.status !== 'done' ? ` (${row.status})` : '';
+  switch (row.state) {
+    case 'waiting': return `waiting · ${placeLabel(row.position ?? 1)} for ${row.agent ?? 'its agent'}`;
+    case 'running':
+      if (row.progress?.approval) return `waiting for approval in “${row.title ?? 'its conversation'}”`;
+      if (Number.isFinite(row.progress?.chars)) return `running · ${row.progress.chars.toLocaleString()} chars`;
+      return 'running';
+    case 'answered': return view?.sending?.taskId === row.id ? `answered${ended} · being handled` : `answered${ended} · waiting for its turn`;
+    case 'handled': return `answered${ended} · handled`;
+    default: return row.state ?? '';
+  }
+}
+
+function queueButton(text, label, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'linky';
+  button.textContent = text;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+async function cancelQueued(taskId = null) {
+  if (!session?.id) return;
+  const res = await send(MSG.QUEUE_CANCEL, { id: session.id, ...(taskId ? { taskId } : {}) });
+  if (!res.ok) {
+    notice(`Could not cancel: ${explainReply(res)}`);
+    return;
+  }
+  renderQueueCard(res.data?.queue ?? null);
+}
+
+async function unqueueMessage(itemId) {
+  if (!session?.id) return;
+  const res = await send(MSG.QUEUE_REMOVE, { id: session.id, itemId });
+  if (!res.ok) {
+    notice(`Could not take it back: ${explainReply(res)}`);
+    return;
+  }
+  renderQueueCard(res.data?.queue ?? null);
+}
+
+/**
+ * The card (D459): hidden with nothing queued. The person's messages first,
+ * as they will be sent first, then each agent task with Cancel, and Cancel
+ * all while any is still pending. It stays through a Stop: what was queued
+ * goes on until cancelled.
+ */
+function renderQueueCard(view) {
+  queueView = view;
+  const host = el('queueCard');
+  if (!host) return;
+  host.replaceChildren();
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+  const prompts = Array.isArray(view?.prompts) ? view.prompts : [];
+  if (!tasks.length && !prompts.length) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const head = document.createElement('div');
+  head.className = 'queue-head';
+  const title = document.createElement('strong');
+  const parts = [];
+  if (prompts.length) parts.push(`${prompts.length} message${prompts.length === 1 ? '' : 's'}`);
+  if (tasks.length) parts.push(`${tasks.length} agent task${tasks.length === 1 ? '' : 's'}`);
+  title.textContent = `Queue · ${parts.join(' · ')}`;
+  head.append(title);
+  if (tasks.some((r) => r.state !== 'handled')) head.append(queueButton('Cancel all', 'Cancel every agent task this conversation queued', () => cancelQueued()));
+  host.append(head);
+  if (view?.blocked) {
+    const why = document.createElement('div');
+    why.className = 'queue-blocked';
+    why.textContent = view.blocked;
+    host.append(why);
+  }
+  for (const item of prompts) {
+    const row = document.createElement('div');
+    row.className = 'queue-row queue-prompt';
+    const who = document.createElement('span');
+    who.className = 'queue-who';
+    who.textContent = 'You';
+    const what = document.createElement('span');
+    what.className = 'queue-what';
+    what.textContent = oneLine(item.text);
+    const state = document.createElement('span');
+    state.className = 'queue-state';
+    state.textContent = 'sent next';
+    row.append(who, what, state, queueButton('×', 'Take back this queued message', () => unqueueMessage(item.id)));
+    host.append(row);
+  }
+  for (const task of tasks) {
+    const row = document.createElement('div');
+    row.className = `queue-row queue-${task.state}`;
+    row.dataset.task = task.id;
+    const who = document.createElement('span');
+    who.className = 'queue-who';
+    who.textContent = task.agent ?? 'agent';
+    who.title = task.title ?? '';
+    const what = document.createElement('span');
+    what.className = 'queue-what';
+    what.textContent = oneLine(task.task);
+    const state = document.createElement('span');
+    state.className = 'queue-state';
+    state.textContent = queueTaskState(task, view);
+    row.append(who, what, state);
+    if (task.state === 'running' && task.progress?.approval) {
+      row.append(queueButton('Open', `Open “${task.title ?? 'its conversation'}” to answer the approval`, () => openSession(task.childId)));
+    }
+    if (task.state !== 'handled') row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(task.id)));
+    host.append(row);
+  }
+}
 
 /* ---------- Chat: scheduler ---------- */
 
