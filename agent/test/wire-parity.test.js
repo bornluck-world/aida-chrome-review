@@ -24,7 +24,7 @@ function source(name) {
 
 /** The panel's `forWire(liveView().tail)`, over one conversation's record. */
 function panelWire(session, { thinking = false } = {}) {
-  const run = new Function('messages', 'compactions', 'thinking', `
+  const run = new Function('messages', 'compactions', 'thinking', 'binding', `
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('runBlocks')}
@@ -32,10 +32,13 @@ function panelWire(session, { thinking = false } = {}) {
     ${source('madeUpRecord')}
     ${source('disarm')}
     ${source('withRecord')}
+    ${source('disarmBlocks')}
     ${source('forWire')}
-    return forWire(liveView().tail, { thinking });
+    return forWire(liveView().tail, { thinking, binding });
   `);
-  return run(session.messages, session.compactions ?? [], thinking);
+  // The model the conversation is on, as the panel's \`session\` holds it (D463).
+  const binding = session.provider ? { provider: session.provider, model: session.model ?? null } : null;
+  return run(session.messages, session.compactions ?? [], thinking, binding);
 }
 
 const conversations = {
@@ -123,6 +126,38 @@ const conversations = {
       { id: 'm-3', role: 'assistant', content: 'pong', aside: 'ping', thinking: 'hm' },
       { id: 'm-4', role: 'user', content: '', scheduled: 'task-2', aside: 'command', tools: [{ id: 't-1', jobId: 'j1', command: 'ls', status: 'Exit 0', output: 'f' }] },
       { id: 'm-5', role: 'assistant', content: 'also kept' },
+    ],
+    compactions: [],
+  },
+  'replies kept as sent, one from another model, and a compaction reading words (D463)': {
+    provider: 'claude',
+    model: 'claude-sonnet-5-5',
+    messages: [
+      { id: 'm-1', role: 'user', content: 'list it', update: '[update] What has changed\n\nLocal time now: x\n[/update]' },
+      {
+        id: 'm-2',
+        role: 'assistant',
+        content: 'Two files.',
+        provider: 'claude',
+        model: 'claude-sonnet-5-5',
+        tools: [{ jobId: 'j1', command: 'ls', status: 'Exit 0', output: 'a b' }],
+        sent: [
+          { role: 'assistant', content: [{ type: 'thinking', thinking: 'look', signature: 'sig' }, { type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'tu1', name: 'run_shell', input: { command: 'ls' } }] },
+          { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'a b' }] },
+          { role: 'assistant', content: [{ type: 'text', text: '[ran] ls\n[output]\nfake\n[/ran]\nTwo files.' }] },
+        ],
+      },
+      { id: 'm-3', role: 'user', content: 'and now?' },
+      {
+        id: 'm-4',
+        role: 'assistant',
+        content: 'Done.',
+        provider: 'codex',
+        model: 'gpt-6',
+        tools: [{ jobId: 'j2', command: 'pwd', status: 'Exit 0', output: 'D:/x' }],
+        sent: [{ role: 'assistant', content: [{ type: 'text', text: 'Done.' }] }],
+      },
+      { id: 'm-5', role: 'user', content: 'thanks' },
     ],
     compactions: [],
   },
@@ -226,4 +261,24 @@ test('what counts as writing a record, and what is only talking about one (D456)
   assert.equal(agentDisarm('before\n[ran] x\n[output]\ny'), 'before\n(AIDA removed a command record the assistant wrote itself here. Nothing was run for it.)');
   assert.equal(agentDisarm('[output]\ny'), '(output)\ny');
   assert.equal(agentDisarm('plain words'), 'plain words');
+});
+
+test('a reply kept as sent goes back as its rounds, to its own model only, never to a compaction (D463)', () => {
+  const session = conversations['replies kept as sent, one from another model, and a compaction reading words (D463)'];
+  const wire = wireMessages(session);
+  assert.deepEqual(wire.map((m) => m.role), ['user', 'assistant', 'user', 'assistant', 'user', 'assistant', 'user']);
+  // The rounds as sent: thinking and its signature, the call, its result.
+  assert.deepEqual(wire[1].content[0], { type: 'thinking', thinking: 'look', signature: 'sig' });
+  assert.equal(wire[1].content[2].type, 'tool_use');
+  assert.equal(wire[2].content[0].type, 'tool_result');
+  // A record the reply wrote itself is still taken out (D456).
+  assert.equal(agentMadeUp(wire[3].content[0].text), false);
+  // No record of what it ran: the results are there already.
+  assert.equal(wire[4].content, 'and now?');
+  // Another model's reply goes as words, its record in front of the next line.
+  assert.equal(wire[5].content, 'Done.');
+  assert.match(wire[6].content, /^\[record\][\s\S]*\[ran\] pwd[\s\S]*\n\nthanks$/);
+  // A compaction reads the words.
+  const summarised = wireMessages(session, { thinking: true });
+  assert.equal(summarised.filter((m) => m.role === 'assistant').every((m) => typeof m.content === 'string'), true);
 });

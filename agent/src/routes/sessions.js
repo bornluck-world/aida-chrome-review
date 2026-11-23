@@ -222,6 +222,15 @@ function invalidPatch(body) {
       if (m.update !== undefined && (m.role !== 'user' || typeof m.update !== 'string' || m.update.length > 400_000)) {
         return 'message update must be text on a user line';
       }
+      // A reply's rounds as the turn sent them (D463), which the agent writes
+      // and a panel saves back unchanged: lines of a role and content each.
+      if (m.sent !== undefined) {
+        if (m.role !== 'assistant' || !Array.isArray(m.sent) || m.sent.length > 2_000) return 'message sent must be a list of lines on an assistant line';
+        for (const line of m.sent) {
+          if (!line || (line.role !== 'user' && line.role !== 'assistant')) return 'each sent line needs a role';
+          if (typeof line.content !== 'string' && !Array.isArray(line.content)) return 'each sent line needs content';
+        }
+      }
       // Which command a rerun line ran again (D318), named by its job id.
       if (m.rerun !== undefined) {
         if (m.role !== 'user' || !m.rerun || typeof m.rerun !== 'object' || Array.isArray(m.rerun)) {

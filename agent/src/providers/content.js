@@ -44,7 +44,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
  * message is — a transcript that the chat route accepts and the store rejects
  * is a conversation you can hold but never save.
  */
-export function contentProblem(content) {
+export function contentProblem(content, { rounds = false, role = null } = {}) {
   if (typeof content === 'string') return content ? null : 'content must not be empty';
   if (!Array.isArray(content) || content.length === 0) return 'content must be a string or a non-empty array of parts';
 
@@ -54,6 +54,32 @@ export function contentProblem(content) {
     if (part?.type === 'text') {
       if (typeof part.text !== 'string') return 'a text part needs a string `text`';
       if (part.text) hasText = true;
+      continue;
+    }
+    /*
+     * A reply's rounds as they were sent (D463), in the history of a turn:
+     * the calls, their results and the reasoning the model wrote, sent back
+     * as they are. Never in a question.
+     */
+    if (rounds && part?.type === 'tool_use') {
+      if (typeof part.id !== 'string' || typeof part.name !== 'string') return 'a tool_use part needs an id and a name';
+      hasText = true;
+      continue;
+    }
+    if (rounds && part?.type === 'tool_result') {
+      if (typeof part.tool_use_id !== 'string') return 'a tool_result part needs a tool_use_id';
+      if (typeof part.content !== 'string' && !Array.isArray(part.content)) return 'a tool_result part needs content';
+      hasText = true;
+      continue;
+    }
+    if (rounds && (part?.type === 'thinking' || part?.type === 'redacted_thinking')) {
+      hasText = true;
+      continue;
+    }
+    // An adapter's own replay of a round, on the reply's side (D463): Gemini's
+    // parts carry no `type`, and go back to the adapter that wrote them.
+    if (rounds && role === 'assistant' && part && typeof part === 'object' && !Array.isArray(part) && part.type === undefined) {
+      hasText = true;
       continue;
     }
     if (part?.type !== 'image') return 'a part must be {type:"text"} or {type:"image"}';
@@ -94,7 +120,7 @@ export function flatten(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
-    .map((part) => (part?.type === 'image' ? '[an image was attached here]' : part?.text ?? ''))
+    .map((part) => (part?.type === 'image' ? '[an image was attached here]' : part?.text ?? roundText(part)))
     .filter(Boolean)
     .join('\n');
 }
@@ -104,9 +130,17 @@ export function contentChars(content) {
   if (typeof content === 'string') return content.length;
   if (!Array.isArray(content)) return 0;
   return content.reduce(
-    (total, part) => total + (part?.type === 'image' ? base64Bytes(part.data ?? '') : (part?.text?.length ?? 0)),
+    (total, part) => total + (part?.type === 'image' ? base64Bytes(part.data ?? '') : (part?.text?.length ?? roundText(part).length)),
     0,
   );
+}
+
+/** A round's block (D463) as text, for a size check: what it says, not its wrapping. */
+function roundText(part) {
+  if (part?.type === 'tool_use') return JSON.stringify(part.input ?? {});
+  if (part?.type === 'tool_result') return typeof part.content === 'string' ? part.content : flatten(part.content);
+  if (part?.type === 'thinking') return part.thinking ?? '';
+  return '';
 }
 
 /**

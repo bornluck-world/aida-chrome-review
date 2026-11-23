@@ -159,6 +159,8 @@ export function startScribe(ctx, turn, { client = null } = {}) {
   if (nothingToDo) return { note: () => {}, close: async () => {} };
 
   let spend = null;
+  // The turn's rounds as sent (D463), from its last `done`.
+  let sent = null;
   let ending = null;
   let took = null;
   let timer = null;
@@ -211,6 +213,7 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(thinking ? { thinking } : {}),
       ...(claimed ? { replyThinking } : {}),
       ...(spend ? { spend } : {}),
+      ...(sent ? { sent } : {}),
       ...(runs.size ? { tools: [...runs.values()] } : {}),
       // A ping's reply (D394): shown, never sent to the model or counted.
       ...(turn.aside ? { aside: turn.aside } : {}),
@@ -278,6 +281,7 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       }
       case 'done':
         if (event.spend) spend = event.spend;
+        if (Array.isArray(event.sent)) sent = event.sent;
         if (Number.isFinite(event.ms)) took = event.ms;
         schedule();
         break;

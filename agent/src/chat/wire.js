@@ -132,6 +132,74 @@ function withRecord(content, record) {
 }
 
 /**
+ * A reply's rounds as the turn sent them (D463): each tool round's assistant
+ * blocks and the results that answered them, then the reply's last words.
+ *
+ * Sent back as they are on every turn after, so the next request starts with
+ * exactly what the last call of this one sent, and reads it from the cache.
+ * They used to go back as the reply's words and a record of its runs, which
+ * matched nothing that had been sent: every turn that ran a command was
+ * written to the cache again from its question on.
+ *
+ * Two things are not as they went: pictures a result showed (D418) are not
+ * kept or sent again, a line saying so in their place; and a call the turn
+ * was stopped before answering gets a result saying that, without which the
+ * request would be refused. Null for a turn with no tool round.
+ */
+export const STOPPED_RESULT = 'Not run: the turn was stopped first.';
+export const PICTURES_NOT_AGAIN = '(The pictures this showed are not sent again.)';
+
+export function sentOf(rounds, final = null, words = '') {
+  if (!Array.isArray(rounds) || !rounds.length) return null;
+  // An adapter that handed back no blocks for a round left nothing to send
+  // again: that reply goes back as its words and record, as before.
+  const empty = (c) => (Array.isArray(c) ? c.length === 0 : !c);
+  if (rounds.some((m) => empty(m.content))) return null;
+  const block = (b) => {
+    if (b?.type !== 'tool_result' || !Array.isArray(b.images) || !b.images.length) return JSON.parse(JSON.stringify(b));
+    const { images: _images, ...rest } = b;
+    const copy = JSON.parse(JSON.stringify(rest));
+    copy.content = Array.isArray(copy.content)
+      ? [...copy.content, { type: 'text', text: PICTURES_NOT_AGAIN }]
+      : `${copy.content ?? ''}\n\n${PICTURES_NOT_AGAIN}`;
+    return copy;
+  };
+  const out = rounds.map((m) => ({ role: m.role, content: Array.isArray(m.content) ? m.content.map(block) : m.content }));
+  out.forEach((m, i) => {
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) return;
+    const next = out[i + 1];
+    if (next?.role !== 'user' || !Array.isArray(next.content)) return;
+    const answered = new Set(next.content.filter((b) => b?.type === 'tool_result').map((b) => b.tool_use_id));
+    for (const call of m.content.filter((b) => b?.type === 'tool_use' && !answered.has(b.id))) {
+      next.content.push({ type: 'tool_result', tool_use_id: call.id, content: STOPPED_RESULT, is_error: true });
+    }
+  });
+  const last = Array.isArray(final) ? final.filter((b) => b && b.type !== 'tool_use').map(block) : [];
+  if (last.length) out.push({ role: 'assistant', content: last });
+  else if (words) out.push({ role: 'assistant', content: [{ type: 'text', text: words }] });
+  return out;
+}
+
+/**
+ * Whether a reply goes back as its kept rounds: only to the model that sent
+ * them (another model is a reset, and cannot read the first one's thinking),
+ * and never to a compaction, which reads the reply's words and reasoning.
+ */
+function replaysSent(m, { thinking = false, binding = null } = {}) {
+  return !thinking
+    && Array.isArray(m.sent) && m.sent.length > 0
+    && Boolean(binding?.provider) && m.provider === binding.provider && m.model === binding.model;
+}
+
+/** An assistant line's blocks with any command record it wrote itself taken out (D456). */
+function disarmBlocks(content) {
+  if (typeof content === 'string') return disarm(content);
+  if (!Array.isArray(content)) return content;
+  // Claude's text blocks, and Gemini's parts, which carry text with no type.
+  return content.map((b) => ((b?.type === 'text' || (b && b.type === undefined)) && typeof b.text === 'string' ? { ...b, text: disarm(b.text) } : b));
+}
+
+/**
  * `forWire`, over lines already filtered to the ones that are sent.
  *
  * An assistant line goes as its words; the record of what it ran waits for
@@ -140,10 +208,15 @@ function withRecord(content, record) {
  * line after it is a user line of its own, unless `ask` names the question
  * that comes next.
  */
-export function carryRecords(list, { thinking = false, describedBy = null, ask } = {}) {
+export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null } = {}) {
   const out = [];
   let pending = [];
   for (const m of list) {
+    // A reply whose rounds were kept as sent goes back as them (D463).
+    if (m.role === 'assistant' && replaysSent(m, { thinking, binding })) {
+      for (const line of m.sent) out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+      continue;
+    }
     if (m.role === 'assistant') {
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
@@ -207,5 +280,7 @@ export function wireMessages(session, { thinking = false, ask } = {}) {
     // A scheduled ping's or command's line (D394): shown, never sent.
     .filter((m) => !m.aside)
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length));
-  return carryRecords(sent, { thinking, describedBy, ...(ask !== undefined ? { ask } : {}) });
+  // The model the conversation is on, which a reply's kept rounds go back to (D463).
+  const binding = session?.provider ? { provider: session.provider, model: session.model ?? null } : null;
+  return carryRecords(sent, { thinking, describedBy, binding, ...(ask !== undefined ? { ask } : {}) });
 }

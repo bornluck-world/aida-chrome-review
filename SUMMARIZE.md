@@ -459,6 +459,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D460](#d460) | Manage → Chat shows each conversation's tokens spent as a line, "1,241,779 tokens spent" (in, out and replies on hover): every reply's `spend` over the whole archive, summed by `/manage` | 2026-11-23 |
 | [D461](#d461) | Overview shows what the last reply's calls got back from the cache, one line per call (read, wrote, the hour's part, uncached, out, % from cache) and their sum. Each reply keeps its calls on `spend.calls`; Claude's read of 0 is kept rather than dropped, and its 1h write split is read | 2026-11-24 |
 | [D462](#d462) | A conversation's tools and system text are held still from one reset to the next (a compaction, a tick, an agent attached or removed, another model) and stored as its head; what changes in between (memory, the instruction, skills' text, the working directory, the drawboard, the tools' lists, the time) goes in an `[update]` in front of the next question, kept on that line. The clock leaves the system text; task and memory tools are offered whenever their tick is on, ids as text | 2026-11-24 |
+| [D463](#d463) | A turn that ran tools is sent back on every later turn as its rounds were sent — the calls, their results and signed reasoning, then its last words — kept on the reply as `sent`, instead of its words and a record; only to the model that sent them, never to a compaction. So the next turn starts with exactly what the last call sent and reads it from the cache | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26045,3 +26046,54 @@ Checked:
   `memory-fragments.test.js`, `chat-fallback.test.js`, `agent-queue.test.js` and
   the shared stub (`ownWords`), `chat-ui.test.js`, `sessions.test.js`.
 - Full agent suite: 2,687 passing, 0 failing.
+
+## D463
+
+**A turn's tool rounds go back as they were sent.** 2026-11-24.
+
+Within a turn each round sends the conversation, then the assistant's blocks
+and the results that answered them. On the next turn that reply went back as
+its words, with a `[record]` of its runs in front of the next line ([D456](#d456)):
+nothing that had been sent. So every turn that ran a command was written to the
+cache again from its question on, however long the turn had been — the miss
+[D461](#d461) found in every conversation that runs commands.
+
+**Now:**
+
+- **Kept:** at a turn's last `done`, the route takes what the turn added to the
+  conversation — each round's assistant blocks (thinking with its signature,
+  text, `tool_use`) and the `tool_result`s after them, in their final form
+  after in-turn compaction — and its last blocks, or its last words when an
+  adapter gives none (`sentOf`). It rides on `done` as `sent`, and the scribe
+  and the panel keep it on the reply; a panel save without it keeps the stored
+  one, and the store takes it only on an assistant line.
+- **Sent back:** `carryRecords` and the panel's `forWire` send a reply with
+  `sent` as those lines, and no record (its results are there). Only when the
+  reply's provider and model are the conversation's (`binding`): another model
+  is a reset, and cannot read the first one's thinking. A compaction still
+  reads the reply's words and reasoning.
+- **Not as it went, deliberately:** pictures a result showed are not kept or
+  sent again (`(The pictures this showed are not sent again.)` in their place),
+  so the turn after one misses from there once; a call the turn was stopped
+  before answering gets `Not run: the turn was stopped first.`, without which
+  the request is refused; a record the model wrote itself is still taken out of
+  its text (D456).
+- **Not kept:** a turn with no tool round (its one call ended at the question,
+  so its words were never part of a prefix), a ping's, and one whose adapter
+  gave no blocks for a round (Codex and OpenAI-compatible run their own loop and
+  hand back none): those go back as before. Claude and Antigravity hand back
+  their blocks; Gemini's parts go back to Antigravity as it wrote them.
+- **The check on a turn's history** takes `tool_use`, `tool_result` and
+  thinking blocks, and an adapter's own parts on the reply's side; a question
+  still takes text and pictures only. Overview draws the blocks as text.
+
+Checked:
+- **Test** (`cache-head.test.js`, 10): a turn that called a tool then answered
+  keeps three lines (the call with its signed thinking, its result, the
+  answer); the next turn's first request is the last call's with the answer and
+  the question added, tools and system byte for byte; a panel save keeps them;
+  a call left unanswered is closed and pictures left out; a round with no
+  blocks keeps nothing; the panel keeps and sends them.
+- **Test** (`wire-parity.test.js`): panel and agent alike for a kept reply, one
+  from another model (words and record), and a compaction (words).
+- Full agent suite: 2,694 passing, 0 failing.

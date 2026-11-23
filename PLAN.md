@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Tool rounds sent back as sent — 2026-11-24
+
+Settled in [D463](SUMMARIZE.md#d463). A turn that ran tools goes back on later
+turns as its rounds, so the next turn reads its whole history from the cache.
+Next: D464 (rung locked until a compaction; collapse, edit and delete applied
+at the next compaction; the run shown in Overview).
+
 ### Cached head — 2026-11-24
 
 Settled in [D462](SUMMARIZE.md#d462). Tools and system text are held still from

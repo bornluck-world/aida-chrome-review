@@ -1533,6 +1533,19 @@ function disarm(prose) {
 }
 
 /** A user line with AIDA's record in front of it. */
+/** The model this conversation is on, which a reply's kept rounds go back to (D463). */
+function wireBinding() {
+  return session?.provider ? { provider: session.provider, model: session.model ?? null } : null;
+}
+
+/** An assistant line's blocks with any command record it wrote itself taken out (D456). */
+function disarmBlocks(content) {
+  if (typeof content === 'string') return disarm(content);
+  if (!Array.isArray(content)) return content;
+  // Claude's text blocks, and Gemini's parts, which carry text with no type.
+  return content.map((b) => ((b?.type === 'text' || (b && b.type === undefined)) && typeof b.text === 'string' ? { ...b, text: disarm(b.text) } : b));
+}
+
 function withRecord(content, record) {
   if (Array.isArray(content)) return [{ type: 'text', text: record }, ...content];
   return typeof content === 'string' && content ? `${record}\n\n${content}` : record;
@@ -1552,7 +1565,7 @@ function withRecord(content, record) {
  * with no content is a 400 from the vendor — but its record still is. One left
  * at the end, with no user line after it, is a user line of its own.
  */
-function forWire(list, { thinking = false } = {}) {
+function forWire(list, { thinking = false, binding = wireBinding() } = {}) {
   // Which record describes each collapsed run. Indexed once for the whole
   // list rather than searched per run: a turn can carry hundreds of runs, and
   // a scan inside the map is the shape that stops working at exactly the
@@ -1566,6 +1579,13 @@ function forWire(list, { thinking = false } = {}) {
     if (m.aside) continue;
     // A turn that said nothing *and* ran nothing.
     if (m.role === 'assistant' && !m.content && !m.tools?.length) continue;
+    // A reply whose rounds were kept as sent goes back as them (D463): only to
+    // the model that sent them, and never to a compaction.
+    if (m.role === 'assistant' && !thinking && Array.isArray(m.sent) && m.sent.length
+      && binding?.provider && m.provider === binding.provider && m.model === binding.model) {
+      for (const line of m.sent) out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
+      continue;
+    }
     if (m.role === 'assistant') {
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
@@ -3031,6 +3051,8 @@ function runTurn({ followId = null } = {}) {
    * compaction without anything having to be kept in step.
    */
   let turnSpend = null;
+  // The turn's rounds as it sent them (D463), from its last `done`.
+  let turnSent = null;
   // How long the turn took, as the agent measured it. Null until `done`, and
   // null for good on a turn that was cut — `turnTook` falls back to the stamps
   // rather than inventing one.
@@ -3344,6 +3366,7 @@ function runTurn({ followId = null } = {}) {
       ...(thinkingKept ? { thinking: thinkingKept } : {}),
       ...(replyThinking ? { replyThinking } : {}),
       ...(turnSpend ? { spend: turnSpend } : {}),
+      ...(turnSent ? { sent: turnSent } : {}),
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
     if (turnIndex === null) {
@@ -4105,6 +4128,7 @@ function runTurn({ followId = null } = {}) {
         // composed there, and a field set after it lands on the previous
         // version of a record that is rewritten in place.
         if (event.spend) turnSpend = event.spend;
+        if (Array.isArray(event.sent)) turnSent = event.sent;
         // Before `recordTurn`, which is what writes it down.
         if (Number.isFinite(event.ms)) turnMs = event.ms;
         if (event.aside === 'ping') turnAside = 'ping';
@@ -8735,6 +8759,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // every turn after, so a line that dropped it here would change the
       // conversation's cached prefix. Named here for the reason above.
       ...(m.role === 'user' && typeof m.update === 'string' && m.update ? { update: m.update } : {}),
+      // A reply's rounds as sent (D463), sent back as they are: dropped here,
+      // the next turn would miss the cache from this reply on.
+      ...(m.role === 'assistant' && Array.isArray(m.sent) && m.sent.length ? { sent: m.sent } : {}),
       // A command run again from its card (D318). Named here for the reason
       // above: dropped, the line would read as an empty question and be sent
       // to a model as nothing.
@@ -12211,6 +12238,24 @@ function lastCacheLines(list = messages) {
   return lines.join('\n');
 }
 
+/**
+ * A line's content as Overview draws it: text as it is; blocks (a picture, a
+ * reply's kept rounds, D463) one per paragraph, each named for what it is.
+ */
+function sentText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return String(content ?? '');
+  return content.map((b) => {
+    if (b?.type === 'text' || (b && b.type === undefined && typeof b.text === 'string')) return b.text ?? '';
+    if (b?.type === 'image') return '[picture]';
+    if (b?.functionCall) return `[functionCall ${b.functionCall.name}] ${JSON.stringify(b.functionCall.args ?? {})}`;
+    if (b?.type === 'thinking') return `[thinking]${b.thinking ? `\n${b.thinking}` : ''}`;
+    if (b?.type === 'tool_use') return `[tool_use ${b.name}] ${JSON.stringify(b.input ?? {})}`;
+    if (b?.type === 'tool_result') return `[tool_result${b.is_error ? ', error' : ''}]\n${typeof b.content === 'string' ? b.content : sentText(b.content)}`;
+    return `[${b?.type ?? 'part'}]`;
+  }).join('\n\n');
+}
+
 function renderSentBody() {
   const pre = el('sentText');
   if (!pre || !lastPreview) return;
@@ -12245,7 +12290,7 @@ function renderSentBody() {
   // prose reported a request a fraction of the size of the real one — the same
   // failure this pane was widened to fix, one layer down. It is also the only
   // place a collapsed run can be seen to be collapsed.
-  for (const m of forWire(liveView().tail)) blocks.push([m.role === 'user' ? 'you' : 'aida', m.content]);
+  for (const m of forWire(liveView().tail)) blocks.push([m.role === 'user' ? 'you' : 'aida', sentText(m.content)]);
   const draft = input?.value.trim();
   /*
    * Marked as unsent: it is in the box, not in the history, and the difference

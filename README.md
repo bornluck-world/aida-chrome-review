@@ -580,6 +580,12 @@ schedule, the time — is told to the model in an `[update]` in front of your
 next message, and Overview shows the one your next message will carry
 ([D462](SUMMARIZE.md#d462)).
 
+**Earlier turns are sent as they went.** A turn that ran commands goes back to
+the model on later turns as its calls, their results and its reasoning, exactly
+as they were first sent, rather than rewritten as a summary of what ran, so the
+whole conversation is read from the cache ([D463](SUMMARIZE.md#d463)). Pictures
+a command showed are not sent again.
+
 **Overview shows what the cache did.** Under the parameters, **last reply ·
 cache** lists each call the last reply made: how much of the prompt was read
 back from the cache, how much was written to it (and how much of that for an

@@ -22,7 +22,7 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail, madeUpRecord, insertUpdate } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf } from '../chat/wire.js';
 import { headKey, newHead, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
@@ -151,7 +151,8 @@ function validateTranscript(body, { asText = false } = {}) {
   let pictureBytes = 0;
   for (const m of messages) {
     if (m?.role !== 'user' && m?.role !== 'assistant') return 'each message needs role user|assistant';
-    const bad = contentProblem(m.content);
+    // The history may carry a reply's rounds as they were sent (D463).
+    const bad = contentProblem(m.content, { rounds: true, role: m.role });
     if (bad) return `each message needs valid content — ${bad}`;
     if (asText) {
       chars += flatten(m.content).length;
@@ -1374,11 +1375,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
             // A scheduled turn says so, and a ping's says it is aside (D394):
             // a panel watching neither compacts after it, nor takes a ping's
             // usage for the conversation's.
+            // The turn's tool rounds as they were sent, and its last words, to
+            // be sent back as they are on every turn after (D463).
+            const sent = sentOf(conversation.slice(body.messages.length), event.content, roundText);
             const finished = {
               ...event,
               ms: Date.now() - started,
               ...(turn.scheduled ? { scheduled: true } : {}),
               ...(turn.aside ? { aside: turn.aside } : {}),
+              ...(sent && !turn.aside ? { sent } : {}),
             };
             turn.emit(spend.reported
               ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) } }

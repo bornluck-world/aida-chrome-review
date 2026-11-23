@@ -64,7 +64,9 @@ async function setup(t) {
       headers: auth(agent),
       body: JSON.stringify({ sessionId: s.id, messageId: `m-r${n}`, system, question: { id: question.id, content: text }, messages }),
     });
-    const events = (await res.text()).split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5).trim()));
+    const raw = await res.text();
+    assert.equal(res.status, 200, raw);
+    const events = raw.split('\n').filter((l) => l.startsWith('data:')).map((l) => JSON.parse(l.slice(5).trim()));
     await agent.ctx.sessions.flush(s.id);
     return events;
   };
@@ -205,4 +207,78 @@ test('the panel keeps a line\'s update: from the turn, on reopen, and shows the 
   assert.match(panelJs, /\.\.\.\(m\.role === 'user' && typeof m\.update === 'string' && m\.update \? \{ update: m\.update \} : \{\}\),/, 'kept on load');
   assert.match(panelJs, /const lead = \[\.\.\.pending, \.\.\.\(typeof m\.update === 'string' && m\.update \? \[m\.update\] : \[\]\)\];/, 'sent after the records');
   assert.match(panelJs, /if \(lastPreview\.update\) blocks\.push\(\['update · in front of your next message', lastPreview\.update\]\);/);
+});
+
+test('a turn that ran a tool is sent back as its rounds: the next turn grows from its last call (D463)', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  // The first turn makes one call and then answers, as Claude does: each
+  // round's blocks on its `done`.
+  const calls = model.calls;
+  let n = 0;
+  model.stream = async function* ({ messages, system, tools }) {
+    calls.push(JSON.parse(JSON.stringify({ system, tools: tools ?? [], messages })));
+    n += 1;
+    if (n === 1) {
+      const blocks = [
+        { type: 'thinking', thinking: 'check memory', signature: 'sig-1' },
+        { type: 'text', text: 'Looking.' },
+        { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} },
+      ];
+      yield { type: 'text', text: 'Looking.' };
+      yield { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} };
+      yield { type: 'done', stopReason: 'tool_use', content: blocks };
+      return;
+    }
+    yield { type: 'text', text: `answer ${n}` };
+    yield { type: 'done', stopReason: 'end_turn', content: [{ type: 'text', text: `answer ${n}` }] };
+  };
+  const first = await ask('what do you remember?');
+  const done = first.find((e) => e.type === 'done');
+  assert.equal(done.sent.length, 3, 'the call, its result, the answer');
+  assert.deepEqual(done.sent[0].content[0], { type: 'thinking', thinking: 'check memory', signature: 'sig-1' });
+  const reply = agent.ctx.sessions.get(id).messages.find((m) => m.role === 'assistant');
+  assert.deepEqual(reply.sent, done.sent, 'kept with the reply');
+
+  const second = await ask('and now?');
+  assert.equal(second.find((e) => e.type === 'error')?.message, undefined, 'the next turn is accepted');
+  // calls[1] is the first turn's last call; calls[2] the next turn's first.
+  grows(calls[1], calls[2], 'the next turn after a tool round');
+  assert.equal(calls[2].messages.length, calls[1].messages.length + 2, 'its answer, then the question');
+
+  // A panel saving the reply without its rounds does not take them away.
+  const lines = agent.ctx.sessions.get(id).messages.map(({ sent: _s, ...m }) => m);
+  const res = await agent.fetch(`/sessions/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify({ messages: lines }) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(agent.ctx.sessions.get(id).messages.find((m) => m.id === reply.id).sent, done.sent);
+});
+
+test('sentOf closes a call the turn stopped before answering, and leaves pictures out', async () => {
+  const { sentOf, STOPPED_RESULT, PICTURES_NOT_AGAIN } = await import('../src/chat/wire.js');
+  const sent = sentOf([
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'a', name: 'show_files', input: {} }, { type: 'tool_use', id: 'b', name: 'run_shell', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'shown', images: [{ mediaType: 'image/png', data: 'AAAA' }] }] },
+  ], null, 'Stopped there.');
+  assert.deepEqual(sent[1].content, [
+    { type: 'tool_result', tool_use_id: 'a', content: `shown\n\n${PICTURES_NOT_AGAIN}` },
+    { type: 'tool_result', tool_use_id: 'b', content: STOPPED_RESULT, is_error: true },
+  ]);
+  assert.deepEqual(sent[2], { role: 'assistant', content: [{ type: 'text', text: 'Stopped there.' }] });
+  assert.equal(sentOf([], null, 'x'), null, 'a turn with no tool round keeps nothing');
+});
+
+test('a round an adapter gave no blocks for keeps nothing: the reply goes back as its words (D463)', async () => {
+  const { sentOf } = await import('../src/chat/wire.js');
+  assert.equal(sentOf([
+    { role: 'assistant', content: [] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'a', content: 'x' }] },
+  ], null, 'done'), null);
+});
+
+test('the panel keeps a reply\'s rounds: from its done, saved with it, on reopen, and sends them back (D463)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /if \(Array\.isArray\(event\.sent\)\) turnSent = event\.sent;/);
+  assert.match(panelJs, /\.\.\.\(turnSent \? \{ sent: turnSent \} : \{\}\),/, 'saved with the reply');
+  assert.match(panelJs, /\.\.\.\(m\.role === 'assistant' && Array\.isArray\(m\.sent\) && m\.sent\.length \? \{ sent: m\.sent \} : \{\}\),/, 'kept on load');
+  assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\) \} = \{\}\)/, 'to the conversation\'s own model');
 });
