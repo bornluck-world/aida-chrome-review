@@ -601,6 +601,13 @@ shows it greyed. A run you collapse is sent collapsed from the next compaction
 on. Overview's parameters say when the current run began, how many messages it
 has had, and the rung it holds ([D464](SUMMARIZE.md#d464)).
 
+**Apply what is waiting without compacting.** Overview lists what is held back
+until the next compaction: the rung, runs collapsed since, and edits told to
+the model as updates. **Apply now · resets the cache** puts them into effect on
+your next message: the system prompt and tools are composed again, the rung is
+free to change, and the cache is written fresh once. Nothing is summarised
+([D469](SUMMARIZE.md#d469)).
+
 **Earlier turns are sent as they went.** A turn that ran commands goes back to
 the model on later turns as its calls, their results and its reasoning, exactly
 as they were first sent, rather than rewritten as a summary of what ran, so the

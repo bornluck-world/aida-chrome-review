@@ -788,6 +788,15 @@ export async function compactSession(id, compactId) {
   return request(`/sessions/${encodeURIComponent(id)}/compact`, { method: 'POST', body: { id: compactId } });
 }
 
+/**
+ * Put what waits for the next compaction into effect now (D469): the agent
+ * drops the conversation's cached head, so its next message is composed
+ * fresh. Answers `{ applied: { at, through } }`.
+ */
+export async function applySession(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/apply`, { method: 'POST', body: {} });
+}
+
 /** Run a command from this conversation again, from its card (D318). */
 /** A conversation's queue (D459): its queued agent tasks, and what waits for its next turn. */
 export async function getQueue(id) {

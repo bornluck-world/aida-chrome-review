@@ -24,7 +24,8 @@ function source(name) {
 
 /** The panel's `forWire(liveView().tail)`, over one conversation's record. */
 function panelWire(session, { thinking = false, ends = null } = {}) {
-  const run = new Function('messages', 'compactions', 'thinking', 'binding', 'ends', `
+  // `session` as the panel holds it: its `applied` (D469) is read from there.
+  const run = new Function('messages', 'compactions', 'thinking', 'binding', 'ends', 'session', `
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('runBlocks')}
@@ -38,10 +39,24 @@ function panelWire(session, { thinking = false, ends = null } = {}) {
   `);
   // The model the conversation is on, as the panel's \`session\` holds it (D463).
   const binding = session.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return run(session.messages, session.compactions ?? [], thinking, binding, ends);
+  return run(session.messages, session.compactions ?? [], thinking, binding, ends, session);
 }
 
 const conversations = {
+  'a run collapsed, then Apply (D469)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'build it' },
+      { id: 'm-2', role: 'assistant', content: 'built', tools: [{ id: 'r1', jobId: 'j1', command: 'npm run build', status: 'Exit 0', output: 'lots of output', compactId: 'k-r1' }] },
+      { id: 'm-3', role: 'user', content: 'test it' },
+      { id: 'm-4', role: 'assistant', content: 'tested', tools: [{ id: 'r2', jobId: 'j2', command: 'npm test', status: 'Exit 0', output: 'test output', compactId: 'k-r2' }] },
+      { id: 'm-5', role: 'user', content: 'ok' },
+    ],
+    compactions: [
+      { id: 'k-r1', kind: 'run', summary: 'Built fine.', runs: ['r1'] },
+      { id: 'k-r2', kind: 'run', summary: 'Tested fine.', runs: ['r2'] },
+    ],
+    applied: { at: 1, through: 'k-r1' },
+  },
   plain: {
     messages: [
       { id: 'm-1', role: 'user', content: 'hi' },

@@ -284,7 +284,7 @@ test('the panel keeps a reply\'s rounds: from its done, saved with it, on reopen
   assert.match(panelJs, /if \(Array\.isArray\(event\.sent\)\) turnSent = event\.sent;/);
   assert.match(panelJs, /\.\.\.\(turnSent \? \{ sent: turnSent \} : \{\}\),/, 'saved with the reply');
   assert.match(panelJs, /\.\.\.\(m\.role === 'assistant' && Array\.isArray\(m\.sent\) && m\.sent\.length \? \{ sent: m\.sent \} : \{\}\),/, 'kept on load');
-  assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\), ends = null \} = \{\}\)/, 'to the conversation\'s own model');
+  assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\), ends = null, applied = [^}]*\} = \{\}\)/, 'to the conversation\'s own model');
 });
 
 test('the rung is held as the run started it until a compaction (D464)', async (t) => {
@@ -343,7 +343,7 @@ test('the panel holds the rung while the run lasts and Overview names the run (D
   assert.match(panelJs, /const run = session\?\.cacheRun && session\.provider === provider && session\.model === model \? session\.cacheRun : null;/);
   assert.match(panelJs, /select\.disabled = disabled \|\| Boolean\(run\);/);
   assert.match(panelJs, /cache run: since \$\{new Date\(run\.since\)\.toLocaleString\(\)\}/);
-  assert.match(panelJs, /const lastCover = compactions\.reduce/, 'collapse waits for a compaction in the panel too');
+  assert.match(panelJs, /const covering = compactions\.reduce/, 'collapse waits for a compaction in the panel too');
 });
 
 test('a full window shrinks only this turn\'s results; earlier turns\' stay as sent (D466)', async () => {

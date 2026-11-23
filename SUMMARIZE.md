@@ -465,6 +465,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D466](#d466) | Past half the window, a turn shrinks only its own older tool results: since D463 the history carried earlier turns' results as sent, and shrinking them changed lines already sent, so every turn from 50% to the 70% compaction missed the cache from there | 2026-11-24 |
 | [D467](#d467) | A conversation too big for the model it goes to (moved from a 1M-window model to a 200k or 500k one) is compacted on the next Send before the message goes, in as many parts as that model needs, the Compact button saying `part 2/5`; one that cannot be compacted is not sent and says why. Scheduled prompts, agent tasks and the API fit first too; a fallback too small for the conversation is not moved to | 2026-11-24 |
 | [D468](#d468) | A compaction in parts that fails or is stopped partway keeps the parts it finished: their summary stands for the messages they covered, the rest stays as it was, and the next compaction carries on from there instead of starting again. A message stays unsent until the conversation fits | 2026-11-24 |
+| [D469](#d469) | Overview lists what waits for the next compaction (the rung the run holds, runs collapsed since, edits told as updates) and offers *Apply now · resets the cache*: the next message is composed fresh, on the rung then chosen, with no summary and one fresh cache write | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26291,3 +26292,48 @@ Checked:
 - `wire-parity.test.js`: the line ends agree between agent and panel on every
   conversation, a reply with a record ending on the line after it.
 - Full agent suite: 2,717 passing, 0 failing.
+
+## D469
+
+**Apply in Overview: what waits, put into effect now.** 2026-11-24.
+
+Asked: an Apply in Overview that breaks the cache. Taken as: put into effect
+now what the cache rule (D462–D464) holds back until the next compaction,
+without compacting. Staging the ticks until Apply was the other reading and was
+not chosen; a tick still resets on the next message.
+
+- **What waits** (`waitingChanges`, panel), under Overview's tool line, only
+  while a run is held (`session.cacheRun`):
+  - `reasoning effort held at <rung>`: the picker is greyed for the run;
+  - `N collapsed runs, still sent in full`: runs whose description was made
+    after the last compaction or Apply;
+  - `told as an update, not yet in the system prompt: memory, instruction, the
+    X tool …`: each source once, read from the updates stored on the run's
+    lines and the one the next message would carry.
+- **Apply now · resets the cache** posts `/sessions/:id/apply`. The agent
+  drops the conversation's head (`head: null`), so the next turn composes a
+  fresh one from what is there now, with the rung then chosen and no update to
+  tell, and records `applied: { at, through }`, `through` the last compaction
+  record then. Both wire builders (`wireMessages`, `forWire`) describe the
+  collapsed runs up to `through` as they do up to the last covering
+  compaction; one collapsed after it waits again. Nothing is summarised and no
+  message is hidden.
+- **The agent's own:** a save cannot set `applied` (PATCH refuses it, like
+  `head`), and a transcript save keeps it. Refused while a turn runs or the
+  conversation is asked as an agent, and while it is compacted, since either
+  is sent on the head it started with.
+- The panel frees the rung at once, and the reset line now names Apply among
+  what starts a new run. The rung's hover says *Compact, Apply in Overview, or
+  pick another model, to change it*.
+
+Checked:
+- **Test** (`cache-apply.test.js`, 4): turns at `low` then `high` with an
+  edited instruction go at `low` with the edit as an update; after Apply the
+  head is gone, the panel is told no run, the preview says a new run starts
+  with no update, and the next turn goes at `high` with the edit in its system
+  text, the run after it holding `high`; collapsed runs up to `through` are
+  described and a later one waits; PATCH cannot set `applied`, a compaction in
+  progress refuses it, a save keeps it; the panel's line, button and wiring.
+- `wire-parity.test.js`: a conversation with an Apply between two collapsed
+  runs is sent the same by the agent and the panel.
+- Full agent suite: 2,724 passing, 0 failing.

@@ -744,6 +744,8 @@ export function sessionRoutes(ctx) {
     }
     // The cached head (D462) is written by the agent's turns, never by a save.
     const invalid = (req.body?.head !== undefined ? 'head is the agent\'s own' : null)
+      // Set by Apply (D469), never by a save.
+      ?? (req.body?.applied !== undefined ? 'applied is the agent\'s own' : null)
       ?? invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 

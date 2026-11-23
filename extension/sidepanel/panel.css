@@ -1111,6 +1111,22 @@ body.panel { min-width: 360px; }
   color: var(--accent);
   word-break: break-word;
 }
+/* What waits for the next compaction, and its Apply (D469). */
+.sent-waiting {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  word-break: break-word;
+}
+.sent-waiting-text { white-space: pre-wrap; }
+.sent-apply {
+  margin-top: 2px;
+  padding: 0;
+  font-size: 10px;
+  color: var(--warn);
+}
+.sent-apply:disabled { opacity: 0.5; cursor: default; }
 /*
   The switch between the two views.
 

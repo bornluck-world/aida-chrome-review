@@ -681,6 +681,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         : null;
       // The cached head (D462), the agent's alone; the route never passes one.
       if (patch.head === null || (patch.head && typeof patch.head === 'object' && !Array.isArray(patch.head))) session.head = patch.head;
+      // When the waiting changes were last put into effect from Overview, and
+      // the last compaction record then (D469): the agent's alone, like the head.
+      if (patch.applied && typeof patch.applied === 'object' && !Array.isArray(patch.applied)) session.applied = patch.applied;
       const nextCompactions = Array.isArray(patch.compactions)
         ? patch.compactions
         : null;

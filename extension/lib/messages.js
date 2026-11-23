@@ -49,6 +49,8 @@ export const MSG = {
   CHAT_COMPACT_STOP: 'aida/chatCompactStop',
   // Compact a stored conversation on the agent, from the Chat List (D353).
   SESSION_COMPACT: 'aida/sessionCompact',
+  // Overview's Apply (D469): what waits for the next compaction, put into effect now.
+  SESSION_APPLY: 'aida/sessionApply',
   // Say what one command established, so the panel can drop its output.
   CHAT_DESCRIBE_RUN: 'aida/chatDescribeRun',
   // Draft an instruction for a conversation from what it has done, for an

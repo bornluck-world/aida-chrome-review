@@ -302,8 +302,11 @@ export function wireMessages(session, { thinking = false, ask, ends = null } = {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
   // A collapsed run's description goes on the wire from the next compaction
   // on (D464): sent before it, it would change a line already sent, and the
-  // cache with it. The groups up to the last one covering lines.
-  const lastCover = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  // cache with it. The groups up to the last one covering lines, or up to the
+  // last record when the waiting changes were applied (D469), the later.
+  const covering = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  const through = session?.applied?.through ? compactions.findIndex((g) => g?.id === session.applied.through) : -1;
+  const lastCover = Math.max(covering, through);
   const byId = new Map(compactions.filter((g, i) => i <= lastCover).map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   const sent = liveTail(session)

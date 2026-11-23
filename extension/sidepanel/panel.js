@@ -1565,15 +1565,18 @@ function withRecord(content, record) {
  * with no content is a 400 from the vendor — but its record still is. One left
  * at the end, with no user line after it, is a user line of its own.
  */
-function forWire(list, { thinking = false, binding = wireBinding(), ends = null } = {}) {
+function forWire(list, { thinking = false, binding = wireBinding(), ends = null, applied = typeof session === 'undefined' ? null : session?.applied ?? null } = {}) {
   // Which record describes each collapsed run. Indexed once for the whole
   // list rather than searched per run: a turn can carry hundreds of runs, and
   // a scan inside the map is the shape that stops working at exactly the
   // scale collapsing exists for.
   // A collapsed run's description goes on the wire from the next compaction
   // on (D464): sent before it, it would change a line already sent, and the
-  // cache with it. The groups up to the last one covering lines.
-  const lastCover = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  // cache with it. The groups up to the last one covering lines, or up to the
+  // last record when the waiting changes were applied (D469), the later.
+  const covering = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  const through = applied?.through ? compactions.findIndex((g) => g?.id === applied.through) : -1;
+  const lastCover = Math.max(covering, through);
   const byId = new Map(compactions.filter((g, i) => i <= lastCover).map((g) => [g.id, g]));
   const describedBy = (run) => byId.get(run.compactId) ?? null;
   const out = [];
@@ -12079,7 +12082,7 @@ function renderChatEffort(providers, { carry = null } = {}) {
   select.title = disabled
     ? 'This model has no reasoning effort to set'
     : run
-      ? `Reasoning effort for ${model}: held at ${select.value} until the next compaction, so the cache holds. Compact, or pick another model, to change it`
+      ? `Reasoning effort for ${model}: held at ${select.value} until the next compaction, so the cache holds. Compact, Apply in Overview, or pick another model, to change it`
       : `Reasoning effort for ${model}`;
   if (!carry) appliedEffort = select.value;
   renderChatFast(providers, provider, model);
@@ -12302,7 +12305,7 @@ function parameterLines(p, { run = null, reset = false } = {}) {
   lines.push(`cache: ${p.cache ?? 'none sent'}`);
   // The run of turns on one head (D464), or that the next turn starts one.
   if (run) lines.push(`cache run: since ${new Date(run.since).toLocaleString()} · ${run.turns} ${run.turns === 1 ? 'question' : 'questions'} · rung held${run.effort ? ` at ${run.effort}` : ''} until the next compaction`);
-  else if (reset) lines.push('cache run: the next message starts a new one (a compaction, a tick, an agent or the model changed)');
+  else if (reset) lines.push('cache run: the next message starts a new one (a compaction, a tick, an agent, the model changed, or Apply)');
   // Antigravity's request labels, as far as AIDA sends them (D284).
   if (p.labels) lines.push(`labels: ${p.labels}`);
   // Codex's Fast mode, named as the request names it (D277).
@@ -12478,7 +12481,80 @@ function renderSentBody() {
   line.push(tools?.length ? `tools: ${tools.join(', ')}` : 'tools: none');
   el('sentTools').textContent = line.join('  ·  ');
   el('sentTools').hidden = false;
+  renderWaiting();
 }
+
+/**
+ * What waits for the next compaction in this conversation's run of turns
+ * (D469), as lines, or null when no run is held:
+ * - the rung the run holds (the picker is greyed until a reset);
+ * - runs collapsed since the last compaction or Apply, still sent as they
+ *   were first sent;
+ * - what has been told as an `[update]` and is not yet in the system prompt
+ *   or the tools: each source once, by the label the update gave it.
+ */
+function waitingChanges() {
+  const run = session?.cacheRun;
+  if (!session?.id || !run) return null;
+  const items = [];
+  if (run.effort) items.push(`reasoning effort held at ${run.effort}`);
+  const covering = compactions.reduce((at, g, i) => (Array.isArray(g?.covers) && g.covers.length ? i : at), -1);
+  const through = session.applied?.through ? compactions.findIndex((g) => g?.id === session.applied.through) : -1;
+  const cut = Math.max(covering, through);
+  // Runs whose description was made after the cut: still sent as first sent.
+  const late = new Set(compactions.filter((g, i) => i > cut && g?.id).map((g) => g.id));
+  const collapsed = liveView().tail.flatMap((m) => m.tools ?? []).filter((r) => r?.compactId && late.has(r.compactId)).length;
+  if (collapsed) items.push(`${collapsed} collapsed run${collapsed === 1 ? '' : 's'}, still sent in full`);
+  const texts = [
+    ...liveView().tail
+      .filter((m) => m.role === 'user' && Number.isFinite(m.at) && m.at >= run.since && typeof m.update === 'string' && m.update)
+      .map((m) => m.update),
+    lastPreview?.update,
+  ].filter(Boolean);
+  const told = new Set();
+  for (const text of texts) {
+    for (const hit of text.matchAll(/^Now — (?:the (\S+) tool \(|([^\n:]+):$)/gm)) told.add(hit[1] ? `the ${hit[1]} tool` : hit[2]);
+  }
+  if (told.size) items.push(`told as an update, not yet in the system prompt: ${[...told].join(', ')}`);
+  return items.length ? items : null;
+}
+
+/** Overview's waiting line and its Apply (D469). */
+function renderWaiting() {
+  const box = el('sentWaiting');
+  if (!box) return;
+  const items = waitingChanges();
+  box.hidden = !items;
+  if (!items) return;
+  el('sentWaitingText').textContent = `waiting for the next compaction:\n${items.map((x) => `  · ${x}`).join('\n')}`;
+}
+
+/**
+ * Put what waits into effect now (D469): the agent drops the conversation's
+ * cached head, so the next message is composed fresh, with the rung then
+ * chosen and every collapsed run described. One fresh cache write, no
+ * summary.
+ */
+async function applyWaiting() {
+  if (!session?.id) return;
+  const id = session.id;
+  const button = el('sentApply');
+  if (button) button.disabled = true;
+  const res = await send(MSG.SESSION_APPLY, { id });
+  if (button) button.disabled = false;
+  if (!res.ok) {
+    notice(`Could not apply: ${explainReply(res)}`);
+    return;
+  }
+  if (session?.id !== id) return;
+  // No run is held now: the rung picker is free, and the next message starts a run.
+  const { cacheRun: _run, ...rest } = session;
+  session = { ...rest, applied: res.data.applied };
+  renderChatEffort(providerCache, { carry: shownEffort() });
+  refreshSentBody();
+}
+
+el('sentApply')?.addEventListener('click', applyWaiting);
 
 /**
  * Draw the request the way the switch is set.

@@ -2196,6 +2196,41 @@ export function chatRoutes(ctx) {
   });
 
   /**
+   * Put what waits for the next compaction into effect now (D469): Overview's
+   * Apply.
+   *
+   * Between resets the head is held still (D462–D464): an edited
+   * instruction, skill, working directory or memory goes as an `[update]`, the
+   * rung stays where the run began, and a run collapsed since the last
+   * compaction goes as it was first sent. This drops the head, so the next
+   * turn composes a fresh one from what is there now, with the rung then
+   * chosen, and it marks every record made so far as described on the wire
+   * (`applied.through`, the last compaction record now). The cache is written
+   * fresh once, as after a compaction, and nothing is summarised.
+   *
+   * Refused while a turn runs in it or it is being asked as an agent, and
+   * while it is being compacted: either would be sent on the head it started.
+   */
+  router.post('/sessions/:id/apply', async (req, res) => {
+    const sessionId = req.params.id;
+    if (!isSessionId(sessionId)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    const session = ctx.sessions.get(sessionId);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${sessionId}.` });
+    if (ctx.compactions.busy(sessionId)) return res.status(409).json({ error: 'compacting', detail: 'It is being compacted. Apply when that is done.' });
+    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
+      return res.status(409).json({ error: 'turn_running', detail: 'A turn is running in it. Apply when the turn ends.' });
+    }
+    const compactions = Array.isArray(session.compactions) ? session.compactions : [];
+    const applied = { at: Date.now(), through: compactions.at(-1)?.id ?? null };
+    const saved = ctx.sessions.update(sessionId, { head: null, applied });
+    await ctx.sessions.flush(sessionId);
+    // Every device on it reads it again: its rung is no longer held.
+    ctx.live?.announce?.(sessionId, saved.at, null);
+    log.info('session_applied', { id: sessionId, through: applied.through });
+    res.json({ applied });
+  });
+
+  /**
    * Stop a compaction that is still running.
    *
    * Idempotent, and honest about which case it is in: a compaction that already

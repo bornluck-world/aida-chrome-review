@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Apply waiting changes from Overview — 2026-11-24
+
+Settled in [D469](SUMMARIZE.md#d469). Overview lists what waits for the next
+compaction and Apply puts it into effect now, at one fresh cache write.
+
 ### Partway compaction kept — 2026-11-24
 
 Settled in [D468](SUMMARIZE.md#d468). A compaction in parts that fails or is
