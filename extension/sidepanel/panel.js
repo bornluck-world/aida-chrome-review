@@ -12765,6 +12765,45 @@ el('sentView')?.addEventListener('click', () => {
   paintSentBody();
 });
 
+/**
+ * Overview's Refresh (D470): read everything it shows again from the agent.
+ * The conversation's run and Apply first (`cacheRun`, `applied`), which a
+ * session read elsewhere leaves alone; then the preview, asked fresh, which
+ * also reads Now and Agents again and redraws the waiting line and the rung.
+ */
+async function refreshOverview() {
+  const button = el('sentRefresh');
+  if (button?.disabled) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Refreshing…';
+  }
+  try {
+    const id = session?.id;
+    if (id) {
+      const res = await send(MSG.SESSION_GET, { id });
+      if (res.ok && session?.id === id) {
+        const { cacheRun, applied } = res.data ?? {};
+        const { cacheRun: _was, ...rest } = session;
+        session = { ...rest, ...(cacheRun ? { cacheRun } : {}), applied: applied ?? null };
+      } else if (!res.ok) {
+        notice(`Could not read this conversation again: ${explainReply(res)}`);
+      }
+    }
+    // Asked again rather than taken from the last preview.
+    previewRun = { id: null, run: null };
+    renderChatEffort(providerCache, { carry: shownEffort() });
+    await refreshSentBody();
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+}
+
+el('sentRefresh')?.addEventListener('click', refreshOverview);
+
 /** True when the Overview pane is the one on screen — the only time it is worth composing. */
 const overviewOpen = () => chatSection === 'overview';
 

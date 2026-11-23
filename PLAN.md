@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Refresh in Overview — 2026-11-24
+
+Settled in [D470](SUMMARIZE.md#d470). A Refresh beside *Sent to the model*
+reads the run, Now, Agents and the request again from the agent.
+
 ### Apply waiting changes from Overview — 2026-11-24
 
 Settled in [D469](SUMMARIZE.md#d469). Overview lists what waits for the next

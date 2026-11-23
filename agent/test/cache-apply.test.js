@@ -219,3 +219,12 @@ test('the panel asks the preview after a tick is saved, follows its run, and sho
   // A turn's end asks again.
   assert.match(panelJs, /if \(!busy && previewRun\.id\) \{\n\s+previewRun = \{ id: null, run: null \};\n\s+afterTick\(\);/);
 });
+
+test('Overview has a Refresh: the conversation read again, the preview asked fresh (D470)', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<span>Sent to the model<\/span>[\s\S]{0,200}id="sentRefresh"[\s\S]{0,200}>Refresh<\/button>/);
+  assert.match(panelJs, /el\('sentRefresh'\)\?\.addEventListener\('click', refreshOverview\);/);
+  assert.match(panelJs, /async function refreshOverview\(\) \{[\s\S]*?send\(MSG\.SESSION_GET, \{ id \}\)[\s\S]*?session = \{ \.\.\.rest, \.\.\.\(cacheRun \? \{ cacheRun \} : \{\}\), applied: applied \?\? null \};[\s\S]*?previewRun = \{ id: null, run: null \};[\s\S]*?await refreshSentBody\(\);/);
+  assert.match(panelJs, /button\.textContent = 'Refreshing…';/);
+});

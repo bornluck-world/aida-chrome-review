@@ -608,7 +608,9 @@ your next message: the system prompt and tools are composed again, the rung is
 free to change, and the cache is written fresh once. Nothing is summarised
 ([D469](SUMMARIZE.md#d469)). After you tick or untick a tool, skill or agent,
 the same place says *the next message resets the cache* and names what you
-changed (`tools off: …`), since that reset needs no Apply.
+changed (`tools off: …`), since that reset needs no Apply. **Refresh**, beside
+*Sent to the model*, reads it all again from the agent
+([D470](SUMMARIZE.md#d470)).
 
 **Earlier turns are sent as they went.** A turn that ran commands goes back to
 the model on later turns as its calls, their results and its reasoning, exactly

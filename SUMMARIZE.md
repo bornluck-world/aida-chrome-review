@@ -466,6 +466,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D467](#d467) | A conversation too big for the model it goes to (moved from a 1M-window model to a 200k or 500k one) is compacted on the next Send before the message goes, in as many parts as that model needs, the Compact button saying `part 2/5`; one that cannot be compacted is not sent and says why. Scheduled prompts, agent tasks and the API fit first too; a fallback too small for the conversation is not moved to | 2026-11-24 |
 | [D468](#d468) | A compaction in parts that fails or is stopped partway keeps the parts it finished: their summary stands for the messages they covered, the rest stays as it was, and the next compaction carries on from there instead of starting again. A message stays unsent until the conversation fits | 2026-11-24 |
 | [D469](#d469) | Overview lists what waits for the next compaction (the rung the run holds, runs collapsed since, edits told as updates) and offers *Apply now · resets the cache*: the next message is composed fresh, on the rung then chosen, with no summary and one fresh cache write | 2026-11-24 |
+| [D470](#d470) | Overview has a Refresh beside *Sent to the model*: it reads the conversation's cache run again from the agent, then Now, Agents and the request, and redraws the waiting line and the rung picker | 2026-11-24 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26360,3 +26361,25 @@ Checked:
 - `wire-parity.test.js`: a conversation with an Apply between two collapsed
   runs is sent the same by the agent and the panel.
 - Full agent suite: 2,727 passing, 0 failing.
+
+## D470
+
+**A Refresh in Overview.** 2026-11-24.
+
+Asked for after D469, when Overview still showed a run held after an untick:
+there was no way to make it read again but to leave the tab and come back.
+
+- **Where:** in the *Sent to the model* head, before the Source/Rendered
+  switch. It reads *Refreshing…* and is greyed while it runs.
+- **What it reads** (`refreshOverview`): the conversation from the agent
+  (`SESSION_GET`), taking its `cacheRun` and `applied`, which the settings
+  read elsewhere leaves alone; then the preview, asked fresh rather than taken
+  from the last one (`previewRun` cleared), which also reads Now and Agents
+  again (`refreshSentBody`). The rung picker and the waiting or reset line are
+  drawn again from it.
+- Nothing is sent to the model and nothing is saved.
+
+Checked:
+- **Test** (`cache-apply.test.js`): the button, its handler, the read before
+  the preview, and the label while it runs.
+- Full agent suite: 2,728 passing, 0 failing.
