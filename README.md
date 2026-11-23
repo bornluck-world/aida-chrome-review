@@ -1463,34 +1463,46 @@ an ordinary turn **in the other conversation**, with its own instruction,
 skills, tools, memory and history. The question is marked "Asked by
 ‹conversation›" there, and only the final reply comes back.
 
-- **Compacted after each task.** When a call ends `done`, the agent compacts
-  that conversation itself, as the Chat List's Compact does. What it did
-  becomes its summary, so being asked again and again doesn't fill its
-  window.
-  - It uses the conversation's own model, or the one that just answered when
-    it has none.
-  - The asking conversation gets its answer and goes on at once; the summary
-    is written in the background.
-  - Until the summary is written, the agent still belongs to the
-    conversation that asked it (see "Only a free conversation is asked").
-  - A task that stopped or failed isn't compacted.
+- **Compacted when full, or after 10 minutes idle.** When a call ends `done`,
+  the agent compacts that conversation itself, as the Chat List's Compact
+  does, so being asked again and again doesn't fill its window
+  ([D458](SUMMARIZE.md#d458)):
+  - At 70% of its window or more (the same line as the panel's auto-compact),
+    right away.
+  - Below that, after a **10-minute** countdown. Any turn in it cancels the
+    countdown: its asker or another conversation asking it again, you typing
+    in it, a scheduled task. So an agent asked again within 10 minutes keeps
+    its whole context and nobody waits for a summary. After your own turn no
+    new countdown starts; the panel's 70% rule applies as in any chat.
+  - The Agents tab says it beside the count: `3 of 32 · #a1 compacts in 9:12
+    · #a2 in 3:40`, then `#a1 compacting (idle)` while that summary is
+    written, in every conversation that has it attached.
+  - It uses the conversation's own model, or the one that last answered when
+    it has none. The asking conversation gets its answer and goes on at once.
+  - A task that stopped or failed isn't compacted and starts no countdown.
+  - The countdown is kept in the agent's memory only: after a restart, the
+    agent waits for its next finished task.
+  - `"agents": { "idleCompactMs": 600000 }` in `config.json` sets the wait;
+    `0` compacts right after every task.
 - **On or off.** The tick beside `#a1` decides whether the model may ask
   that row. Unticked, the row stays, greyed out with its settings, and the
   model isn't offered it. The other rows keep their numbers, so with `#a2` off
   the model is offered `#a1` and `#a3`.
-- **Only a free conversation is asked.** One that is running a turn or
-  compacting answers `busy` at once, with one exception: its own asker.
-  - From the moment a conversation asks an agent until the summary after the
-    task is written, the agent works for that conversation. This is kept in
-    the agent's memory only, never saved.
-  - Any other conversation asking it then is answered `busy`, with the name
-    of the conversation it works for.
-  - The Chat List shows it: "working for ‹conversation›" under its row.
-  - Its own asker waits instead, and goes first: asking it twice in one
-    round runs the two one after the other, and asking it again while it
-    compacts sends the message once the summary is written. The card says
-    "Waiting for ‹agent› to finish its task for this conversation" or "…to
-    finish compacting", and Stop ends the wait, not the summary.
+- **Only a free conversation is asked.** One that is running a turn answers
+  `busy` at once, with two exceptions:
+  - **Its own asker, while the task runs.** From the moment a conversation
+    asks an agent until that task ends, the agent works for it (kept in the
+    agent's memory only, never saved). Any other conversation asking it then
+    is answered `busy`, with the name of the conversation it works for, and
+    the Chat List shows "working for ‹conversation›" under its row. Its own
+    asker waits instead, and goes first: asking it twice in one round runs
+    the two one after the other ("Waiting for ‹agent› to finish its task for
+    this conversation").
+  - **Its summary, which belongs to nobody.** Once the task ends the agent
+    belongs to no conversation. While its summary is written, whoever asks
+    it waits ("…to finish compacting", or "…to finish its idle compaction");
+    when it is done, the first to get in runs, and any other then finds that
+    task running. Stop ends a wait, never the summary; no one can stop it.
 - **One level.** A conversation answering as a subagent cannot ask its own.
 - **Never more than the asker.** It is offered only the tools the asking turn
   was offered.
@@ -1514,9 +1526,10 @@ skills, tools, memory and history. The question is marked "Asked by
   once. A round asking more than a cap waits for its own calls to finish; a
   call from another conversation into a full account is told so, naming it.
   All optional in `config.json`:
-  `"agents": { "maxAttached": 32, "maxRunning": 4, "maxRunningOther": 32 }`
+  `"agents": { "maxAttached": 32, "maxRunning": 4, "maxRunningOther": 32, "idleCompactMs": 600000 }`
   (`maxRunning` is per subscription account; `maxRunningOther` follows
-  `maxAttached` unless set).
+  `maxAttached` unless set; `idleCompactMs` is the idle wait before an
+  agent's summary, `0` for right after every task).
 
 **Let the model manage agents** is a tick under the tab's heading, off until you
 tick it, per conversation. While it is on, the model is offered:

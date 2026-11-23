@@ -9,7 +9,7 @@ import { memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames } from './chat.js';
-import { agentLimits, workingFor } from '../chat/delegate.js';
+import { agentLimits, workingFor, summaryState } from '../chat/delegate.js';
 import { log } from '../logger.js';
 import { loadSkills, skillsDirectory } from '../skills/index.js';
 import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/install.js';
@@ -545,7 +545,16 @@ export function sessionRoutes(ctx) {
     const sessions = ctx.sessions.list().map((s) => {
       const compacting = ctx.compactions?.busy?.(s.id) === true;
       const held = workingFor(ctx, s.id);
-      return { ...s, ...(compacting ? { compacting: true } : {}), ...(held ? { workingFor: held } : {}) };
+      // As an agent (D458): its idle countdown, as how long is left, or the
+      // summary after a task being written, idle or right after it.
+      const after = summaryState(ctx, s.id);
+      return {
+        ...s,
+        ...(compacting ? { compacting: true } : {}),
+        ...(held ? { workingFor: held } : {}),
+        ...(after?.compactAt ? { compactInMs: Math.max(0, after.compactAt - Date.now()) } : {}),
+        ...(after?.summary === 'idle' ? { idleCompacting: true } : {}),
+      };
     });
     res.json({ sessions, longMemory: ctx.sessions.longMemory });
   });

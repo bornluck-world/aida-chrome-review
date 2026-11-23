@@ -280,7 +280,8 @@ test('the same conversation named twice in one round runs one after the other: t
   // Both calls passed the "is it free" check before either had started a turn,
   // which would have run two turns in one conversation at once. Since D444
   // the second is this parent's own, so it waits rather than being refused.
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   const children = slowChildren(60);
   const parent = askingParent([
@@ -304,7 +305,7 @@ test('while its own parent waits for a slot to take it again, another conversati
   // waiting, the hold is kept until the parent takes it again. Here the
   // parent's next call waits for a slot its own sibling holds, and a call
   // from another conversation, on a bucket with room, arrives in between.
-  const agent = await startTestAgent({ agents: { maxRunningOther: 1 } });
+  const agent = await startTestAgent({ agents: { maxRunningOther: 1, idleCompactMs: 0 } });
   t.after(() => agent.close());
   const children = {
     name: 'child',
@@ -433,9 +434,12 @@ function conversationsOn(agent, providers) {
 }
 
 test('the limits: 32 attached, 4 running per subscription account, the rest up to the attached count (D414)', () => {
-  assert.deepEqual(agentLimits({}), { maxAttached: 32, maxRunning: 4, maxRunningOther: 32 });
-  assert.deepEqual(agentLimits({ agents: { maxAttached: 12 } }), { maxAttached: 12, maxRunning: 4, maxRunningOther: 12 });
-  assert.deepEqual(agentLimits({ agents: { maxRunning: 2, maxRunningOther: 5 } }), { maxAttached: 32, maxRunning: 2, maxRunningOther: 5 });
+  const idle = 600_000; // D458: ten minutes idle, then the summary
+  assert.deepEqual(agentLimits({}), { maxAttached: 32, maxRunning: 4, maxRunningOther: 32, idleCompactMs: idle });
+  assert.deepEqual(agentLimits({ agents: { maxAttached: 12 } }), { maxAttached: 12, maxRunning: 4, maxRunningOther: 12, idleCompactMs: idle });
+  assert.deepEqual(agentLimits({ agents: { maxRunning: 2, maxRunningOther: 5 } }), { maxAttached: 32, maxRunning: 2, maxRunningOther: 5, idleCompactMs: idle });
+  assert.equal(agentLimits({ agents: { idleCompactMs: 0 } }).idleCompactMs, 0, 'zero: right after every task');
+  assert.equal(agentLimits({ agents: { idleCompactMs: -5 } }).idleCompactMs, idle);
   const limits = agentLimits({});
   assert.deepEqual(runningBucket({ name: 'codex', type: 'codex', label: 'Codex' }, limits), { key: 'sub:codex', cap: 4, said: 'Codex #m1' });
   assert.deepEqual(runningBucket({ name: 'codex-2', type: 'codex', label: 'Codex' }, limits), { key: 'sub:codex-2', cap: 4, said: 'Codex #m2' });

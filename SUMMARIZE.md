@@ -454,6 +454,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D455](#d455) | Compaction's size check counts what the summariser reads, each attached picture a one-line note, not its bytes: a conversation filled by screenshots could not be compacted, the one thing that would take them off the wire | 2026-11-22 |
 | [D456](#d456) | A reply no longer carries its `[ran]` record in its own words; the record leads the next user line as AIDA's. A turn that can run commands is told results only come from tool calls, and a round whose words write a record itself runs none of its calls, is marked, and a second ends the turn: a model copying the format invented a listing and deleted files on it | 2026-11-23 |
 | [D457](#d457) | Failures inside a stream are asked again by every provider while the round has shown nothing: Codex's `response.failed` (overloaded), Claude's SSE `error` event and Gemini and OpenRouter error frames, which were dropped unread and ended as empty replies, and broken or empty streams. An overload (those, or HTTP 503/529) waits 5 s, 10 s, 15 s; once spent it moves the turn to the conversation's fallback | 2026-11-23 |
+| [D458](#d458) | A subagent is summarised after a task only at 70% of its window, otherwise after 10 minutes idle (`agents.idleCompactMs`); any turn in it cancels the countdown, which the Agents tab shows beside the count. It belongs to its asker only while that task runs; a summary is nobody's, every caller waits for it (`settling`, new `idle_compacting`) and no one can stop it | 2026-11-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25725,3 +25726,70 @@ Checked:
 - Updated: a 503 now gets four tries (`retry-rule.test.js`); a page served
   with a 200 is now asked three times (`openai-tools.test.js`).
 - Related suites (56 files): 1,118 tests, 1,112 passing, 0 failing, 6 skipped.
+
+## D458
+
+**A subagent's summary: at 70%, or after 10 minutes idle.** 2026-11-23.
+
+Every finished subagent task was summarised at once (D365), and the child
+stayed its asker's until that summary was written (D444): asking it again
+waited for the summary (`settling`, D443), and any other conversation was told
+`busy`. A parent working with the same agent turn after turn waited for a
+summary between each, and the child lost its detail each time.
+
+**Now** (`chat/delegate.js`):
+
+- **After a finished task** (`afterTask`): the scheduler's line,
+  `wantsCompact` (70% of the window, from the task's last `done` usage), is
+  summarised right away (`settling`). Below it, a countdown of
+  `agents.idleCompactMs` starts: 10 minutes (`IDLE_COMPACT_MS`), chosen by the
+  user; `0` summarises after every task as before. A stopped or failed task
+  starts neither.
+- **Any turn in the child cancels the countdown**: `runChatTurn` calls
+  `cancelIdleCompact` for every turn it creates (its asker or another
+  conversation asking, the person typing, a scheduled task), and a call that
+  takes the child cancels it too. After the person's own turn no countdown
+  starts; the panel's own 70% applies, as in any chat (user's choice).
+- **When it runs out** with the child free: the summary, phase
+  `idle_compacting`. With the child held, claimed, in a turn or compacting:
+  nothing; its next finished task starts another. In memory only: a restart
+  forgets countdowns.
+- **Whose the child is.** Its asker's only while that task runs (`holdFor`
+  through `letGo` at the task's end, after the reply is handed over, D374).
+  A summary is nobody's (`summarise`, `state.summaries`): every caller waits
+  for it, the card saying `settling` or `idle_compacting`; when it ends the
+  first call to claim the child runs and the other finds that task (its own
+  asker `queued`, another `busy`). No one can stop it: Stop ends a caller's
+  wait. Settled with the user over several rounds: a call during the idle
+  summary first was to stop it and run, then only for its last asker, then
+  neither.
+- **Shown.** `/sessions` carries `compactInMs` while a countdown runs and
+  `idleCompacting` while that summary is written; `/manage` carries
+  `idleCompacting`. Each start and end is announced (`activity`, `working`),
+  and an open Agents tab reads the list again. Beside the count:
+  `3 of 32 · #a1 compacts in 9:12 · #a2 in 3:40`, or `#a1 compacting (idle)` /
+  `#a1 compacting`, on a one-second clock that runs only while a countdown
+  shows (`agentCountText`, `tickAgentCount`). The picker and Manage say
+  "Compacting (idle)"; `list_agents` says "free once its summary is written".
+
+Checked:
+- **Test** (`agent-idle-compact.test.js`, through `/chat` with stub models
+  and a short `idleCompactMs`): below 70% the countdown then the idle summary,
+  with `compactInMs`, `idleCompacting` and the announcements; at 70% (690 of
+  1,000) right away, at 68% the countdown; asking again within it cancels it
+  and starts a fresh one; another parent and the person typing cancel it, and
+  the person's turn starts none; during the idle summary both parents wait,
+  one runs, the other is `busy`, never two turns; a stop ends a wait, the
+  summary still lands; a claimed child at the deadline is skipped and no
+  summary is begun; a failed task starts nothing; `0` is immediate; while the
+  task runs another parent is `busy` "until its task ends".
+- **Test** (`agents-ui.test.js`): the count line with countdowns, its clock
+  ticking, the summary states, no clock without a countdown; `live-refresh`,
+  `overview-now`: the picker's "Compacting (idle)", the card's phase.
+- Updated: the D365, D443, D444 tests run with `idleCompactMs: 0`; the D444
+  "busy while the summary is written" test now waits and runs; the limits
+  include `idleCompactMs`.
+- Mutations of each rule caught, except one: cancelling the countdown when a
+  call takes the child, which the turn's own cancel covers by the time the
+  child runs; it only matters while a call waits for a slot. Not tested.
+- Related suites (70 files): 1,189 tests, 1,188 passing, 0 failing, 1 skipped.

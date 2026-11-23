@@ -285,6 +285,9 @@ test('the picker marks a conversation busy in any way the Chat List shows, and s
   assert.equal(pickerBusy({ id: 's2' }), '', 'a finished turn is not busy');
   assert.equal(pickerBusy({ id: 's3', workingFor: { id: 's9', title: 'Planning' } }), 'Working for \u201cPlanning\u201d');
   assert.equal(pickerBusy({ id: 's3', workingFor: { id: 's9', title: '' }, compacting: true }), 'Compacting for \u201canother conversation\u201d');
+  // A summary as an agent after 10 min idle is nobody's (D458).
+  assert.equal(pickerBusy({ id: 's3', compacting: true, idleCompacting: true }), 'Compacting (idle)');
+  assert.equal(pickerBusy({ id: 's3', compacting: true }), 'Compacting');
   assert.equal(pickerBusy({ id: 's4', compacting: true }), 'Compacting');
   assert.equal(pickerBusy({ id: 's5' }), '');
   const picker = source('renderSessionPicker');

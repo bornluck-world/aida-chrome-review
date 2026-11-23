@@ -2,7 +2,7 @@ import { Router } from 'express';
 
 import { TURN_STATE } from '../chat/turns.js';
 import { liveTail, wireMessages } from '../chat/wire.js';
-import { workingFor } from '../chat/delegate.js';
+import { workingFor, summaryState } from '../chat/delegate.js';
 
 const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
@@ -41,8 +41,10 @@ export function manageRoutes(ctx) {
         updatedAt: s.updatedAt ?? null,
         running: working.has(s.id),
         // Held as an agent for another conversation (D444), in memory only:
-        // from that call until the summary after its task is written (D445).
+        // while its task runs (D445, D458).
         workingFor: workingFor(ctx, s.id),
+        // Its summary as an agent being written after 10 min idle (D458).
+        idleCompacting: summaryState(ctx, s.id)?.summary === 'idle',
         agents: Array.isArray(s.agents) ? s.agents.length : 0,
         tasks: own.length,
         tasksOn: own.filter((t) => t.enabled !== false).length,

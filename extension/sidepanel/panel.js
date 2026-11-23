@@ -3836,6 +3836,11 @@ function runTurn({ followId = null } = {}) {
           // Still compacting after its last task: this call goes once that is done (D443).
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish compacting`);
           working.set(`Waiting for ${name} to finish compacting`);
+        } else if (event.phase === 'idle_compacting') {
+          // Writing its summary after 10 min idle, which nobody can stop: this
+          // call goes once that is done (D458).
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
+          working.set(`Waiting for ${name} to finish its idle compaction`);
         } else if (event.phase === 'queued') {
           // Still on another task for this conversation; this call goes next (D444).
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
@@ -8055,7 +8060,7 @@ async function loadSessions({ prefer = null } = {}) {
 function pickerBusy(s) {
   if (liveTurns.get(s.id)?.working === true) return 'Running a turn';
   if (s.workingFor) return `${s.compacting ? 'Compacting' : 'Working'} for \u201c${s.workingFor.title || 'another conversation'}\u201d`;
-  if (s.compacting) return 'Compacting';
+  if (s.compacting) return s.idleCompacting ? 'Compacting (idle)' : 'Compacting';
   return '';
 }
 
@@ -10507,6 +10512,9 @@ function startLive() {
       // conversation's agents changing may make it this one's parent, or not.
       refreshManageSoon();
       if (event.change === 'agents' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
+      // An agent's task, its summary or its idle countdown began or ended
+      // (D445, D458): the Agents tab's count line says so.
+      if (event.change === 'working' && activeView === 'chat' && chatSection === 'agents') refreshAgentLinks();
       // A turn here starting or ending, or its agents changing, is Now's too.
       if (activeView === 'chat' && overviewOpen()) refreshOverviewNow();
       // And the picker's working dots, for every conversation (D310): a turn
@@ -12391,6 +12399,7 @@ function agentCallPhase(call) {
     case 'error': return 'hit an error';
     case 'started': return 'started';
     case 'settling': return 'waiting for it to finish compacting';
+    case 'idle_compacting': return 'waiting for it to finish its idle compaction';
     case 'queued': return 'waiting for it to finish its task for this conversation';
     default: return call.phase || 'starting';
   }
@@ -12777,6 +12786,73 @@ function rebuildButton(row, listed, bare) {
 }
 
 /**
+ * When each conversation's idle countdown runs out, on this device's clock
+ * (D458): the agent says how long is left when asked, and the first time a
+ * list entry is drawn that becomes a moment here. Keyed by the entry, which
+ * every read of the list replaces.
+ */
+const compactDue = new WeakMap();
+function compactDueOf(child, now = Date.now()) {
+  if (!compactDue.has(child)) compactDue.set(child, now + child.compactInMs);
+  return compactDue.get(child);
+}
+
+/** `9:12`, for a countdown. */
+function countdownClock(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * The Agents tab's count, and beside it each attached conversation's summary
+ * as an agent (D458): `3 of 32 · #a1 compacts in 9:12 · #a2 in 3:40` while
+ * idle countdowns run, `#a1 compacting (idle)` or `#a1 compacting` while one
+ * is written.
+ */
+function agentCountText(rows, list = [], now = Date.now()) {
+  if (!rows.length) return 'None yet';
+  const off = rows.filter((r) => r.off === true).length;
+  const parts = [`${rows.length} of ${maxAgents}${off ? ` · ${off} off` : ''}`];
+  let counting = false;
+  rows.forEach((row, index) => {
+    const child = (list ?? []).find((s) => s.id === row.id);
+    if (!child) return;
+    const name = `#a${index + 1}`;
+    if (child.idleCompacting) parts.push(`${name} compacting (idle)`);
+    else if (child.compacting) parts.push(`${name} compacting`);
+    else if (Number.isFinite(child.compactInMs)) {
+      const left = compactDueOf(child, now) - now;
+      if (left <= 0) return;
+      parts.push(`${name} ${counting ? 'in' : 'compacts in'} ${countdownClock(left)}`);
+      counting = true;
+    }
+  });
+  return parts.join(' · ');
+}
+
+/**
+ * The count line's clock (D458): once a second while a countdown shows on
+ * the Agents tab, and not at all otherwise. Stops itself when the tab is left
+ * or the last countdown is gone; the agent says when one is cancelled or ends.
+ */
+let agentCountTimer = null;
+function tickAgentCount() {
+  const showing = () => activeView === 'chat' && chatSection === 'agents'
+    && (Array.isArray(session?.agents) ? session.agents : [])
+      .some((row) => Number.isFinite((sessionList ?? []).find((s) => s.id === row.id)?.compactInMs));
+  if (agentCountTimer || !showing()) return;
+  agentCountTimer = setInterval(() => {
+    if (!showing()) {
+      clearInterval(agentCountTimer);
+      agentCountTimer = null;
+      return;
+    }
+    const line = el('agentCount');
+    if (line) line.textContent = agentCountText(Array.isArray(session?.agents) ? session.agents : [], sessionList);
+  }, 1000);
+}
+
+/**
  * The Agents tab: one row per attached conversation, and in each row only
  * which conversation and which model. Everything the model is told about it
  * — the name, when to use it — the agent derives from the conversation itself.
@@ -12787,8 +12863,8 @@ function renderAgents() {
   if (!host) return;
   host.replaceChildren();
   const rows = Array.isArray(session?.agents) ? session.agents : [];
-  const off = rows.filter((r) => r.off === true).length;
-  el('agentCount').textContent = rows.length ? `${rows.length} of ${maxAgents}${off ? ` · ${off} off` : ''}` : 'None yet';
+  el('agentCount').textContent = agentCountText(rows, sessionList);
+  tickAgentCount();
 
   rows.forEach((row, index) => {
     const line = document.createElement('div');
@@ -17307,7 +17383,7 @@ function manageChatRow(item) {
   when.className = 'manage-when';
   when.textContent = forWhom
     ? `${compacting ? 'compacting' : 'working'} for ${forWhom}`
-    : (compacting ? 'compacting now' : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`));
+    : (compacting ? (item.idleCompacting ? 'compacting (idle)' : 'compacting now') : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`));
 
   // First, as Conversation is the first of Chat's tabs.
   const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));

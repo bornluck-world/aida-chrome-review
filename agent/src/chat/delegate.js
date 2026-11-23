@@ -10,6 +10,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 import { log } from '../logger.js';
 import { SUB_IDS } from '../subs/index.js';
 import { accountHandle } from '../subs/accounts.js';
+import { wantsCompact } from './auto-compact.js';
 
 /**
  * Another conversation, asked as a subagent.
@@ -26,13 +27,13 @@ import { accountHandle } from '../subs/accounts.js';
  *
  * Four rules, each one a thing that otherwise goes wrong quietly:
  *
- *   - **Only a free conversation is asked.** One running a turn or compacting
- *     answers `busy` at once rather than queueing, so the parent's model is
- *     told and can decide; a queue would hold the parent's turn open on
- *     somebody else's work with nothing on screen saying why. The one
- *     exception is its own parent (D444): a conversation working as an agent
- *     is that parent's until the summary after its task is written, and only
- *     that parent waits for it, first in line.
+ *   - **Only a free conversation is asked.** One running a turn answers
+ *     `busy` at once rather than queueing, so the parent's model is told and
+ *     can decide; a queue would hold the parent's turn open on somebody else's
+ *     work with nothing on screen saying why. Two exceptions: a conversation
+ *     working as an agent is its parent's **while that task runs** (D444,
+ *     D458), and that parent waits for it; and a summary being written after
+ *     a task is nobody's, so every caller waits for it (D458).
  *   - **Depth one.** A turn running as a child is never offered `ask_agent`,
  *     so A asking B asking A is not a thing that can be built.
  *   - **Never more than the parent.** The child's tools are cut to the ones
@@ -107,8 +108,14 @@ export function agentLimits(config) {
     maxAttached,
     maxRunning: whole(set.maxRunning, 4),
     maxRunningOther: whole(set.maxRunningOther, maxAttached),
+    // How long a child sits idle after a task before its summary (D458); 0
+    // writes it right after every task, as before.
+    idleCompactMs: Number.isInteger(set.idleCompactMs) && set.idleCompactMs >= 0 ? set.idleCompactMs : IDLE_COMPACT_MS,
   };
 }
+
+/** Ten minutes idle after a task, then the child's summary (D458). */
+export const IDLE_COMPACT_MS = 10 * 60_000;
 
 /**
  * Where a call is counted while it runs (D414): a subscription account by its
@@ -264,9 +271,12 @@ export function listAgentsTool(ctx, session, { delegated = false, provider = nul
 
 /** Whether an agent can be asked now, in words, for `list_agents`. */
 function agentState(ctx, session, id) {
-  const held = runningCalls(ctx).holds.get(id);
-  if (held?.parent === session.id) return held.compacting ? 'free for you once its summary after your task is written' : 'working for you';
+  const state = runningCalls(ctx);
+  const held = state.holds.get(id);
+  if (held?.parent === session.id) return 'working for you';
   if (held) return `busy: working as an agent for "${workingFor(ctx, id)?.title ?? 'another conversation'}"`;
+  // A summary is nobody's (D458): asking now waits for it, which takes seconds.
+  if (state.summaries.has(id)) return 'free once its summary is written; asking now waits for it';
   if (isClaimed(ctx, id) || !isFree(ctx, id)) return 'busy: running a turn of its own';
   return 'free';
 }
@@ -297,49 +307,132 @@ export function agentReads(ctx, session, names = null) {
 }
 
 /**
- * Compact a child after a task it finished (D365), so being asked again and
- * again does not fill its window: what it did becomes its summary, as the
- * Chat List's Compact makes one.
+ * A child's summary after a task (D365), written by nobody's call (D458).
  *
- * Started once the parent has been handed the reply (D374), in the same step,
- * so the lock is taken before anything can slip into the child. The parent
- * goes on at once (D443). The child stays held for that parent until the
- * summary is written (D444, `holdFor`): its next call waits for it, anyone
- * else's is `busy`. With the child's own model, or with the one that just
- * answered when it has none.
- * A failure is logged and leaves the child as it was; "nothing to compact" is
- * not one. Answers the compaction, which never rejects.
+ * While it is written the child belongs to no parent: every caller waits for
+ * it (`settling`, or `idle_compacting` for one the idle countdown started),
+ * and no one can stop it: a stop ends a caller's wait, not the summary. When
+ * it ends, whichever waiting call claims the child first runs; the rest find
+ * that task running. With the child's own model, or with the one that last
+ * answered when it has none. A failure is logged and leaves the child as it
+ * was; "nothing to compact" is not one. Never rejects.
  */
-function compactAfterTask(state, compact, child, held, { provider, model }) {
-  const writer = child.provider ? {} : { provider: provider.name, model };
-  held.compacting = true;
-  for (const told of held.told) told();
-  return Promise.resolve(compact(child.id, writer))
-    .then((done) => {
-      if (done?.ok) log.info('agent_compacted', { sessionId: child.id, covers: done.replaced });
-      else if (done?.error !== 'nothing_to_compact') log.warn('agent_compact_failed', { sessionId: child.id, error: done?.error ?? null, detail: done?.detail ?? null });
+function summarise(ctx, state, childId, kind, { compact, writer }) {
+  let end;
+  const ended = new Promise((resolve) => { end = resolve; });
+  const entry = { kind, ended };
+  state.summaries.set(childId, entry);
+  state.announce(childId);
+  // Called in this same step, so the compaction lock is taken before
+  // anything can slip into the child.
+  let done;
+  try {
+    done = Promise.resolve(compact(childId, writer));
+  } catch (err) {
+    done = Promise.reject(err);
+  }
+  return done
+    .then((result) => {
+      if (result?.ok) log.info('agent_compacted', { sessionId: childId, kind, covers: result.replaced });
+      else if (result?.error !== 'nothing_to_compact') log.warn('agent_compact_failed', { sessionId: childId, kind, error: result?.error ?? null, detail: result?.detail ?? null });
     })
-    .catch((err) => log.warn('agent_compact_failed', { sessionId: child.id, message: err?.message }))
-    .finally(() => letGo(state, child.id, held));
+    .catch((err) => log.warn('agent_compact_failed', { sessionId: childId, kind, message: err?.message }))
+    .finally(() => {
+      if (state.summaries.get(childId) === entry) state.summaries.delete(childId);
+      state.announce(childId);
+      end();
+    });
 }
 
 /**
- * A conversation working as an agent for one parent (D444): taken when that
- * parent's call goes for it, before the slot, kept through the task and the
- * summary after it, and let go when that is written, or at once when the
- * call ends with nothing to compact. In memory only: nothing of it is saved,
- * and a restart starts with none.
+ * What follows a task the child finished (D458): a window at the scheduler's
+ * line (`wantsCompact`, 70%) is summarised now; anything less waits for the
+ * child to sit idle for `idleCompactMs`, so a parent asking again within it
+ * finds the child as it left it, with no summary to wait for.
+ */
+function afterTask(ctx, state, childId, { compact, writer, usage, provider, model }) {
+  const { idleCompactMs } = agentLimits(ctx.config);
+  if (idleCompactMs === 0 || wantsCompact(usage, provider, model)) {
+    cancelCountdown(state, childId);
+    summarise(ctx, state, childId, 'settling', { compact, writer });
+    return;
+  }
+  startCountdown(ctx, state, childId, idleCompactMs, { compact, writer });
+}
+
+/**
+ * The idle countdown (D458): when it runs out with the child free, its
+ * summary. A child doing anything when it runs out is left as it is; its next
+ * finished task starts another. In memory only: a restart forgets it.
+ */
+function startCountdown(ctx, state, childId, ms, how) {
+  const old = state.timers.get(childId);
+  if (old) clearTimeout(old.timer);
+  const timer = setTimeout(() => {
+    if (state.timers.get(childId)?.timer !== timer) return;
+    state.timers.delete(childId);
+    const busy = !ctx.sessions?.get(childId) || state.holds.has(childId) || state.summaries.has(childId)
+      || state.claimed.has(childId) || !isFree(ctx, childId);
+    if (busy) {
+      state.announce(childId);
+      return;
+    }
+    summarise(ctx, state, childId, 'idle', how);
+  }, ms);
+  timer.unref?.();
+  state.timers.set(childId, { at: Date.now() + ms, timer });
+  state.announce(childId);
+}
+
+/** Drop a child's countdown, if it has one; whether it had. */
+function cancelCountdown(state, childId) {
+  const running = state.timers.get(childId);
+  if (!running) return false;
+  clearTimeout(running.timer);
+  state.timers.delete(childId);
+  state.announce(childId);
+  return true;
+}
+
+/**
+ * Any turn starting in a conversation cancels its idle countdown (D458): the
+ * parent asking again, another parent, the person typing in it, a scheduled
+ * task. The chat route calls this for every turn it starts.
+ */
+export function cancelIdleCompact(ctx, id) {
+  const state = runningByCtx.get(ctx);
+  return state ? cancelCountdown(state, id) : false;
+}
+
+/**
+ * The summary side of a conversation as an agent (D458), for the Agents tab
+ * and the Chat List: `{ compactAt }` while its idle countdown runs,
+ * `{ summary: 'settling' | 'idle' }` while one is written, or null.
+ */
+export function summaryState(ctx, id) {
+  const state = runningByCtx.get(ctx);
+  if (!state) return null;
+  const writing = state.summaries.get(id);
+  if (writing) return { summary: writing.kind };
+  const running = state.timers.get(id);
+  return running ? { compactAt: running.at } : null;
+}
+
+/**
+ * A conversation working as an agent for one parent (D444), **while that
+ * parent's task runs** (D458): taken when the call goes for it, before the
+ * slot, and let go when the task ends. In memory only: nothing of it is
+ * saved, and a restart starts with none.
  *
  * Another conversation asking it meanwhile is answered `busy`. Its own parent
  * waits for it instead, and is first: a waiting call wakes when the hold
  * ends and takes the next one within a few microtasks, with nothing awaited
- * between, so a request arriving later cannot get in first. `told` is who
- * to tell when the summary starts.
+ * between, so a request arriving later cannot get in first.
  */
 function holdFor(state, childId, parent) {
   let end;
   const ended = new Promise((resolve) => { end = resolve; });
-  const held = { parent: parent.id, parentTitle: parent.title, ended, end, compacting: false, told: new Set() };
+  const held = { parent: parent.id, parentTitle: parent.title, ended, end };
   state.holds.set(childId, held);
   state.announce(childId);
   return held;
@@ -399,10 +492,12 @@ function runningCalls(ctx) {
   let state = runningByCtx.get(ctx);
   if (!state) {
     // `holds`: each conversation working as an agent, for which parent,
-    // until the summary after its task is written (D444, `holdFor`).
+    // while its task runs (D444, D458, `holdFor`). `summaries`: the ones
+    // writing their summary after a task, nobody's (D458, `summarise`).
+    // `timers`: the idle countdowns to that summary (D458).
     // `announce`: every device, that a hold began or ended, so the Chat List's
     // "working for" is redrawn (D445).
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), announce: (id) => ctx.live?.announceActivity?.(id, 'working') };
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), summaries: new Map(), timers: new Map(), announce: (id) => ctx.live?.announceActivity?.(id, 'working') };
     runningByCtx.set(ctx, state);
   }
   return state;
@@ -617,23 +712,23 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const someoneElse = (held) => finish({
     status: 'busy',
     agent: who.name,
-    detail: `"${child.title}" is working as an agent for "${held.parentTitle ?? 'another conversation'}" until its summary is written. Try again later, or do it another way.`,
+    detail: `"${child.title}" is working as an agent for "${held.parentTitle ?? 'another conversation'}" until its task ends. Try again later, or do it another way.`,
   });
-  // Working as an agent (D444): for another conversation it is `busy`; for
-  // this one, through its task and the summary after it, it is waited for,
-  // said on the card, and a stop ends the wait. Taken for this parent before
-  // the slot, which can wait, so a sibling asking it meanwhile waits behind
-  // this call and nobody else gets in.
+  // Working as an agent (D444): while its task runs, it is `busy` for another
+  // conversation, and waited for by this one. A summary after a task is
+  // nobody's (D458): every caller waits for it. Each wait is said on the card,
+  // and a stop ends the wait, not what it waits for. Taken for this parent
+  // before the slot, which can wait, so a sibling asking it meanwhile waits
+  // behind this call and nobody else gets in.
   let mine = null;
   for (;;) {
     const held = state.holds.get(child.id);
     if (held && held.parent !== me) return someoneElse(held);
-    if (held) {
-      const say = () => parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: held.compacting ? 'settling' : 'queued' });
-      held.told.add(say);
-      say();
-      await untilStopped(held.ended, parentTurn.signal);
-      held.told.delete(say);
+    const writing = held ? null : state.summaries.get(child.id);
+    if (held || writing) {
+      const phase = held ? 'queued' : (writing.kind === 'idle' ? 'idle_compacting' : 'settling');
+      parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase });
+      await untilStopped(held ? held.ended : writing.ended, parentTurn.signal);
       if (parentTurn.stopped || parentTurn.signal?.aborted) {
         return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while waiting for "${child.title}".` });
       }
@@ -642,6 +737,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     mine = holdFor(state, child.id, { id: me, title: parentSession?.title ?? null });
     break;
   }
+  // The child is this call's now: no idle summary starts under it (D458).
+  cancelCountdown(state, child.id);
   const slot = await takeSlot(state, callId, parentTurn, bucket);
   if (slot === 'limit') {
     letGo(state, child.id, mine);
@@ -695,6 +792,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   let lastTick = 0;
   // Where the child's text stood at each command it started: `finalAnswer`.
   const marks = [];
+  // The last round's usage: how full the child's window is (D458).
+  let usage = null;
 
   const progress = (phase, extra = {}) => parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase, ...extra });
 
@@ -752,6 +851,9 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       case 'error':
         progress('error', { message: event.message ?? null });
         break;
+      case 'done':
+        if (event.usage) usage = event.usage;
+        break;
       default:
         break;
     }
@@ -792,9 +894,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   }
   const snap = ctx.turns.snapshot(childTurn);
   const status = snap.state === 'done' ? 'done' : (snap.state === 'stopped' ? 'stopped' : 'failed');
-  // Nothing to compact after a task that did not finish: the hold ends here.
-  const compacting = status === 'done' && Boolean(compact);
-  if (!compacting) letGo(state, child.id, held);
+  // The hold ends with the task, once the reply is handed over below (D458).
   // The final answer, whole when it fits the room the asking turn has left
   // (D341, D342). When it does not, as much of its start and end as fits,
   // and the whole of it in a file the model can read with a command.
@@ -835,8 +935,20 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     workdir: sessionWorkdir(ctx.config, child.id),
     usage: { rounds: snap.rounds ?? 0, seconds: Math.round((Date.now() - started) / 1000) },
   });
-  // The reply is the parent's before the summary starts (D374), and the
-  // parent goes on without waiting for it (D443): a later call waits instead.
-  if (compacting) compactAfterTask(state, compact, child, held, { provider, model });
+  // The task is over, and the hold with it (D458). The reply is the
+  // parent's first (D374); a finished task is then summarised now at 70%, or
+  // after the idle countdown. The summary is taken before the hold ends, so a
+  // call woken by that finds it and waits. The parent goes on without waiting
+  // for either (D443).
+  if (status === 'done' && compact) {
+    afterTask(ctx, state, child.id, {
+      compact,
+      writer: child.provider ? {} : { provider: provider.name, model },
+      usage,
+      provider,
+      model,
+    });
+  }
+  letGo(state, child.id, held);
   return answered;
 }

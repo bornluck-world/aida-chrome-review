@@ -161,6 +161,7 @@ test('refresh reads this conversation\'s live turn, newest first, and ticks only
 test('a call waiting for its agent to finish compacting says so, live and in Now (D443)', () => {
   const { agentCallPhase } = lift();
   assert.equal(agentCallPhase({ phase: 'settling' }), 'waiting for it to finish compacting');
+  assert.equal(agentCallPhase({ phase: 'idle_compacting' }), 'waiting for it to finish its idle compaction');
   const live = panelJs.slice(panelJs.indexOf("case 'agent_progress': {"), panelJs.indexOf("case 'fallback':"));
   assert.match(live, /event\.phase === 'settling'\) \{[\s\S]{0,200}?setAgentLine\(asked, `Waiting for “[\s\S]{0,80}?to finish compacting`\);\s*working\.set\(`Waiting for \$\{name\} to finish compacting`\)/);
   assert.doesNotMatch(live, /phase === 'compacting'/, 'the parent no longer waits for the summary, so nothing says it does');

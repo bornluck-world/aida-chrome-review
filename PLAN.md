@@ -16,6 +16,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Subagent summary after 10 minutes idle — 2026-11-23
+
+Settled in [D458](SUMMARIZE.md#d458). A subagent is summarised right after a
+task only at 70% of its window; otherwise after 10 minutes idle, cancelled by
+any turn in it. It belongs to its asker only while the task runs; a summary is
+nobody's, everyone waits for it, and no one can stop it. The Agents tab shows
+the countdown beside the count. Not yet tried live with real models.
+
 ### Retry on overload — 2026-11-23
 
 Settled in [D457](SUMMARIZE.md#d457). Every provider now asks again a failure

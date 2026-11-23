@@ -750,7 +750,8 @@ test('an agent switched off is not offered, the others keep their names, and nam
 /* ---------- compacted after each task (D365) ---------- */
 
 test('after a task it finished, the child is compacted with its own model', async (t) => {
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   const child = childProvider();
   const parent = parentProvider({ call: { agent: '#a1', task: 'find the price' } });
@@ -771,7 +772,8 @@ test('after a task it finished, the child is compacted with its own model', asyn
 });
 
 test('a child with no model of its own is compacted with the one that just answered', async (t) => {
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   const child = childProvider();
   const other = childProvider({ name: 'other' });
@@ -812,7 +814,8 @@ test('a task that failed is not compacted', async (t) => {
 });
 
 test('the parent is handed the reply first and goes on without waiting for the summary (D443)', async (t) => {
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   const order = [];
   const child = childProvider();
@@ -852,7 +855,8 @@ test('the parent is handed the reply first and goes on without waiting for the s
 });
 
 test('a call waiting for the last summary says so, and a stop ends the wait, not the summary', async (t) => {
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   let releaseSummary = () => {};
   let summaries = 0;
@@ -891,8 +895,8 @@ test('a call waiting for the last summary says so, and a stop ends the wait, not
   assert.equal(agent.ctx.sessions.get(b.id).compactions.length, 1);
 });
 
-test('asked from another conversation while it works for its parent, or writes the summary after, it is busy; after, it is free (D444)', async (t) => {
-  const agent = await startTestAgent();
+test('asked from another conversation while it works for its parent it is busy; while the summary after is written it waits, since that is nobody\'s (D444, D458)', async (t) => {
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   let releaseTask = () => {};
   let releaseSummary = () => {};
@@ -917,7 +921,7 @@ test('asked from another conversation while it works for its parent, or writes t
   const c = agent.ctx.sessions.create({ title: 'Budget' });
   agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
   // Named as it was when asked; the Chat List reads the title as it is now.
-  const busyFor = /working as an agent for "Planning" until its summary is written/;
+  const busyFor = /working as an agent for "Planning" until its task ends/;
 
   const announced = [];
   const live = agent.ctx.live ?? (agent.ctx.live = {});
@@ -948,24 +952,29 @@ test('asked from another conversation while it works for its parent, or writes t
   releaseTask();
   await first;
   await waitFor(() => summaries === 1);
-  assert.deepEqual(await inList(), { workingFor: { id: a.id, title: 'Planning 2' }, compacting: true }, 'compacting for its parent');
-  await ask(agent, c.id);
-  assert.equal(parent.seen.result.status, 'busy', 'still its parent\'s while the summary is written');
-  assert.match(parent.seen.result.detail, busyFor);
-  assert.equal(tasks, 1, 'neither reached it');
+  // The task is over, and the hold with it (D458): the summary is nobody's.
+  assert.deepEqual(await inList(), { workingFor: null, compacting: true }, 'compacting, for no one');
+  assert.equal(await listed(), null);
+  const waiting = ask(agent, c.id);
+  await waitFor(() => agent.ctx.turns.list().some((x) => x.sessionId === c.id && x.state === 'running'
+    && x.runs.some((r) => String(r.command).startsWith('ask_agent') && r.exitCode == null)));
+  await wait(30);
+  assert.equal(tasks, 1, 'it waits for the summary rather than being refused or let in');
 
   releaseSummary();
-  await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
+  const events = await waiting;
+  assert.ok(events.some((e) => e.type === 'agent_progress' && e.phase === 'settling'), 'the card said it waited for the summary');
+  assert.equal(parent.seen.result.status, 'done', 'and then it ran');
+  assert.equal(tasks, 2);
+  assert.equal((agent.ctx.sessions.get(b.id).compactions ?? []).length >= 1, true);
+  assert.ok(announced.filter(([id, change]) => id === b.id && change === 'working').length >= 4, 'every device told of each start and end');
   await waitFor(() => !agent.ctx.compactions?.busy?.(b.id));
   assert.equal(await listed(), null, 'let go: the Chat List shows it free');
-  assert.deepEqual(await inList(), { workingFor: null, compacting: null }, 'and the list carries neither when it is free');
-  assert.equal(announced.filter(([id, change]) => id === b.id && change === 'working').length, 2, 'and every device told it ended');
-  await ask(agent, c.id);
-  assert.equal(parent.seen.result.status, 'done', 'let go once the summary is written');
 });
 
 test('a child with a model of its own is compacted with it, even when the attachment answered with another', async (t) => {
-  const agent = await startTestAgent();
+  // A summary right after every task, as before D458.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   const child = childProvider();
   const other = childProvider({ name: 'other' });

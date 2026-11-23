@@ -66,7 +66,7 @@ function Option(text, value) {
 
 const modelOf = (row) => row.children[2].children[0];
 
-function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {}, maxAgents = null, providers = [] }) {
+function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true, data: {} }), session: own = {}, maxAgents = null, providers = [], clock = {} }) {
   const ids = {
     agentList: node('div'),
     agentCount: node('span'),
@@ -79,6 +79,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
   const sent = [];
   const notices = [];
   const scope = {
+    ...clock,
     maxAgents,
     session: { id: 'c-a', agents, ...own },
     sessionList: list,
@@ -126,6 +127,18 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('instructionView')}
     ${source('autoTicks')}
     ${source('renderAutoTicks')}
+    // The count line and its countdown (D458), on a clock the test holds.
+    const activeView = 'chat';
+    const chatSection = 'agents';
+    const setInterval = scope.setInterval ?? (() => 1);
+    const clearInterval = scope.clearInterval ?? (() => {});
+    const Date = scope.Date ?? globalThis.Date;
+    let agentCountTimer = null;
+    ${line(/^const compactDue = .*$/m)}
+    ${source('compactDueOf')}
+    ${source('countdownClock')}
+    ${source('agentCountText')}
+    ${source('tickAgentCount')}
     ${source('renderAgents')}
     return renderAgents;
   `)(document, Option, (id) => ids[id] ?? null, (next) => saved.push(next), scope);
@@ -893,4 +906,44 @@ test('a title or model changed in an attached conversation, on any device, redra
   const stillOverview = fresh({ chatSection: 'overview' });
   run(stillOverview, { id: 'c-b', title: 'Scout', provider: 'child', model: 'c-1' });
   assert.deepEqual(stillOverview.overview, [], 'nothing moved: not drawn');
+});
+
+/* ---------- the count line's summaries as agents (D458) ---------- */
+
+test('beside the count: each child\'s idle countdown, or its summary being written (D458)', () => {
+  let now = 1_000_000;
+  const FakeDate = { now: () => now };
+  const ticks = [];
+  const clock = { Date: FakeDate, setInterval: (fn) => { ticks.push(fn); return 7; }, clearInterval: () => {} };
+  const agents = [{ id: 'c-b' }, { id: 'c-c' }, { id: 'c-d' }];
+  const rows = [
+    { id: 'c-a', title: 'Planning' },
+    { id: 'c-b', title: 'Price Scout', compactInMs: 552_000 },
+    { id: 'c-c', title: 'Slow Check', compactInMs: 220_000 },
+    { id: 'c-d', title: 'Notes' },
+  ];
+  const lifted = liftAgents({ agents, list: rows, choices, maxAgents: 32, clock });
+  assert.equal(lifted.ids.agentCount.textContent, '3 of 32 · #a1 compacts in 9:12 · #a2 in 3:40');
+  assert.equal(ticks.length, 1, 'a one-second clock while a countdown shows');
+  now += 2_000;
+  ticks[0]();
+  assert.equal(lifted.ids.agentCount.textContent, '3 of 32 · #a1 compacts in 9:10 · #a2 in 3:38');
+
+  const writing = liftAgents({
+    agents,
+    list: [rows[0], { id: 'c-b', compacting: true, idleCompacting: true }, { id: 'c-c', compacting: true }, rows[3]],
+    choices, maxAgents: 32, clock: { ...clock, setInterval: () => { throw new Error('no clock without a countdown'); } },
+  });
+  assert.equal(writing.ids.agentCount.textContent, '3 of 32 · #a1 compacting (idle) · #a2 compacting');
+
+  const quiet = liftAgents({ agents: [{ id: 'c-d', off: true }], list: rows, choices, maxAgents: 32, clock: { ...clock, setInterval: () => { throw new Error('none'); } } });
+  assert.equal(quiet.ids.agentCount.textContent, '1 of 32 · 1 off');
+});
+
+test('the count line reads again when an agent\'s task, summary or countdown begins or ends (D458)', () => {
+  assert.match(panelJs, /if \(event\.change === 'working' && activeView === 'chat' && chatSection === 'agents'\) refreshAgentLinks\(\);/);
+  assert.match(panelJs, /el\('agentCount'\)\.textContent = agentCountText\(rows, sessionList\);\s*tickAgentCount\(\);/);
+  // The card and the Chat List name the idle summary.
+  assert.match(panelJs, /event\.phase === 'idle_compacting'\) \{[\s\S]{0,400}?to finish its idle compaction/);
+  assert.match(panelJs, /item\.idleCompacting \? 'compacting \(idle\)' : 'compacting now'/);
 });

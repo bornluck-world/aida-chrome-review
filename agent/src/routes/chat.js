@@ -19,7 +19,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 import { isSessionId, isModelRef } from '../sessions/store.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
-import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed } from '../chat/delegate.js';
+import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord } from '../chat/wire.js';
@@ -850,6 +850,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     scheduled: Boolean(scheduled),
     aside: scheduled && aside === 'ping' ? 'ping' : null,
   });
+  // Any turn in a conversation cancels its idle countdown to a summary as an
+  // agent (D458): a parent asking, the person typing, a scheduled task.
+  if (turn.sessionId) cancelIdleCompact(ctx, turn.sessionId);
 
   // Every event the loop produces goes to the turn, which records it and
   // fans it out. The response is one subscriber among however many attach.
