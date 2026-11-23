@@ -3845,9 +3845,9 @@ function runTurn({ followId = null } = {}) {
         break;
       }
 
-      // The conversation's model was rate-limited and the rest of the turn
-      // runs on its fallback (D385): the reply is stamped with the one
-      // answering, and says why.
+      // The conversation's model was rate-limited, or overloaded past its
+      // retries (D457), and the rest of the turn runs on its fallback (D385):
+      // the reply is stamped with the one answering, and says why.
       case 'fallback':
         turnProvider = event.provider ?? turnProvider;
         turnModel = event.model ?? turnModel;
@@ -3889,7 +3889,11 @@ function runTurn({ followId = null } = {}) {
         working.set('Waiting to retry');
         target().wrap.classList.remove('is-quiet');
         showWait(target().wrap, event.waitMs, {
-          lead: event.status ? `Provider error ${event.status}` : 'Could not reach the provider',
+          // A failure inside the stream says what kind it was (D457).
+          lead: event.kind === 'overloaded' ? 'Provider overloaded'
+            : event.kind === 'limited' ? 'Provider rate limited'
+              : event.kind === 'dropped' ? 'The reply broke off'
+                : event.status ? `Provider error ${event.status}` : 'Could not reach the provider',
           tail: ` (attempt ${event.attempt})`,
           detail: event.message ?? '',
         });
@@ -4535,8 +4539,9 @@ function markFallback(t, fallback) {
   if (!t?.wrap || !t.bubble || !fallback?.from?.model) return;
   const line = t.fallbackLine ?? document.createElement('div');
   line.className = 'turn-fallback';
-  line.textContent = `Answered by the fallback · ${fallback.from.model} was rate-limited`;
-  line.title = `${providerShown(fallback.from.provider)} · ${fallback.from.model} was rate-limited, so the rest of the turn ran on this chat’s fallback (Settings).`;
+  const why = fallback.reason === 'overloaded' ? 'was overloaded' : 'was rate-limited';
+  line.textContent = `Answered by the fallback · ${fallback.from.model} ${why}`;
+  line.title = `${providerShown(fallback.from.provider)} · ${fallback.from.model} ${why}, so the rest of the turn ran on this chat’s fallback (Settings).`;
   if (!t.fallbackLine) {
     t.wrap.insertBefore(line, t.bubble);
     t.fallbackLine = line;

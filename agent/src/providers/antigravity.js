@@ -1,6 +1,9 @@
 
 import { estimateTokens } from './tokenizer.js';
-import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import {
+  waitForStatus, sleep, OVERLOAD_ATTEMPTS, OVERLOAD_STATUSES, attemptsFor,
+  streamRetryWait, streamFailureCode, streamFailureMessage,
+} from './rate-limit.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { antigravityConfig, DEFAULT_EFFORT, EFFORTS } from '../subs/antigravity/constants.js';
 import { subUserAgent } from '../subs/user-agent.js';
@@ -810,220 +813,256 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     let res = null;
     let refreshed = false;
     let levelFellBack = false;
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-      let dropped = null;
-      try {
-        res = await fetch(url, {
-          method: 'POST',
-          headers: headers(),
-          body: JSON.stringify(body),
-          signal,
-        });
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        dropped = err;
-        res = null;
-      }
-
-      if (res?.ok) break;
-
-      let detail = dropped?.message ?? '';
-      if (res) {
-        const raw = await res.text().catch(() => '');
-        detail = raw.slice(0, 300);
-        try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
-      }
-
-      // A key's refusals that trying again cannot mend (D380): the key, and
-      // the billing account behind it.
-      if (platform && res) {
-        // A level this model does not take: the budget instead, at once, and
-        // for this model and level from now on (D382).
-        const sentLevel = body.generationConfig?.thinkingConfig?.thinkingLevel;
-        // Once per request: a second refusal is said, not retried.
-        if (res.status === 400 && sentLevel && !levelFellBack && /thinking/i.test(detail) && /level/i.test(detail)) {
-          levelFellBack = true;
-          refusedLevels.add(`${model}:${sentLevel}`);
-          body.generationConfig.thinkingConfig = { includeThoughts: true, thinkingBudget: DYNAMIC_THINKING };
-          log.info('key_thinking_level_refused', { name, model, thinkingLevel: sentLevel });
-          attempt -= 1;
-          continue;
-        }
-        // A model the key lists but may not use: "no longer available to new
-        // users" (seen live on gemini-2.5-flash). Said at once, and kept on
-        // the card as the model's stage (D382).
-        if (res.status >= 400 && res.status < 500 && /no longer available/i.test(detail)) {
-          rememberStatus(model, { modelStage: 'UNAVAILABLE', message: detail });
-          yield errorEvent(new ProviderError('model_unavailable', `${who()}: ${model} is no longer available to this key — untick it on Model → Keys. (${detail})`));
-          return;
-        }
-        const refused = res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail));
-        if ((res.status === 429 || res.status === 403) && googleOutOfCredit(detail)) {
-          yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the billing account has no credit or balance left (${detail}). Check AI Studio → Billing.`));
-          return;
-        }
-        if (refused) {
-          yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${detail}`));
-          return;
-        }
-      }
-
-      if (!platform && res?.status === 401 && !refreshed) {
-        refreshed = true;
+    /*
+     * The outer loop is the ask again after a failure inside the stream
+     * (D457): an error frame — "The model is overloaded" — which was not read
+     * and ended the turn as an empty reply, or a stream that broke, while
+     * nothing of the reply has been shown. A 503 or 529 waits 5 s, 10 s, 15 s.
+     */
+    for (let streamTry = 0; ; streamTry += 1) {
+      for (let attempt = 0; attempt < OVERLOAD_ATTEMPTS; attempt += 1) {
+        let dropped = null;
         try {
-          forgetAccess({ home, account });
-          const fresh = await accessToken({ home, account });
-          if (fresh && fresh !== token) {
-            token = fresh;
+          res = await fetch(url, {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify(body),
+            signal,
+          });
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          dropped = err;
+          res = null;
+        }
+
+        if (res?.ok) break;
+
+        let detail = dropped?.message ?? '';
+        if (res) {
+          const raw = await res.text().catch(() => '');
+          detail = raw.slice(0, 300);
+          try { detail = JSON.parse(raw)?.error?.message || detail; } catch {}
+        }
+
+        // A key's refusals that trying again cannot mend (D380): the key, and
+        // the billing account behind it.
+        if (platform && res) {
+          // A level this model does not take: the budget instead, at once, and
+          // for this model and level from now on (D382).
+          const sentLevel = body.generationConfig?.thinkingConfig?.thinkingLevel;
+          // Once per request: a second refusal is said, not retried.
+          if (res.status === 400 && sentLevel && !levelFellBack && /thinking/i.test(detail) && /level/i.test(detail)) {
+            levelFellBack = true;
+            refusedLevels.add(`${model}:${sentLevel}`);
+            body.generationConfig.thinkingConfig = { includeThoughts: true, thinkingBudget: DYNAMIC_THINKING };
+            log.info('key_thinking_level_refused', { name, model, thinkingLevel: sentLevel });
             attempt -= 1;
             continue;
           }
-        } catch { /* The refresh failed: the ladder below decides. */ }
+          // A model the key lists but may not use: "no longer available to new
+          // users" (seen live on gemini-2.5-flash). Said at once, and kept on
+          // the card as the model's stage (D382).
+          if (res.status >= 400 && res.status < 500 && /no longer available/i.test(detail)) {
+            rememberStatus(model, { modelStage: 'UNAVAILABLE', message: detail });
+            yield errorEvent(new ProviderError('model_unavailable', `${who()}: ${model} is no longer available to this key — untick it on Model → Keys. (${detail})`));
+            return;
+          }
+          const refused = res.status === 401 || res.status === 403 || (res.status === 400 && /API key|API_KEY_INVALID/i.test(detail));
+          if ((res.status === 429 || res.status === 403) && googleOutOfCredit(detail)) {
+            yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the billing account has no credit or balance left (${detail}). Check AI Studio → Billing.`));
+            return;
+          }
+          if (refused) {
+            yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${detail}`));
+            return;
+          }
+        }
+
+        if (!platform && res?.status === 401 && !refreshed) {
+          refreshed = true;
+          try {
+            forgetAccess({ home, account });
+            const fresh = await accessToken({ home, account });
+            if (fresh && fresh !== token) {
+              token = fresh;
+              attempt -= 1;
+              continue;
+            }
+          } catch { /* The refresh failed: the ladder below decides. */ }
+        }
+
+        const limited = res?.status === 429 || res?.status === 529;
+        const quota = /quota exhausted/i.test(detail);
+        const last = attempt >= attemptsFor(res?.status) - 1;
+        const wait = last || quota ? null : waitForStatus(res, attempt);
+        if (wait) {
+          yield res?.status === 429
+            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+            : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(detail ? { message: detail } : {}) };
+          try {
+            await sleep(wait.ms, signal);
+            continue;
+          } catch {
+            yield doneEvent('aborted');
+            return;
+          }
+        }
+
+        if (dropped) {
+          yield errorEvent(new ProviderError('connection_failed', dropped.message, { retryable: true }));
+          return;
+        }
+        // Still 401 after the refresh above: the sign-in itself is gone. A 403
+        // is the account or project refusing, which signing in may not fix.
+        const code = res.status === 401 ? 'signin_expired'
+          : res.status === 403 ? 'unauthorized'
+          : res.status === 429 ? 'rate_limited'
+          : OVERLOAD_STATUSES.has(res.status) ? 'overloaded'
+          : 'backend_error';
+        yield errorEvent(new ProviderError(
+          code,
+          code === 'signin_expired' && !platform
+            ? `Antigravity sign-in expired: sign in again on the Subs tab. (${detail || 'HTTP 401'})`
+            : `${who()}: ${detail || `HTTP ${res.status}`}`,
+          { retryable: res.status >= 500 },
+        ));
+        return;
       }
 
-      const limited = res?.status === 429 || res?.status === 529;
-      const quota = /quota exhausted/i.test(detail);
-      const last = attempt >= attemptsFor(res?.status) - 1;
-      const wait = last || quota ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
-      if (wait) {
-        yield limited
-          ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
-          : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(detail ? { message: detail } : {}) };
+      // Every part the model produced, in arrival order and unaltered — this is
+      // what goes back on the next round, and altering it is what a 400 looks
+      // like. Adjacent text parts are deliberately *not* merged: a part can carry
+      // a signature as well as text, and merging drops one of the two.
+      const modelParts = [];
+      const calls = [];
+      let finishReason = null;
+      let usage = {};
+      /*
+       * Whether any of the reasoning arrived as words.
+       *
+       * The bill says whether it happened — `thoughtsTokenCount` is charged
+       * whether or not the thoughts are returned — so the two facts are separate
+       * and the panel could not tell them apart from silence alone. This is the
+       * half that has to be remembered while the stream runs.
+       */
+      let spokeThoughts = false;
+      // What Google says about the model's stage, on any frame (D382).
+      let modelStatus = null;
+      // Google's own words on how the reply ended, and a prompt it blocked (D383).
+      let finishMessage = null;
+      let blockReason = null;
+      // Whether this ask has shown anything, and what failed inside it (D457).
+      let spoke = false;
+      let failure = null;
+
+      try {
+        for await (const frame of parseSSE(res.body)) {
+          if (!frame || frame === '[DONE]') continue;
+          let data;
+          try {
+            data = JSON.parse(frame);
+          } catch {
+            // One unreadable frame is not a failed turn. The next one carries the
+            // rest of the answer, and throwing here would lose what already came.
+            continue;
+          }
+
+          const failed = data.error ?? data.response?.error;
+          if (failed) {
+            failure = { code: failed.status ?? failed.code, status: failed.code, message: failed.message ?? 'the response failed' };
+            break;
+          }
+
+          const resp = data.response ?? data;
+          const candidate = resp.candidates?.[0];
+          if (typeof candidate?.finishMessage === 'string' && candidate.finishMessage) finishMessage = candidate.finishMessage;
+          if (resp.promptFeedback?.blockReason) blockReason = resp.promptFeedback.blockReason;
+          for (const part of candidate?.content?.parts ?? []) {
+            modelParts.push(part);
+            if (part.functionCall) {
+              calls.push(part.functionCall);
+              continue;
+            }
+            if (typeof part.text !== 'string' || part.text === '') continue;
+            if (part.thought) spokeThoughts = true;
+            spoke = true;
+            yield part.thought ? thinkingEvent(part.text) : textEvent(part.text);
+          }
+          if (candidate?.finishReason) finishReason = candidate.finishReason;
+          if (resp.usageMetadata) usage = resp.usageMetadata;
+          if (resp.modelStatus) modelStatus = resp.modelStatus;
+        }
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        failure = { code: 'connection_failed', message: err.message, dropped: true };
+      }
+
+      if (failure) {
+        const again = spoke ? null : streamRetryWait(failure, streamTry);
+        if (!again) {
+          yield errorEvent(new ProviderError(streamFailureCode(failure), streamFailureMessage(who(), failure, { spoke, tries: streamTry + 1 }),
+            { retryable: !spoke }));
+          return;
+        }
+        yield { type: 'retrying', status: null, kind: again.kind, attempt: streamTry + 1, waitMs: again.ms, message: failure.message };
         try {
-          await sleep(wait.ms, signal);
-          continue;
+          await sleep(again.ms, signal);
         } catch {
           yield doneEvent('aborted');
           return;
         }
+        continue;
       }
 
-      if (dropped) {
-        yield errorEvent(new ProviderError('connection_failed', dropped.message, { retryable: true }));
-        return;
+      // Handed back to be executed rather than run here, which is the path the
+      // Anthropic adapter takes and the one the chat loop's approval card, policy
+      // ceiling and round counter are built around.
+      for (const [i, call] of calls.entries()) {
+        yield {
+          type: 'tool_use',
+          id: call.id ?? synthId(i, call.name),
+          name: call.name,
+          input: call.args ?? {},
+        };
       }
-      // Still 401 after the refresh above: the sign-in itself is gone. A 403
-      // is the account or project refusing, which signing in may not fix.
-      const code = res.status === 401 ? 'signin_expired'
-        : res.status === 403 ? 'unauthorized'
-        : res.status === 429 ? 'rate_limited'
-        : 'backend_error';
-      yield errorEvent(new ProviderError(
-        code,
-        code === 'signin_expired' && !platform
-          ? `Antigravity sign-in expired: sign in again on the Subs tab. (${detail || 'HTTP 401'})`
-          : `${who()}: ${detail || `HTTP ${res.status}`}`,
-        { retryable: res.status >= 500 },
-      ));
-      return;
-    }
 
-    // Every part the model produced, in arrival order and unaltered — this is
-    // what goes back on the next round, and altering it is what a 400 looks
-    // like. Adjacent text parts are deliberately *not* merged: a part can carry
-    // a signature as well as text, and merging drops one of the two.
-    const modelParts = [];
-    const calls = [];
-    let finishReason = null;
-    let usage = {};
-    /*
-     * Whether any of the reasoning arrived as words.
-     *
-     * The bill says whether it happened — `thoughtsTokenCount` is charged
-     * whether or not the thoughts are returned — so the two facts are separate
-     * and the panel could not tell them apart from silence alone. This is the
-     * half that has to be remembered while the stream runs.
-     */
-    let spokeThoughts = false;
-    // What Google says about the model's stage, on any frame (D382).
-    let modelStatus = null;
-    // Google's own words on how the reply ended, and a prompt it blocked (D383).
-    let finishMessage = null;
-    let blockReason = null;
-
-    try {
-      for await (const frame of parseSSE(res.body)) {
-        if (!frame || frame === '[DONE]') continue;
-        let data;
-        try {
-          data = JSON.parse(frame);
-        } catch {
-          // One unreadable frame is not a failed turn. The next one carries the
-          // rest of the answer, and throwing here would lose what already came.
-          continue;
-        }
-
-        const resp = data.response ?? data;
-        const candidate = resp.candidates?.[0];
-        if (typeof candidate?.finishMessage === 'string' && candidate.finishMessage) finishMessage = candidate.finishMessage;
-        if (resp.promptFeedback?.blockReason) blockReason = resp.promptFeedback.blockReason;
-        for (const part of candidate?.content?.parts ?? []) {
-          modelParts.push(part);
-          if (part.functionCall) {
-            calls.push(part.functionCall);
-            continue;
-          }
-          if (typeof part.text !== 'string' || part.text === '') continue;
-          if (part.thought) spokeThoughts = true;
-          yield part.thought ? thinkingEvent(part.text) : textEvent(part.text);
-        }
-        if (candidate?.finishReason) finishReason = candidate.finishReason;
-        if (resp.usageMetadata) usage = resp.usageMetadata;
-        if (resp.modelStatus) modelStatus = resp.modelStatus;
+      // Thoughts are counted as completion, because they are: Gemini bills
+      // `thoughtsTokenCount` separately from `candidatesTokenCount`, and on the
+      // probe that wrote this line 157 of 183 output tokens were thinking. Adding
+      // only the candidates would have under-reported the turn by six times.
+      const completion = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
+      /*
+       * Billed for reasoning and told none of it.
+       *
+       * Said once, at the end, because that is when the count is known — and
+       * only when thoughts were asked for, so a model that was deliberately not
+       * asked is not reported as withholding anything.
+       */
+      rememberStatus(model, modelStatus);
+      // The tier Google ran, which Fast may not have got (D383): the header
+      // Google documents for it, or, on this streaming call, which sends no such
+      // header (seen live), `usageMetadata.serviceTier`.
+      rememberTier(res.headers?.get?.('x-gemini-service-tier') || usage.serviceTier);
+      if (!spokeThoughts && (params.thinkingBudget !== null || params.thinkingConfig) && (usage.thoughtsTokenCount ?? 0) > 0) {
+        yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
       }
-    } catch (err) {
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message, { retryable: true }));
-      return;
-    }
-
-    // Handed back to be executed rather than run here, which is the path the
-    // Anthropic adapter takes and the one the chat loop's approval card, policy
-    // ceiling and round counter are built around.
-    for (const [i, call] of calls.entries()) {
       yield {
-        type: 'tool_use',
-        id: call.id ?? synthId(i, call.name),
-        name: call.name,
-        input: call.args ?? {},
+        ...doneEvent(blockReason ? 'refusal' : stopReasonOf(finishReason), {
+          prompt_tokens: usage.promptTokenCount,
+          completion_tokens: completion || usage.candidatesTokenCount,
+          // The part of the prompt Google served from its cache. A breakdown of
+          // `promptTokenCount`, which already counts it, so the prompt's size
+          // stays as it was (D276).
+          ...(Number.isFinite(usage.cachedContentTokenCount)
+            ? { cache_read_input_tokens: usage.cachedContentTokenCount } : {}),
+        }),
+        // The verbatim replay, for the next round of a tool loop.
+        content: modelParts,
+        // Why it ended, when that is worth a sentence; the panel shows it (D383).
+        ...((stopDetail) => (stopDetail ? { stopDetail } : {}))(stopDetailOf(finishReason, finishMessage, blockReason)),
       };
+      return;
     }
-
-    // Thoughts are counted as completion, because they are: Gemini bills
-    // `thoughtsTokenCount` separately from `candidatesTokenCount`, and on the
-    // probe that wrote this line 157 of 183 output tokens were thinking. Adding
-    // only the candidates would have under-reported the turn by six times.
-    const completion = (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0);
-    /*
-     * Billed for reasoning and told none of it.
-     *
-     * Said once, at the end, because that is when the count is known — and
-     * only when thoughts were asked for, so a model that was deliberately not
-     * asked is not reported as withholding anything.
-     */
-    rememberStatus(model, modelStatus);
-    // The tier Google ran, which Fast may not have got (D383): the header
-    // Google documents for it, or, on this streaming call, which sends no such
-    // header (seen live), `usageMetadata.serviceTier`.
-    rememberTier(res.headers?.get?.('x-gemini-service-tier') || usage.serviceTier);
-    if (!spokeThoughts && (params.thinkingBudget !== null || params.thinkingConfig) && (usage.thoughtsTokenCount ?? 0) > 0) {
-      yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
-    }
-    yield {
-      ...doneEvent(blockReason ? 'refusal' : stopReasonOf(finishReason), {
-        prompt_tokens: usage.promptTokenCount,
-        completion_tokens: completion || usage.candidatesTokenCount,
-        // The part of the prompt Google served from its cache. A breakdown of
-        // `promptTokenCount`, which already counts it, so the prompt's size
-        // stays as it was (D276).
-        ...(Number.isFinite(usage.cachedContentTokenCount)
-          ? { cache_read_input_tokens: usage.cachedContentTokenCount } : {}),
-      }),
-      // The verbatim replay, for the next round of a tool loop.
-      content: modelParts,
-      // Why it ended, when that is worth a sentence; the panel shows it (D383).
-      ...((stopDetail) => (stopDetail ? { stopDetail } : {}))(stopDetailOf(finishReason, finishMessage, blockReason)),
-    };
   }
 
   /**

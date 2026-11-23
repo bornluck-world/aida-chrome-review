@@ -742,6 +742,31 @@ export function rateLimited(event) {
 }
 
 /**
+ * Why an event moves the turn to the conversation's fallback (D385), or null:
+ * a rate limit at its first wait, or an overload once its own retries — 5 s,
+ * 10 s, 15 s — are spent (D457).
+ */
+export function fallbackReason(event) {
+  if (rateLimited(event)) return 'rate_limited';
+  if (event?.type === 'error' && event.code === 'overloaded') return 'overloaded';
+  return null;
+}
+
+/**
+ * A provider's stream with what it throws turned into one last `error`
+ * event, carrying the original as `thrown`. The OpenAI-compatible adapter
+ * throws where the others yield, and the fallback has to hear both (D457).
+ */
+export async function* asEvents(stream) {
+  try {
+    yield* stream;
+  } catch (err) {
+    if (!err?.code || err.code === 'aborted') throw err;
+    yield { type: 'error', code: err.code, message: err.message, thrown: err };
+  }
+}
+
+/**
  * The conversation's text fallback (D385) as a provider and model to call, or
  * null: none set, the same as the model answering, a provider that is gone, or
  * a model it no longer offers.
@@ -1133,7 +1158,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   let fellBack = null;
   // The rung chosen for the conversation's model; the fallback runs at its own default.
   let streamEffort = body.effort;
-  const moveToFallback = () => {
+  const moveToFallback = (reason = 'rate_limited') => {
     const from = { provider: provider.name, model };
     provider = fallback.provider;
     model = fallback.model;
@@ -1144,12 +1169,12 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider }) : null;
     windowTokens = contextWindowFor(provider, model);
     reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
-    fellBack = { from, reason: 'rate_limited' };
+    fellBack = { from, reason };
     // On the turn record, so a snapshot, the scribe and `chat_finished` name
     // the model that answered.
     Object.assign(turn, { provider: provider.name, model, effort: null, fallback: fellBack });
     log.info('turn_fell_back', { id: turn.id, sessionId: session?.id ?? null, from: `${from.provider}/${from.model}`, to: `${provider.name}/${model}` });
-    turn.emit({ type: 'fallback', provider: provider.name, model, from, reason: 'rate_limited' });
+    turn.emit({ type: 'fallback', provider: provider.name, model, from, reason });
   };
 
   try {
@@ -1172,9 +1197,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // Whether this round has said or asked anything yet: only a round that
       // has not can be asked again of the fallback.
       let roundSpoke = false;
-      let limited = false;
+      let limited = null;
 
-      for await (const event of provider.stream({
+      for await (const event of asEvents(provider.stream({
         messages: conversation,
         system,
         // The same text as its parts, for an adapter that marks where the
@@ -1216,13 +1241,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
           const ran = await dispatchTool({ name, input }, (executed += 1));
           return ran ?? { content: `Unknown tool: ${name}`, isError: true };
         },
-      })) {
+      }))) {
         if (turn.stopped) break;
 
-        if (fallback && !fellBack && !roundSpoke && rateLimited(event)) {
-          limited = true;
+        const moving = fallback && !fellBack && !roundSpoke ? fallbackReason(event) : null;
+        if (moving) {
+          limited = moving;
           break;
         }
+        if (event.thrown) throw event.thrown;
         if (event.type === 'text' || event.type === 'thinking' || event.type === 'tool_use' || event.type === 'done') roundSpoke = true;
 
         if (event.type === 'tool_use') {
@@ -1280,7 +1307,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       }
 
       if (limited && !turn.stopped) {
-        moveToFallback();
+        moveToFallback(limited);
         continue;
       }
       if (turn.stopped || toolCalls.length === 0) break;

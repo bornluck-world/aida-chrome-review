@@ -453,6 +453,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D454](#d454) | The drawboard from the chat, step 3: `board_draw` (brush, eraser, shapes, fill, lasso) and `board_export` done by the open page with its own tools, the call waiting up to 15 s for its result or saying it is queued; exports usable as this chat's pictures; the page takes actions queued before its first look | 2026-11-22 |
 | [D455](#d455) | Compaction's size check counts what the summariser reads, each attached picture a one-line note, not its bytes: a conversation filled by screenshots could not be compacted, the one thing that would take them off the wire | 2026-11-22 |
 | [D456](#d456) | A reply no longer carries its `[ran]` record in its own words; the record leads the next user line as AIDA's. A turn that can run commands is told results only come from tool calls, and a round whose words write a record itself runs none of its calls, is marked, and a second ends the turn: a model copying the format invented a listing and deleted files on it | 2026-11-23 |
+| [D457](#d457) | Failures inside a stream are asked again by every provider while the round has shown nothing: Codex's `response.failed` (overloaded), Claude's SSE `error` event and Gemini and OpenRouter error frames, which were dropped unread and ended as empty replies, and broken or empty streams. An overload (those, or HTTP 503/529) waits 5 s, 10 s, 15 s; once spent it moves the turn to the conversation's fallback | 2026-11-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -25646,3 +25647,81 @@ Checked:
   carried in front of a picture and one left at the end; no reply on the wire
   matches `madeUpRecord`.
 - Full agent suite: 2629 passing, 0 failing.
+
+## D457
+
+**Retry on overload, inside the stream too.** 2026-11-23.
+
+A Codex turn ended on "server overloaded" instead of asking again. Every
+provider had a retry ladder (D279, D281), but every ladder ran **before the
+stream opened**. A failure after the HTTP 200 reached none of them:
+
+| Provider | Failure inside the stream | Before |
+|---|---|---|
+| Codex (sign-in, key) | `response.failed` / `error`, e.g. `server_is_overloaded` | turn ended with the error |
+| Claude sign-in | SSE `error` event (`overloaded_error`) | **not read**: an empty or cut reply, no error |
+| Antigravity (sign-in, key) | error frame (`503 UNAVAILABLE`, "The model is overloaded") | **not read**: an empty reply |
+| OpenAI-compatible | error chunk (OpenRouter), page, empty stream | chunk **not read**; page and empty stream thrown "retryable" and retried by nothing |
+| All of them | the stream breaking before its first word | turn ended with `connection_failed` |
+
+And an HTTP 503 or 529 got the short ladder (0.4 s, 2 s), which an overload
+outlasts.
+
+**Now** (`rate-limit.js`, one rule for all):
+
+- **Overload ladder.** HTTP 503 and 529 (`OVERLOAD_STATUSES`) get four tries,
+  waiting 5 s, 10 s, 15 s (`OVERLOAD_WAITS_MS`, chosen by the user), unless the
+  server asks for another wait. `waitForStatus` picks the ladder by status: 429
+  the limit's, 503/529 the overload's, the rest the short one. 429 and the
+  others are as before.
+- **Stream failures.** `streamFailureKind` reads `{ code, status, message,
+  dropped }`: `overloaded` (codes such as `server_is_overloaded`, `slow_down`,
+  `overloaded_error`, `UNAVAILABLE`, `server_error`, `api_error`, a 5xx, or
+  "overloaded … try again later" in the words), `limited` (`rate_limit_*`,
+  429), `dropped` (broke, empty, a page), or null: never asked again for a
+  context too long, quota, usage limit, billing or credit, invalid request,
+  content filter or refusal. `streamRetryWait` gives the wait: overloaded and
+  limited take the overload ladder, dropped the short one (three tries).
+  `streamFailureCode` ends with `overloaded`, `rate_limited` or the failure's
+  own code; `streamFailureMessage` words it.
+- **Only while nothing is shown.** Each adapter asks the round again only if
+  that ask has yielded no text, reasoning or tool call (the default offered and
+  kept: shown reasoning counts as shown). After that, asking again would say it twice, so
+  the turn ends with "… is overloaded and stopped mid-reply — send again."
+- **Per adapter.** Codex (both paths) wraps the request and its stream in one
+  loop per round, so a later round of its own tool loop is asked again even
+  though round one spoke. Claude, Antigravity and the OpenAI-compatible
+  adapter read their error event, frame or chunk and do the same; the
+  OpenAI-compatible one marks a failure after the 200 (`inStream`) so `round`
+  can tell it from an HTTP failure its ladder already spent. The Anthropic
+  key adapter already asked again before its first token; it now names an
+  overload (`overloaded_error`, 503, 529) and gives it the overload ladder.
+  Each wait is the existing `retrying` event, now with `kind`; the panel
+  writes "Provider overloaded", "Provider rate limited" or "The reply broke
+  off" before the countdown.
+- **Fallback.** An overload the provider gave up on (`error`, code
+  `overloaded`) moves the turn to the conversation's fallback (D385), like a
+  rate limit, but only after its own retries, where a limit moves at its first
+  wait. `fallbackReason` decides; `asEvents` turns what an adapter throws (the
+  OpenAI-compatible one throws) into that last event, so a thrown overload
+  moves too, and anything else is thrown on as before. The reply is stored
+  with `fallback.reason: 'overloaded'` (the session check takes it) and reads
+  "Answered by the fallback · gpt-5.5 was overloaded".
+
+Checked:
+- **Test** (`stream-retry.test.js`): the kinds, ladders, codes and words; for
+  Codex an overload asked again and given up on after four, text then a
+  failure not asked again, `context_length_exceeded` not asked again, a broken
+  stream asked again, and round two of its own tool loop asked again after
+  round one spoke; Claude's `error` event asked again and said when spent (no
+  empty `done`); Antigravity's error frame and a broken stream; the
+  OpenAI-compatible error chunk, a spent overload thrown as `overloaded`, a
+  broken stream. Mutations of each adapter's check, the "nothing shown" rule,
+  the ladder and the never-again list are each caught.
+- **Test** (`chat-fallback.test.js`): an overload, yielded or thrown, moves to
+  the fallback with reason `overloaded` and no error, after the provider's
+  own `retrying`; without a fallback it is said once; the session check takes
+  the reason. `chat-settings-ui.test.js`: the line says "was overloaded".
+- Updated: a 503 now gets four tries (`retry-rule.test.js`); a page served
+  with a 200 is now asked three times (`openai-tools.test.js`).
+- Related suites (56 files): 1,118 tests, 1,112 passing, 0 failing, 6 skipped.

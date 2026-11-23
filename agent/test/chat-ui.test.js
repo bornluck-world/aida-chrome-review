@@ -1567,7 +1567,9 @@ test('a retry says what it is retrying, and does not call it a rate limit', () =
   const fn = panelJs.slice(panelJs.indexOf("case 'retrying': {"));
   const body = fn.slice(0, fn.indexOf('\n      }'));
   assert.match(body, /showWait\(target\(\)\.wrap, event\.waitMs, \{/);
-  assert.match(body, /lead: event\.status \? `Provider error \$\{event\.status\}`/);
+  assert.match(body, /event\.status \? `Provider error \$\{event\.status\}`/);
+  // A failure inside the stream says what kind it was (D457).
+  assert.match(body, /event\.kind === 'overloaded' \? 'Provider overloaded'/);
   assert.match(body, /attempt \$\{event\.attempt\}/);
   // A 502 is not a rate limit, and saying so would be a sentence that is
   // untrue about what happened.

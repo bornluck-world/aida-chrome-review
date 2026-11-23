@@ -197,7 +197,8 @@ function invalidPatch(body) {
       // it (D385), which the agent writes and a panel saves back unchanged.
       if (m.fallback !== undefined) {
         if (!m.fallback || typeof m.fallback !== 'object' || !isModelRef(m.fallback.from)) return 'message fallback needs the model it moved from';
-        if (m.fallback.reason !== 'rate_limited') return 'message fallback reason must be rate_limited';
+        // Overloaded past its retries moves too (D457).
+        if (m.fallback.reason !== 'rate_limited' && m.fallback.reason !== 'overloaded') return 'message fallback reason must be rate_limited or overloaded';
       }
       // How many rounds of a reply wrote a command record themselves (D456),
       // which the agent writes and a panel saves back unchanged.

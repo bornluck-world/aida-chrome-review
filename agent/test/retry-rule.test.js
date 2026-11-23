@@ -9,7 +9,7 @@ import { createAntigravityProvider } from '../src/providers/antigravity.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { forgetAccess as forgetAntigravity } from '../src/subs/antigravity/auth.js';
 import { forgetAccess as forgetClaude, emailFingerprint } from '../src/subs/claude/auth.js';
-import { attemptsFor, MAX_ATTEMPTS, ONE_RETRY_STATUSES } from '../src/providers/rate-limit.js';
+import { attemptsFor, MAX_ATTEMPTS, ONE_RETRY_STATUSES, OVERLOAD_ATTEMPTS } from '../src/providers/rate-limit.js';
 
 /**
  * One retry rule for the Claude subscription and Antigravity (D279): the
@@ -174,7 +174,8 @@ const geminiOk = () => sse([{
 test('Antigravity retries a 5xx and a dropped connection, which used to end the turn', async (t) => {
   const ag = antigravitySignedIn(t);
   const { sent, events } = await run(ag, {}, [
-    () => json(503, { error: { message: 'unavailable' } }),
+    // `Retry-After: 0`: a 503 is an overload now, and waits 5 s unless told otherwise (D457).
+    () => json(503, { error: { message: 'unavailable' } }, { 'retry-after': '0' }),
     () => { throw new TypeError('fetch failed'); },
     geminiOk,
   ]);
@@ -253,21 +254,24 @@ test('the panel names the model that answered after a fallback, and says why', (
 
 /* ---------- 400, 404 and 422: one retry (D281) ---------- */
 
-test('400, 404 and 422 get one retry; everything else keeps the ladder', () => {
+test('400, 404 and 422 get one retry; 503 and 529 four; everything else keeps the ladder', () => {
   assert.deepEqual([...ONE_RETRY_STATUSES], [400, 404, 422]);
   for (const status of [400, 404, 422]) assert.equal(attemptsFor(status), 2, `${status}: one retry`);
-  for (const status of [401, 403, 408, 429, 500, 502, 503, 529, undefined, null]) {
+  // An overload passes in seconds: 5 s, 10 s, 15 s (D457).
+  for (const status of [503, 529]) assert.equal(attemptsFor(status), OVERLOAD_ATTEMPTS, `${status}: the overload ladder`);
+  for (const status of [401, 403, 408, 429, 500, 502, undefined, null]) {
     assert.equal(attemptsFor(status), MAX_ATTEMPTS, `${status}: the whole ladder`);
   }
 });
 
-test('Claude asks a 400 twice and stops; a 503 still gets three', async (t) => {
+test('Claude asks a 400 twice and stops; a 503 gets four', async (t) => {
   const claude = claudeSignedIn(t);
   const bad = await run(claude, {}, [() => json(400, { error: { message: 'malformed' } })]);
   assert.equal(bad.sent.length, 2, 'the first ask and one retry');
   assert.ok(bad.events.some((e) => e.type === 'error'));
-  const down = await run(claudeSignedIn(t), {}, [() => json(503, { error: { message: 'unavailable' } })]);
-  assert.equal(down.sent.length, MAX_ATTEMPTS);
+  const down = await run(claudeSignedIn(t), {}, [() => json(503, { error: { message: 'unavailable' } }, { 'retry-after': '0' })]);
+  assert.equal(down.sent.length, OVERLOAD_ATTEMPTS);
+  assert.equal(down.events.at(-1).code, 'overloaded', 'what the chat\'s fallback moves on');
 });
 
 test('Antigravity asks a 404 twice and stops', async (t) => {

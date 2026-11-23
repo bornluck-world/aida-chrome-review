@@ -4,7 +4,10 @@ import { accessToken } from '../subs/claude/auth.js';
 import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import {
+  waitForStatus, sleep, tooLong, MAX_ATTEMPTS, OVERLOAD_ATTEMPTS, OVERLOAD_STATUSES, attemptsFor,
+  streamRetryWait, streamFailureCode, streamFailureMessage,
+} from './rate-limit.js';
 import { anthropicToolResult } from './content.js';
 
 const SUB_ID = 'claude';
@@ -458,269 +461,306 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
      * three attempts, a 429 or 529 waiting what the server asks or 15 s then
      * 30 s, anything else 0.4 s then 2 s, a dropped connection included. It
      * retried a 5xx and a limit and nothing else — a dropped connection or a
-     * 4xx ended the turn on the first try.
+     * 4xx ended the turn on the first try. A 529 or 503 is an overload, and
+     * waits 5 s, 10 s, 15 s (D457).
+     *
+     * The outer loop is the ask again after a failure inside the stream
+     * (D457): an SSE \`error\` event, \`overloaded_error\` most of all, which
+     * was not read at all and ended the turn as an empty reply, or a stream
+     * that broke — while nothing of the reply has been shown.
      */
-    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-      let dropped = null;
-      try {
-        res = await fetch('https://api.anthropic.com/v1/messages', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(reqBody),
-          signal,
-        });
-      } catch (err) {
-        if (signal?.aborted) { yield doneEvent('aborted'); return; }
-        dropped = err;
-        res = null;
-      }
-      if (res?.ok) break;
-
-      // An expired or revoked session token: refresh it and send again at
-      // once, the first time. This tested the helper `isApiKey` rather than
-      // its answer, which is always truthy, so it never ran (D279).
-      if (res?.status === 401 && !viaKey && !refreshed) {
-        refreshed = true;
+    for (let streamTry = 0; ; streamTry += 1) {
+      for (let attempt = 0; attempt < OVERLOAD_ATTEMPTS; attempt++) {
+        let dropped = null;
         try {
-          const freshToken = await accessToken({ home, forceRefresh: true, account });
-          if (freshToken && freshToken !== token) {
-            token = freshToken;
-            headers['authorization'] = `Bearer ${freshToken}`;
-            attempt -= 1;
+          res = await fetch('https://api.anthropic.com/v1/messages', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(reqBody),
+            signal,
+          });
+        } catch (err) {
+          if (signal?.aborted) { yield doneEvent('aborted'); return; }
+          dropped = err;
+          res = null;
+        }
+        if (res?.ok) break;
+
+        // An expired or revoked session token: refresh it and send again at
+        // once, the first time. This tested the helper `isApiKey` rather than
+        // its answer, which is always truthy, so it never ran (D279).
+        if (res?.status === 401 && !viaKey && !refreshed) {
+          refreshed = true;
+          try {
+            const freshToken = await accessToken({ home, forceRefresh: true, account });
+            if (freshToken && freshToken !== token) {
+              token = freshToken;
+              headers['authorization'] = `Bearer ${freshToken}`;
+              attempt -= 1;
+              continue;
+            }
+          } catch { /* The refresh failed: the ladder below decides. */ }
+        }
+
+        const limited = res?.status === 429 || res?.status === 529;
+        const last = attempt >= attemptsFor(res?.status) - 1;
+        const wait = last ? null : waitForStatus(res, attempt);
+        if (wait) {
+          yield res?.status === 429
+            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+            : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(dropped ? { message: dropped.message } : {}) };
+          try {
+            await sleep(wait.ms, signal);
             continue;
+          } catch {
+            yield doneEvent('aborted');
+            return;
           }
-        } catch { /* The refresh failed: the ladder below decides. */ }
-      }
+        }
 
-      const limited = res?.status === 429 || res?.status === 529;
-      const last = attempt >= attemptsFor(res?.status) - 1;
-      const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
-      if (wait) {
-        yield limited
-          ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
-          : { type: 'retrying', status: res?.status ?? null, attempt: attempt + 1, waitMs: wait.ms, ...(dropped ? { message: dropped.message } : {}) };
-        try {
-          await sleep(wait.ms, signal);
+        /*
+         * Still limited after the waits: once, on Haiku, and **said** — the
+         * transcript names the model that answered, and a reply from another
+         * model under the one picked is the surprise this used to be (D279).
+         */
+        if (limited && attemptedModel !== HAIKU && !fallbackUsed) {
+          fallbackUsed = true;
+          yield { type: 'model_fallback', from: attemptedModel, to: HAIKU, reason: `HTTP ${res.status}` };
+          attemptedModel = HAIKU;
+          reqBody.model = attemptedModel;
+          const haikuMax = subLimits(account, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
+          if (reqBody.max_tokens > haikuMax) reqBody.max_tokens = haikuMax;
+          attempt = -1; // three attempts of its own
           continue;
-        } catch {
-          yield doneEvent('aborted');
+        }
+
+        if (dropped) {
+          yield errorEvent(new ProviderError('connection_failed', dropped.message));
           return;
         }
+        break;
       }
 
-      /*
-       * Still limited after the waits: once, on Haiku, and **said** — the
-       * transcript names the model that answered, and a reply from another
-       * model under the one picked is the surprise this used to be (D279).
-       */
-      if (limited && attemptedModel !== HAIKU && !fallbackUsed) {
-        fallbackUsed = true;
-        yield { type: 'model_fallback', from: attemptedModel, to: HAIKU, reason: `HTTP ${res.status}` };
-        attemptedModel = HAIKU;
-        reqBody.model = attemptedModel;
-        const haikuMax = subLimits(account, attemptedModel, storeOpts)?.maxOutputTokens ?? 64000;
-        if (reqBody.max_tokens > haikuMax) reqBody.max_tokens = haikuMax;
-        attempt = -1; // three attempts of its own
-        continue;
-      }
-
-      if (dropped) {
-        yield errorEvent(new ProviderError('connection_failed', dropped.message));
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        // Still 401 after the refresh above: the sign-in itself is gone.
+        const expired = res.status === 401 && !viaKey;
+        const message = res.status === 429
+          ? `Anthropic: HTTP 429 — ${attemptedModel} is rate limited and did not clear after ${MAX_ATTEMPTS} attempts${fallbackUsed ? ', on Haiku too' : ''}. ${text.slice(0, 200)}`.trim()
+          : expired
+            ? `Claude sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
+            : `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
+        const code = res.status === 429 ? 'rate_limited' : expired ? 'signin_expired' : OVERLOAD_STATUSES.has(res.status) ? 'overloaded' : 'backend_error';
+        yield errorEvent(new ProviderError(code, message));
         return;
       }
-      break;
-    }
 
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      // Still 401 after the refresh above: the sign-in itself is gone.
-      const expired = res.status === 401 && !viaKey;
-      const message = res.status === 429
-        ? `Anthropic: HTTP 429 — ${attemptedModel} is rate limited and did not clear after ${MAX_ATTEMPTS} attempts${fallbackUsed ? ', on Haiku too' : ''}. ${text.slice(0, 200)}`.trim()
-        : expired
-          ? `Claude sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
-          : `Anthropic: HTTP ${res.status} ${text.slice(0, 200)}`;
-      yield errorEvent(new ProviderError(res.status === 429 ? 'rate_limited' : expired ? 'signin_expired' : 'backend_error', message));
-      return;
-    }
+      // A fallback is said by the `model_fallback` event above, beside the reply.
+      // It was written into the reply itself, where it was saved as something
+      // the model said, sent back to it next turn, and left under Opus's name (D279).
 
-    // A fallback is said by the `model_fallback` event above, beside the reply.
-    // It was written into the reply itself, where it was saved as something
-    // the model said, sent back to it next turn, and left under Opus's name (D279).
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
+      const contentBlocks = [];
+      let currentBlock = null;
+      let stopReason = 'end_turn';
+      /*
+       * Whether the model reasoned, and whether it said any of it.
+       *
+       * A block that arrives signed and empty is a model that thought in
+       * silence, and from the panel that is indistinguishable from one that did
+       * not think at all — which is precisely the confusion that cost a live API
+       * capture to settle. Told apart here, and said once at the end of the
+       * block rather than guessed at above.
+       */
+      let reasoned = false;
+      let reasonedAloud = false;
+      let usage = { input_tokens: 0, output_tokens: 0, reported: false };
+      // Whether this ask has shown anything, and what failed inside it (D457).
+      let spoke = false;
+      let failure = null;
 
-    const contentBlocks = [];
-    let currentBlock = null;
-    let stopReason = 'end_turn';
-    /*
-     * Whether the model reasoned, and whether it said any of it.
-     *
-     * A block that arrives signed and empty is a model that thought in
-     * silence, and from the panel that is indistinguishable from one that did
-     * not think at all — which is precisely the confusion that cost a live API
-     * capture to settle. Told apart here, and said once at the end of the
-     * block rather than guessed at above.
-     */
-    let reasoned = false;
-    let reasonedAloud = false;
-    let usage = { input_tokens: 0, output_tokens: 0, reported: false };
+      try {
+        read: while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
 
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() || '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data: ')) continue;
-          try {
-            const data = JSON.parse(trimmed.slice(6));
-            if (data.type === 'message_start') {
-              if (data.message?.usage) {
-                const u = data.message.usage;
-                if (Number.isFinite(u.input_tokens)) usage.input_tokens = u.input_tokens;
-                if (Number.isFinite(u.output_tokens)) usage.output_tokens = u.output_tokens;
-                if (Number.isFinite(u.cache_creation_input_tokens)) usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
-                if (Number.isFinite(u.cache_read_input_tokens)) usage.cache_read_input_tokens = u.cache_read_input_tokens;
-                usage.reported = true;
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data: ')) continue;
+            try {
+              const data = JSON.parse(trimmed.slice(6));
+              if (data.type === 'error') {
+                const failed = data.error ?? {};
+                failure = { code: failed.type ?? 'api_error', message: failed.message ?? 'the response failed' };
+                break read;
               }
-            } else if (data.type === 'content_block_start') {
-              if (data.content_block?.type === 'tool_use') {
-                currentBlock = {
-                  type: 'tool_use',
-                  id: data.content_block.id,
-                  name: data.content_block.name,
-                  inputJson: '',
-                };
-              } else if (data.content_block?.type === 'text') {
-                currentBlock = { type: 'text', text: data.content_block.text ?? '' };
-              } else if (data.content_block?.type === 'thinking') {
-                currentBlock = {
-                  type: 'thinking',
-                  thinking: data.content_block.thinking ?? '',
-                  signature: data.content_block.signature ?? '',
-                };
-              }
-            } else if (data.type === 'content_block_delta') {
-              if (data.delta?.type === 'text_delta' || data.delta?.text) {
-                const text = data.delta.text ?? '';
-                if (currentBlock && currentBlock.type === 'text') {
-                  currentBlock.text += text;
+              if (data.type === 'message_start') {
+                if (data.message?.usage) {
+                  const u = data.message.usage;
+                  if (Number.isFinite(u.input_tokens)) usage.input_tokens = u.input_tokens;
+                  if (Number.isFinite(u.output_tokens)) usage.output_tokens = u.output_tokens;
+                  if (Number.isFinite(u.cache_creation_input_tokens)) usage.cache_creation_input_tokens = u.cache_creation_input_tokens;
+                  if (Number.isFinite(u.cache_read_input_tokens)) usage.cache_read_input_tokens = u.cache_read_input_tokens;
+                  usage.reported = true;
                 }
-                yield textEvent(text);
-              } else if (data.delta?.type === 'thinking_delta' || data.delta?.thinking) {
-                const thinking = data.delta.thinking ?? '';
-                if (currentBlock && currentBlock.type === 'thinking') {
-                  currentBlock.thinking += thinking;
-                }
-                if (thinking) reasonedAloud = true;
-                yield thinkingEvent(thinking);
-              } else if (data.delta?.type === 'signature_delta' || data.delta?.signature) {
-                const sig = data.delta.signature ?? '';
-                if (currentBlock && currentBlock.type === 'thinking') {
-                  currentBlock.signature = (currentBlock.signature || '') + sig;
-                }
-              } else if (data.delta?.type === 'input_json_delta' || data.delta?.partial_json) {
-                if (currentBlock && currentBlock.type === 'tool_use') {
-                  currentBlock.inputJson += (data.delta.partial_json ?? '');
-                }
-              }
-            } else if (data.type === 'content_block_stop') {
-              if (currentBlock) {
-                if (currentBlock.type === 'tool_use') {
-                  let input = {};
-                  try {
-                    input = currentBlock.inputJson ? JSON.parse(currentBlock.inputJson) : {};
-                  } catch {
-                    input = {};
-                  }
-                  const block = {
+              } else if (data.type === 'content_block_start') {
+                if (data.content_block?.type === 'tool_use') {
+                  currentBlock = {
                     type: 'tool_use',
-                    id: currentBlock.id,
-                    name: currentBlock.name,
-                    input,
+                    id: data.content_block.id,
+                    name: data.content_block.name,
+                    inputJson: '',
                   };
-                  contentBlocks.push(block);
-                  yield { type: 'tool_use', id: block.id, name: block.name, input: block.input };
-                } else if (currentBlock.type === 'text') {
-                  contentBlocks.push({ type: 'text', text: currentBlock.text });
-                } else if (currentBlock.type === 'thinking') {
-                  const block = {
+                } else if (data.content_block?.type === 'text') {
+                  currentBlock = { type: 'text', text: data.content_block.text ?? '' };
+                } else if (data.content_block?.type === 'thinking') {
+                  currentBlock = {
                     type: 'thinking',
-                    thinking: currentBlock.thinking,
+                    thinking: data.content_block.thinking ?? '',
+                    signature: data.content_block.signature ?? '',
                   };
-                  if (currentBlock.signature) {
-                    block.signature = currentBlock.signature;
+                }
+              } else if (data.type === 'content_block_delta') {
+                if (data.delta?.type === 'text_delta' || data.delta?.text) {
+                  const text = data.delta.text ?? '';
+                  if (currentBlock && currentBlock.type === 'text') {
+                    currentBlock.text += text;
                   }
-                  contentBlocks.push(block);
-                  reasoned = true;
-                  /*
-                   * Once, at the end of the first silent block — saying it per
-                   * block would write the same line three times in a turn that
-                   * reasoned three times and showed none of it.
-                   *
-                   * And only where words were asked for. On the `none` rung
-                   * the request deliberately carries no `display`, so every
-                   * block is empty by arrangement: remarking on it would put a
-                   * box on screen on exactly the rung that exists to have none.
-                   */
-                  if (!reasonedAloud && wantsReasoning) {
-                    reasonedAloud = true;
-                    yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
+                  spoke = true;
+                  yield textEvent(text);
+                } else if (data.delta?.type === 'thinking_delta' || data.delta?.thinking) {
+                  const thinking = data.delta.thinking ?? '';
+                  if (currentBlock && currentBlock.type === 'thinking') {
+                    currentBlock.thinking += thinking;
+                  }
+                  if (thinking) reasonedAloud = true;
+                  spoke = true;
+                  yield thinkingEvent(thinking);
+                } else if (data.delta?.type === 'signature_delta' || data.delta?.signature) {
+                  const sig = data.delta.signature ?? '';
+                  if (currentBlock && currentBlock.type === 'thinking') {
+                    currentBlock.signature = (currentBlock.signature || '') + sig;
+                  }
+                } else if (data.delta?.type === 'input_json_delta' || data.delta?.partial_json) {
+                  if (currentBlock && currentBlock.type === 'tool_use') {
+                    currentBlock.inputJson += (data.delta.partial_json ?? '');
                   }
                 }
-                currentBlock = null;
+              } else if (data.type === 'content_block_stop') {
+                if (currentBlock) {
+                  if (currentBlock.type === 'tool_use') {
+                    let input = {};
+                    try {
+                      input = currentBlock.inputJson ? JSON.parse(currentBlock.inputJson) : {};
+                    } catch {
+                      input = {};
+                    }
+                    const block = {
+                      type: 'tool_use',
+                      id: currentBlock.id,
+                      name: currentBlock.name,
+                      input,
+                    };
+                    contentBlocks.push(block);
+                    spoke = true;
+                    yield { type: 'tool_use', id: block.id, name: block.name, input: block.input };
+                  } else if (currentBlock.type === 'text') {
+                    contentBlocks.push({ type: 'text', text: currentBlock.text });
+                  } else if (currentBlock.type === 'thinking') {
+                    const block = {
+                      type: 'thinking',
+                      thinking: currentBlock.thinking,
+                    };
+                    if (currentBlock.signature) {
+                      block.signature = currentBlock.signature;
+                    }
+                    contentBlocks.push(block);
+                    reasoned = true;
+                    /*
+                     * Once, at the end of the first silent block — saying it per
+                     * block would write the same line three times in a turn that
+                     * reasoned three times and showed none of it.
+                     *
+                     * And only where words were asked for. On the `none` rung
+                     * the request deliberately carries no `display`, so every
+                     * block is empty by arrangement: remarking on it would put a
+                     * box on screen on exactly the rung that exists to have none.
+                     */
+                    if (!reasonedAloud && wantsReasoning) {
+                      reasonedAloud = true;
+                      spoke = true;
+                      yield thinkingEvent('', 'Reasoned \u2014 no summary returned.');
+                    }
+                  }
+                  currentBlock = null;
+                }
+              } else if (data.type === 'message_delta') {
+                if (data.delta?.stop_reason) {
+                  stopReason = data.delta.stop_reason;
+                }
+                if (data.usage) {
+                  if (Number.isFinite(data.usage.output_tokens)) usage.output_tokens = data.usage.output_tokens;
+                  if (Number.isFinite(data.usage.input_tokens)) usage.input_tokens = data.usage.input_tokens;
+                  if (Number.isFinite(data.usage.cache_creation_input_tokens)) usage.cache_creation_input_tokens = data.usage.cache_creation_input_tokens;
+                  if (Number.isFinite(data.usage.cache_read_input_tokens)) usage.cache_read_input_tokens = data.usage.cache_read_input_tokens;
+                  usage.reported = true;
+                }
               }
-            } else if (data.type === 'message_delta') {
-              if (data.delta?.stop_reason) {
-                stopReason = data.delta.stop_reason;
-              }
-              if (data.usage) {
-                if (Number.isFinite(data.usage.output_tokens)) usage.output_tokens = data.usage.output_tokens;
-                if (Number.isFinite(data.usage.input_tokens)) usage.input_tokens = data.usage.input_tokens;
-                if (Number.isFinite(data.usage.cache_creation_input_tokens)) usage.cache_creation_input_tokens = data.usage.cache_creation_input_tokens;
-                if (Number.isFinite(data.usage.cache_read_input_tokens)) usage.cache_read_input_tokens = data.usage.cache_read_input_tokens;
-                usage.reported = true;
-              }
-            }
-          } catch {}
-        }
-      }
-      const finalUsage = usage.reported
-        ? {
-            /*
-             * The whole prompt, cached parts included.
-             *
-             * Anthropic's `input_tokens` is only what was *not* read from or
-             * written to the cache, so once caching works it collapses to the
-             * last few hundred tokens of a turn. The panel's context meter and
-             * its auto-compaction read `prompt_tokens` as the prompt's size: a
-             * conversation 100,000 tokens deep would have read as nearly
-             * empty and never compacted. `input_tokens` stays Anthropic's own,
-             * for the gateway's Claude Code clients, which read it that way.
-             */
-            prompt_tokens: usage.input_tokens
-              + (usage.cache_creation_input_tokens ?? 0)
-              + (usage.cache_read_input_tokens ?? 0),
-            completion_tokens: usage.output_tokens,
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            ...(usage.cache_creation_input_tokens ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
-            ...(usage.cache_read_input_tokens ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+            } catch {}
           }
-        : null;
-      yield { ...doneEvent(stopReason, finalUsage), content: contentBlocks };
-    } catch (err) {
-      if (signal?.aborted) { yield doneEvent('aborted'); return; }
-      yield errorEvent(new ProviderError('connection_failed', err.message));
-    } finally {
-      reader.releaseLock();
+        }
+        if (!failure) {
+          const finalUsage = usage.reported
+            ? {
+                /*
+                 * The whole prompt, cached parts included.
+                 *
+                 * Anthropic's `input_tokens` is only what was *not* read from or
+                 * written to the cache, so once caching works it collapses to the
+                 * last few hundred tokens of a turn. The panel's context meter and
+                 * its auto-compaction read `prompt_tokens` as the prompt's size: a
+                 * conversation 100,000 tokens deep would have read as nearly
+                 * empty and never compacted. `input_tokens` stays Anthropic's own,
+                 * for the gateway's Claude Code clients, which read it that way.
+                 */
+                prompt_tokens: usage.input_tokens
+                  + (usage.cache_creation_input_tokens ?? 0)
+                  + (usage.cache_read_input_tokens ?? 0),
+                completion_tokens: usage.output_tokens,
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                ...(usage.cache_creation_input_tokens ? { cache_creation_input_tokens: usage.cache_creation_input_tokens } : {}),
+                ...(usage.cache_read_input_tokens ? { cache_read_input_tokens: usage.cache_read_input_tokens } : {}),
+              }
+            : null;
+          yield { ...doneEvent(stopReason, finalUsage), content: contentBlocks };
+        }
+      } catch (err) {
+        if (signal?.aborted) { yield doneEvent('aborted'); return; }
+        failure = { code: 'connection_failed', message: err.message, dropped: true };
+      } finally {
+        reader.releaseLock();
+      }
+
+      if (!failure) return;
+      const again = spoke ? null : streamRetryWait(failure, streamTry);
+      if (!again) {
+        yield errorEvent(new ProviderError(streamFailureCode(failure), streamFailureMessage('Claude', failure, { spoke, tries: streamTry + 1 })));
+        return;
+      }
+      yield { type: 'retrying', status: null, kind: again.kind, attempt: streamTry + 1, waitMs: again.ms, message: failure.message };
+      try {
+        await sleep(again.ms, signal);
+      } catch {
+        yield doneEvent('aborted');
+        return;
+      }
     }
   }
 

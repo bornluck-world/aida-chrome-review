@@ -1409,13 +1409,38 @@ besides the one it chats with, kept on the conversation like its other settings
   of that turn runs on it at once, without waiting the limit out, from the
   round that was limited, at the fallback's own default effort. The reply is
   stamped with the fallback and says "Answered by the fallback · gpt-5.5 was
-  rate-limited". Once per turn; the next turn starts on the conversation's own
-  model again. A round that has already written something is not moved, and
-  nothing else (no credit, a server error, a refused key) moves a turn
+  rate-limited". An overload moves it too, but only once its own retries are
+  spent, and the reply says "was overloaded" ([D457](SUMMARIZE.md#d457)).
+  Once per turn; the next turn starts on the conversation's own model again.
+  A round that has already written something is not moved, and nothing else
+  (no credit, another server error, a refused key) moves a turn
   ([D386](SUMMARIZE.md#d386)).
 
 A choice whose model has since been unticked stays shown as "no longer ticked",
 and the line under it says it isn't used.
+
+### When a provider fails
+
+Every provider (the Codex, Claude and Antigravity sign-ins, API keys, and
+OpenAI-compatible endpoints such as OpenRouter) asks again on its own; the
+turn shows the wait as a countdown on the reply ([D457](SUMMARIZE.md#d457)):
+
+| What failed | Tries in all | Waits between |
+|---|---|---|
+| Rate limit (HTTP 429) | 3 | what the server asks, or 15 s, 30 s; over 10 min is said, not waited |
+| Overloaded: HTTP 503 or 529, or the stream saying so (Codex's "servers are currently overloaded", Claude's `overloaded_error`, a Gemini or OpenRouter error frame) | 4 | 5 s, 10 s, 15 s, or what the server asks |
+| HTTP 400, 404, 422 | 2 | 0.4 s |
+| Any other HTTP 4xx or 5xx | 3 | 0.4 s, 2 s |
+| No connection, or a stream that broke, came back empty or was a web page | 3 | 0.4 s, 2 s |
+
+A failure inside the stream is asked again only while that round has shown
+nothing: once its words, reasoning or a tool call are on screen, asking again
+would say them twice, so the turn ends with "… stopped mid-reply — send again".
+Codex runs its own tool rounds, so a later round is still asked again when an
+earlier one has already spoken. Never asked again: a conversation too long for
+the model, no quota or credit, a refused key, a refusal. A sign-in whose token
+has expired is refreshed and sent again at once; the Claude sign-in still
+limited after its tries moves to Haiku, once.
 
 ### Agents
 

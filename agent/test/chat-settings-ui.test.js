@@ -299,6 +299,10 @@ test('a reply the fallback answered says so over its words, once, and names what
   assert.equal(wrap.children.indexOf(lines[0]), 1, 'above the words');
   assert.equal(lines[0].textContent, 'Answered by the fallback · gpt-5.5 was rate-limited');
   assert.match(lines[0].title, /^shown:openai-o · gpt-5\.5 was rate-limited/);
+  // Overloaded past its retries says that instead (D457).
+  const busy = { wrap: new Node('div'), bubble: new Node('div') };
+  h.markFallback(busy, { from: { provider: 'openai-o', model: 'gpt-5.5' }, reason: 'overloaded' });
+  assert.equal(busy.wrap.children[0].textContent, 'Answered by the fallback · gpt-5.5 was overloaded');
   h.markFallback({ wrap: new Node('div'), bubble: new Node('div') }, null);
   // The event, the snapshot, the saved record and a reopened transcript all carry it.
   assert.match(panelJs, /case 'fallback':[\s\S]{0,400}markFallback\(first, turnFallback\)/);

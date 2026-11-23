@@ -195,4 +195,36 @@ test('the fallback is the conversation\'s while its provider offers it; a reply\
   assert.equal((await call('PATCH', `/sessions/${id}`, line({ from: { provider: 'main', model: 'main-1' }, reason: 'rate_limited' }))).status, 200);
   assert.equal((await call('PATCH', `/sessions/${id}`, line({ from: { provider: 'main' }, reason: 'rate_limited' }))).status, 400);
   assert.equal((await call('PATCH', `/sessions/${id}`, line({ from: { provider: 'main', model: 'm' }, reason: 'slow' }))).status, 400);
+  assert.equal((await call('PATCH', `/sessions/${id}`, line({ from: { provider: 'main', model: 'main-1' }, reason: 'overloaded' }))).status, 200, 'D457');
+});
+
+test('an overload given up on moves to the fallback too, yielded or thrown, and the reply says it was overloaded (D457)', async (t) => {
+  // Not at the first wait, as a limit does: the provider's own 5 s, 10 s, 15 s
+  // run first, and only the error that ends them moves the turn.
+  const retrying = { type: 'retrying', kind: 'overloaded', status: null, waitMs: 1, attempt: 1 };
+  const over = errorEvent(new ProviderError('overloaded', 'Main is overloaded, still after 4 tries.'));
+  for (const script of [[retrying, over], [retrying, new ProviderError('overloaded', 'thrown, as the OpenAI-compatible adapter does')]]) {
+    const main = scripted('main', 'main-1', [script]);
+    const spare = scripted('spare', 'spare-1', [said('from the spare')]);
+    const { agent, conversation, reply } = await agentWith(t, main, spare);
+    const id = await conversation({ provider: 'spare', model: 'spare-1' });
+    const events = await collect(agent, ask(id));
+    assert.equal(spare.asked.length, 1);
+    assert.ok(events.some((e) => e.type === 'retrying'), 'the provider\'s own wait is still shown');
+    assert.equal(events.find((e) => e.type === 'fallback').reason, 'overloaded');
+    assert.equal(events.some((e) => e.type === 'error'), false);
+    assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'from the spare');
+    assert.deepEqual((await reply(id)).fallback, { from: { provider: 'main', model: 'main-1' }, reason: 'overloaded' });
+  }
+});
+
+test('an overload with no fallback set is said, once, whether yielded or thrown (D457)', async (t) => {
+  for (const ending of [errorEvent(new ProviderError('overloaded', 'busy')), new ProviderError('overloaded', 'busy')]) {
+    const main = scripted('main', 'main-1', [[ending]]);
+    const { agent, conversation } = await agentWith(t, main);
+    const events = await collect(agent, ask(await conversation()));
+    const errors = events.filter((e) => e.type === 'error');
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].code, 'overloaded');
+  }
 });

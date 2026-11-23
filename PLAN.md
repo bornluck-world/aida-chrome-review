@@ -16,6 +16,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Retry on overload — 2026-11-23
+
+Settled in [D457](SUMMARIZE.md#d457). Every provider now asks again a failure
+inside its stream (Codex "overloaded", Claude's `error` event, Gemini and
+OpenRouter error frames, a broken or empty stream) while the round has shown
+nothing. An overload, in the stream or as HTTP 503/529, waits 5 s, 10 s, 15 s;
+once spent it moves the turn to the conversation's fallback. Not yet seen
+live against a real overload.
+
 ### Made-up command results — 2026-11-23
 
 Settled in [D456](SUMMARIZE.md#d456). A reply's `[ran]` record leads the next

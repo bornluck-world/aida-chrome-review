@@ -3,7 +3,9 @@ import { anthropicToolResult, flatten } from './content.js';
 import {
   ProviderError, textEvent, thinkingEvent, doneEvent, retryableStatus, describeHttpError,
 } from './base.js';
-import { waitFor, retryWaitFor, sleep, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import {
+  waitFor, retryWaitFor, overloadWaitFor, sleep, OVERLOAD_ATTEMPTS, OVERLOAD_STATUSES, attemptsFor,
+} from './rate-limit.js';
 
 const DEFAULT_MODEL = 'claude-opus-5';
 // Streaming, so HTTP timeouts aren't the constraint — give the model room.
@@ -170,11 +172,15 @@ export function createAnthropicProvider({ name, config, apiKey }) {
    */
   function nextWait(failure, err, attempt) {
     if (!failure.retryable) return null;
-    if (attempt >= attemptsFor(err?.status) - 1) return null;
+    // An overload — 529, 503, or `overloaded_error` inside the stream —
+    // waits 5 s, 10 s, 15 s (D457).
+    const overloaded = failure.code === 'overloaded';
+    if (attempt >= (overloaded ? OVERLOAD_ATTEMPTS : attemptsFor(err?.status)) - 1) return null;
     // The SDK hands its headers back on the error. On a version where they are
     // a plain object rather than a `Headers`, `retryAfterMs` finds no `get`
     // and falls through to the blind wait, which is the right answer anyway.
     const from = { headers: err?.headers };
+    if (overloaded) return overloadWaitFor(from, attempt);
     return failure.code === 'rate_limited'
       ? waitFor(from, attempt)
       : retryWaitFor(from, attempt);
@@ -203,6 +209,11 @@ function normalize(err) {
   if (err?.name === 'AbortError') return new ProviderError('aborted', 'Stream aborted.');
 
   const status = err?.status;
+  // The SDK carries the body on the error: `{ type: 'error', error: { type } }`.
+  const type = err?.error?.error?.type ?? err?.error?.type;
+  if (OVERLOAD_STATUSES.has(status) || type === 'overloaded_error') {
+    return new ProviderError('overloaded', `Anthropic is overloaded${typeof status === 'number' ? ` (HTTP ${status})` : ''}.`, { retryable: true });
+  }
   if (status === 401) return new ProviderError('unauthorized', 'API key rejected.');
   if (status === 403) return new ProviderError('forbidden', 'API key lacks access to this model.');
   if (status === 404) return new ProviderError('unknown_model', 'Model not found for this key.');

@@ -7,7 +7,10 @@ import { DEFAULT_EFFORT, EFFORTS } from '../subs/codex/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import {
+  waitForStatus, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, OVERLOAD_ATTEMPTS, OVERLOAD_STATUSES, attemptsFor,
+  streamRetryWait, streamFailureCode, streamFailureMessage,
+} from './rate-limit.js';
 import { compactResponsesTools, compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { promptCacheKeyFor } from '../sessions/keys.js';
@@ -398,183 +401,216 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           reqBody.reasoning = summaryRefused ? { effort } : { effort, summary: 'auto' };
         }
 
+        /*
+         * The round's ask, and the ask again after a failure inside its stream
+         * (D457): \`response.failed\` saying overloaded, or a stream that broke,
+         * while the round has shown nothing yet. Each round of Codex's own tool
+         * loop is asked again on its own, so round five is retried even though
+         * round one has already spoken.
+         */
         let res;
-        let spentText = null;
-        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-          spentText = null;
-          try {
-            res = await fetch(responsesUrl, {
-              method: 'POST',
-              headers,
-              body: JSON.stringify(reqBody),
-              signal,
-            });
-          } catch (err) {
-            if (signal?.aborted) { yield doneEvent('aborted'); return; }
-            if (attempt >= MAX_ATTEMPTS - 1) {
-              yield errorEvent(new ProviderError('connection_failed', err.message));
+        let currentCalls;
+        let roundUsage;
+        for (let streamTry = 0; ; streamTry += 1) {
+          let spentText = null;
+          for (let attempt = 0; attempt < OVERLOAD_ATTEMPTS; attempt++) {
+            spentText = null;
+            try {
+              res = await fetch(responsesUrl, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify(reqBody),
+                signal,
+              });
+            } catch (err) {
+              if (signal?.aborted) { yield doneEvent('aborted'); return; }
+              if (attempt >= MAX_ATTEMPTS - 1) {
+                yield errorEvent(new ProviderError('connection_failed', err.message));
+                return;
+              }
+              // A connection that never landed: the shared ladder, said, as the
+              // other subscriptions do. It waited 0.4 s twice with no word, so
+              // the turn sat still and then failed.
+              const wait = retryWaitFor(null, attempt);
+              yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+              try {
+                await sleep(wait.ms, signal);
+              } catch {
+                yield doneEvent('aborted');
+                return;
+              }
+              continue;
+            }
+
+            if (res.ok) break;
+
+            // A platform key's refusals that trying again cannot mend (D379).
+            if (platform && [400, 401, 403, 429].includes(res.status)) {
+              spentText = await res.text().catch(() => '');
+              if (res.status === 400 && !summaryRefused && reqBody.reasoning?.summary && /summar/i.test(spentText) && /verif/i.test(spentText)) {
+                // An unverified organization may not have reasoning summaries:
+                // asked without, at once, and never again from this provider.
+                summaryRefused = true;
+                delete reqBody.reasoning.summary;
+                attempt -= 1;
+                continue;
+              }
+              if (res.status === 401 || res.status === 403) {
+                yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${errorText(spentText)}`));
+                return;
+              }
+              if (res.status === 429 && outOfCredit(spentText)) {
+                yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the API organization has no credit left (${errorText(spentText)}). Check Billing → Credit grants on platform.openai.com.`));
+                return;
+              }
+            }
+
+            if (!platform && res.status === 401 && attempt === 0) {
+              try {
+                const freshToken = await accessToken({ home, forceRefresh: true, account });
+                if (freshToken && freshToken !== token) {
+                  token = freshToken;
+                  headers.authorization = `Bearer ${freshToken}`;
+                  continue;
+                }
+              } catch {}
+            }
+
+            const limited = res.status === 429;
+            const wait = waitForStatus(res, attempt);
+            if (!wait || attempt >= attemptsFor(res.status) - 1) {
+              const text = spentText ?? await res.text().catch(() => '');
+              const how = limited ? tooLong(res) : null;
+              // Still 401 after the refresh above: the sign-in itself is gone,
+              // and the way back is on the Subs tab, not in trying again.
+              const expired = res.status === 401;
+              const msg = how
+                ? `${who()} is rate limited for ${how}. Try again later.`
+                : expired
+                  ? `Codex sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
+                  : `${who()}: HTTP ${res.status} ${text.slice(0, 200)}`;
+              const code = limited ? 'rate_limited' : expired ? 'signin_expired' : OVERLOAD_STATUSES.has(res.status) ? 'overloaded' : 'backend_error';
+              yield errorEvent(new ProviderError(code, msg));
               return;
             }
-            // A connection that never landed: the shared ladder, said, as the
-            // other subscriptions do. It waited 0.4 s twice with no word, so
-            // the turn sat still and then failed.
-            const wait = retryWaitFor(null, attempt);
-            yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+
+            yield limited
+              ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+              : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
             try {
               await sleep(wait.ms, signal);
             } catch {
               yield doneEvent('aborted');
               return;
             }
-            continue;
           }
 
-          if (res.ok) break;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          currentCalls = [];
+          roundUsage = null;
+          // Whether this ask has shown anything, and what failed inside it.
+          let spoke = false;
+          let failure = null;
 
-          // A platform key's refusals that trying again cannot mend (D379).
-          if (platform && [400, 401, 403, 429].includes(res.status)) {
-            spentText = await res.text().catch(() => '');
-            if (res.status === 400 && !summaryRefused && reqBody.reasoning?.summary && /summar/i.test(spentText) && /verif/i.test(spentText)) {
-              // An unverified organization may not have reasoning summaries:
-              // asked without, at once, and never again from this provider.
-              summaryRefused = true;
-              delete reqBody.reasoning.summary;
-              attempt -= 1;
-              continue;
-            }
-            if (res.status === 401 || res.status === 403) {
-              yield errorEvent(new ProviderError('key_refused', `${who()} was refused (HTTP ${res.status}): replace it on Model → Keys. ${errorText(spentText)}`));
-              return;
-            }
-            if (res.status === 429 && outOfCredit(spentText)) {
-              yield errorEvent(new ProviderError('credits_exhausted', `${who()}: the API organization has no credit left (${errorText(spentText)}). Check Billing → Credit grants on platform.openai.com.`));
-              return;
-            }
-          }
+          try {
+            read: while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
 
-          if (!platform && res.status === 401 && attempt === 0) {
-            try {
-              const freshToken = await accessToken({ home, forceRefresh: true, account });
-              if (freshToken && freshToken !== token) {
-                token = freshToken;
-                headers.authorization = `Bearer ${freshToken}`;
-                continue;
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data: ')) continue;
+                const payload = trimmed.slice(6);
+                if (payload === '[DONE]') break;
+                try {
+                  const data = JSON.parse(payload);
+                  const item = data.item || data.output_item;
+
+                  if (data.type === 'response.done' || data.type === 'response.completed') {
+                    const u = data.response?.usage || data.usage;
+                    if (u) {
+                      // `input_tokens_details`, plural, as codex.exe's own
+                      // `ResponseCompletedUsage` reads it; this read the
+                      // singular, so a cached prefix was never seen (D276).
+                      // `input_tokens` is the whole prompt, the cache a
+                      // breakdown inside it.
+                      const details = u.input_tokens_details ?? u.input_token_details;
+                      roundUsage = {
+                        prompt_tokens: u.input_tokens ?? u.prompt_tokens,
+                        completion_tokens: u.output_tokens ?? u.completion_tokens,
+                        total_tokens: u.total_tokens,
+                        input_tokens_details: details,
+                        output_tokens_details: u.output_tokens_details ?? u.output_token_details,
+                        ...(Number.isFinite(details?.cached_tokens) ? { cache_read_input_tokens: details.cached_tokens } : {}),
+                        ...(Number.isFinite(details?.cache_write_tokens) ? { cache_creation_input_tokens: details.cache_write_tokens } : {}),
+                      };
+                    }
+                  } else if (data.type === 'response.failed' || data.type === 'error') {
+                    // A response that failed after the stream opened (D434): too
+                    // long for the window (`context_length_exceeded`) arrives
+                    // here, and ignoring it read as a reply that said nothing.
+                    // Overloaded, too, which is asked again below (D457).
+                    const failed = data.response?.error ?? data.error ?? {};
+                    const code = typeof failed.code === 'string' && failed.code ? failed.code
+                      : typeof failed.type === 'string' && failed.type ? failed.type : 'backend_error';
+                    failure = { code, message: failed.message ?? 'the response failed' };
+                    break read;
+                  } else if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
+                    spoke = true;
+                    yield thinkingEvent(data.delta);
+                  } else if (data.type === 'response.output_text.delta' && data.delta) {
+                    spoke = true;
+                    yield textEvent(data.delta);
+                  } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
+                    spoke = true;
+                    yield textEvent(data.delta.text);
+                  } else if (data.type === 'response.output_item.added' && item?.type === 'function_call') {
+                    currentCalls.push({
+                      id: item.id || `fc_${currentCalls.length}`,
+                      call_id: item.call_id || item.id,
+                      name: item.name,
+                      arguments: item.arguments || '',
+                    });
+                  } else if (data.type === 'response.function_call_arguments.delta') {
+                    const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
+                    if (target) target.arguments += (data.delta || '');
+                  } else if (data.type === 'response.function_call_arguments.done') {
+                    const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
+                    if (target && data.arguments) target.arguments = data.arguments;
+                  } else if (data.type === 'response.output_item.done' && item?.type === 'function_call') {
+                    const target = currentCalls.find((c) => c.id === item.id || c.call_id === item.call_id);
+                    if (target && item.arguments) {
+                      target.arguments = item.arguments;
+                    }
+                  }
+                } catch {}
               }
-            } catch {}
+            }
+          } catch (err) {
+            if (signal?.aborted) { yield doneEvent('aborted'); return; }
+            failure = { code: 'connection_failed', message: err.message, dropped: true };
+          } finally {
+            reader.releaseLock();
           }
 
-          const limited = res.status === 429;
-          const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
-          if (!wait || attempt >= attemptsFor(res.status) - 1) {
-            const text = spentText ?? await res.text().catch(() => '');
-            const how = limited ? tooLong(res) : null;
-            // Still 401 after the refresh above: the sign-in itself is gone,
-            // and the way back is on the Subs tab, not in trying again.
-            const expired = res.status === 401;
-            const msg = how
-              ? `${who()} is rate limited for ${how}. Try again later.`
-              : expired
-                ? `Codex sign-in expired: Refetch, or sign in again, on the Subs tab. (HTTP 401 ${text.slice(0, 200)})`
-                : `${who()}: HTTP ${res.status} ${text.slice(0, 200)}`;
-            yield errorEvent(new ProviderError(limited ? 'rate_limited' : expired ? 'signin_expired' : 'backend_error', msg));
+          if (!failure) break;
+          const again = spoke ? null : streamRetryWait(failure, streamTry);
+          if (!again) {
+            yield errorEvent(new ProviderError(streamFailureCode(failure), streamFailureMessage(who(), failure, { spoke, tries: streamTry + 1 })));
             return;
           }
-
-          yield limited
-            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
-            : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
+          yield { type: 'retrying', status: null, kind: again.kind, attempt: streamTry + 1, waitMs: again.ms, message: failure.message };
           try {
-            await sleep(wait.ms, signal);
+            await sleep(again.ms, signal);
           } catch {
             yield doneEvent('aborted');
             return;
           }
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        const currentCalls = [];
-        let roundUsage = null;
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data: ')) continue;
-              const payload = trimmed.slice(6);
-              if (payload === '[DONE]') break;
-              try {
-                const data = JSON.parse(payload);
-                const item = data.item || data.output_item;
-
-                if (data.type === 'response.done' || data.type === 'response.completed') {
-                  const u = data.response?.usage || data.usage;
-                  if (u) {
-                    // `input_tokens_details`, plural, as codex.exe's own
-                    // `ResponseCompletedUsage` reads it; this read the
-                    // singular, so a cached prefix was never seen (D276).
-                    // `input_tokens` is the whole prompt, the cache a
-                    // breakdown inside it.
-                    const details = u.input_tokens_details ?? u.input_token_details;
-                    roundUsage = {
-                      prompt_tokens: u.input_tokens ?? u.prompt_tokens,
-                      completion_tokens: u.output_tokens ?? u.completion_tokens,
-                      total_tokens: u.total_tokens,
-                      input_tokens_details: details,
-                      output_tokens_details: u.output_tokens_details ?? u.output_token_details,
-                      ...(Number.isFinite(details?.cached_tokens) ? { cache_read_input_tokens: details.cached_tokens } : {}),
-                      ...(Number.isFinite(details?.cache_write_tokens) ? { cache_creation_input_tokens: details.cache_write_tokens } : {}),
-                    };
-                  }
-                } else if (data.type === 'response.failed' || data.type === 'error') {
-                  // A response that failed after the stream opened (D434): too
-                  // long for the window (`context_length_exceeded`) arrives
-                  // here, and ignoring it read as a reply that said nothing.
-                  const failed = data.response?.error ?? data.error ?? {};
-                  const code = typeof failed.code === 'string' && failed.code ? failed.code : 'backend_error';
-                  yield errorEvent(new ProviderError(code, `${who()}: ${failed.message ?? 'the response failed'} (${code})`));
-                  return;
-                } else if (data.type === 'response.reasoning_summary_text.delta' && data.delta) {
-                  yield thinkingEvent(data.delta);
-                } else if (data.type === 'response.output_text.delta' && data.delta) {
-                  yield textEvent(data.delta);
-                } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
-                  yield textEvent(data.delta.text);
-                } else if (data.type === 'response.output_item.added' && item?.type === 'function_call') {
-                  currentCalls.push({
-                    id: item.id || `fc_${currentCalls.length}`,
-                    call_id: item.call_id || item.id,
-                    name: item.name,
-                    arguments: item.arguments || '',
-                  });
-                } else if (data.type === 'response.function_call_arguments.delta') {
-                  const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
-                  if (target) target.arguments += (data.delta || '');
-                } else if (data.type === 'response.function_call_arguments.done') {
-                  const target = currentCalls.find((c) => c.id === data.item_id) || currentCalls[currentCalls.length - 1];
-                  if (target && data.arguments) target.arguments = data.arguments;
-                } else if (data.type === 'response.output_item.done' && item?.type === 'function_call') {
-                  const target = currentCalls.find((c) => c.id === item.id || c.call_id === item.call_id);
-                  if (target && item.arguments) {
-                    target.arguments = item.arguments;
-                  }
-                }
-              } catch {}
-            }
-          }
-        } catch (err) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          yield errorEvent(new ProviderError('connection_failed', err.message));
-          return;
-        } finally {
-          reader.releaseLock();
         }
 
         bank(roundUsage);
@@ -684,118 +720,148 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
           reqBody.reasoning_effort = effort;
         }
 
+        // Asked again after a failure inside the stream, as above (D457).
         let res;
-        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-          try {
-            res = await fetch('https://api.openai.com/v1/chat/completions', {
-              method: 'POST',
-              headers: {
-                authorization: `Bearer ${token}`,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify(reqBody),
-              signal,
-            });
-          } catch (err) {
-            if (signal?.aborted) { yield doneEvent('aborted'); return; }
-            if (attempt >= MAX_ATTEMPTS - 1) {
-              yield errorEvent(new ProviderError('connection_failed', err.message));
+        let toolCalls;
+        let assistantText;
+        let roundUsage;
+        for (let streamTry = 0; ; streamTry += 1) {
+          for (let attempt = 0; attempt < OVERLOAD_ATTEMPTS; attempt++) {
+            try {
+              res = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${token}`,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify(reqBody),
+                signal,
+              });
+            } catch (err) {
+              if (signal?.aborted) { yield doneEvent('aborted'); return; }
+              if (attempt >= MAX_ATTEMPTS - 1) {
+                yield errorEvent(new ProviderError('connection_failed', err.message));
+                return;
+              }
+              // A connection that never landed: the shared ladder, said, as the
+              // other subscriptions do. It waited 0.4 s twice with no word, so
+              // the turn sat still and then failed.
+              const wait = retryWaitFor(null, attempt);
+              yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+              try {
+                await sleep(wait.ms, signal);
+              } catch {
+                yield doneEvent('aborted');
+                return;
+              }
+              continue;
+            }
+
+            if (res.ok) break;
+
+            const limited = res.status === 429;
+            const wait = waitForStatus(res, attempt);
+            if (!wait || attempt >= attemptsFor(res.status) - 1) {
+              const text = await res.text().catch(() => '');
+              const code = limited ? 'rate_limited' : OVERLOAD_STATUSES.has(res.status) ? 'overloaded' : 'backend_error';
+              yield errorEvent(new ProviderError(code, `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
               return;
             }
-            // A connection that never landed: the shared ladder, said, as the
-            // other subscriptions do. It waited 0.4 s twice with no word, so
-            // the turn sat still and then failed.
-            const wait = retryWaitFor(null, attempt);
-            yield { type: 'retrying', status: null, attempt: attempt + 1, waitMs: wait.ms, message: err.message };
+
+            yield limited
+              ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
+              : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
             try {
               await sleep(wait.ms, signal);
             } catch {
               yield doneEvent('aborted');
               return;
             }
-            continue;
           }
 
-          if (res.ok) break;
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          toolCalls = [];
+          assistantText = '';
+          roundUsage = null;
+          let spoke = false;
+          let failure = null;
 
-          const limited = res.status === 429;
-          const wait = limited ? waitFor(res, attempt) : retryWaitFor(res, attempt);
-          if (!wait || attempt >= attemptsFor(res.status) - 1) {
-            const text = await res.text().catch(() => '');
-            yield errorEvent(new ProviderError(limited ? 'rate_limited' : 'backend_error', `OpenAI: HTTP ${res.status} ${text.slice(0, 200)}`));
+          try {
+            read: while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split('\n');
+              buffer = lines.pop() || '';
+
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data: ')) continue;
+                const payload = trimmed.slice(6);
+                if (payload === '[DONE]') break;
+                try {
+                  const data = JSON.parse(payload);
+                  // An error chunk mid-stream: overloaded, as often as not (D457).
+                  if (data.error) {
+                    failure = { code: data.error.code ?? data.error.type, status: data.error.status, message: data.error.message };
+                    break read;
+                  }
+                  const choice = data.choices?.[0];
+                  const delta = choice?.delta;
+                  if (delta?.reasoning_content) {
+                    spoke = true;
+                    yield thinkingEvent(delta.reasoning_content);
+                  } else if (delta?.reasoning) {
+                    spoke = true;
+                    yield thinkingEvent(delta.reasoning);
+                  }
+                  if (delta?.content) {
+                    spoke = true;
+                    yield textEvent(delta.content);
+                    assistantText += delta.content;
+                  }
+                  if (delta?.tool_calls) {
+                    for (const tc of delta.tool_calls) {
+                      const at = tc.index ?? toolCalls.length;
+                      toolCalls[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
+                      if (tc.id) toolCalls[at].id += tc.id;
+                      if (tc.function?.name) toolCalls[at].function.name += tc.function.name;
+                      if (tc.function?.arguments) toolCalls[at].function.arguments += tc.function.arguments;
+                    }
+                  }
+                  if (data.usage) {
+                    const cached = data.usage.prompt_tokens_details?.cached_tokens;
+                    roundUsage = {
+                      prompt_tokens: data.usage.prompt_tokens ?? data.usage.input_tokens,
+                      completion_tokens: data.usage.completion_tokens ?? data.usage.output_tokens,
+                      ...(Number.isFinite(cached) ? { cache_read_input_tokens: cached } : {}),
+                    };
+                  }
+                } catch {}
+              }
+            }
+          } catch (err) {
+            if (signal?.aborted) { yield doneEvent('aborted'); return; }
+            failure = { code: 'connection_failed', message: err.message, dropped: true };
+          } finally {
+            reader.releaseLock();
+          }
+
+          if (!failure) break;
+          const again = spoke ? null : streamRetryWait(failure, streamTry);
+          if (!again) {
+            yield errorEvent(new ProviderError(streamFailureCode(failure), streamFailureMessage('OpenAI', failure, { spoke, tries: streamTry + 1 })));
             return;
           }
-
-          yield limited
-            ? { type: 'rate_limited', waitMs: wait.ms, attempt: attempt + 1, stated: wait.stated }
-            : { type: 'retrying', status: res.status, attempt: attempt + 1, waitMs: wait.ms };
+          yield { type: 'retrying', status: null, kind: again.kind, attempt: streamTry + 1, waitMs: again.ms, message: failure.message };
           try {
-            await sleep(wait.ms, signal);
+            await sleep(again.ms, signal);
           } catch {
             yield doneEvent('aborted');
             return;
           }
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        const toolCalls = [];
-        let assistantText = '';
-        let roundUsage = null;
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data: ')) continue;
-              const payload = trimmed.slice(6);
-              if (payload === '[DONE]') break;
-              try {
-                const data = JSON.parse(payload);
-                const choice = data.choices?.[0];
-                const delta = choice?.delta;
-                if (delta?.reasoning_content) {
-                  yield thinkingEvent(delta.reasoning_content);
-                } else if (delta?.reasoning) {
-                  yield thinkingEvent(delta.reasoning);
-                }
-                if (delta?.content) {
-                  yield textEvent(delta.content);
-                  assistantText += delta.content;
-                }
-                if (delta?.tool_calls) {
-                  for (const tc of delta.tool_calls) {
-                    const at = tc.index ?? toolCalls.length;
-                    toolCalls[at] ??= { id: '', type: 'function', function: { name: '', arguments: '' } };
-                    if (tc.id) toolCalls[at].id += tc.id;
-                    if (tc.function?.name) toolCalls[at].function.name += tc.function.name;
-                    if (tc.function?.arguments) toolCalls[at].function.arguments += tc.function.arguments;
-                  }
-                }
-                if (data.usage) {
-                  const cached = data.usage.prompt_tokens_details?.cached_tokens;
-                  roundUsage = {
-                    prompt_tokens: data.usage.prompt_tokens ?? data.usage.input_tokens,
-                    completion_tokens: data.usage.completion_tokens ?? data.usage.output_tokens,
-                    ...(Number.isFinite(cached) ? { cache_read_input_tokens: cached } : {}),
-                  };
-                }
-              } catch {}
-            }
-          }
-        } catch (err) {
-          if (signal?.aborted) { yield doneEvent('aborted'); return; }
-          yield errorEvent(new ProviderError('connection_failed', err.message));
-          return;
-        } finally {
-          reader.releaseLock();
         }
 
         bank(roundUsage);

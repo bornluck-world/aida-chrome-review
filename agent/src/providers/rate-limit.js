@@ -46,8 +46,20 @@ export const MAX_ATTEMPTS = 3;
  */
 export const ONE_RETRY_STATUSES = new Set([400, 404, 422]);
 
+/**
+ * A server too busy to answer: 503 from most, 529 from Anthropic (D457).
+ *
+ * Not a request that was wrong and not a window to wait out, but a load that
+ * passes in seconds — longer than the 2.4 s the short ladder spends, shorter
+ * than a per-minute limit. Its own ladder, and one more try than the rest.
+ */
+export const OVERLOAD_STATUSES = new Set([503, 529]);
+export const OVERLOAD_WAITS_MS = [5_000, 10_000, 15_000];
+export const OVERLOAD_ATTEMPTS = OVERLOAD_WAITS_MS.length + 1;
+
 export function attemptsFor(status) {
-  return ONE_RETRY_STATUSES.has(status) ? 2 : MAX_ATTEMPTS;
+  if (ONE_RETRY_STATUSES.has(status)) return 2;
+  return OVERLOAD_STATUSES.has(status) ? OVERLOAD_ATTEMPTS : MAX_ATTEMPTS;
 }
 
 /**
@@ -168,6 +180,95 @@ export function retryWaitFor(res, attempt, now = Date.now()) {
   return ladderWait(res, attempt, RETRY_WAITS_MS, now);
 }
 
+/** For a server that said it is overloaded: 5 s, 10 s, 15 s (D457). */
+export function overloadWaitFor(res, attempt, now = Date.now()) {
+  return ladderWait(res, attempt, OVERLOAD_WAITS_MS, now);
+}
+
+/**
+ * The wait for a failed HTTP answer, by its status: a limit's ladder for 429,
+ * the overload ladder for 503 and 529, the short one for everything else.
+ * `res` may be null — a connection that never landed takes the short ladder.
+ */
+export function waitForStatus(res, attempt, now = Date.now()) {
+  if (res?.status === 429) return waitFor(res, attempt, now);
+  if (OVERLOAD_STATUSES.has(res?.status)) return overloadWaitFor(res, attempt, now);
+  return retryWaitFor(res, attempt, now);
+}
+
+/*
+ * Failures *inside* a stream (D457).
+ *
+ * A 200 opens the stream, and every ladder above has already finished by then.
+ * What fails after it — Codex's `response.failed`, Claude's SSE `error` event,
+ * a Gemini error frame, an OpenRouter error chunk, a connection that drops —
+ * ended the turn, or was dropped unread and ended it as an empty reply. Codex
+ * says "overloaded" exactly this way.
+ *
+ * Asked again only while the round has shown **nothing** — no text, no
+ * thinking, no tool call — because a round that has spoken cannot be sent
+ * again without saying the same thing twice. The adapters check that; this
+ * decides what kind of failure it was and how long to wait.
+ */
+
+/** Never worth asking again: the request, the account or the content. */
+const STREAM_FATAL = /context_length|context_window|too_long|insufficient_quota|quota|usage_limit|billing|credit|invalid|refus|content_filter|safety|policy|permission|unauthori[sz]ed|forbidden|not_found|authentication/i;
+const STREAM_LIMITED = /rate_limit|too_many_requests/i;
+const STREAM_OVERLOADED = /overload|slow_down|unavailable|server_error|api_error|internal|timeout|temporar|capacity|busy/i;
+const MESSAGE_FATAL = /quota|billing|credit|context (?:length|window)|too long|maximum context/i;
+const MESSAGE_OVERLOADED = /overloaded|try again later|temporarily unavailable|high demand|at capacity|server error|unavailable/i;
+
+/**
+ * What kind of failure a stream reported, or null for one not worth asking
+ * again.
+ *
+ * `failure` is `{ code, status, message, dropped }`: the error's code as the
+ * vendor spelled it, a status if the frame carried one, its words, and
+ * `dropped` for a stream that broke or arrived empty rather than saying why.
+ *
+ * @returns {'overloaded' | 'limited' | 'dropped' | null}
+ */
+export function streamFailureKind(failure = {}) {
+  const code = String(failure.code ?? '');
+  const message = String(failure.message ?? '');
+  const status = Number(failure.status);
+  if (failure.dropped) return 'dropped';
+  if (STREAM_FATAL.test(code) || MESSAGE_FATAL.test(message)) return null;
+  if (status === 429 || STREAM_LIMITED.test(code)) return 'limited';
+  if (status >= 500 || STREAM_OVERLOADED.test(code) || MESSAGE_OVERLOADED.test(message)) return 'overloaded';
+  return null;
+}
+
+/** How many tries in all a stream failure of this kind gets. */
+export function streamAttemptsFor(kind) {
+  return kind === 'dropped' ? MAX_ATTEMPTS : OVERLOAD_ATTEMPTS;
+}
+
+/**
+ * The wait before asking again after a stream failure, or null to stop.
+ *
+ * @param {{ code?: string, status?: number, message?: string, dropped?: boolean }} failure
+ * @param {number} attempt how many asks have failed before this one (0 for the first)
+ * @returns {{ ms: number, kind: string } | null}
+ */
+export function streamRetryWait(failure, attempt) {
+  const kind = streamFailureKind(failure);
+  if (!kind || attempt >= streamAttemptsFor(kind) - 1) return null;
+  const ladder = kind === 'dropped' ? RETRY_WAITS_MS : OVERLOAD_WAITS_MS;
+  return { ms: ladder[Math.min(attempt, ladder.length - 1)], kind };
+}
+
+/**
+ * The error code a stream failure ends the turn with once the tries run out:
+ * `overloaded` and `rate_limited` are what the chat's fallback (D385) moves on.
+ */
+export function streamFailureCode(failure) {
+  const kind = streamFailureKind(failure);
+  if (kind === 'overloaded') return 'overloaded';
+  if (kind === 'limited') return 'rate_limited';
+  return failure?.code || (kind === 'dropped' ? 'connection_failed' : 'backend_error');
+}
+
 /** A wait the user can interrupt. Stop has to work while nothing is happening. */
 export function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -192,4 +293,25 @@ export function tooLong(res, now = Date.now()) {
   return minutes >= 60
     ? `about ${Math.round(minutes / 60)} hour${Math.round(minutes / 60) === 1 ? '' : 's'}`
     : `about ${Math.max(1, minutes)} minute${Math.max(1, minutes) === 1 ? '' : 's'}`;
+}
+
+/**
+ * The words a stream failure ends the turn with (D457).
+ *
+ * @param {string} who the provider as the panel names it
+ * @param {{ code?: string, message?: string }} failure
+ * @param {{ spoke?: boolean, tries?: number }} [how] whether the round had
+ *   shown anything, and how many asks were made
+ */
+export function streamFailureMessage(who, failure, { spoke = false, tries = 1 } = {}) {
+  const kind = streamFailureKind(failure);
+  const detail = String(failure?.message ?? '').slice(0, 300) || String(failure?.code ?? 'no reason given');
+  if (!kind) return `${who}: ${detail}${failure?.code ? ` (${failure.code})` : ''}`;
+  // A page or an empty body where the stream should be: its own words say it.
+  if (kind === 'dropped' && failure.code && failure.code !== 'connection_failed') {
+    return `${detail}${spoke ? '' : ` (still after ${tries} ${tries === 1 ? 'try' : 'tries'})`}`;
+  }
+  const state = kind === 'overloaded' ? 'is overloaded' : kind === 'limited' ? 'is rate limited' : 'dropped the connection';
+  if (spoke) return `${who} ${state} and stopped mid-reply — send again. (${detail})`;
+  return `${who} ${state}, still after ${tries} ${tries === 1 ? 'try' : 'tries'} — try again shortly. (${detail})`;
 }

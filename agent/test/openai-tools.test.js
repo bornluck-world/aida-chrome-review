@@ -848,8 +848,9 @@ test('a page served with a 200 is a failure, not an empty reply', async () => {
     },
   );
   // Retried like anything else: a challenge is exactly the kind of thing that
-  // is gone by the next request.
-  assert.equal(calls, 1, 'the status was 200, so the retry loop never saw it');
+  // is gone by the next request. It was not — the 200 hid it from the retry
+  // loop — until failures inside the stream were asked again too (D457).
+  assert.equal(calls, 3, 'asked three times, on the short ladder');
 });
 
 test('a stream with no frames in it is a broken response, not a short answer', async () => {

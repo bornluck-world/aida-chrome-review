@@ -4,7 +4,10 @@ import {
   retryableStatus, keyEnvVar, describeHttpError, describeBody,
 } from './base.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
-import { waitFor, retryWaitFor, sleep, tooLong, MAX_ATTEMPTS, attemptsFor } from './rate-limit.js';
+import {
+  waitForStatus, sleep, tooLong, attemptsFor, OVERLOAD_STATUSES,
+  streamRetryWait, streamFailureCode, streamFailureMessage,
+} from './rate-limit.js';
 import { flatten, seenPicturesText } from './content.js';
 import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
@@ -198,7 +201,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   }
 
   /** That, as the error it deserves. */
-  const asError = (res, detail) => new ProviderError(`http_${res.status}`, detail, {
+  const asError = (res, detail) => new ProviderError(OVERLOAD_STATUSES.has(res.status) ? 'overloaded' : `http_${res.status}`, detail, {
     retryable: retryableStatus(res.status),
   });
 
@@ -244,7 +247,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       const last = attempt >= attemptsFor(res?.status) - 1;
       // `Retry-After` wins in both ladders. A 503 that sends one knows
       // something we do not, and the ladder is only for the silence.
-      const wait = last ? null : (limited ? waitFor(res, attempt) : retryWaitFor(res, attempt));
+      const wait = last ? null : waitForStatus(res, attempt);
       const detail = res ? await said(res) : broke.message;
 
       if (!wait) {
@@ -334,6 +337,48 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * decide whether another round is owed.
    */
   async function* round(body, signal, collected) {
+    /*
+     * Asked again after a failure inside the stream (D457) — an error chunk,
+     * a page that is not a stream, an empty stream, a connection that broke —
+     * while the round has shown nothing. They were thrown as retryable and
+     * nothing retried them; an error chunk was not read at all, and the turn
+     * ended as an empty reply.
+     */
+    for (let streamTry = 0; ; streamTry += 1) {
+      let spoke = false;
+      try {
+        for await (const event of ask(body, signal, collected)) {
+          if (event.type === 'text' || event.type === 'thinking') spoke = true;
+          yield event;
+        }
+        return;
+      } catch (err) {
+        const failure = err?.inStream;
+        if (!failure || signal?.aborted) throw err;
+        const again = spoke ? null : streamRetryWait(failure, streamTry);
+        if (!again) {
+          throw new ProviderError(streamFailureCode(failure), streamFailureMessage(name, failure, { spoke, tries: streamTry + 1 }), { retryable: !spoke });
+        }
+        log.info('provider_retrying', { provider: name, model: body.model, attempt: streamTry + 1, waitMs: again.ms, kind: again.kind, detail: failure.message });
+        yield { type: 'retrying', status: null, kind: again.kind, attempt: streamTry + 1, waitMs: again.ms, message: failure.message };
+        try {
+          await sleep(again.ms, signal);
+        } catch {
+          throw new ProviderError('aborted', 'Stream aborted.');
+        }
+        Object.assign(collected, { text: '', calls: [], finishReason: null, usage: null, inThinkTag: false });
+      }
+    }
+  }
+
+  /** A failure after the 200, marked so `round` knows it may ask again. */
+  function inStream(error, failure) {
+    error.inStream = failure;
+    return error;
+  }
+
+  /** One ask of a round, consumed to the end. */
+  async function* ask(body, signal, collected) {
     const res = yield* callWithBackoff(body, signal);
 
     /*
@@ -353,11 +398,21 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     if (type && !/event-stream|json|octet-stream/i.test(type)) {
       // Without the status, which was 200 and is the part that was fine.
       const page = describeBody(await res.text().catch(() => ''), type);
-      throw new ProviderError('not_a_stream', page, { retryable: true });
+      throw inStream(new ProviderError('not_a_stream', page, { retryable: true }), { code: 'not_a_stream', message: page, dropped: true });
     }
 
     let frames = 0;
-    for await (const payload of parseSSE(res.body)) {
+    const reading = parseSSE(res.body)[Symbol.asyncIterator]();
+    for (;;) {
+      let next;
+      try {
+        next = await reading.next();
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        throw inStream(new ProviderError('connection_failed', err.message, { retryable: true }), { code: 'connection_failed', message: err.message, dropped: true });
+      }
+      if (next.done) break;
+      const payload = next.value;
       frames += 1;
       if (payload === '[DONE]') break;
       let chunk;
@@ -365,6 +420,17 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         chunk = JSON.parse(payload);
       } catch {
         continue; // a partial or non-JSON keepalive line
+      }
+      // An error chunk mid-stream, OpenRouter's way of saying the upstream
+      // failed — overloaded, as often as not (D457).
+      if (chunk.error) {
+        const c = chunk.error.code;
+        const failure = {
+          code: typeof c === 'string' ? c : chunk.error.type,
+          status: typeof c === 'number' ? c : chunk.error.status,
+          message: chunk.error.message ?? 'the response failed',
+        };
+        throw inStream(new ProviderError(failure.code || 'backend_error', `${name}: ${failure.message}`), failure);
       }
 
       // `usage` may ride on the final chunk when the server supports it.
@@ -429,7 +495,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // retryable, because the usual cause is something between here and the
     // model that has not finished being itself yet.
     if (frames === 0) {
-      throw new ProviderError('empty_response', `${name} returned an empty stream.`, { retryable: true });
+      throw inStream(new ProviderError('empty_response', `${name} returned an empty stream.`, { retryable: true }), { code: 'empty_response', message: `${name} returned an empty stream.`, dropped: true });
     }
   }
 
