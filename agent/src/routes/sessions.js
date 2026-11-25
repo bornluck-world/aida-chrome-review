@@ -656,10 +656,10 @@ export function sessionRoutes(ctx) {
     return res.status(201).json({ item, queue: ctx.agentQueue.view(req.params.id) });
   });
 
-  /** Take back a queued message of the person's. */
+  /** Take back a queued message of the person's, or drop a scheduled fire's waiting copy (D475). */
   router.delete('/sessions/:id/queue/:itemId', (req, res) => {
     if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
-    const removed = ctx.agentQueue.removePrompt(req.params.id, req.params.itemId);
+    const removed = ctx.agentQueue.removeItem(req.params.id, req.params.itemId);
     if (!removed) return res.status(404).json({ error: 'not_queued', detail: 'It is not waiting any more.' });
     return res.json({ queue: ctx.agentQueue.view(req.params.id) });
   });
@@ -673,6 +673,14 @@ export function sessionRoutes(ctx) {
     }
     const cancelled = ctx.agentQueue.cancel(req.params.id, taskId);
     return res.json({ cancelled, queue: ctx.agentQueue.view(req.params.id) });
+  });
+
+  /** Resume a queue an agent restart paused (D475): sent in order from here. */
+  router.post('/sessions/:id/queue/resume', (req, res) => {
+    if (!isSessionId(req.params.id)) return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    if (!ctx.sessions.get(req.params.id)) return res.status(404).json({ error: 'unknown_session', detail: 'No such conversation.' });
+    const resumed = ctx.agentQueue.resume(req.params.id);
+    return res.json({ resumed, queue: ctx.agentQueue.view(req.params.id) });
   });
 
   router.post('/sessions/:id/rerun', (req, res) => {

@@ -8278,7 +8278,8 @@ function pickerBusy(s) {
   if (s.workingFor) return `${s.compacting ? 'Compacting' : 'Working'} for \u201c${s.workingFor.title || 'another conversation'}\u201d`;
   if (s.compacting) return s.idleCompacting ? 'Compacting (idle)' : 'Compacting';
   // Agent answers or the person's messages waiting for its next turn (D459).
-  const waiting = (s.answersWaiting ?? 0) + (s.promptsQueued ?? 0);
+  // And scheduled fires waiting in the same line (D475).
+  const waiting = (s.answersWaiting ?? 0) + (s.promptsQueued ?? 0) + (s.scheduledQueued ?? 0);
   if (waiting > 0) return `${waiting} waiting in its queue`;
   return '';
 }
@@ -13675,23 +13676,46 @@ function agentActivity(event) {
 }
 
 /**
- * The open conversation's queue, as the agent last said: the agent tasks it
- * queued and where each is, the person's queued messages, and how many
- * answers wait for its next turn. Drawn as a card under the conversation.
+ * The open conversation's queue (D459), as the agent last said: one line
+ * (D475) of what waits to be sent into it — the person's queued messages,
+ * scheduled fires and agents' answers — and the agent tasks it queued.
+ * Drawn in a list opened from Queue in the chat bar (D473).
  */
 let queueView = null;
 /** Whether the list is open (D473): only its button opens and closes it. */
 let queueOpen = false;
 /** Whether the handled tasks are listed, or folded behind "Show N handled" (D473). */
 let queueShowHandled = false;
+/** Rows shown before the list scrolls (D475). */
+const QUEUE_ROWS = 10;
 
-/** What the Queue button says (D473): how many wait, and whether one waits for you. */
-function queueLabel(view) {
+/**
+ * Everything the list numbers, in the order it goes (D475): what is being
+ * sent now, then the line, then the agent tasks still on a subagent in the
+ * order queued — their place in the line is set when they answer.
+ */
+function queueEntries(view) {
+  const line = Array.isArray(view?.line) ? view.line : [];
   const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-  const prompts = Array.isArray(view?.prompts) ? view.prompts : [];
-  const pending = prompts.length + tasks.filter((t) => t.state !== 'handled').length;
+  const out = [];
+  if (view?.sending) out.push({ ...view.sending, now: true });
+  out.push(...line);
+  for (const t of tasks) if (t.state === 'waiting' || t.state === 'running') out.push({ ...t, kind: 'task' });
+  return out;
+}
+
+/**
+ * What the Queue button says (D473, D475): `Queue (n)`, with `· approval`
+ * when a task waits for one, else `· paused` after a restart; `Close Queue`
+ * while the list is open.
+ */
+function queueLabel(view, open = queueOpen) {
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
   const approval = tasks.some((t) => t.state === 'running' && t.progress?.approval);
-  return { text: `Queue${pending ? ` ${pending}` : ''}${approval ? ' · approval' : ''}`, approval };
+  const paused = Boolean(view?.paused);
+  if (open) return { text: 'Close Queue', approval, paused };
+  const flag = approval ? ' · approval' : (paused ? ' · paused' : '');
+  return { text: `Queue (${queueEntries(view).length})${flag}`, approval, paused };
 }
 
 /** Open or close the list (D473). */
@@ -13738,11 +13762,43 @@ async function loadQueueCard() {
   renderQueueCard(res.ok ? res.data : null);
 }
 
+/** Read the queue again from the agent (D475): a frame missed is put right here. */
+async function refreshQueue(button) {
+  const id = session?.id;
+  if (!id) return;
+  button.textContent = 'Refreshing…';
+  button.disabled = true;
+  const res = await send(MSG.QUEUE_GET, { id });
+  if (session?.id !== id) return;
+  if (!res.ok) {
+    button.textContent = 'Refresh';
+    button.disabled = false;
+    notice(`Could not refresh the queue: ${explainReply(res)}`);
+    return;
+  }
+  renderQueueCard(res.data);
+}
+
+/** Resume a queue the agent's restart paused (D475): sent in order from here. */
+async function resumeQueue() {
+  if (!session?.id) return;
+  const res = await send(MSG.QUEUE_RESUME, { id: session.id });
+  if (!res.ok) {
+    notice(`Could not resume the queue: ${explainReply(res)}`);
+    return;
+  }
+  renderQueueCard(res.data?.queue ?? null);
+}
+
 /** Where one queued task is, in words, for its row. */
 function queueTaskState(row, view = queueView) {
   const ended = row.status && row.status !== 'done' ? ` (${row.status})` : '';
+  const place = `${placeLabel(row.position ?? 1)} for ${row.agent ?? 'its agent'}`;
   switch (row.state) {
-    case 'waiting': return `waiting · ${placeLabel(row.position ?? 1)} for ${row.agent ?? 'its agent'}`;
+    case 'waiting':
+      // Held after a restart (D475), the one it stopped saying so.
+      if (view?.paused) return row.stopped ? 'stopped by restart' : `held · ${place}`;
+      return row.stopped ? `restarting · ${place}` : `waiting · ${place}`;
     case 'running':
       if (row.progress?.approval) return `waiting for approval in “${row.title ?? 'its conversation'}”`;
       if (Number.isFinite(row.progress?.chars)) return `running · ${row.progress.chars.toLocaleString()} chars`;
@@ -13751,6 +13807,22 @@ function queueTaskState(row, view = queueView) {
     case 'handled': return `answered${ended} · handled`;
     default: return row.state ?? '';
   }
+}
+
+/** Where one entry of the line is (D475): the next one says so; after a restart, all are held. */
+function queueEntryState(entry, next, view = queueView) {
+  if (entry.now) return 'sending now';
+  if (entry.kind === 'task') return queueTaskState(entry, view);
+  const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';
+  const where = view?.paused ? 'held' : (next ? 'sent next' : 'waiting');
+  return entry.kind === 'answer' ? `answered${ended} · ${where}` : where;
+}
+
+/** The Scheduler tab's `#t` numbers for this conversation's tasks, by its row order. */
+function scheduledNumbers(view, sessionId = session?.id) {
+  const list = Array.isArray(view?.scheduledTasks) ? view.scheduledTasks : [];
+  const ordered = orderedTasks(list, sessionId ? readTaskOrder(sessionId) : []);
+  return new Map(ordered.map((t, i) => [t.id, i + 1]));
 }
 
 function queueButton(text, label, onClick) {
@@ -13783,24 +13855,69 @@ async function unqueueMessage(itemId) {
   renderQueueCard(res.data?.queue ?? null);
 }
 
+/** One row of the list (D475): its number, `#sq` or `#aq`, who, what, where, and what can be done. */
+function queueRow(entry, number, { view, numbers, next }) {
+  const row = document.createElement('div');
+  row.className = `queue-row queue-${entry.kind}${entry.kind === 'task' ? ` queue-${entry.state}` : ''}`;
+  row.dataset.item = entry.id;
+  const cell = (cls, text) => {
+    const span = document.createElement('span');
+    span.className = cls;
+    span.textContent = text;
+    return span;
+  };
+  const tag = entry.kind === 'scheduled' ? '#sq' : (entry.kind === 'prompt' ? '' : '#aq');
+  let who = 'You';
+  let what = entry.text ?? '';
+  if (entry.kind === 'scheduled') {
+    const n = numbers.get(entry.taskId);
+    who = n ? `#t${n}` : '#t–';
+    const fired = view?.paused && Number.isFinite(entry.firedAt) ? ` · fired ${stamp(entry.firedAt)}` : '';
+    what = `${(numbers.has(entry.taskId) && view?.scheduledTasks?.find((t) => t.id === entry.taskId)?.description) || entry.text || ''}${fired}`;
+  } else if (entry.kind !== 'prompt') {
+    who = entry.agent ?? 'agent';
+    what = entry.task ?? '';
+  }
+  const whoCell = cell('queue-who', who);
+  if (entry.title) whoCell.title = entry.title;
+  row.append(cell('queue-num', number), cell('queue-tag', tag), whoCell, cell('queue-what', oneLine(what)), cell('queue-state', queueEntryState(entry, next, view)));
+  // Being sent, or handled: nothing to take back or cancel.
+  if (entry.now || entry.state === 'handled') return row;
+  if (entry.kind === 'prompt') row.append(queueButton('×', 'Take back this queued message', () => unqueueMessage(entry.id)));
+  else if (entry.kind === 'scheduled') row.append(queueButton('×', 'Drop this waiting copy; the scheduled task stays', () => unqueueMessage(entry.id)));
+  else if (entry.kind === 'answer') row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(entry.taskId)));
+  else {
+    if (entry.state === 'running' && entry.progress?.approval) {
+      row.append(queueButton('Open', `Open “${entry.title ?? 'its conversation'}” to answer the approval`, () => openSession(entry.childId)));
+    }
+    row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(entry.id)));
+  }
+  return row;
+}
+
 /**
- * The list (D459), opened from Queue in the chat bar (D473). The button is
- * hidden with nothing queued, says how many wait, and says when one waits for
- * an approval; only it opens and closes the list, which also closes when the
- * queue empties. The person's messages first, as they will be sent first,
- * then each agent task with Cancel, the handled ones folded behind "Show N
- * handled", and Cancel all while any is still pending. It stays through a
- * Stop: what was queued goes on until cancelled.
+ * The list (D459), opened from Queue in the chat bar (D473): the button is
+ * hidden with nothing queued, reads `Queue (n)` and `Close Queue` (D475), and
+ * only it opens and closes the list, which also closes when the queue
+ * empties. One line (D475), numbered 1, 2, 3… in the order it goes and drawn
+ * highest first, so 1 — next — is at the foot, nearest the bar; ten rows,
+ * then it scrolls, opened at the foot. The heading: what is in it, or that a
+ * restart paused it, with Resume, Refresh and Cancel all. The handled tasks
+ * are folded behind "Show N handled", under the line.
  */
 function renderQueueCard(view) {
   queueView = view;
   const host = el('queueCard');
   const button = el('queueToggle');
   if (!host) return;
+  // Where the list was scrolled, from its foot, kept across a redraw.
+  const old = host.querySelector?.('.queue-rows');
+  const fromFoot = old ? Math.max(0, (old.scrollHeight ?? 0) - (old.scrollTop ?? 0) - (old.clientHeight ?? 0)) : 0;
   host.replaceChildren();
+  const entries = queueEntries(view);
   const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
-  const prompts = Array.isArray(view?.prompts) ? view.prompts : [];
-  if (!tasks.length && !prompts.length) {
+  const handled = tasks.filter((t) => t.state === 'handled');
+  if (!entries.length && !handled.length) {
     queueOpen = false;
     queueShowHandled = false;
     host.hidden = true;
@@ -13811,21 +13928,30 @@ function renderQueueCard(view) {
     return;
   }
   if (button) {
-    const { text, approval } = queueLabel(view);
+    const { text, approval, paused } = queueLabel(view);
     button.hidden = false;
     button.textContent = text;
-    button.classList.toggle('queue-attention', approval);
+    button.classList.toggle('queue-attention', !queueOpen && (approval || paused));
     button.setAttribute('aria-expanded', queueOpen ? 'true' : 'false');
   }
   host.hidden = !queueOpen;
+
   const head = document.createElement('div');
   head.className = 'queue-head';
   const title = document.createElement('strong');
+  const count = (kind) => entries.filter((e) => e.kind === kind).length;
+  const messages = count('prompt');
+  const fires = count('scheduled');
+  const agentTasks = count('answer') + count('task');
   const parts = [];
-  if (prompts.length) parts.push(`${prompts.length} message${prompts.length === 1 ? '' : 's'}`);
-  if (tasks.length) parts.push(`${tasks.length} agent task${tasks.length === 1 ? '' : 's'}`);
-  title.textContent = `Queue · ${parts.join(' · ')}`;
+  if (messages) parts.push(`${messages} message${messages === 1 ? '' : 's'}`);
+  if (fires) parts.push(`${fires} scheduled`);
+  if (agentTasks) parts.push(`${agentTasks} agent task${agentTasks === 1 ? '' : 's'}`);
+  title.textContent = view?.paused ? 'Queue · paused after the agent restarted' : `Queue${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
   head.append(title);
+  if (view?.paused) head.append(queueButton('Resume', 'Send what is queued, in order, and restart what the restart stopped', () => resumeQueue()));
+  const refresh = queueButton('Refresh', 'Read the queue again from the agent', () => refreshQueue(refresh));
+  head.append(refresh);
   if (tasks.some((r) => r.state !== 'handled')) head.append(queueButton('Cancel all', 'Cancel every agent task this conversation queued', () => cancelQueued()));
   host.append(head);
   if (view?.blocked) {
@@ -13834,53 +13960,35 @@ function renderQueueCard(view) {
     why.textContent = view.blocked;
     host.append(why);
   }
-  for (const item of prompts) {
-    const row = document.createElement('div');
-    row.className = 'queue-row queue-prompt';
-    const who = document.createElement('span');
-    who.className = 'queue-who';
-    who.textContent = 'You';
-    const what = document.createElement('span');
-    what.className = 'queue-what';
-    what.textContent = oneLine(item.text);
-    const state = document.createElement('span');
-    state.className = 'queue-state';
-    state.textContent = 'sent next';
-    row.append(who, what, state, queueButton('×', 'Take back this queued message', () => unqueueMessage(item.id)));
-    host.append(row);
+
+  const rows = document.createElement('div');
+  rows.className = 'queue-rows';
+  const numbers = scheduledNumbers(view);
+  const firstWaiting = entries.findIndex((e) => !e.now);
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    rows.append(queueRow(entries[i], String(i + 1), { view, numbers, next: i === firstWaiting }));
   }
-  const handled = tasks.filter((t) => t.state === 'handled').length;
-  for (const task of tasks) {
-    if (task.state === 'handled' && !queueShowHandled) continue;
-    const row = document.createElement('div');
-    row.className = `queue-row queue-${task.state}`;
-    row.dataset.task = task.id;
-    const who = document.createElement('span');
-    who.className = 'queue-who';
-    who.textContent = task.agent ?? 'agent';
-    who.title = task.title ?? '';
-    const what = document.createElement('span');
-    what.className = 'queue-what';
-    what.textContent = oneLine(task.task);
-    const state = document.createElement('span');
-    state.className = 'queue-state';
-    state.textContent = queueTaskState(task, view);
-    row.append(who, what, state);
-    if (task.state === 'running' && task.progress?.approval) {
-      row.append(queueButton('Open', `Open “${task.title ?? 'its conversation'}” to answer the approval`, () => openSession(task.childId)));
-    }
-    if (task.state !== 'handled') row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(task.id)));
-    host.append(row);
-  }
-  if (handled) {
+  if (handled.length) {
     const more = document.createElement('div');
     more.className = 'queue-more';
-    more.append(queueButton(queueShowHandled ? 'Hide handled' : `Show ${handled} handled`, 'Show or hide the tasks already handled', () => {
+    more.append(queueButton(queueShowHandled ? 'Hide handled' : `Show ${handled.length} handled`, 'Show or hide the tasks already handled', () => {
       queueShowHandled = !queueShowHandled;
       renderQueueCard(queueView);
     }));
-    host.append(more);
+    rows.append(more);
+    if (queueShowHandled) {
+      for (const task of handled) {
+        rows.append(queueRow({ ...task, kind: 'task' }, '✓', { view, numbers, next: false }));
+      }
+    }
   }
+  host.append(rows);
+  // Ten rows, then it scrolls (D475), measured from a row as drawn so it
+  // holds at any zoom; opened at its foot, where the next one is.
+  const shown = rows.querySelectorAll?.('.queue-row') ?? [];
+  const tall = shown.length > QUEUE_ROWS ? shown[0]?.offsetHeight : 0;
+  if (rows.style) rows.style.maxHeight = tall ? `${tall * QUEUE_ROWS}px` : '';
+  rows.scrollTop = Math.max(0, (rows.scrollHeight ?? 0) - (rows.clientHeight ?? 0) - fromFoot);
 }
 
 el('queueToggle')?.addEventListener('click', toggleQueue);

@@ -959,144 +959,233 @@ test('the count line reads again when an agent\'s task, summary or countdown beg
   assert.match(panelJs, /item\.idleCompacting \? 'compacting \(idle\)' : 'compacting now'/);
 });
 
-/* ---------- the queue (D459) ---------- */
+/* ---------- the queue (D459, D473, D475) ---------- */
 
-function liftQueue({ view = null, sent = [], open = true } = {}) {
+function liftQueue({ view = null, sent = [], open = true, next = null } = {}) {
   const host = node('section');
   host.hidden = true;
   const button = node('button');
   button.hidden = true;
   const opened = [];
+  const notices = [];
+  const scope = { sent, opened, open, next, notices };
   const fn = new Function('document', 'el', 'scope', `
-    const send = async (type, body) => { scope.sent.push({ type, body }); return { ok: true, data: { queue: scope.next ?? null } }; };
-    const MSG = { QUEUE_CANCEL: 'cancel', QUEUE_REMOVE: 'remove' };
-    const notice = () => {};
+    const send = async (type, body) => {
+      scope.sent.push({ type, body });
+      if (scope.fail) return { ok: false, error: 'down' };
+      return { ok: true, data: type === 'get' ? scope.next : { queue: scope.next ?? null } };
+    };
+    const MSG = { QUEUE_CANCEL: 'cancel', QUEUE_REMOVE: 'remove', QUEUE_RESUME: 'resume', QUEUE_GET: 'get' };
+    const notice = (text) => scope.notices.push(text);
     const explainReply = (r) => r.error;
     const openSession = (id) => scope.opened.push(id);
+    const stamp = () => '09:00';
     let session = { id: 'c-p' };
     let queueView = null;
     let queueOpen = scope.open;
     let queueShowHandled = false;
+    const QUEUE_ROWS = 10;
     ${source('oneLine')}
     ${source('placeLabel')}
+    ${source('taskOrderKey')}
+    ${source('readTaskOrder')}
+    ${source('orderedTasks')}
+    ${source('queueEntries')}
     ${source('queueLabel')}
     ${source('toggleQueue')}
     ${source('queueTaskState')}
+    ${source('queueEntryState')}
+    ${source('scheduledNumbers')}
     ${source('queueButton')}
     ${source('cancelQueued')}
     ${source('unqueueMessage')}
+    ${source('refreshQueue')}
+    ${source('resumeQueue')}
+    ${source('queueRow')}
     ${source('renderQueueCard')}
-    return { renderQueueCard, queueTaskState, queueLabel, toggleQueue, isOpen: () => queueOpen };
-  `)(document, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, { sent, opened, open });
+    return { renderQueueCard, queueTaskState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled };
+  `)(document, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);
   if (view) fn.renderQueueCard(view);
-  return { host, button, opened, sent, ...fn };
+  return { host, button, opened, sent, notices, scope, ...fn };
 }
 const texts = (n) => (n.children ?? []).map((k) => (typeof k === 'string' ? k : k.textContent));
+/** The list's rows, top to bottom, as their cells read. */
+const rowsOf = (q) => {
+  const rows = q.host.children.find((c) => c.className === 'queue-rows');
+  return (rows?.children ?? []).filter((r) => r.className.startsWith('queue-row'));
+};
 
-test('the queue card: your messages first, then each agent task where it is, with Cancel; hidden with nothing queued (D459)', async () => {
-  const view = {
-    tasks: [
-      { id: 'q-1', agent: '#a2', childId: 'c-b', title: 'B', task: 'check stock', state: 'handled', status: 'done' },
-      { id: 'q-2', agent: '#a3', childId: 'c-c', title: 'C', task: 'compare warranty', state: 'answered', status: 'done' },
-      { id: 'q-3', agent: '#a1', childId: 'c-a', title: 'A', task: 'full market report', state: 'running', progress: { chars: 1240 } },
-      { id: 'q-4', agent: '#a2', childId: 'c-b', title: 'B', task: 'recheck', state: 'running', progress: { approval: 'echo hi' } },
-      { id: 'q-5', agent: '#a2', childId: 'c-b', title: 'B', task: 'third', state: 'waiting', position: 2 },
-    ],
-    prompts: [{ id: 'q-9', text: 'stop and summarise' }],
-    answers: 1,
-    sending: null,
-  };
-  const card = liftQueue({ view });
-  assert.equal(card.host.hidden, false);
-  const [head, you, ...rest] = card.host.children;
-  // The handled one is folded behind its link, at the foot (D473).
-  const more = rest.pop();
-  assert.deepEqual(texts(more), ['Show 1 handled']);
-  assert.deepEqual(rest.map((r) => r.dataset.task), ['q-2', 'q-3', 'q-4', 'q-5'], 'the handled one is not listed until asked');
-  more.children[0].handlers.click();
-  const [, , ...rows] = card.host.children;
-  assert.deepEqual(texts(rows.at(-1)), ['Hide handled']);
-  rows.pop();
-  assert.deepEqual(texts(head).slice(0, 2), ['Queue · 1 message · 5 agent tasks', 'Cancel all']);
-  assert.deepEqual(texts(you).slice(0, 3), ['You', 'stop and summarise', 'sent next']);
-  assert.deepEqual(rows.map((r) => texts(r)[2]), [
-    'answered · handled',
-    'answered · waiting for its turn',
-    'running · 1,240 chars',
-    'waiting for approval in “B”',
-    'waiting · 2nd for #a2',
+const SAMPLE = {
+  line: [
+    { id: 'q-9', kind: 'prompt', text: 'stop and summarise' },
+    { id: 'q-8', kind: 'scheduled', taskId: 't-b', taskKind: 'prompt', text: 'write the daily report', firedAt: 1 },
+    { id: 'q-7', kind: 'answer', taskId: 'q-2', agent: '#a2', childId: 'c-b', title: 'B', task: 'check stock', status: 'done' },
+  ],
+  tasks: [
+    { id: 'q-1', agent: '#a2', childId: 'c-b', title: 'B', task: 'done one', state: 'handled', status: 'done' },
+    { id: 'q-2', agent: '#a2', childId: 'c-b', title: 'B', task: 'check stock', state: 'answered', status: 'done' },
+    { id: 'q-3', agent: '#a1', childId: 'c-a', title: 'A', task: 'full market report', state: 'running', progress: { chars: 1240 } },
+    { id: 'q-5', agent: '#a3', childId: 'c-c', title: 'C', task: 'compare warranty', state: 'waiting', position: 2 },
+  ],
+  scheduledTasks: [{ id: 't-a', createdAt: 1, description: null }, { id: 't-b', createdAt: 2, description: 'daily report' }],
+  sending: null,
+  paused: null,
+};
+
+test('the queue: one line numbered in the order it goes, drawn highest first so the next is at the foot (D475)', async () => {
+  const q = liftQueue({ view: SAMPLE });
+  const [head] = q.host.children;
+  assert.deepEqual(texts(head), ['Queue · 1 message · 1 scheduled · 3 agent tasks', 'Refresh', 'Cancel all']);
+  const rows = rowsOf(q);
+  // 5 at the top, 1 — sent next — at the foot, nearest the bar.
+  assert.deepEqual(rows.map((r) => texts(r).slice(0, 5)), [
+    ['5', '#aq', '#a3', 'compare warranty', 'waiting · 2nd for #a3'],
+    ['4', '#aq', '#a1', 'full market report', 'running · 1,240 chars'],
+    ['3', '#aq', '#a2', 'check stock', 'answered · waiting'],
+    ['2', '#sq', '#t2', 'daily report', 'waiting'],
+    ['1', '', 'You', 'stop and summarise', 'sent next'],
   ]);
-  assert.ok(!texts(rows[0]).includes('Cancel'), 'nothing to cancel once handled');
-  assert.deepEqual(texts(rows[3]).slice(3), ['Open', 'Cancel'], 'the approval is answered in B');
-  rows[3].children[3].handlers.click();
-  assert.deepEqual(card.opened, ['c-b']);
-  await rows[4].children.at(-1).handlers.click();
-  assert.deepEqual(card.sent.at(-1), { type: 'cancel', body: { id: 'c-p', taskId: 'q-5' } });
-  await head.children[1].handlers.click();
-  assert.deepEqual(card.sent.at(-1), { type: 'cancel', body: { id: 'c-p' } });
-  await you.children.at(-1).handlers.click();
-  assert.deepEqual(card.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-9' } });
+  // The handled one is folded, under the line.
+  const rowsBox = q.host.children.find((c) => c.className === 'queue-rows');
+  const more = rowsBox.children.at(-1);
+  assert.deepEqual(texts(more), ['Show 1 handled']);
+  more.children[0].handlers.click();
+  const unfolded = rowsOf(q);
+  assert.deepEqual(texts(unfolded.at(-1)).slice(0, 5), ['✓', '#aq', '#a2', 'done one', 'answered · handled']);
+  assert.equal(texts(unfolded.at(-1)).length, 5, 'nothing to do on a handled one');
 
-  assert.equal(card.queueTaskState({ id: 'q-2', state: 'answered', status: 'failed' }, { sending: { taskId: 'q-2' } }), 'answered (failed) · being handled');
-  const empty = liftQueue({ view: { tasks: [], prompts: [] } });
-  assert.equal(empty.host.hidden, true);
-  assert.equal(empty.button.hidden, true);
+  // What each row offers.
+  await rows[4].children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-9' } });
+  await rows[3].children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-8' } }, 'a scheduled copy is dropped the same way');
+  await rows[2].children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'cancel', body: { id: 'c-p', taskId: 'q-2' } });
+  await rows[0].children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'cancel', body: { id: 'c-p', taskId: 'q-5' } });
+  await head.children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'cancel', body: { id: 'c-p' } });
+
+  // Being sent: number 1, nothing to take back, and the line's first is next after it.
+  const sending = liftQueue({ view: { ...SAMPLE, sending: { id: 'q-6', kind: 'answer', taskId: 'q-0', agent: '#a1', task: 'earlier' } } });
+  const s = rowsOf(sending);
+  assert.deepEqual(texts(s.at(-1)), ['1', '#aq', '#a1', 'earlier', 'sending now']);
+  assert.deepEqual(texts(s.at(-2)).slice(0, 5), ['2', '', 'You', 'stop and summarise', 'sent next']);
+  // An approval is answered in the child.
+  const asks = liftQueue({ view: { tasks: [{ id: 'q-4', agent: '#a2', childId: 'c-b', title: 'B', task: 'recheck', state: 'running', progress: { approval: 'echo hi' } }] } });
+  const [row] = rowsOf(asks);
+  assert.deepEqual(texts(row).slice(4), ['waiting for approval in “B”', 'Open', 'Cancel']);
+  row.children[5].handlers.click();
+  assert.deepEqual(asks.opened, ['c-b']);
+  assert.equal(asks.queueTaskState({ id: 'q-2', state: 'answered', status: 'failed' }, { sending: { taskId: 'q-2' } }), 'answered (failed) · being handled');
 });
 
-test('Queue in the chat bar says how many wait and opens the list; only it closes it, and an empty queue does (D473)', () => {
-  const view = {
-    tasks: [
-      { id: 'q-1', agent: '#a2', task: 'done one', state: 'handled', status: 'done' },
-      { id: 'q-2', agent: '#a1', task: 'long', state: 'running' },
-      { id: 'q-3', agent: '#a2', task: 'next', state: 'waiting', position: 1 },
-    ],
-    prompts: [{ id: 'q-9', text: 'hi' }],
-  };
-  const q = liftQueue({ view, open: false });
+test('Queue (n) in the chat bar opens the list and reads Close Queue; only it closes it, and an empty queue does (D473, D475)', () => {
+  const q = liftQueue({ view: SAMPLE, open: false });
   assert.equal(q.button.hidden, false);
-  assert.equal(q.button.textContent, 'Queue 3');
+  assert.equal(q.button.textContent, 'Queue (5)');
   assert.equal(q.button.classList.contains('queue-attention'), false);
   assert.equal(q.host.hidden, true, 'closed until asked');
-  assert.equal(q.button.attrs['aria-expanded'], 'false');
   q.toggleQueue();
   assert.equal(q.host.hidden, false);
+  assert.equal(q.button.textContent, 'Close Queue');
   assert.equal(q.button.attrs['aria-expanded'], 'true');
-  // A change to the queue redraws it and leaves it open.
-  q.renderQueueCard({ ...view, prompts: [] });
-  assert.equal(q.host.hidden, false);
-  assert.equal(q.button.textContent, 'Queue 2');
+  q.renderQueueCard({ ...SAMPLE, line: SAMPLE.line.slice(1) });
+  assert.equal(q.host.hidden, false, 'a change keeps it open');
   q.toggleQueue();
-  assert.equal(q.host.hidden, true, 'the button again closes it');
-  q.toggleQueue();
-  // Emptied: the button goes, and the list is closed for the next one.
-  q.renderQueueCard({ tasks: [], prompts: [] });
-  assert.equal(q.button.hidden, true);
-  assert.equal(q.isOpen(), false);
-  q.renderQueueCard(view);
   assert.equal(q.host.hidden, true);
+  assert.equal(q.button.textContent, 'Queue (4)');
+  q.toggleQueue();
+  q.renderQueueCard({ tasks: [], line: [] });
+  assert.equal(q.button.hidden, true);
+  assert.equal(q.isOpen(), false, 'emptied, it is closed for the next one');
 
-  // One waiting for an approval says so, in the accent, without opening.
-  const asks = liftQueue({ view: { tasks: [{ id: 'q-4', state: 'running', progress: { approval: 'rm x' } }], prompts: [] }, open: false });
-  assert.equal(asks.button.textContent, 'Queue 1 · approval');
+  const asks = liftQueue({ view: { tasks: [{ id: 'q-4', state: 'running', progress: { approval: 'rm x' } }], paused: { since: 1 } }, open: false });
+  assert.equal(asks.button.textContent, 'Queue (1) · approval', 'an approval before the pause: it needs you first');
   assert.equal(asks.button.classList.contains('queue-attention'), true);
-  assert.equal(asks.host.hidden, true);
-  assert.deepEqual(asks.queueLabel({ tasks: [{ state: 'handled' }], prompts: [] }), { text: 'Queue', approval: false });
+  assert.equal(asks.host.hidden, true, 'it does not open itself');
+  const held = liftQueue({ view: { ...SAMPLE, paused: { since: 1, reason: 'restart' } }, open: false });
+  assert.equal(held.button.textContent, 'Queue (5) · paused');
+  assert.equal(held.button.classList.contains('queue-attention'), true);
+});
+
+test('after a restart the list is held: it says so, each row is held, and Resume and Refresh read it again (D475)', async () => {
+  const view = {
+    ...SAMPLE,
+    tasks: [...SAMPLE.tasks.slice(0, 3), { ...SAMPLE.tasks[3], stopped: true, position: 1 }],
+    paused: { since: 1, reason: 'restart' },
+  };
+  const q = liftQueue({ view, next: { line: [], tasks: [] } });
+  const [head] = q.host.children;
+  assert.deepEqual(texts(head), ['Queue · paused after the agent restarted', 'Resume', 'Refresh', 'Cancel all']);
+  assert.deepEqual(rowsOf(q).map((r) => texts(r)[4]), ['stopped by restart', 'running · 1,240 chars', 'answered · held', 'held', 'held']);
+  assert.equal(texts(rowsOf(q)[3])[3], 'daily report · fired 09:00', 'a held fire says when it fired');
+  await head.children[1].handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'resume', body: { id: 'c-p' } });
+  assert.equal(q.button.hidden, true, 'redrawn from the answer');
+
+  // Refresh: reads it again, says so while it waits, and says when it cannot.
+  const r = liftQueue({ view: SAMPLE, next: SAMPLE });
+  const refresh = r.host.children[0].children[1];
+  const going = refresh.handlers.click();
+  assert.equal(refresh.textContent, 'Refreshing…');
+  assert.equal(refresh.disabled, true);
+  await going;
+  assert.deepEqual(r.sent.at(-1), { type: 'get', body: { id: 'c-p' } });
+  assert.equal(r.host.children[0].children[1].textContent, 'Refresh', 'drawn again');
+  r.scope.fail = true;
+  const again = r.host.children[0].children[1];
+  await again.handlers.click();
+  assert.equal(again.textContent, 'Refresh');
+  assert.equal(again.disabled, false);
+  assert.deepEqual(r.notices, ['Could not refresh the queue: down']);
+});
+
+test('ten rows, then the list scrolls under its heading, opened at its foot; fewer are as tall as they are (D475)', () => {
+  const many = { line: Array.from({ length: 12 }, (_, i) => ({ id: `q-${i}`, kind: 'prompt', text: `m${i}` })), tasks: [] };
+  // A row 20px tall, as drawn, and a box that scrolls.
+  const q = liftQueue({ view: null });
+  const realCreate = document.createElement;
+  document.createElement = (tag) => {
+    const n = realCreate(tag);
+    n.style = {};
+    n.offsetHeight = 20;
+    n.scrollHeight = 240;
+    n.clientHeight = 200;
+    n.querySelectorAll = (sel) => n.children.filter((k) => k.className?.startsWith(sel.slice(1)));
+    return n;
+  };
+  try {
+    q.renderQueueCard(many);
+    const rows = q.host.children.find((c) => c.className === 'queue-rows');
+    assert.equal(rows.style.maxHeight, '200px');
+    assert.equal(rows.scrollTop, 40, 'at its foot, where the next one is');
+    assert.equal(texts(rows.children[0])[0], '12');
+    q.renderQueueCard({ ...many, line: many.line.slice(0, 10) });
+    assert.equal(q.host.children.find((c) => c.className === 'queue-rows').style.maxHeight, '', 'ten fit');
+  } finally {
+    document.createElement = realCreate;
+  }
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const card = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
+  assert.doesNotMatch(card, /(^|[^-])height:/, 'no set height on the card');
+  assert.match(css, /\.queue-rows \{ overflow-y: auto; min-height: 0; \}/);
+  assert.match(panelJs, /const QUEUE_ROWS = 10;/);
 });
 
 test('the list sits over the foot of the transcript, from between Selector and Compact, and a switch closes it (D473)', () => {
-  // Out of the transcript's frame, which laid it beside the chat.
   const frame = panelHtml.slice(panelHtml.indexOf('<div class="log-frame">'), panelHtml.indexOf('<nav class="prompt-rail" id="promptRail"'));
   assert.doesNotMatch(frame, /queueCard/);
   assert.match(panelHtml, /<div class="chat-bar">\s*<!--[\s\S]*?-->\s*<section id="queueCard" class="queue-card" hidden aria-label="Queue"><\/section>/);
   assert.match(panelHtml, /id="pickElement"[^\n]*>Selector<\/button>\s*<button id="queueToggle" type="button" class="linky queue-toggle" aria-expanded="false" aria-controls="queueCard"[^>]*hidden>Queue<\/button>\s*<button type="button" class="linky" id="chatCompact"/);
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   const rule = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
-  for (const want of ['position: absolute;', 'bottom: calc(100% + 4px);', 'max-height: 40vh;', 'overflow-y: auto;']) assert.ok(rule.includes(want), want);
-  // As tall as its rows: no set height, only a ceiling past which it scrolls.
-  assert.doesNotMatch(rule, /(^|[^-])height:/);
+  for (const want of ['position: absolute;', 'bottom: calc(100% + 4px);']) assert.ok(rule.includes(want), want);
   assert.match(css, /\.chat-bar \{[^}]*position: relative;/);
   assert.match(panelJs, /queueOpen = false;\s*queueShowHandled = false;\s*loadQueueCard\(\);/);
   assert.match(panelJs, /el\('queueToggle'\)\?\.addEventListener\('click', toggleQueue\);/);
+  // Scheduled fires count in the picker's "waiting" too.
+  assert.match(panelJs, /\(s\.answersWaiting \?\? 0\) \+ \(s\.promptsQueued \?\? 0\) \+ \(s\.scheduledQueued \?\? 0\)/);
 });
 
 test('an answer line says which agent answered and goes there; the record keeps it (D459)', () => {

@@ -31,6 +31,17 @@ import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isF
  * are asked in the child's own conversation, as a scheduled turn's are, and
  * the parent's card says so. Stop on the parent stops only that turn; queued
  * tasks go on until cancelled. A failed or stopped task still answers.
+ *
+ * **One line per conversation (D475).** A scheduled task's fire waits here
+ * too (`queueScheduled`), as a `scheduled` item, instead of in a queue of the
+ * scheduler's own: the person's messages first, then fires and answers in the
+ * order they arrived, Send now right after the person's messages. The
+ * scheduler still runs what it fired (`ctx.scheduler.runEntry`).
+ *
+ * **Paused by a restart (D475).** Every conversation with anything queued when
+ * the agent starts is paused: nothing is sent into it and none of its tasks
+ * starts, a task the restart stopped included, until the person resumes it
+ * (`resume`). The pause is saved, so it outlasts another restart.
  */
 
 const FILE = 'agent-queue.json';
@@ -55,6 +66,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   const inbox = new Map();
   /** Per parent, the item being sent now. */
   const sending = new Map();
+  /** Per parent, paused until the person resumes it (D475): `{ since, reason }`. */
+  const paused = new Map();
   let timer = null;
   let pumping = false;
   let woken = false;
@@ -81,18 +94,35 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
     const raw = Array.isArray(parsed?.tasks) ? parsed.tasks : [];
     // A task that was running when the agent stopped goes back to the front
-    // of its child's queue: it never finished, and nobody had its answer.
-    const restarted = raw.filter((t) => t?.state === 'running').map((t) => ({ ...t, state: 'waiting' }));
+    // of its child's queue: it never finished, and nobody had its answer. It
+    // says the restart stopped it (D475), and waits for Resume.
+    const restarted = raw.filter((t) => t?.state === 'running').map((t) => ({ ...t, state: 'waiting', stopped: true }));
     const rest = raw.filter((t) => t?.state !== 'running');
     tasks = [...restarted, ...rest].filter((t) => isQueueId(t?.id) && t.childId && t.parentId && typeof t.task === 'string');
     for (const [parentId, items] of Object.entries(parsed?.inbox ?? {})) {
       if (Array.isArray(items) && items.length) inbox.set(parentId, items.filter((i) => isQueueId(i?.id)));
     }
+    for (const [parentId, why] of Object.entries(parsed?.paused ?? {})) {
+      if (Number.isFinite(why?.since)) paused.set(parentId, { since: why.since, reason: why.reason ?? 'restart' });
+    }
+    // Everything still queued waits for the person after a restart (D475).
+    const since = Date.now();
+    const pending = new Set([
+      ...inbox.keys(),
+      ...tasks.filter((t) => t.state === 'waiting' || t.state === 'answered').map((t) => t.parentId),
+    ]);
+    for (const parentId of pending) if (!paused.has(parentId)) paused.set(parentId, { since, reason: 'restart' });
   }
 
   function save() {
     const kept = tasks.filter((t) => !t.blocking).map(stored);
-    return writer.write(path, () => `${JSON.stringify({ tasks: kept, inbox: Object.fromEntries(inbox) }, null, 2)}\n`, { mode: 0o600 });
+    return writer.write(path, () => `${JSON.stringify({ tasks: kept, inbox: Object.fromEntries(inbox), paused: Object.fromEntries(paused) }, null, 2)}\n`, { mode: 0o600 });
+  }
+
+  /** The Scheduler tab and Manage redraw too: a fire's copy came or went (D475). */
+  function tellScheduler(sessionId) {
+    ctx.live?.announceScheduler?.(sessionId);
+    ctx.live?.announceActivity?.(sessionId, 'scheduler');
   }
 
   /** Every device: this conversation's queue changed (its card, its badges). */
@@ -136,7 +166,11 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     save();
     announce(parentId, childId);
     wake();
-    return { id: entry.id, position: forChild(childId).filter((t) => t.state === 'waiting').length };
+    return {
+      id: entry.id,
+      position: forChild(childId).filter((t) => t.state === 'waiting').length,
+      paused: paused.has(parentId),
+    };
   }
 
   /**
@@ -293,15 +327,66 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     return item;
   }
 
-  /** Take back a queued message of the person's; whether there was one. */
-  function removePrompt(sessionId, id) {
+  /**
+   * A scheduled task's fire (D475): `entry` is what the scheduler runs, the
+   * text as it was at the fire. In arrival order after the person's
+   * messages; Send now (`front`) right after them.
+   */
+  function queueScheduled(entry, { front = false } = {}) {
+    const sessionId = entry.sessionId;
     const items = inbox.get(sessionId) ?? [];
-    const next = items.filter((i) => !(i.kind === 'prompt' && i.id === id));
-    if (next.length === items.length) return false;
+    const item = { id: `q-${randomUUID()}`, kind: 'scheduled', entry, at: Date.now() };
+    const firstOther = items.findIndex((i) => i.kind !== 'prompt');
+    if (front && firstOther !== -1) items.splice(firstOther, 0, item);
+    else items.push(item);
+    inbox.set(sessionId, items);
+    save();
+    announce(sessionId);
+    wake();
+    return item;
+  }
+
+  /** Whether a fire of this scheduled task waits here: one copy per task. */
+  function hasScheduled(taskId) {
+    for (const items of inbox.values()) if (items.some((i) => i.kind === 'scheduled' && i.entry?.taskId === taskId)) return true;
+    return false;
+  }
+
+  /** A scheduled task removed: its waiting copy goes with it. */
+  function dropScheduled(taskId) {
+    for (const [sessionId, items] of [...inbox.entries()]) {
+      const next = items.filter((i) => !(i.kind === 'scheduled' && i.entry?.taskId === taskId));
+      if (next.length === items.length) continue;
+      if (next.length) inbox.set(sessionId, next);
+      else inbox.delete(sessionId);
+      save();
+      announce(sessionId);
+    }
+  }
+
+  /**
+   * Take back a queued message of the person's, or drop a scheduled fire's
+   * copy (the task stays); whether there was one.
+   */
+  function removeItem(sessionId, id) {
+    const items = inbox.get(sessionId) ?? [];
+    const gone = items.find((i) => (i.kind === 'prompt' || i.kind === 'scheduled') && i.id === id);
+    if (!gone) return false;
+    const next = items.filter((i) => i !== gone);
     if (next.length) inbox.set(sessionId, next);
     else inbox.delete(sessionId);
     save();
     announce(sessionId);
+    if (gone.kind === 'scheduled') tellScheduler(sessionId);
+    return true;
+  }
+
+  /** Resume a conversation's queue the restart paused (D475); whether it was. */
+  function resume(sessionId) {
+    if (!paused.delete(sessionId)) return false;
+    save();
+    announce(sessionId, ...tasks.filter((t) => t.parentId === sessionId).map((t) => t.childId));
+    wake();
     return true;
   }
 
@@ -323,6 +408,29 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     if (!session) {
       inbox.delete(parentId);
       save();
+      return;
+    }
+    // A scheduled fire is the scheduler's to run (D475): its model, its
+    // approvals, a command that does not hold the conversation, the summary
+    // after. This line only says when.
+    if (item.kind === 'scheduled') {
+      items.shift();
+      if (items.length) inbox.set(parentId, items);
+      else inbox.delete(parentId);
+      sending.set(parentId, item);
+      save();
+      announce(parentId);
+      const ran = ctx.scheduler?.runEntry
+        ? ctx.scheduler.runEntry(item.entry)
+        : Promise.reject(new Error('no scheduler'));
+      Promise.resolve(ran)
+        .catch((err) => log.warn('agent_queue_scheduled_failed', { sessionId: parentId, message: err?.message }))
+        .finally(() => {
+          sending.delete(parentId);
+          save();
+          announce(parentId);
+          wake();
+        });
       return;
     }
     let provider = null;
@@ -434,7 +542,9 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     if (pumping) return;
     pumping = true;
     try {
-      const children = [...new Set(tasks.filter((t) => t.state === 'waiting').map((t) => t.childId))];
+      // A paused parent's tasks wait (D475); an ordinary call is never paused.
+      const ready = (t) => t.state === 'waiting' && (t.blocking || !paused.has(t.parentId));
+      const children = [...new Set(tasks.filter(ready).map((t) => t.childId))];
       for (const childId of children) {
         if (!ctx.sessions?.get(childId)) {
           // Deleted: what waited for it answers that it is gone.
@@ -446,11 +556,21 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         }
         if (tasks.some((t) => t.childId === childId && t.state === 'running')) continue;
         if (!free(childId)) continue;
-        const head = tasks.find((t) => t.childId === childId && t.state === 'waiting');
+        const head = tasks.find((t) => t.childId === childId && ready(t));
         if (head) start(head);
       }
       for (const parentId of [...inbox.keys()]) {
-        if (sending.has(parentId) || !free(parentId)) continue;
+        // Hidden or deleted: what waited to be sent into it goes (D475).
+        if (!ctx.sessions?.get(parentId)) {
+          const had = inbox.get(parentId) ?? [];
+          inbox.delete(parentId);
+          paused.delete(parentId);
+          save();
+          announce(parentId);
+          if (had.some((i) => i.kind === 'scheduled')) tellScheduler(parentId);
+          continue;
+        }
+        if (paused.has(parentId) || sending.has(parentId) || !free(parentId)) continue;
         sendNext(parentId);
       }
     } finally {
@@ -496,18 +616,37 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         ...(waiting ? { position: waiting } : {}),
         ...(t.progress ? { progress: t.progress } : {}),
         ...(t.status ? { status: t.status } : {}),
+        ...(t.stopped ? { stopped: true } : {}),
         queuedAt: t.queuedAt,
         ...(t.answeredAt ? { answeredAt: t.answeredAt } : {}),
       };
     });
     const items = inbox.get(parentId) ?? [];
     const now = sending.get(parentId);
+    // What waits to be sent into it, in the order it will be (D475).
+    const lineOf = (i) => {
+      if (i.kind === 'prompt') return { id: i.id, kind: 'prompt', text: i.text, at: i.at };
+      if (i.kind === 'scheduled') {
+        const e = i.entry ?? {};
+        return { id: i.id, kind: 'scheduled', taskId: e.taskId ?? null, taskKind: e.kind ?? 'prompt', text: e.text ?? '', how: e.how ?? null, firedAt: e.firedAt ?? i.at, at: i.at };
+      }
+      return {
+        id: i.id, kind: 'answer', taskId: i.taskId, agent: i.agent ?? null, childId: i.childId ?? null,
+        title: i.title ?? null, task: i.task ?? '', status: i.status ?? null, at: i.at,
+      };
+    };
+    // Its scheduled tasks, for the Scheduler tab's `#t` numbers.
+    const scheduled = (ctx.scheduler?.list?.(parentId) ?? []).map((t) => ({ id: t.id, createdAt: t.createdAt, description: t.description ?? null }));
+    const pause = paused.get(parentId);
     return {
+      line: items.map(lineOf),
       tasks: rows,
       prompts: items.filter((i) => i.kind === 'prompt').map((i) => ({ id: i.id, text: i.text, at: i.at })),
       answers: items.filter((i) => i.kind === 'answer').length,
-      sending: now ? { kind: now.kind, ...(now.taskId ? { taskId: now.taskId } : {}) } : null,
+      sending: now ? lineOf(now) : null,
       blocked: items[0]?.blocked ?? null,
+      paused: pause ? { since: pause.since, reason: pause.reason } : null,
+      scheduledTasks: scheduled,
     };
   }
 
@@ -519,6 +658,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       queued,
       answersWaiting: items.filter((i) => i.kind === 'answer').length,
       promptsQueued: items.filter((i) => i.kind === 'prompt').length,
+      scheduledQueued: items.filter((i) => i.kind === 'scheduled').length,
     };
   }
 
@@ -527,7 +667,14 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     joinBlocking,
     hasWork,
     queuePrompt,
-    removePrompt,
+    removeItem,
+    // The name it had before scheduled fires shared the line.
+    removePrompt: removeItem,
+    queueScheduled,
+    hasScheduled,
+    dropScheduled,
+    resume,
+    isPaused: (id) => paused.has(id),
     cancel,
     view,
     counts,

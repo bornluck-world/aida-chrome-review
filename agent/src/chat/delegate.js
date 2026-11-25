@@ -549,6 +549,8 @@ export function claim(ctx, id) {
 /** Let go of a conversation taken with `claim`. */
 export function unclaim(ctx, id) {
   runningCalls(ctx).claimed.delete(id);
+  // Let go, it may be the turn of what waits in its line (D475).
+  ctx.agentQueue?.wake?.();
 }
 
 /**
@@ -757,7 +759,10 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       agent: who.name,
       conversation: { id: child.id, title: child.title },
       position: placed.position,
-      detail: `Queued, ${ordinal(placed.position)} in "${child.title}"'s queue. Its answer comes back to this conversation as a message of its own, with a turn to handle it; nothing to wait for now.`,
+      ...(placed.paused ? { paused: true } : {}),
+      detail: `Queued, ${ordinal(placed.position)} in "${child.title}"'s queue. Its answer comes back to this conversation as a message of its own, with a turn to handle it; nothing to wait for now.${placed.paused
+        ? ' The queue is paused until the person resumes it, so it does not start before then.'
+        : ''}`,
     });
   }
 

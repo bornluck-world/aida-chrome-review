@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### One queue per conversation — 2026-11-25
+
+Settled in [D475](SUMMARIZE.md#d475). Scheduled fires share the agent queue;
+the list is numbered in send order, 1 at the foot; a restart pauses every
+queue until Resume.
+
 ### Web panel width — 2026-11-25
 
 Settled in [D474](SUMMARIZE.md#d474). 720px unless the browser says otherwise:

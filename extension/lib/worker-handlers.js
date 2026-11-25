@@ -80,6 +80,7 @@ export function createHandlers(extras = {}) {
     [MSG.QUEUE_ADD]: ({ id, text }) => agent.queuePrompt(id, text),
     [MSG.QUEUE_REMOVE]: ({ id, itemId }) => agent.unqueuePrompt(id, itemId),
     [MSG.QUEUE_CANCEL]: ({ id, taskId }) => agent.cancelQueued(id, taskId),
+    [MSG.QUEUE_RESUME]: ({ id }) => agent.resumeQueue(id),
     [MSG.MANAGE]: () => agent.manage(),
     [MSG.UPLOADS]: () => agent.listUploads(),
     [MSG.UPLOAD_PREVIEW]: ({ stored }) => agent.previewUpload(stored),

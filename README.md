@@ -1582,21 +1582,35 @@ skills, tools, memory and history. The question is marked "Asked by
     scheduled task's is; the card says so, with a link to open it.
   - A task that failed or stopped still answers, saying so. One for an agent
     that was deleted answers that it is gone.
-  - **Queue** in the bar under the chat, between Selector and Compact, says
-    how many wait (`Queue 4`), and `· approval` in colour when a task waits
-    for one. Click it to open the list over the foot of the chat, and again
-    to close it ([D473](SUMMARIZE.md#d473)); it is as tall as its rows, up to
-    40% of the panel, then scrolls. It lists everything queued: waiting (and
-    its place), running (and how far), waiting for approval, answered
-    (waiting for its turn); handled ones are behind **Show N handled**.
-    **Cancel** stops one, **Cancel all** every one still pending; a cancelled
-    task answers nothing.
+  - **One line per conversation** ([D475](SUMMARIZE.md#d475)): your queued
+    messages, scheduled tasks' fires (`#sq`) and agents' answers (`#aq`) wait
+    in the same queue. Your messages go first, then the rest in the order
+    they came; **Send now** on a scheduled task goes right after your
+    messages.
+  - **Queue (n)** in the bar under the chat, between Selector and Compact,
+    says how many wait, with `· approval` in colour when a task waits for
+    one, or `· paused` after a restart. Click it to open the list over the
+    foot of the chat ([D473](SUMMARIZE.md#d473)); it then reads **Close
+    Queue**, which closes it. The rows are numbered 1, 2, 3… in the order
+    they go and drawn highest first, so **1, the next, is at the foot**; ten
+    rows show, then it scrolls, opened at the foot. Each row: its number,
+    `#sq` with the task's `#t` number or `#aq` with the agent's `#a` number,
+    what it is, and where it is — sent next, waiting (and its place in the
+    agent's line), running (and how far), waiting for approval, answered.
+    Handled ones are behind **Show N handled**. **×** takes back your
+    message or drops a scheduled fire's copy (the task stays); **Cancel**
+    stops an agent task, **Cancel all** every one still pending; a cancelled
+    task answers nothing. **Refresh** reads the list again from the agent.
     Stop on the asking conversation stops only its turn: queued tasks go on.
   - The Agents tab says `#a2 3 queued` beside the count, and the picker says
-    when answers wait for a conversation.
-  - Both queues are saved on the agent (`agent-queue.json`), so they survive
-    closing the panel or restarting the agent; a task that was running when
-    it stopped runs again first.
+    when something waits for a conversation.
+  - The queue is saved on the agent (`agent-queue.json`), so it survives
+    closing the panel. **After an agent restart, every queue with anything in
+    it is paused**: nothing is sent and no task starts, the one the restart
+    stopped included (`stopped by restart`), and a held scheduled fire says
+    when it fired. **Resume** in the list's heading sends it in order and
+    restarts what was stopped first. Sending a message yourself still works
+    while it is paused.
 - **Queue a message while a turn runs.** The message box stays open during a
   turn, and Send becomes **Queue**: the message waits in the Queue list
   ("You · … · sent next", × to take it back) and is sent when the turn ends,
@@ -1714,11 +1728,14 @@ it, or with ▲ ▼. The order is for display only, kept in this browser.
   off or the machine is asleep, or more than `graceSeconds` before a tick, is
   missed. A task fires once per time; moving the time later arms it again. An
   Every occurrence that comes while the last is still waiting is skipped.
-- **One at a time per conversation.** Tasks queue behind a running turn, a
-  compaction or a subagent call, and behind each other, in time order; a queued
-  task sends its prompt as it was when it fired. A command waits too, since its
-  line goes in the conversation, but once its window is open the conversation is
-  yours again while it runs.
+- **One at a time per conversation.** A fire waits in the conversation's
+  Queue, the same one as your queued messages and its agents' answers
+  ([D475](SUMMARIZE.md#d475)), behind a running turn, a compaction or a
+  subagent call, and behind what came before it; it sends its prompt as it
+  was when it fired. A command waits too, since its line goes in the
+  conversation, but once its window is open the conversation is yours again
+  while it runs. A fire still waiting when the agent restarts is held until
+  you press **Resume** in the Queue list.
 - **Commands run without asking.** The task is yours, so approve and allowlist
   modes don't ask again, as with Rerun. With running commands switched off they
   are still refused.

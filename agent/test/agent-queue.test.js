@@ -495,3 +495,27 @@ test('a queued task that finds the running cap full waits for a slot instead of 
   const statuses = agent.ctx.sessions.get(planning.id).messages.filter((m) => m.answer).map((m) => m.answer.status);
   assert.deepEqual(statuses, ['done', 'done'], 'neither answered limit');
 });
+
+test('a task queued into a queue a restart paused is told it waits for Resume (D475)', async (t) => {
+  const { agent, p, planning } = await setup(t, { plan: [['#a2', 'b task']] });
+  const { writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { createAgentQueue } = await import('../src/chat/agent-queue.js');
+  const { runChatTurn, validateBody } = await import('../src/routes/chat.js');
+  const { randomUUID } = await import('node:crypto');
+  // Something was queued for Planning when the agent stopped.
+  writeFileSync(join(agent.ctx.config.home, 'agent-queue.json'), JSON.stringify({
+    tasks: [],
+    inbox: { [planning.id]: [{ id: `q-${randomUUID()}`, kind: 'prompt', text: 'from before', at: 1 }] },
+  }));
+  agent.ctx.agentQueue = createAgentQueue(agent.ctx, { runTurn: (o) => runChatTurn(agent.ctx, o), validate: validateBody, every: null });
+  await ask(agent, planning.id, 'go');
+  await waitFor(() => p.seen.queued.length === 1);
+  const [placed] = p.seen.queued;
+  assert.equal(placed.status, 'queued');
+  assert.equal(placed.paused, true);
+  assert.match(placed.detail, /The queue is paused until the person resumes it/);
+  assert.equal(agent.ctx.agentQueue.view(planning.id).tasks[0].state, 'waiting', 'and it does not start');
+  agent.ctx.agentQueue.cancel(planning.id);
+  await agent.ctx.agentQueue.flush();
+});

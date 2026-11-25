@@ -823,6 +823,11 @@ export async function cancelQueued(id, taskId = null) {
   return request(`/sessions/${encodeURIComponent(id)}/queue/cancel`, { method: 'POST', body: taskId ? { taskId } : {} });
 }
 
+/** Resume a queue an agent restart paused (D475). */
+export async function resumeQueue(id) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue/resume`, { method: 'POST', body: {} });
+}
+
 export async function rerunCommand(id, jobId) {
   return request(`/sessions/${encodeURIComponent(id)}/rerun`, { method: 'POST', body: { jobId } });
 }

@@ -471,6 +471,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D472](#d472) | A compaction record says how many parts it was written in, and of how many when it stopped partway, from the panel's Compact as from the agent's own; one stopped partway names the live messages its summary already holds part of (`partly`). The line under a compacted block says so | 2026-11-25 |
 | [D473](#d473) | The queue moves out of the transcript into a Queue button in the chat bar, between Selector and Compact: it says how many wait and when one waits for an approval, and opens the list over the foot of the chat, as tall as its rows up to 40% of the panel. Only the button closes it; handled tasks fold behind Show N handled | 2026-11-25 |
 | [D474](#d474) | The web panel's width: 720px unless this browser says otherwise, set from a Settings card first in its top bar or by dragging either side of the column; kept in that browser's storage. Web only: the shim mounts it, and the side panel and the options page are unchanged | 2026-11-25 |
+| [D475](#d475) | One queue per conversation: scheduled fires wait in the agent queue with the person's messages and agents' answers (messages first, then by arrival, Send now after the messages). The Queue list numbers rows 1, 2, 3… in send order, drawn highest first, with `#sq #tN` / `#aq #aN`, ten rows then scrolling; the button reads `Queue (n)` / `Close Queue`; Refresh in the heading. After an agent restart every queue with anything in it is paused until Resume | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26591,3 +26592,80 @@ Checked:
 - Related suites (26 files): 545 passing, 0 failing. Mutation checks: 20, all
   caught.
 - Not yet looked at in a real browser.
+
+## D475
+
+**One queue per conversation; numbered; paused by a restart.** 2026-11-25.
+
+Asked: the queue should show which task is where; the scheduler's queue and
+the agent queue should be the same queue. Then, as the plan was reviewed:
+order A (the person's messages first, then everything else by arrival, Send
+now right after the messages); rows numbered 1, 2, 3… in the order they go,
+in descending order on screen; `#aq` and `#sq` with `#tN`; ten rows then
+scrolling; `Queue (n)` with brackets and `Close Queue` while open; Refresh
+beside Resume; and a button to resume after an agent restart.
+
+- **One line** (`agent-queue.js`). The parent's inbox holds three kinds:
+  `prompt` (the person's), `scheduled` (a fire: the scheduler's entry, the
+  text as it was at the fire), `answer`. `queueScheduled(entry, { front })`
+  inserts a fire after the person's messages when it is Send now, else at
+  the end. `hasScheduled` (one waiting copy per task), `dropScheduled` (the
+  task removed), `removeItem` (× on a message or a fire's copy; the old
+  `removePrompt` is an alias). The pump sends a `scheduled` item through
+  `ctx.scheduler.runEntry`, holding the line until it resolves.
+- **The scheduler** keeps no queue of its own: `fire` hands the entry to the
+  line; `waitingFor` asks the line; its once-a-second start loop and
+  `startNext` are gone. `runEntry` claims the conversation for a prompt or
+  ping (not a command), runs it, records `lastError`, compacts after
+  (D394), lets go. Its rules are unchanged: one copy per task, a fire while
+  one waits skipped, late missed, Send now not added twice.
+- **A conversation let go wakes its line** (`unclaim`), and one hidden or
+  deleted has its line dropped by the pump.
+- **Paused by a restart.** On load, every parent with anything in its line
+  or a task waiting or answered is paused (`paused`, `{ since, reason:
+  'restart' }`, saved; a pause already saved keeps its `since`). A task that
+  was running comes back first in its child's line with `stopped: true`.
+  While paused nothing is sent into it and none of its tasks starts (an
+  ordinary waiting call is never paused); new messages, fires and tasks join
+  and wait; `queueTask` answers `paused`, and `ask_agent` tells the model the
+  queue waits for the person. `resume` (`POST /sessions/:id/queue/resume`,
+  `QUEUE_RESUME`) lifts it.
+- **The view** adds `line` (in send order), `sending` as a line entry,
+  `paused`, `stopped` on a task, and `scheduledTasks` (id, createdAt,
+  description) for the `#t` numbers; `counts` adds `scheduledQueued`, which
+  the picker's "N waiting" counts.
+- **The list** (panel): `queueEntries` is what is being sent, then the line,
+  then the agent tasks still on a subagent in the order queued. Numbered 1…n
+  in that order and drawn from n down to 1, so 1 (sending now, or sent next)
+  is at the foot, nearest the bar. Cells: number, `#sq`/`#aq`/none, `#tN`
+  (by the Scheduler tab's own row order) or `#aN` or You, what, where.
+  Paused: rows read held, a fire says when it fired, a stopped task says
+  so. Heading: the counts, or *paused after the agent restarted*, with
+  **Resume** (paused only), **Refresh** (reads the view again; *Refreshing…*
+  while it waits; a notice if it cannot) and **Cancel all**. Handled tasks
+  fold under the line. Ten rows, measured from a row as drawn, then the
+  rows scroll under the heading, opened at the foot and kept where they
+  were across a redraw. The button: `Queue (n)`, `· approval` before
+  `· paused`, in the accent; `Close Queue` while open.
+
+Checked:
+- `queue-shared.test.js` (4): the order across messages, fires and Send now,
+  and what is sent; a fire's copy dropped by ×, the task kept, and by
+  removing the task; a restart pausing every queue with anything in it,
+  keeping it whole, a stopped task flagged, nothing sent or started,
+  `queueTask` told, the pause and its time kept across another restart, and
+  Resume starting the stopped task first; the Resume route.
+- `agent-queue.test.js`: `ask_agent` into a paused queue is told so and does
+  not start.
+- `scheduler-queue.test.js`: Stop on a scheduled turn — the next waiting
+  fire now starts at once, without a tick.
+- `agents-ui.test.js`: the list (numbers, descending, cells, actions,
+  sending now, approval and Open), `Queue (n)` / `Close Queue` /
+  `· approval` / `· paused`, the paused heading with Resume and Refresh,
+  Refresh's wording and failure, ten rows then scrolling at the foot, the
+  CSS, the picker count.
+- Related suites (73 files): 1,457 passing, 0 failing, 6 skipped (platform).
+  Mutation checks: 39; all caught after a test for the saved pause time, one
+  for the `ask_agent` flag and the `unclaim` wake were added (one apparent
+  miss had hit a different function).
+- Not yet tried with real models, nor a real restart of the agent.

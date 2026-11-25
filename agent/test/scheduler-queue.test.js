@@ -267,11 +267,10 @@ test('Stop on a scheduled turn lets go of the conversation at once, not when the
 
   kit.ctx.turns.stop(turn.id, { by: 'test' });
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(running(kit).length, 0, 'the stopped task no longer reads as running');
-  assert.equal(isClaimed(kit.ctx, kit.sessionId), false, 'and the conversation is not held');
+  assert.notEqual(running(kit)[0]?.id, first.id, 'the stopped task no longer reads as running');
 
-  // So the next waiting task starts, still without the model letting go.
-  kit.advance(1_000);
+  // So the next waiting task starts, still without the model letting go: at
+  // once, as the conversation's line moves on by itself (D475).
   await kit.until(() => provider.asked.length === 2);
   provider.release();
   await kit.drain();

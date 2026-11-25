@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 import { createWriter } from '../sessions/writer.js';
-import { isFree, isClaimed, claim, unclaim } from './delegate.js';
+import { claim, unclaim } from './delegate.js';
 import { headlessBody, runHeadless } from './headless-turn.js';
 import { parseCron, matches, nextAfter, CronError } from './cron.js';
 import { STATE } from '../shell/jobs.js';
@@ -32,9 +32,12 @@ import { wantsCompact } from './auto-compact.js';
  *     already past when it is saved is kept and, for the same reason, never
  *     sent.
  *   - **One at a time per conversation.** Firing puts a copy of the prompt in
- *     the conversation's queue, and an entry runs only when the conversation
- *     is free — no turn running or paused, not compacting, not held by a
- *     subagent call. Conversations run side by side.
+ *     the conversation's one line (D475, `ctx.agentQueue`), shared with the
+ *     person's queued messages and its agents' answers, and an entry runs
+ *     only when the conversation is free — no turn running or paused, not
+ *     compacting, not held by a subagent call. Conversations run side by
+ *     side. A copy waiting when the agent restarts is held, with the rest of
+ *     that line, until the person resumes it.
  *   - **What fired is what is sent.** The queue holds the prompt as it was at
  *     the fire, so an edit made while the entry waits changes the next fire,
  *     not this one.
@@ -216,9 +219,11 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
   const writer = createWriter();
   /** Every task, by id. */
   const tasks = new Map();
-  /** Entries waiting to run, per conversation, in the order they will run. */
-  const queues = new Map();
-  /** The entry running in each conversation, at most one. */
+  /**
+   * The entry running in each conversation, at most one. What waits is in the
+   * conversation's one line (D475), `ctx.agentQueue`, with the person's queued
+   * messages and its agents' answers; that line says when, this runs it.
+   */
   const running = new Map();
   /**
    * The previous tick: a task fires when its `at` falls after this and at or
@@ -273,7 +278,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     ctx.live?.announceActivity?.(sessionId, 'scheduler');
   }
 
-  const waitingFor = (task) => (queues.get(task.sessionId) ?? []).some((e) => e.taskId === task.id);
+  const waitingFor = (task) => Boolean(ctx.agentQueue?.hasScheduled?.(task.id));
   const runningFor = (task) => running.get(task.sessionId)?.taskId === task.id;
 
   /** Parsed cron lines, by line: a tick reads every `every` task's. */
@@ -334,11 +339,10 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null, how, firedAt: t,
       };
-      const queue = queues.get(task.sessionId) ?? [];
-      // Send now goes to the front: it was asked for by somebody watching.
-      if (how === 'now') queue.unshift(entry);
-      else queue.push(entry);
-      queues.set(task.sessionId, queue);
+      // Into the conversation's one line (D475). Send now goes right after the
+      // person's own queued messages: it was asked for by somebody watching.
+      if (ctx.agentQueue?.queueScheduled) ctx.agentQueue.queueScheduled(entry, { front: how === 'now' });
+      else log.warn('scheduler_no_queue', { id: task.id, sessionId: task.sessionId });
     }
     task.lastFiredAt = t;
     task.lastError = null;
@@ -526,38 +530,24 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         else if (done?.error !== 'nothing_to_compact') log.warn('scheduler_compact_failed', { id: entry.taskId, sessionId: entry.sessionId, error: done?.error ?? null });
       })
       .catch((err) => log.warn('scheduler_compact_failed', { id: entry.taskId, sessionId: entry.sessionId, message: err?.message }))
-      .finally(() => startNext(entry.sessionId));
+      .finally(() => ctx.agentQueue?.wake?.());
   }
 
   /**
-   * Start the next entry in a conversation if it is free.
-   *
-   * The check and the claim are one synchronous step, and `runChatTurn`
-   * creates its turn before it first awaits — so nothing can start in this
-   * conversation between deciding it is free and holding it.
+   * Run one fire the conversation's line handed over (D475): the line has
+   * checked the conversation is free, and this claims it in the same step,
+   * so nothing can start in it between. A prompt holds it to the end of its
+   * turn; a command's line is written at once and does not hold it (D321).
+   * Resolves when it has finished, its summary started (D394); never rejects.
    */
-  function startNext(sessionId) {
-    if (running.has(sessionId)) return;
-    const queue = queues.get(sessionId);
-    if (!queue?.length) return;
-    // Hidden or deleted: its tasks stop firing, and what was waiting is dropped.
-    if (!ctx.sessions?.get(sessionId)) {
-      queues.delete(sessionId);
-      announce(sessionId);
-      return;
-    }
-    // Both wait for the conversation to be free, because both write into it:
-    // a command's line (D321) must not land between a question and its
-    // answer. Only a prompt holds it afterwards — a command's line is written
-    // at once, and the conversation is the person's again while it runs.
-    const holds = queue[0].kind !== 'command';
-    if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) return;
-    const entry = queue.shift();
-    if (queue.length === 0) queues.delete(sessionId);
+  function runEntry(entry) {
+    const { sessionId } = entry;
+    const holds = entry.kind !== 'command';
     if (holds) claim(ctx, sessionId);
     running.set(sessionId, entry);
     announce(sessionId);
-    run(entry)
+    return Promise.resolve()
+      .then(() => run(entry))
       .catch((err) => failed(entry, err?.message ?? 'The turn did not run.'))
       .finally(() => {
         if (holds) unclaim(ctx, sessionId);
@@ -607,7 +597,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       if (!ctx.sessions?.get(task.sessionId)) continue;
       fire(task, 'scheduled', dueAt);
     }
-    for (const sessionId of [...queues.keys()]) startNext(sessionId);
+    // What fired waits in the conversation's line (D475), which sends it.
   }
 
   /* ---------- what the routes call ---------- */
@@ -859,16 +849,14 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     remove(id) {
       const task = find(id);
       tasks.delete(task.id);
-      const queue = queues.get(task.sessionId);
-      if (queue) {
-        const left = queue.filter((e) => e.taskId !== task.id);
-        if (left.length) queues.set(task.sessionId, left);
-        else queues.delete(task.sessionId);
-      }
+      ctx.agentQueue?.dropScheduled?.(task.id);
       save();
       announce(task.sessionId);
       return { removed: true, id: task.id };
     },
+
+    /** Run one fire the conversation's line handed over (D475). */
+    runEntry,
 
     limits() {
       return schedulerLimits(ctx.config);

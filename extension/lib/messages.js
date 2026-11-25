@@ -103,6 +103,7 @@ export const MSG = {
   QUEUE_ADD: 'aida/queueAdd',
   QUEUE_REMOVE: 'aida/queueRemove',
   QUEUE_CANCEL: 'aida/queueCancel',
+  QUEUE_RESUME: 'aida/queueResume',
   // Manage: every conversation and every task, in one read.
   MANAGE: 'aida/manage',
   UPLOADS: 'aida/uploads',

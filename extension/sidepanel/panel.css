@@ -4774,18 +4774,19 @@ html[data-web] header.bar { position: relative; }
 .image-preview-pic img { display: block; max-width: 100%; max-height: calc(100vh - 120px); object-fit: contain; }
 .image-preview-facts { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 
-/* The queue (D459): the agent tasks this conversation queued, and the
-   person's messages waiting for its next turn. Opened from Queue in the chat
-   bar, over the foot of the transcript (D473): it takes neither the chat's
-   width nor its height, and past 40% of the panel it scrolls in itself. */
+/* The queue (D459): what waits to be sent into this conversation, one line
+   (D475). Opened from Queue in the chat bar, over the foot of the transcript
+   (D473): it takes neither the chat's width nor its height. As tall as its
+   rows up to ten (D475, set from a row as drawn), then the rows scroll under
+   a heading that stays. */
 .queue-card {
   position: absolute;
   left: 8px;
   right: 8px;
   bottom: calc(100% + 4px);
   z-index: 30;
-  max-height: 40vh;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -4794,19 +4795,22 @@ html[data-web] header.bar { position: relative; }
   font-size: 12px;
 }
 .queue-card[hidden] { display: none; }
+.queue-rows { overflow-y: auto; min-height: 0; }
 .queue-toggle[aria-expanded="true"] { text-decoration: underline; }
 .queue-toggle.queue-attention { color: var(--accent); font-weight: 600; }
-.queue-more { margin-top: 4px; }
-.queue-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 4px; }
+.queue-more { margin: 4px 0 2px; }
+.queue-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 4px; flex: none; }
 .queue-head strong { flex: 1; font-weight: 600; }
-.queue-blocked { color: var(--muted); margin-bottom: 4px; }
+.queue-blocked { color: var(--muted); margin-bottom: 4px; flex: none; }
 .queue-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 2.2em 2.4em auto minmax(0, 1fr) auto auto auto;
   gap: 8px;
   align-items: baseline;
   padding: 2px 0;
 }
+.queue-num { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.queue-tag { color: var(--muted); font-family: var(--mono); font-size: 11px; }
 .queue-who { font-weight: 600; }
 .queue-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-state { color: var(--muted); white-space: nowrap; }
