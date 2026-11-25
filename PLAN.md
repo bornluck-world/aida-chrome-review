@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Queue in the chat bar — 2026-11-25
+
+Settled in [D473](SUMMARIZE.md#d473). The queue opens from a Queue button
+between Selector and Compact, over the foot of the chat, as tall as its rows
+up to 40%; only the button closes it.
+
 ### Compaction parts on the record — 2026-11-25
 
 Settled in [D472](SUMMARIZE.md#d472). Both compactions save `parts` and `of`;

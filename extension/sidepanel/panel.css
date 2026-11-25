@@ -1032,8 +1032,10 @@ body.panel { min-width: 360px; }
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
   background: var(--bg);
+  /* The queue's list opens above it (D473). */
+  position: relative;
 }
-/* Two groups: the number keeps the left, the four controls collect on the
+/* Two groups: the number keeps the left, the controls collect on the
    right, with Compact last because it is the only one that changes what is
    already there.
 
@@ -4731,14 +4733,28 @@ html[data-web] body.panel {
 .image-preview-facts { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 
 /* The queue (D459): the agent tasks this conversation queued, and the
-   person's messages waiting for its next turn, under the conversation. */
+   person's messages waiting for its next turn. Opened from Queue in the chat
+   bar, over the foot of the transcript (D473): it takes neither the chat's
+   width nor its height, and past 40% of the panel it scrolls in itself. */
 .queue-card {
-  margin: 6px 12px;
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  z-index: 30;
+  max-height: 40vh;
+  overflow-y: auto;
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
+  background: var(--field);
+  box-shadow: 0 8px 22px rgba(0,0,0,0.2);
   font-size: 12px;
 }
+.queue-card[hidden] { display: none; }
+.queue-toggle[aria-expanded="true"] { text-decoration: underline; }
+.queue-toggle.queue-attention { color: var(--accent); font-weight: 600; }
+.queue-more { margin-top: 4px; }
 .queue-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 4px; }
 .queue-head strong { flex: 1; font-weight: 600; }
 .queue-blocked { color: var(--muted); margin-bottom: 4px; }

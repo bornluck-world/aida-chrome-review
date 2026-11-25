@@ -8824,6 +8824,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   tellBoard({ type: 'aida-session', id: session.id, title: session.title ?? '' });
   loadBoardInfo();
   // Its queue (D459): what it queued for its agents, and what waits for it.
+  // Closed on a switch (D473): the list open was the other conversation's.
+  queueOpen = false;
+  queueShowHandled = false;
   loadQueueCard();
   /*
    * The name box, unconditionally.
@@ -13677,6 +13680,25 @@ function agentActivity(event) {
  * answers wait for its next turn. Drawn as a card under the conversation.
  */
 let queueView = null;
+/** Whether the list is open (D473): only its button opens and closes it. */
+let queueOpen = false;
+/** Whether the handled tasks are listed, or folded behind "Show N handled" (D473). */
+let queueShowHandled = false;
+
+/** What the Queue button says (D473): how many wait, and whether one waits for you. */
+function queueLabel(view) {
+  const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
+  const prompts = Array.isArray(view?.prompts) ? view.prompts : [];
+  const pending = prompts.length + tasks.filter((t) => t.state !== 'handled').length;
+  const approval = tasks.some((t) => t.state === 'running' && t.progress?.approval);
+  return { text: `Queue${pending ? ` ${pending}` : ''}${approval ? ' · approval' : ''}`, approval };
+}
+
+/** Open or close the list (D473). */
+function toggleQueue() {
+  queueOpen = !queueOpen;
+  renderQueueCard(queueView);
+}
 
 /** `1st`, `2nd`, `3rd`, `4th`. */
 function placeLabel(n) {
@@ -13762,23 +13784,40 @@ async function unqueueMessage(itemId) {
 }
 
 /**
- * The card (D459): hidden with nothing queued. The person's messages first,
- * as they will be sent first, then each agent task with Cancel, and Cancel
- * all while any is still pending. It stays through a Stop: what was queued
- * goes on until cancelled.
+ * The list (D459), opened from Queue in the chat bar (D473). The button is
+ * hidden with nothing queued, says how many wait, and says when one waits for
+ * an approval; only it opens and closes the list, which also closes when the
+ * queue empties. The person's messages first, as they will be sent first,
+ * then each agent task with Cancel, the handled ones folded behind "Show N
+ * handled", and Cancel all while any is still pending. It stays through a
+ * Stop: what was queued goes on until cancelled.
  */
 function renderQueueCard(view) {
   queueView = view;
   const host = el('queueCard');
+  const button = el('queueToggle');
   if (!host) return;
   host.replaceChildren();
   const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
   const prompts = Array.isArray(view?.prompts) ? view.prompts : [];
   if (!tasks.length && !prompts.length) {
+    queueOpen = false;
+    queueShowHandled = false;
     host.hidden = true;
+    if (button) {
+      button.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+    }
     return;
   }
-  host.hidden = false;
+  if (button) {
+    const { text, approval } = queueLabel(view);
+    button.hidden = false;
+    button.textContent = text;
+    button.classList.toggle('queue-attention', approval);
+    button.setAttribute('aria-expanded', queueOpen ? 'true' : 'false');
+  }
+  host.hidden = !queueOpen;
   const head = document.createElement('div');
   head.className = 'queue-head';
   const title = document.createElement('strong');
@@ -13810,7 +13849,9 @@ function renderQueueCard(view) {
     row.append(who, what, state, queueButton('×', 'Take back this queued message', () => unqueueMessage(item.id)));
     host.append(row);
   }
+  const handled = tasks.filter((t) => t.state === 'handled').length;
   for (const task of tasks) {
+    if (task.state === 'handled' && !queueShowHandled) continue;
     const row = document.createElement('div');
     row.className = `queue-row queue-${task.state}`;
     row.dataset.task = task.id;
@@ -13831,7 +13872,18 @@ function renderQueueCard(view) {
     if (task.state !== 'handled') row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(task.id)));
     host.append(row);
   }
+  if (handled) {
+    const more = document.createElement('div');
+    more.className = 'queue-more';
+    more.append(queueButton(queueShowHandled ? 'Hide handled' : `Show ${handled} handled`, 'Show or hide the tasks already handled', () => {
+      queueShowHandled = !queueShowHandled;
+      renderQueueCard(queueView);
+    }));
+    host.append(more);
+  }
 }
+
+el('queueToggle')?.addEventListener('click', toggleQueue);
 
 /* ---------- Chat: scheduler ---------- */
 

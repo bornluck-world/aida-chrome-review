@@ -961,9 +961,11 @@ test('the count line reads again when an agent\'s task, summary or countdown beg
 
 /* ---------- the queue (D459) ---------- */
 
-function liftQueue({ view = null, sent = [] } = {}) {
+function liftQueue({ view = null, sent = [], open = true } = {}) {
   const host = node('section');
   host.hidden = true;
+  const button = node('button');
+  button.hidden = true;
   const opened = [];
   const fn = new Function('document', 'el', 'scope', `
     const send = async (type, body) => { scope.sent.push({ type, body }); return { ok: true, data: { queue: scope.next ?? null } }; };
@@ -973,17 +975,21 @@ function liftQueue({ view = null, sent = [] } = {}) {
     const openSession = (id) => scope.opened.push(id);
     let session = { id: 'c-p' };
     let queueView = null;
+    let queueOpen = scope.open;
+    let queueShowHandled = false;
     ${source('oneLine')}
     ${source('placeLabel')}
+    ${source('queueLabel')}
+    ${source('toggleQueue')}
     ${source('queueTaskState')}
     ${source('queueButton')}
     ${source('cancelQueued')}
     ${source('unqueueMessage')}
     ${source('renderQueueCard')}
-    return { renderQueueCard, queueTaskState };
-  `)(document, (id) => (id === 'queueCard' ? host : null), { sent, opened });
+    return { renderQueueCard, queueTaskState, queueLabel, toggleQueue, isOpen: () => queueOpen };
+  `)(document, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, { sent, opened, open });
   if (view) fn.renderQueueCard(view);
-  return { host, opened, sent, ...fn };
+  return { host, button, opened, sent, ...fn };
 }
 const texts = (n) => (n.children ?? []).map((k) => (typeof k === 'string' ? k : k.textContent));
 
@@ -1002,7 +1008,15 @@ test('the queue card: your messages first, then each agent task where it is, wit
   };
   const card = liftQueue({ view });
   assert.equal(card.host.hidden, false);
-  const [head, you, ...rows] = card.host.children;
+  const [head, you, ...rest] = card.host.children;
+  // The handled one is folded behind its link, at the foot (D473).
+  const more = rest.pop();
+  assert.deepEqual(texts(more), ['Show 1 handled']);
+  assert.deepEqual(rest.map((r) => r.dataset.task), ['q-2', 'q-3', 'q-4', 'q-5'], 'the handled one is not listed until asked');
+  more.children[0].handlers.click();
+  const [, , ...rows] = card.host.children;
+  assert.deepEqual(texts(rows.at(-1)), ['Hide handled']);
+  rows.pop();
   assert.deepEqual(texts(head).slice(0, 2), ['Queue · 1 message · 5 agent tasks', 'Cancel all']);
   assert.deepEqual(texts(you).slice(0, 3), ['You', 'stop and summarise', 'sent next']);
   assert.deepEqual(rows.map((r) => texts(r)[2]), [
@@ -1026,6 +1040,63 @@ test('the queue card: your messages first, then each agent task where it is, wit
   assert.equal(card.queueTaskState({ id: 'q-2', state: 'answered', status: 'failed' }, { sending: { taskId: 'q-2' } }), 'answered (failed) · being handled');
   const empty = liftQueue({ view: { tasks: [], prompts: [] } });
   assert.equal(empty.host.hidden, true);
+  assert.equal(empty.button.hidden, true);
+});
+
+test('Queue in the chat bar says how many wait and opens the list; only it closes it, and an empty queue does (D473)', () => {
+  const view = {
+    tasks: [
+      { id: 'q-1', agent: '#a2', task: 'done one', state: 'handled', status: 'done' },
+      { id: 'q-2', agent: '#a1', task: 'long', state: 'running' },
+      { id: 'q-3', agent: '#a2', task: 'next', state: 'waiting', position: 1 },
+    ],
+    prompts: [{ id: 'q-9', text: 'hi' }],
+  };
+  const q = liftQueue({ view, open: false });
+  assert.equal(q.button.hidden, false);
+  assert.equal(q.button.textContent, 'Queue 3');
+  assert.equal(q.button.classList.contains('queue-attention'), false);
+  assert.equal(q.host.hidden, true, 'closed until asked');
+  assert.equal(q.button.attrs['aria-expanded'], 'false');
+  q.toggleQueue();
+  assert.equal(q.host.hidden, false);
+  assert.equal(q.button.attrs['aria-expanded'], 'true');
+  // A change to the queue redraws it and leaves it open.
+  q.renderQueueCard({ ...view, prompts: [] });
+  assert.equal(q.host.hidden, false);
+  assert.equal(q.button.textContent, 'Queue 2');
+  q.toggleQueue();
+  assert.equal(q.host.hidden, true, 'the button again closes it');
+  q.toggleQueue();
+  // Emptied: the button goes, and the list is closed for the next one.
+  q.renderQueueCard({ tasks: [], prompts: [] });
+  assert.equal(q.button.hidden, true);
+  assert.equal(q.isOpen(), false);
+  q.renderQueueCard(view);
+  assert.equal(q.host.hidden, true);
+
+  // One waiting for an approval says so, in the accent, without opening.
+  const asks = liftQueue({ view: { tasks: [{ id: 'q-4', state: 'running', progress: { approval: 'rm x' } }], prompts: [] }, open: false });
+  assert.equal(asks.button.textContent, 'Queue 1 · approval');
+  assert.equal(asks.button.classList.contains('queue-attention'), true);
+  assert.equal(asks.host.hidden, true);
+  assert.deepEqual(asks.queueLabel({ tasks: [{ state: 'handled' }], prompts: [] }), { text: 'Queue', approval: false });
+});
+
+test('the list sits over the foot of the transcript, from between Selector and Compact, and a switch closes it (D473)', () => {
+  // Out of the transcript's frame, which laid it beside the chat.
+  const frame = panelHtml.slice(panelHtml.indexOf('<div class="log-frame">'), panelHtml.indexOf('<nav class="prompt-rail" id="promptRail"'));
+  assert.doesNotMatch(frame, /queueCard/);
+  assert.match(panelHtml, /<div class="chat-bar">\s*<!--[\s\S]*?-->\s*<section id="queueCard" class="queue-card" hidden aria-label="Queue"><\/section>/);
+  assert.match(panelHtml, /id="pickElement"[^\n]*>Selector<\/button>\s*<button id="queueToggle" type="button" class="linky queue-toggle" aria-expanded="false" aria-controls="queueCard"[^>]*hidden>Queue<\/button>\s*<button type="button" class="linky" id="chatCompact"/);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const rule = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
+  for (const want of ['position: absolute;', 'bottom: calc(100% + 4px);', 'max-height: 40vh;', 'overflow-y: auto;']) assert.ok(rule.includes(want), want);
+  // As tall as its rows: no set height, only a ceiling past which it scrolls.
+  assert.doesNotMatch(rule, /(^|[^-])height:/);
+  assert.match(css, /\.chat-bar \{[^}]*position: relative;/);
+  assert.match(panelJs, /queueOpen = false;\s*queueShowHandled = false;\s*loadQueueCard\(\);/);
+  assert.match(panelJs, /el\('queueToggle'\)\?\.addEventListener\('click', toggleQueue\);/);
 });
 
 test('an answer line says which agent answered and goes there; the record keeps it (D459)', () => {
@@ -1054,6 +1125,7 @@ test('while a turn runs the box stays open and Send queues; the Agents count and
   assert.match(panelJs, /if \(port \|\| turnInFlight\) \{\s*queueMessage\(text\);\s*return;\s*\}/);
   assert.match(panelHtml, /<button id="queueSend" type="submit"[^>]*>Queue<\/button>/);
   assert.match(panelHtml, /<section id="queueCard" class="queue-card" hidden/);
+  assert.match(panelHtml, /<button id="queueToggle"/);
   // Text only: attachments stay for the next thing sent.
   assert.match(source('queueMessage'), /if \(attachedTabsContext\.length\) \{/);
 

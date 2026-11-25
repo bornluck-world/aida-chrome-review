@@ -1582,10 +1582,15 @@ skills, tools, memory and history. The question is marked "Asked by
     scheduled task's is; the card says so, with a link to open it.
   - A task that failed or stopped still answers, saying so. One for an agent
     that was deleted answers that it is gone.
-  - The **queue card** under the conversation lists everything it queued:
-    waiting (and its place), running (and how far), waiting for approval,
-    answered (waiting for its turn, or handled). **Cancel** stops one,
-    **Cancel all** every one still pending; a cancelled task answers nothing.
+  - **Queue** in the bar under the chat, between Selector and Compact, says
+    how many wait (`Queue 4`), and `· approval` in colour when a task waits
+    for one. Click it to open the list over the foot of the chat, and again
+    to close it ([D473](SUMMARIZE.md#d473)); it is as tall as its rows, up to
+    40% of the panel, then scrolls. It lists everything queued: waiting (and
+    its place), running (and how far), waiting for approval, answered
+    (waiting for its turn); handled ones are behind **Show N handled**.
+    **Cancel** stops one, **Cancel all** every one still pending; a cancelled
+    task answers nothing.
     Stop on the asking conversation stops only its turn: queued tasks go on.
   - The Agents tab says `#a2 3 queued` beside the count, and the picker says
     when answers wait for a conversation.
@@ -1593,7 +1598,7 @@ skills, tools, memory and history. The question is marked "Asked by
     closing the panel or restarting the agent; a task that was running when
     it stopped runs again first.
 - **Queue a message while a turn runs.** The message box stays open during a
-  turn, and Send becomes **Queue**: the message waits on the queue card
+  turn, and Send becomes **Queue**: the message waits in the Queue list
   ("You · … · sent next", × to take it back) and is sent when the turn ends,
   ahead of any agent answer waiting. Text only; attachments stay for the next
   thing sent.

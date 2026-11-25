@@ -469,6 +469,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D470](#d470) | Overview has a Refresh beside *Sent to the model*: it reads the conversation's cache run again from the agent, then Now, Agents and the request, and redraws the waiting line and the rung picker | 2026-11-24 |
 | [D471](#d471) | Ticks are held until Apply while a cache run is going: Tools, Skills, the four house-tool boxes, agents and the rung are saved as pending, every turn keeps the applied settings, and the model is told in an `[update]` at once. Only Apply, a compaction or another model breaks the cache. Overview lists what is held, with Apply and Discard; the tabs draw the held ticks and say so | 2026-11-24 |
 | [D472](#d472) | A compaction record says how many parts it was written in, and of how many when it stopped partway, from the panel's Compact as from the agent's own; one stopped partway names the live messages its summary already holds part of (`partly`). The line under a compacted block says so | 2026-11-25 |
+| [D473](#d473) | The queue moves out of the transcript into a Queue button in the chat bar, between Selector and Compact: it says how many wait and when one waits for an approval, and opens the list over the foot of the chat, as tall as its rows up to 40% of the panel. Only the button closes it; handled tasks fold behind Show N handled | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26507,3 +26508,40 @@ Checked:
 - Source shapes updated in `chat-ui`, `sessions`, `cache-head`.
 - Related suites (42 files): 875 passing, 0 failing. Mutation checks: 19, all
   caught after one test case was added.
+
+## D473
+
+**The queue opens from the chat bar.** 2026-11-25.
+
+Asked: the queue blocks the chat view. Then: put it between Selector and
+Compact; click again to dismiss; the height follows the rows.
+
+The card was inside `.log-frame`, a flex row, so it sat beside the transcript
+and took its width, with no ceiling on its height (pending rows uncapped, up
+to 50 handled kept).
+
+- **Queue** (`#queueToggle`) in the chat bar, between Selector and Compact.
+  Hidden with nothing queued. `queueLabel`: `Queue N`, N the person's queued
+  messages plus tasks not handled; `· approval`, in the accent
+  (`.queue-attention`), when a running task waits for one. It does not open
+  the list by itself.
+- **The list** (`#queueCard`, now in `.chat-bar`, which is positioned):
+  absolute, above the bar, the bar's width less 8px each side, so it lies
+  over the foot of the transcript and moves nothing. As tall as its rows;
+  `max-height: 40vh`, then it scrolls.
+- **Open and closed** (`queueOpen`, `toggleQueue`): only the button toggles
+  it (`aria-expanded`). Opening another conversation closes it, and so does
+  the queue emptying. A redraw on a queue change keeps it as it was.
+- **Handled tasks** fold behind *Show N handled* / *Hide handled*
+  (`queueShowHandled`), at the foot; pending rows are always listed.
+- Nothing changes on the agent, nor in what the rows say or do.
+
+Checked:
+- `agents-ui.test.js`: the D459 card test now unfolds the handled row; the
+  button's count, the approval label and colour, opened only by the button
+  and closed by it, kept open across a redraw, closed and hidden when the
+  queue empties; the markup (outside `.log-frame`, between Selector and
+  Compact), the CSS (absolute, above, `max-height` and no set height), the
+  switch closing it, the wiring.
+- Related suites (38 files): 716 passing, 0 failing. Mutation checks: 14, all
+  caught after one assertion was added.

@@ -973,7 +973,6 @@
                 <span>Attach the active page when context matters, then send a focused request.</span>
               </div>
             </main>
-            <section id="queueCard" class="queue-card" hidden aria-label="Queue"></section>
             <!--
               Magnify the transcript: larger text, wrapped to the panel (D305).
               Top left, over the transcript rather than in a row of its own: it
@@ -1005,11 +1004,18 @@
           you are reading belongs to.
         -->
         <div class="chat-bar">
+          <!--
+            The queue (D459, D473): opened from its button in this bar, over
+            the foot of the transcript rather than inside it, so the chat keeps
+            its width and height. Only the button closes it.
+          -->
+          <section id="queueCard" class="queue-card" hidden aria-label="Queue"></section>
           <span class="chat-context" id="chatContext" hidden></span>
           <div class="chat-bar-actions">
             <button id="page" type="button" class="linky" aria-label="Attach the tab you are looking at" data-balloon-pos="up-right">Page</button>
             <button id="multiTabBtn" type="button" class="linky" aria-label="Attach several open tabs" data-balloon-pos="up-right">Tabs</button>
             <button id="pickElement" type="button" class="linky" aria-label="Click an element in the page to attach its selector" data-balloon-pos="up-right" data-balloon-length="medium">Selector</button>
+            <button id="queueToggle" type="button" class="linky queue-toggle" aria-expanded="false" aria-controls="queueCard" title="What this conversation queued: open or close the list" hidden>Queue</button>
             <button type="button" class="linky" id="chatCompact" aria-label="Replace the conversation with a summary, keeping the facts" data-balloon-pos="up-right" data-balloon-length="medium">Compact</button>
           </div>
         </div>
