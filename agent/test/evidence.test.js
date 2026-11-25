@@ -85,7 +85,7 @@ test('a run is kept whole however long, so a later turn reads all of it (D343)',
   assert.equal(old.clipped, 9_000, 'the cut is carried, not recounted');
 
   // And it goes out whole: what the record holds is what the wire carries.
-  const wire = lift(['recordOf', 'runBlocks'])({ role: 'assistant', content: 'done', tools: [once] });
+  const wire = lift(['recordOf', 'runBlocks', 'arrivalBlocks'])({ role: 'assistant', content: 'done', tools: [once] });
   assert.ok(wire.includes(output));
   assert.doesNotMatch(wire, /not kept/);
 });
@@ -104,7 +104,7 @@ tail`;
 
 test('a reply carries what it ran, and the model can read it', () => {
   const withEvidence = lift(['withEvidence', 'disarm', 'madeUpRecord']);
-  const recordOf = lift(['recordOf', 'runBlocks']);
+  const recordOf = lift(['recordOf', 'runBlocks', 'arrivalBlocks']);
 
   const message = {
     role: 'assistant',
@@ -158,7 +158,7 @@ test('the evidence is counted against the size limit, because it is in the conte
   // `validateTranscript` counts `contentChars(m.content)` — evidence in a
   // sibling field would ride to the vendor without ever being counted, which is
   // a budget that does not measure what is actually sent ([D147]).
-  const recordOf = lift(['recordOf', 'runBlocks']);
+  const recordOf = lift(['recordOf', 'runBlocks', 'arrivalBlocks']);
   const message = {
     role: 'assistant',
     content: 'Done.',
@@ -199,7 +199,7 @@ test('a run keeps the id it was given, however many times it is condensed', () =
 });
 
 test('a collapsed run sends what it established, and says that is what it is', () => {
-  const withEvidence = lift(['recordOf', 'runBlocks']);
+  const withEvidence = lift(['recordOf', 'runBlocks', 'arrivalBlocks']);
   const message = {
     role: 'assistant',
     content: 'Node is up to date.',
@@ -236,7 +236,7 @@ test('a run that names no record is never treated as collapsed', () => {
   // Every run written before any of this existed. A message whose runs point
   // at nothing must read as a message with nothing collapsed rather than as
   // one where everything is.
-  const withEvidence = lift(['recordOf', 'runBlocks']);
+  const withEvidence = lift(['recordOf', 'runBlocks', 'arrivalBlocks']);
   const message = {
     role: 'assistant',
     content: 'done',
@@ -251,7 +251,7 @@ test('one record covering many runs says its piece once', () => {
   // The eight-hundred-round turn. A group covering every run in it is one
   // description of what the turn established; repeating it per run would
   // rebuild the wall it was written to replace.
-  const withEvidence = lift(['recordOf', 'runBlocks']);
+  const withEvidence = lift(['recordOf', 'runBlocks', 'arrivalBlocks']);
   const tools = Array.from({ length: 300 }, (_, i) => ({
     id: `t-${i}`,
     compactId: 'k-1',

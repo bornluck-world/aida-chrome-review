@@ -26849,6 +26849,9 @@ Checked:
   batch's line naming each agent, the arrivals drawn above the words once
   each, the Steer button and the panel's keeping; `#msg` in the D475 rows.
 - `wire-parity.test.js`: the panel's record lifts `arrivalBlocks` too.
+  `evidence.test.js` lifts `recordOf` the same way, and was missed: its six
+  record tests failed on `arrivalBlocks is not defined` until a later commit
+  (`test(evidence)`, beside D479) lifted it there too.
 - Related suites (83 files): 1,319 passing, 0 failing. Mutation checks: 40,
   all caught after the stop, snapshot, clip and store checks were added; the
   scribe's early write on an arrival was dropped (the next text writes it).
