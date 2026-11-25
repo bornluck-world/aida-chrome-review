@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Gzip for what the agent sends — 2026-11-26
+
+Settled in [D480](SUMMARIZE.md#d480). JSON answers, the web panel's page and
+the extension files go gzipped to a client that takes it; the chat stream
+never. The first of four steps for a slow first load of the web panel.
+
 ### The model may switch on a command task — 2026-11-26
 
 Settled in [D479](SUMMARIZE.md#d479). A command task the model sets up is on

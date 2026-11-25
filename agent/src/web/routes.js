@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import express from 'express';
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +10,8 @@ import {
   passwordStatus, hasPassword, setPassword, clearPassword, verifyPassword,
   isPasswordLocked, recordFailure, clearFailures, FAILURES_BEFORE_LOCK,
 } from './password.js';
+import { sendMaybeGzipped } from './gzip.js';
+import { createFileServer, safeRelative } from './files.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const EXTENSION = join(REPOSITORY_ROOT, 'extension');
@@ -168,11 +169,14 @@ export function createWeb(ctx) {
     if (!hasPassword(home())) return res.status(503).sendFile(page('unset.html'));
     const session = sessionOf(req);
     if (!session) return res.sendFile(page('login.html'));
+    let html;
     try {
-      res.type('html').send(panelHtml({ csrf: session.csrf }));
+      html = panelHtml({ csrf: session.csrf });
     } catch (err) {
-      next(err);
+      return next(err);
     }
+    // Gzipped (D480): the page is 80 KB of markup.
+    return sendMaybeGzipped(req, res, html, 'html').catch(next);
   });
 
   /**
@@ -194,11 +198,13 @@ export function createWeb(ctx) {
     if (!hasPassword(home())) return res.status(503).sendFile(page('unset.html'));
     const session = sessionOf(req);
     if (!session) return res.sendFile(page('login.html'));
+    let html;
     try {
-      res.type('html').send(drawboardHtml({ csrf: session.csrf }));
+      html = drawboardHtml({ csrf: session.csrf });
     } catch (err) {
-      next(err);
+      return next(err);
     }
+    return sendMaybeGzipped(req, res, html, 'html').catch(next);
   });
 
   router.post('/web/login', (req, res) => {
@@ -244,7 +250,6 @@ export function createWeb(ctx) {
   // The extension files, behind the session. They are not secret — the same
   // code is in the repository — but serving them to someone who has not
   // signed in helps nobody and tells a scanner what is listening.
-  const needSession = (req, res, next) => (authenticate(req)?.ok ? next() : res.status(401).json({ error: 'sign_in_required' }));
 
   // The Mermaid frame and the two scripts it loads (D327), without a session:
   // the frame is sandboxed to an origin of its own, and a request it makes
@@ -252,20 +257,27 @@ export function createWeb(ctx) {
   // Nothing here is private — a page, the library, and the glue between them.
   // The page is the one thing on this server that may be framed, by the panel
   // alone, and only ever sandboxed.
-  for (const [path, file] of Object.entries(DIAGRAM_FILES)) {
-    router.get(path, (req, res) => {
-      if (file.endsWith('.html')) {
-        res.setHeader('Content-Security-Policy', "sandbox allow-scripts; frame-ancestors 'self'");
-        res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  //
+  // One handler for all of it (D480): each file gzipped once and kept, with an
+  // ETag, in place of `express.static`.
+  const diagram = new Set(Object.values(DIAGRAM_FILES));
+  const files = createFileServer(EXTENSION);
+  router.use('/ext', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).json({ error: 'not_found' });
+    const target = safeRelative(EXTENSION, req.path);
+    const served = target && (target.rel === 'ui.css' || (EXTENSION_DIRS.includes(target.rel.split('/')[0]) && target.rel.includes('/')));
+    if (!served) return res.status(404).json({ error: 'not_found' });
+    const headers = {};
+    if (diagram.has(target.rel)) {
+      if (target.rel.endsWith('.html')) {
+        headers['Content-Security-Policy'] = "sandbox allow-scripts; frame-ancestors 'self'";
+        headers['X-Frame-Options'] = 'SAMEORIGIN';
       }
-      res.sendFile(join(EXTENSION, file));
-    });
-  }
-  for (const dir of EXTENSION_DIRS) {
-    router.use(`/ext/${dir}`, needSession, express.static(join(EXTENSION, dir), { index: false, fallthrough: false }));
-  }
-  router.get('/ext/ui.css', needSession, (req, res) => res.sendFile(join(EXTENSION, 'ui.css')));
-  router.use('/ext', (req, res) => res.status(404).json({ error: 'not_found' }));
+    } else if (!authenticate(req)?.ok) {
+      return res.status(401).json({ error: 'sign_in_required' });
+    }
+    return files.send(req, res, target, headers).catch(next);
+  });
 
   /* ---------- token-only: setting the password ---------- */
 

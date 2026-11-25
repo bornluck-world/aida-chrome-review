@@ -29,6 +29,7 @@ import { policyRoutes } from './routes/policy.js';
 import { loadSkills } from './skills/index.js';
 import { resolveShells } from './shell/resolve.js';
 import { createPolicy } from './shell/policy.js';
+import { gzipJson } from './web/gzip.js';
 import { createAudit } from './shell/audit.js';
 import { createJobs } from './shell/jobs.js';
 import { createTurns } from './chat/turns.js';
@@ -279,6 +280,9 @@ export function createApp(ctx) {
   // inflating here put Node's Brotli decoder in front of anyone who can reach
   // the port — CVE-2026-111497 was an out-of-bounds write in that decoder.
   app.use(express.json({ limit: Infinity, inflate: false }));
+  // What goes out is gzipped to a client that takes it (D480); what comes in
+  // is still never inflated, above.
+  app.use(gzipJson());
 
   // Public: no token yet by definition.
   app.use(ctx.web.router);

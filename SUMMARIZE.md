@@ -476,6 +476,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D477](#d477) | Codex (subscription and API key) and OpenAI-compatible keys hand back the tool rounds they run themselves, so a reply that ran tools on them is kept as sent (D463) and goes back next turn as the exact messages or items it was sent as — the model's own `arguments` string, Codex's item and call ids — instead of its words and a record; each adapter shrinks only its own turn's results | 2026-11-25 |
 | [D478](#d478) | Steer and Queue while a turn runs: a steer reaches the running turn at its next round, at the end of that round's tool result, shown in the reply and kept with it, or goes as its own turn if no round comes; agents' answers reach a running turn the same way, and those waiting when the conversation is free go as one turn; your queued messages are `#msg`; an answer waiting has × (keeps it from being sent here), not Cancel | 2026-11-25 |
 | [D479](#d479) | A command task the model sets up follows the shell mode for its commands: saved on where its `run_shell` would run that command unattended (auto, or an allowlist match), and checked again at the fire; saved off, for the user to turn on, anywhere else. The row says **Switched on by the model** | 2026-11-26 |
+| [D480](#d480) | Gzip for what the agent sends: JSON answers, the web panel's page and the extension files, to a client that takes it; `/chat`'s stream never. The files are served by the agent's own handler, kept gzipped with an ETag, in place of `express.static` | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26911,4 +26912,54 @@ Checked:
   (`arrivalBlocks is not defined`) were there before this change and are
   fixed in the next commit; one scheduler test that failed once in the full
   run passes alone and again.
+- Not tried live.
+
+## D480
+
+**Gzip for what the agent sends.** 2026-11-26.
+
+Asked: the web panel on 8787 takes long to load after login over a slow link.
+Measured: the page's first load is 1.46 MB in 17 files (`panel.js` 920 KB),
+442 KB gzipped, and none of it was compressed; a JSON answer neither. The
+first of four steps the user chose (gzip, cached files, the cover lifted
+early, the conversation sent in parts).
+
+- **JSON** (`gzipJson`, web/gzip.js, mounted in server.js after the body
+  parser): every `res.json` of 1 KB or more is gzipped (level 5, off the event
+  loop) for a request whose `Accept-Encoding` takes gzip, with `Vary:
+  Accept-Encoding`. Smaller ones, and every client that does not ask, get it
+  plain. A failure to pack sends it plain. What comes in is still never
+  inflated (the body parser's `inflate: false`).
+- **The page** (`/` and `/drawboard`): gzipped the same way; still
+  `no-store`, since it carries the session's CSRF token.
+- **The extension files** (`createFileServer`, web/files.js): one handler for
+  `/ext/…` in place of `express.static` and the three diagram routes. Each
+  file is read once and kept, keyed by its size and modification time, so an
+  edit on disk is served at once; gzipped once, on first ask, for code, CSS,
+  HTML, JSON and SVG of 1 KB or more (not fonts or pictures); an ETag from the
+  same key, so a revalidation is a 304 with no body. The rules are as before:
+  the five served folders and `ui.css` only, signed in except the diagram
+  frame's three files (D327) with the frame's CSP, a 404 for anything else.
+  The path is checked by `safeRelative`: decoded once, no empty, dot,
+  dot-dot, backslash or NUL segment, and resolved under the extension folder.
+- **Never a stream:** `/chat`'s events are written with `res.write`, which the
+  middleware does not touch, so they still arrive as they come.
+- `fetch` in the extension and the web panel unpacks it itself; nothing there
+  changed.
+
+What it does not fix: pictures. A conversation's pictures are kept in it as
+base64 and are 90% or more of the big ones (24.7 of 27.5 MB); they gzip by
+about a third. That is the conversation-in-parts step.
+
+Checked:
+- `web-gzip.test.js` (5, raw bytes over `node:http`): a JSON answer gzipped
+  and the same as the plain one, a small one and a client that does not ask
+  plain, `fetch` unpacks it; the page and `panel.js` gzipped with the right
+  type and length, a 304 on the ETag, a font not packed, HEAD with no body;
+  401 signed out, the diagram frame without a cookie and with its CSP, 404 for
+  the manifest, `%2e%2e`, `..%2f`, `..%5c`, a folder and a missing file;
+  `/chat`'s stream not gzipped.
+- `web-panel`, `diagram`, `drawboard` tests unchanged and passing.
+- Full agent suite: 2,810 passing; one countdown test (D458) failed once
+  under load and passes alone, twice.
 - Not tried live.
