@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Steer and Queue; answers reach a running turn — 2026-11-25
+
+Settled in [D478](SUMMARIZE.md#d478). While a turn runs: Steer reaches it at
+its next round, Queue waits for its own turn; agents' answers reach a running
+turn too, and those waiting go as one turn. `#msg` in the list; × on an
+answer waiting.
+
 ### Codex and OpenAI-compatible keep their rounds — 2026-11-25
 
 Settled in [D477](SUMMARIZE.md#d477). A reply that ran tools on Codex or an

@@ -77,7 +77,7 @@ export function createHandlers(extras = {}) {
     [MSG.SCHEDULER_SEND_NOW]: ({ id }) => agent.sendTaskNow(id),
     [MSG.SCHEDULER_REMOVE]: ({ id }) => agent.removeTask(id),
     [MSG.QUEUE_GET]: ({ id }) => agent.getQueue(id),
-    [MSG.QUEUE_ADD]: ({ id, text }) => agent.queuePrompt(id, text),
+    [MSG.QUEUE_ADD]: ({ id, text, steer }) => agent.queuePrompt(id, text, steer === true),
     [MSG.QUEUE_REMOVE]: ({ id, itemId }) => agent.unqueuePrompt(id, itemId),
     [MSG.QUEUE_CANCEL]: ({ id, taskId }) => agent.cancelQueued(id, taskId),
     [MSG.QUEUE_RESUME]: ({ id }) => agent.resumeQueue(id),

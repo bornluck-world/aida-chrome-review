@@ -201,6 +201,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       // or the reply's. Each command's own is on its run, as `thought`.
       replyThinking: turn.thoughts.slice(turn.thoughtMark).join(''),
       runs: [...turn.runs.values()],
+      // Steers and answers it took at a round (D478).
+      ...(turn.arrived?.length ? { arrived: turn.arrived } : {}),
       // Subagent calls still going, each with the approval it is waiting on if
       // any — so a panel arriving mid-call can draw the card it would have seen.
       agents: [...turn.agentCalls.values()],
@@ -244,6 +246,11 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       case 'thinking':
         turn.thoughts.push(event.text);
         break;
+      case 'arrived': {
+        const { type: _t, ...entry } = event;
+        turn.arrived.push(entry);
+        break;
+      }
       case 'done':
         if (event.stopReason) turn.stopReason = event.stopReason;
         if (event.usage) turn.usage = event.usage;
@@ -409,6 +416,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
       rounds: 0,
       segments: [],
       thoughts: [],
+      // What reached it while it ran (D478): the person's steers, the agents' answers.
+      arrived: [],
       // How far into `thoughts` a command has already claimed (`reasonedFor`).
       thoughtMark: 0,
       textChars: 0,

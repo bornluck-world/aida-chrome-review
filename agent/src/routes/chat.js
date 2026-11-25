@@ -24,7 +24,7 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
@@ -1269,11 +1269,36 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     const used = startTokens + estimateTokens(JSON.stringify(tools)) + resultTokens + Math.ceil(textChars / 4);
     return Math.max(0, windowTokens - reserveTokens - used) / Math.max(1, agentCallsRunning);
   };
+  /*
+   * What reached this turn while it ran (D478): the person's steers and the
+   * agents' answers, taken from the conversation's line when a call ends and
+   * put at the end of its result, so the model reads them at its next round.
+   * Only a turn in a conversation, and only its own line's; a ping runs bare,
+   * with no tools, so never comes here; the line holds them while a restart
+   * has it paused, and a turn being stopped takes nothing it would not read.
+   */
+  const takesArrivals = Boolean(session?.id) && typeof ctx.agentQueue?.takeForTurn === 'function';
+  const withArrivals = (result, round) => {
+    if (!takesArrivals || !result || turn.stopped) return result;
+    const taken = ctx.agentQueue.takeForTurn(session.id);
+    if (!taken.length) return result;
+    const at = Date.now();
+    for (const a of taken) {
+      turn.emit(a.kind === 'steer'
+        ? { type: 'arrived', kind: 'steer', id: a.id, text: a.text, round, at }
+        : { type: 'arrived', kind: 'answer', id: a.id, text: clipArrival(a.text), agent: a.agent, title: a.title, sessionId: a.sessionId, status: a.status, round, at });
+    }
+    const said = arrivalsText(taken);
+    const content = typeof result.content === 'string' ? `${result.content}\n\n${said}`
+      : Array.isArray(result.content) ? [...result.content, { type: 'text', text: said }]
+        : said;
+    return { ...result, content };
+  };
   const dispatchTool = async (call, round) => {
     const tool = canonicalToolName(call.name);
     if (tool === AGENT_TOOL_NAME) agentCallsRunning += 1;
     try {
-      const result = await runTool(call, round);
+      const result = withArrivals(await runTool(call, round), round);
       if (typeof result?.content === 'string') resultTokens += estimateTokens(result.content);
       return result;
     } finally {

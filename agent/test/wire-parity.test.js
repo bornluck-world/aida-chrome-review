@@ -30,6 +30,7 @@ function panelWire(session, { thinking = false, ends = null, owners = null } = {
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('runBlocks')}
+    ${source('arrivalBlocks')}
     ${source('recordOf')}
     ${source('madeUpRecord')}
     ${source('disarm')}

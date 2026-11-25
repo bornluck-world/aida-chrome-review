@@ -474,6 +474,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D475](#d475) | One queue per conversation: scheduled fires wait in the agent queue with the person's messages and agents' answers (messages first, then by arrival, Send now after the messages). The Queue list numbers rows 1, 2, 3… in send order, drawn highest first, with `#sq #tN` / `#aq #aN`, ten rows then scrolling; the button reads `Queue (n)` / `Close Queue`; Refresh in the heading. After an agent restart every queue with anything in it is paused until Resume | 2026-11-25 |
 | [D476](#d476) | A conversation's idle countdown as an agent shows in Manage → Chat (`last … · idle compact in 9:12`) and in its Overview → Now (`Idle — no turn running. · idle compact in 9:12`), counting down by the second while on screen; `compacting (idle)` while the summary is written. A model change leaves the countdown running | 2026-11-25 |
 | [D477](#d477) | Codex (subscription and API key) and OpenAI-compatible keys hand back the tool rounds they run themselves, so a reply that ran tools on them is kept as sent (D463) and goes back next turn as the exact messages or items it was sent as — the model's own `arguments` string, Codex's item and call ids — instead of its words and a record; each adapter shrinks only its own turn's results | 2026-11-25 |
+| [D478](#d478) | Steer and Queue while a turn runs: a steer reaches the running turn at its next round, at the end of that round's tool result, shown in the reply and kept with it, or goes as its own turn if no round comes; agents' answers reach a running turn the same way, and those waiting when the conversation is free go as one turn; your queued messages are `#msg`; an answer waiting has × (keeps it from being sent here), not Cancel | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26781,3 +26782,73 @@ Checked:
 - Related suites (26 files): 631 passing, 0 failing. Mutation checks: 29,
   all caught after the pictures, no-round and shrinking checks were added.
 - Not tried against a real Codex or OpenRouter model.
+
+## D478
+
+**Steer and Queue; answers reach a running turn.** 2026-11-25.
+
+Asked from a screenshot: AA Portal Development was at round 48 of one turn
+with 22 agent tasks in its queue, 20 of them `answered · waiting`. A queued
+answer (D459) only went to its parent as a turn of its own, after the
+running turn ended, one per turn; so the parent never saw an answer that was
+ready, asked again (#a4 and #a2 several times each), and would then have run
+twenty turns of the whole conversation. Asked too why an answered row had
+Cancel: the agent had finished, and the button only kept its answer from
+being sent. Then: when the person types while the parent works, two
+buttons, Steer and Queue, and the message is `#msg` in the list.
+
+- **Steer** (`POST /sessions/:id/queue` with `steer: true`;
+  `queuePrompt(…, { steer })`). Beside Stop and Queue while a turn runs in
+  this conversation; Enter still queues. The running turn takes it when its
+  next call ends (`takeForTurn`, from the route's tool dispatch, so every
+  model: Claude and Antigravity in the route's loop, Codex and
+  OpenAI-compatible through `executeTool`), at the end of that call's result:
+  *(This reached the conversation while you worked.)* then *The user says,
+  while you work: …*. A steer no round took is sent as its own turn, as a
+  queued message is. **Queue** is as before.
+- **Answers into a running turn.** The same take: an answer waiting is put
+  after the steers (`answerText`, whole), and its task is handled there.
+- **Shown and kept.** Each take is an `arrived` event; the turn (snapshot,
+  so a panel picking it up mid-turn has it), the scribe and the panel keep
+  them on the reply as `arrived: [{kind, text, round, at, …}]`, an answer's
+  text clipped to 4,000 characters (`clipArrival`; the model had it whole).
+  Drawn above the reply's words: `You · round 12` and what was said, or
+  `Answer from #a3 ‹title› · round 12` and a line of it, the title opening
+  the agent's conversation. The record (`recordOf`, in the agent and the
+  panel alike) carries them as `[steer]` and `[answer]` blocks, so a
+  compaction, and a model the reply is not kept for, read them. The store
+  keeps `arrived` through a save without it, as it does `sent`.
+- **Answers waiting go as one turn.** When the conversation is free, the
+  answers at the front of its line go together: *N agents answered tasks you
+  queued.* then each, `---` between; the line's `answer` names the first,
+  `more` the rest (validated, and each named on the line). Every one is
+  `being handled` while it runs (`sending.taskIds`) and handled after.
+- **Not taken:** another conversation's line; a turn stopped during the
+  call; while a restart has the queue paused (D475). A ping runs bare, with
+  no tools, so never reaches the take.
+- **The list.** Your messages are `#msg` (the tag was blank); a steer reads
+  `steer · next round`, `held` while paused, and × takes it back. An answer
+  waiting has **×** — *Don't send this answer here — it stays in the
+  agent's conversation* — in place of Cancel; tasks still to do keep Cancel.
+
+Checked:
+- `steer.test.js` (12): through `/chat` with a stub model, a steer taken at
+  the next round at the end of the result, the event, kept on the reply and
+  in its record, through a save without it; a queued message still its own
+  turn after; another conversation's steer left; a steer with no round sent
+  as its own turn; a turn stopped mid-call taking nothing; the snapshot
+  mid-turn; a long answer whole to the model and clipped on the reply; the
+  route's `steer`; the queue on its own — line order, the rest left, handled,
+  nothing while paused; four answers as one turn with `more` and `taskIds`,
+  one alone as before; the words; the validators.
+- `agent-queue.test.js`: D459's scenario now has C's answer reach the B turn
+  already running (it was its own turn), handled there.
+- `agents-ui.test.js` (+4): the steer row, × on an answer and its label,
+  Cancel kept for a task, held when paused, a batch handled together, the
+  batch's line naming each agent, the arrivals drawn above the words once
+  each, the Steer button and the panel's keeping; `#msg` in the D475 rows.
+- `wire-parity.test.js`: the panel's record lifts `arrivalBlocks` too.
+- Related suites (83 files): 1,319 passing, 0 failing. Mutation checks: 40,
+  all caught after the stop, snapshot, clip and store checks were added; the
+  scribe's early write on an arrival was dropped (the next text writes it).
+- Not tried live.

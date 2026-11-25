@@ -53,7 +53,8 @@ const hasToolResult = (messages) => {
   const last = messages.at(-1);
   return Array.isArray(last?.content) && last.content.some((p) => p.type === 'tool_result');
 };
-const resultsOf = (messages) => messages.at(-1).content.filter((p) => p.type === 'tool_result').map((p) => JSON.parse(p.content));
+// A result's own JSON, without what reached the turn after it (D478).
+const resultsOf = (messages) => messages.at(-1).content.filter((p) => p.type === 'tool_result').map((p) => JSON.parse(p.content.split('\n\n(This reached the conversation while you worked.)')[0]));
 
 /**
  * A child conversation's model, by name: each task can be held by `gates`
@@ -182,7 +183,7 @@ async function setup(t, { plan, onAnswer, config = {}, top = {}, extra = undefin
   return { agent, p, kids, planning, ids, view, answerLines };
 }
 
-test('the scenario: A long, B and C short; the parent never waits on A, and handles each answer in its own turn, in arrival order (D459)', async (t) => {
+test('the scenario: A long, B and C short; the parent never waits on A, and handles each answer in arrival order, one reaching a turn already running (D459, D478)', async (t) => {
   const followUp = gate();
   const { agent, p, kids, planning, ids, view, answerLines } = await setup(t, {
     plan: [['#a1', 'full market report'], ['#a2', 'check stock'], ['#a3', 'compare warranty']],
@@ -209,25 +210,28 @@ test('the scenario: A long, B and C short; the parent never waits on A, and hand
   assert.equal(p.seen.answers.length, 1, 'C waits for the parent');
   await waitFor(() => agent.ctx.agentQueue.counts(ids.C).queued === 0 && workingFor(agent.ctx, ids.C) === null);
 
-  // 4. The parent's B turn queues a follow-up and ends; then it handles C.
+  // 4. The parent's B turn queues a follow-up: C's answer, waiting, reaches
+  // that turn at the end of the call's result (D478), and is handled there.
   followUp.open();
-  await waitFor(() => p.seen.answers.length >= 2);
-  assert.equal(p.seen.answers[1], 'C');
+  await waitFor(() => view().answers === 0 && view().tasks.find((r) => r.title === 'C')?.state === 'handled');
+  await agent.ctx.sessions.flushAll();
+  const bTurn = agent.ctx.sessions.get(planning.id).messages.find((m) => m.role === 'assistant' && m.arrived);
+  assert.deepEqual(bTurn.arrived.map((a) => [a.kind, a.title, a.sessionId]), [['answer', 'C', ids.C]]);
   // 5. B's follow-up answers, and gets its turn; A is still running throughout.
-  await waitFor(() => p.seen.answers.length >= 3);
-  assert.equal(p.seen.answers[2], 'B');
+  await waitFor(() => p.seen.answers.length >= 2);
+  assert.equal(p.seen.answers[1], 'B');
   assert.deepEqual(kids.B.seen.tasks, ['check stock', 'recheck the cheapest store']);
   assert.equal(kids.A.seen.live, 1, 'A never stopped');
 
   // 6. A, last.
   kids.A.seen.gates[0].open();
-  await waitFor(() => p.seen.answers.length === 4);
-  assert.deepEqual(p.seen.answers, ['B', 'C', 'B', 'A']);
+  await waitFor(() => p.seen.answers.length === 3);
+  assert.deepEqual(p.seen.answers, ['B', 'B', 'A']);
 
-  // Each answer is a line of its own in the parent, marked as such.
+  // Each answer sent on its own is a line of its own in the parent, marked as such.
   await agent.ctx.sessions.flushAll();
   const lines = answerLines();
-  assert.deepEqual(lines.map((m) => m.answer.title), ['B', 'C', 'B', 'A']);
+  assert.deepEqual(lines.map((m) => m.answer.title), ['B', 'B', 'A']);
   assert.equal(lines[0].answer.sessionId, ids.B);
   assert.match(lines[0].content, /^#a2 \("B"\) answered the task you queued:\n> check stock\n\nB result 1$/);
   await waitFor(() => view().tasks.length === 0);

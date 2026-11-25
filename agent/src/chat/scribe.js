@@ -215,6 +215,8 @@ export function startScribe(ctx, turn, { client = null } = {}) {
       ...(spend ? { spend } : {}),
       ...(sent ? { sent } : {}),
       ...(runs.size ? { tools: [...runs.values()] } : {}),
+      // Steers and answers it took at a round (D478).
+      ...(turn.arrived?.length ? { arrived: turn.arrived.map((a) => ({ ...a })) } : {}),
       // A ping's reply (D394): shown, never sent to the model or counted.
       ...(turn.aside ? { aside: turn.aside } : {}),
     };

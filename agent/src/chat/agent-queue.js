@@ -22,9 +22,9 @@ import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isF
  *     child with anything queued joins the end too (`joinBlocking`) and its
  *     parent's turn waits for its go. No limit on how many wait.
  *   - **A parent's queue.** A finished task's answer always goes to the
- *     parent that queued it, and the child is free at once. Each answer is
- *     sent to the parent as its own turn, one per turn, in arrival order,
- *     whenever the parent is free. The person's own messages queued while a
+ *     parent that queued it, and the child is free at once. Answers go to
+ *     the parent's running turn at its next round, or, when it is free,
+ *     those waiting together as one turn (D478), in arrival order. The person's own messages queued while a
  *     turn runs (`queuePrompt`) go first.
  *
  * A queued task runs with no parent turn reading it: the child's approvals
@@ -37,6 +37,13 @@ import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isF
  * scheduler's own: the person's messages first, then fires and answers in the
  * order they arrived, Send now right after the person's messages. The
  * scheduler still runs what it fired (`ctx.scheduler.runEntry`).
+ *
+ * **Steer, and answers into a running turn (D478).** The person's message
+ * can be a steer (`queuePrompt(…, { steer: true })`): the conversation's
+ * running turn takes it at its next round (`takeForTurn`), at the end of
+ * that round's tool result, and so does every answer waiting for it. A steer
+ * no round took is sent as its own turn, as a queued message is. Answers
+ * still waiting when the conversation is free go in together, as one turn.
  *
  * **Paused by a restart (D475).** Every conversation with anything queued when
  * the agent starts is paused: nothing is sent into it and none of its tasks
@@ -313,10 +320,14 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
 
   /* ---------- the parent's queue ---------- */
 
-  /** The person's message, queued while a turn runs: ahead of every answer. */
-  function queuePrompt(sessionId, text) {
+  /**
+   * The person's message, queued while a turn runs: ahead of every answer. A
+   * steer (D478) is taken by the running turn at its next round, or sent as
+   * its own turn when none comes.
+   */
+  function queuePrompt(sessionId, text, { steer = false } = {}) {
     const items = inbox.get(sessionId) ?? [];
-    const item = { id: `q-${randomUUID()}`, kind: 'prompt', text, at: Date.now() };
+    const item = { id: `q-${randomUUID()}`, kind: 'prompt', text, at: Date.now(), ...(steer ? { steer: true } : {}) };
     const firstAnswer = items.findIndex((i) => i.kind !== 'prompt');
     if (firstAnswer === -1) items.push(item);
     else items.splice(firstAnswer, 0, item);
@@ -390,6 +401,31 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     return true;
   }
 
+  /**
+   * What a running turn in this conversation takes at its next round (D478):
+   * the person's steers and the agents' answers, in the line's order, taken
+   * out of it, an answer's task handled. Nothing while a restart holds it.
+   */
+  function takeForTurn(sessionId) {
+    if (paused.has(sessionId)) return [];
+    const items = inbox.get(sessionId) ?? [];
+    const taken = items.filter((i) => (i.kind === 'prompt' && i.steer) || i.kind === 'answer');
+    if (!taken.length) return [];
+    const rest = items.filter((i) => !taken.includes(i));
+    if (rest.length) inbox.set(sessionId, rest);
+    else inbox.delete(sessionId);
+    for (const item of taken.filter((i) => i.kind === 'answer')) {
+      const task = tasks.find((t) => t.id === item.taskId);
+      if (task) task.state = 'handled';
+    }
+    prune(sessionId);
+    save();
+    announce(sessionId);
+    return taken.map((i) => (i.kind === 'answer'
+      ? { kind: 'answer', id: i.id, text: answerText(i), agent: i.agent ?? null, title: i.title ?? null, sessionId: i.childId ?? null, status: i.status ?? null }
+      : { kind: 'steer', id: i.id, text: i.text }));
+  }
+
   /** What an answer says to the parent's model, and on its line. */
   function answerText(item) {
     const who = `${item.agent ?? 'An agent'}${item.title ? ` ("${item.title}")` : ''}`;
@@ -450,10 +486,17 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
     delete item.blocked;
     const model = session.model ?? provider.model;
+    // Answers waiting at the front go in together, as one turn (D478).
+    let batch = 1;
+    if (item.kind === 'answer') while (items[batch]?.kind === 'answer') batch += 1;
+    const answers = items.slice(0, batch).filter((i) => i.kind === 'answer');
+    const who = (i) => ({ agent: i.agent, sessionId: i.childId, title: i.title, taskId: i.taskId, status: i.status });
     const answer = item.kind === 'answer'
-      ? { agent: item.agent, sessionId: item.childId, title: item.title, taskId: item.taskId, status: item.status }
+      ? { ...who(item), ...(answers.length > 1 ? { more: answers.slice(1).map(who) } : {}) }
       : null;
-    const text = answer ? answerText(item) : item.text;
+    const text = !answer ? item.text
+      : answers.length === 1 ? answerText(item)
+        : `${answers.length} agents answered tasks you queued.\n\n${answers.map(answerText).join('\n\n---\n\n')}`;
     const body = headlessBody(session, { provider, model, effort: session.effort ?? null, ask: text });
     const invalid = validate(body);
     if (invalid) {
@@ -464,10 +507,10 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
     // Claimed in the same step as the check, as the scheduler does.
     claim(ctx, parentId);
-    items.shift();
+    items.splice(0, batch);
     if (items.length) inbox.set(parentId, items);
     else inbox.delete(parentId);
-    sending.set(parentId, item);
+    sending.set(parentId, answers.length > 1 ? { ...item, taskIds: answers.map((i) => i.taskId) } : item);
     save();
     announce(parentId);
     runHeadless({ body, provider, runTurn, answer })
@@ -476,8 +519,10 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         unclaim(ctx, parentId);
         sending.delete(parentId);
         if (answer) {
-          const done = tasks.find((t) => t.id === item.taskId);
-          if (done) done.state = 'handled';
+          for (const sent of answers) {
+            const done = tasks.find((t) => t.id === sent.taskId);
+            if (done) done.state = 'handled';
+          }
           prune(parentId);
         }
         save();
@@ -625,7 +670,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     const now = sending.get(parentId);
     // What waits to be sent into it, in the order it will be (D475).
     const lineOf = (i) => {
-      if (i.kind === 'prompt') return { id: i.id, kind: 'prompt', text: i.text, at: i.at };
+      if (i.kind === 'prompt') return { id: i.id, kind: 'prompt', text: i.text, at: i.at, ...(i.steer ? { steer: true } : {}) };
       if (i.kind === 'scheduled') {
         const e = i.entry ?? {};
         return { id: i.id, kind: 'scheduled', taskId: e.taskId ?? null, taskKind: e.kind ?? 'prompt', text: e.text ?? '', how: e.how ?? null, firedAt: e.firedAt ?? i.at, at: i.at };
@@ -633,6 +678,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       return {
         id: i.id, kind: 'answer', taskId: i.taskId, agent: i.agent ?? null, childId: i.childId ?? null,
         title: i.title ?? null, task: i.task ?? '', status: i.status ?? null, at: i.at,
+        // Sent together with the answers after it (D478).
+        ...(Array.isArray(i.taskIds) ? { taskIds: i.taskIds } : {}),
       };
     };
     // Its scheduled tasks, for the Scheduler tab's `#t` numbers.
@@ -667,6 +714,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     joinBlocking,
     hasWork,
     queuePrompt,
+    takeForTurn,
     removeItem,
     // The name it had before scheduled fires shared the line.
     removePrompt: removeItem,

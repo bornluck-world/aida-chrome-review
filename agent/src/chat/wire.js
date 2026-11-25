@@ -118,10 +118,34 @@ export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
   return parts.join('\n\n');
 }
 
-/** AIDA's record of what an assistant line ran, or '' (D456). */
+/**
+ * What reached a running turn at a round (D478), as the model read it at
+ * the end of a tool result: the person's steers, then the agents' answers.
+ */
+export function arrivalsText(taken) {
+  const steers = taken.filter((a) => a.kind === 'steer').map((a) => `The user says, while you work:\n${a.text}`);
+  const answers = taken.filter((a) => a.kind === 'answer').map((a) => a.text);
+  return ['(This reached the conversation while you worked.)', ...steers, ...answers].join('\n\n');
+}
+
+/** How much of an answer a reply keeps of it (D478); the model had it whole. */
+export const ARRIVAL_KEPT = 4_000;
+export function clipArrival(text) {
+  if (typeof text !== 'string' || text.length <= ARRIVAL_KEPT) return text ?? '';
+  return `${text.slice(0, ARRIVAL_KEPT)}\n… ${(text.length - ARRIVAL_KEPT).toLocaleString('en-US')} characters not kept here`;
+}
+
+/** A reply's arrivals (D478) in its record, so a compaction and another model read them. */
+function arrivalBlocks(m) {
+  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => (a.kind === 'steer'
+    ? `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`
+    : `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`));
+}
+
+/** AIDA's record of what an assistant line ran, or '' (D456), and what reached it (D478). */
 export function recordOf(m, { describedBy = null } = {}) {
   if (m.role !== 'assistant') return '';
-  const blocks = runBlocks(m, describedBy);
+  const blocks = [...runBlocks(m, describedBy), ...arrivalBlocks(m)];
   return blocks.length ? `${RECORD_OPEN}\n\n${blocks.join('\n\n')}\n${RECORD_CLOSE}` : '';
 }
 

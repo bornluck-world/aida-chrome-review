@@ -1579,14 +1579,17 @@ skills, tools, memory and history. The question is marked "Asked by
     There is no limit on how many wait. An ordinary (waiting) `ask_agent`
     into an agent with a queue joins the end of it too.
   - When a task ends, the agent is free at once and the answer goes to the
-    conversation that queued it, always. Each answer arrives there as its own
-    line, "Answer from #a2 ‹conversation›", with a turn of its own to handle
-    it: right away when the conversation is free, otherwise after the turn
-    running in it, one answer per turn, in the order they arrived. That turn
+    conversation that queued it, always. If a turn is running there, the
+    answer reaches it at its next round, at the end of that round's tool
+    result, and is handled there ([D478](SUMMARIZE.md#d478)); the reply
+    shows "Answer from #a2 ‹conversation› · round 12". Otherwise it arrives
+    as its own line, "Answer from #a2 ‹conversation›", with a turn to handle
+    it; answers waiting together go in as one line and one turn. That turn
     can queue more.
   - Example: a long task to A and short ones to B and C. B answers and the
-    asker handles it (and may send B a follow-up) while A runs; C's answer
-    waits for that turn to end, then gets its own; A's comes when A is done.
+    asker handles it (and may send B a follow-up) while A runs; C's answer,
+    arriving during that turn, reaches it at its next call; A's comes when A
+    is done.
   - A queued task's approval is asked in the agent's own conversation, as a
     scheduled task's is; the card says so, with a link to open it.
   - A task that failed or stopped still answers, saying so. One for an agent
@@ -1610,6 +1613,16 @@ skills, tools, memory and history. The question is marked "Asked by
     message or drops a scheduled fire's copy (the task stays); **Cancel**
     stops an agent task, **Cancel all** every one still pending; a cancelled
     task answers nothing. **Refresh** reads the list again from the agent.
+  - **Steer or Queue** ([D478](SUMMARIZE.md#d478)). While a turn runs, the
+    box beside Stop offers **Steer** and **Queue**; Enter queues. A steer
+    reaches the running turn at its next round, after that round's tool
+    result ("The user says, while you work: …"), and shows in the reply as
+    "You · round 12"; if no round comes it is sent as its own turn. Queue
+    waits for the turn to end and gets its own turn, as before. Both are
+    `#msg` in the list, a steer reading `steer · next round`. An agent's
+    answer still waiting has **×**, not Cancel: the agent has finished, and
+    × only keeps its answer from being sent here (it stays in the agent's
+    conversation).
     Stop on the asking conversation stops only its turn: queued tasks go on.
   - The Agents tab says `#a2 3 queued` beside the count, and the picker says
     when something waits for a conversation.

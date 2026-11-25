@@ -808,9 +808,9 @@ export async function getQueue(id) {
   return request(`/sessions/${encodeURIComponent(id)}/queue`);
 }
 
-/** Queue the person's message, sent when the conversation is next free (D459). */
-export async function queuePrompt(id, text) {
-  return request(`/sessions/${encodeURIComponent(id)}/queue`, { method: 'POST', body: { text } });
+/** Queue the person's message, sent when the conversation is next free (D459); a steer goes into the running turn (D478). */
+export async function queuePrompt(id, text, steer = false) {
+  return request(`/sessions/${encodeURIComponent(id)}/queue`, { method: 'POST', body: { text, ...(steer ? { steer: true } : {}) } });
 }
 
 /** Take back a queued message (D459). */

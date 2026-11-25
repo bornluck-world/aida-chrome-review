@@ -632,6 +632,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (typeof before?.update === 'string' && line.update === undefined) line.update = before.update;
       // And a reply keeps its rounds as sent (D463) through a later write without them.
       if (Array.isArray(before?.sent) && line.sent === undefined && line.role === before.role) line.sent = before.sent;
+      // And what reached it while it ran (D478).
+      if (Array.isArray(before?.arrived) && line.arrived === undefined && line.role === before.role) line.arrived = before.arrived;
       if (!before) line.at = Date.now();
       else if (Object.hasOwn(before, 'at')) line.at = before.at;
       else delete line.at;
@@ -734,7 +736,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // line without it, not having heard of it yet, does not take it away.
       // Likewise a reply's rounds as sent (D463).
       const agentOwn = new Map((Array.isArray(session.messages) ? session.messages : [])
-        .filter((m) => typeof m?.update === 'string' || Array.isArray(m?.sent))
+        .filter((m) => typeof m?.update === 'string' || Array.isArray(m?.sent) || Array.isArray(m?.arrived))
         .map((m) => [m.id, m]));
       const keepOwn = (m) => {
         const stored = m && agentOwn.get(m.id);
@@ -743,6 +745,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
           ...m,
           ...(m.update === undefined && typeof stored.update === 'string' ? { update: stored.update } : {}),
           ...(m.sent === undefined && Array.isArray(stored.sent) && m.role === stored.role ? { sent: stored.sent } : {}),
+          ...(m.arrived === undefined && Array.isArray(stored.arrived) && m.role === stored.role ? { arrived: stored.arrived } : {}),
         };
       };
       const nextMessages = Array.isArray(patch.messages)

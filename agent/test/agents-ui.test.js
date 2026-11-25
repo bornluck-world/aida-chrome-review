@@ -1044,7 +1044,7 @@ test('the queue: one line numbered in the order it goes, drawn highest first so 
     ['4', '#aq', '#a1', 'full market report', 'running · 1,240 chars'],
     ['3', '#aq', '#a2', 'check stock', 'answered · waiting'],
     ['2', '#sq', '#t2', 'daily report', 'waiting'],
-    ['1', '', 'You', 'stop and summarise', 'sent next'],
+    ['1', '#msg', 'You', 'stop and summarise', 'sent next'],
   ]);
   // The handled one is folded, under the line.
   const rowsBox = q.host.children.find((c) => c.className === 'queue-rows');
@@ -1071,7 +1071,7 @@ test('the queue: one line numbered in the order it goes, drawn highest first so 
   const sending = liftQueue({ view: { ...SAMPLE, sending: { id: 'q-6', kind: 'answer', taskId: 'q-0', agent: '#a1', task: 'earlier' } } });
   const s = rowsOf(sending);
   assert.deepEqual(texts(s.at(-1)), ['1', '#aq', '#a1', 'earlier', 'sending now']);
-  assert.deepEqual(texts(s.at(-2)).slice(0, 5), ['2', '', 'You', 'stop and summarise', 'sent next']);
+  assert.deepEqual(texts(s.at(-2)).slice(0, 5), ['2', '#msg', 'You', 'stop and summarise', 'sent next']);
   // An approval is answered in the child.
   const asks = liftQueue({ view: { tasks: [{ id: 'q-4', agent: '#a2', childId: 'c-b', title: 'B', task: 'recheck', state: 'running', progress: { approval: 'echo hi' } }] } });
   const [row] = rowsOf(asks);
@@ -1224,4 +1224,113 @@ test('while a turn runs the box stays open and Send queues; the Agents count and
   const pickerBusy = new Function('liveTurns', `${source('pickerBusy')}\nreturn pickerBusy;`)(new Map());
   assert.equal(pickerBusy({ id: 's', answersWaiting: 2, promptsQueued: 1 }), '3 waiting in its queue');
   assert.equal(pickerBusy({ id: 's' }), '');
+});
+
+/* ---------- Steer, and answers into a running turn (D478) ---------- */
+
+test('a steer is #msg in the line, waiting for the next round; an answer waiting is ×, not Cancel; a batch is handled together (D478)', async () => {
+  const view = {
+    ...SAMPLE,
+    line: [{ id: 'q-10', kind: 'prompt', text: 'use the cached one', steer: true }, ...SAMPLE.line],
+  };
+  const q = liftQueue({ view });
+  const rows = rowsOf(q);
+  const steer = rows.at(-1);
+  assert.deepEqual(texts(steer), ['1', '#msg', 'You', 'use the cached one', 'steer · next round', '×']);
+  assert.equal(steer.children.at(-1).attrs['aria-label'], 'Take back this steer');
+  await steer.children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-10' } });
+  // The answer waiting: the agent is done, so it is only kept from being sent here.
+  const answered = rows.find((r) => texts(r)[3] === 'check stock');
+  assert.equal(texts(answered).at(-1), '×');
+  assert.equal(answered.children.at(-1).attrs['aria-label'], 'Don\'t send this answer here — it stays in the agent\'s conversation');
+  await answered.children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'cancel', body: { id: 'c-p', taskId: 'q-2' } });
+  // A task still to do keeps Cancel.
+  assert.equal(texts(rows.find((r) => texts(r)[3] === 'compare warranty')).at(-1), 'Cancel');
+  // Held by a restart, a steer says so like the rest.
+  const held = rowsOf(liftQueue({ view: { ...view, paused: { since: 1, reason: 'restart' } } }));
+  assert.equal(texts(held.at(-1))[4], 'held');
+  // Sent together: each of them is being handled.
+  assert.equal(q.queueTaskState({ id: 'q-2', state: 'answered', status: 'done' }, { sending: { taskId: 'q-0', taskIds: ['q-0', 'q-2'] } }), 'answered · being handled');
+  assert.equal(q.queueTaskState({ id: 'q-2', state: 'answered', status: 'done' }, { sending: { taskId: 'q-0' } }), 'answered · waiting for its turn');
+});
+
+test('answers sent as one turn name each agent on their line (D478)', () => {
+  const wrap = node('div');
+  const who = node('div');
+  who.className = 'who';
+  const label = node('span');
+  who.append(label);
+  wrap.append(who);
+  const opened = [];
+  const answeredBy = new Function('document', 'openSession', `${source('answeredBy')}\nreturn answeredBy;`)(document, (id) => opened.push(id));
+  answeredBy({ wrap }, { agent: '#a1', sessionId: 'c-a', title: 'A', status: 'done', more: [{ agent: '#a2', sessionId: 'c-b', title: 'B', status: 'failed' }, { agent: '#a3', title: 'no id' }] });
+  assert.equal(label.textContent, 'Answers from #a1 ');
+  assert.deepEqual(texts(label), ['A', ', #a2 ', 'B', ' · failed']);
+  label.children[2].handlers.click();
+  assert.deepEqual(opened, ['c-b']);
+  const single = node('span');
+  const w2 = node('div');
+  const who2 = node('div');
+  who2.className = 'who';
+  who2.append(single);
+  w2.append(who2);
+  answeredBy({ wrap: w2 }, { agent: '#a1', sessionId: 'c-a', title: 'A' });
+  assert.equal(single.textContent, 'Answer from #a1 ');
+});
+
+test('what reached a reply is drawn above its words, each once, an answer\'s title opening its conversation (D478)', () => {
+  /** A box with direct children, `:scope > .x` lookups and `before`. */
+  const box = (cls = '') => {
+    const n = node('div');
+    n.className = cls;
+    n.before = (other) => { const at = n.parent.children.indexOf(n); n.parent.children.splice(at, 0, other); other.parent = n.parent; };
+    const append = n.append;
+    n.append = (...kids) => { for (const k of kids) if (k && typeof k === 'object') k.parent = n; append(...kids); };
+    n.querySelector = (sel) => n.children.find((k) => typeof k === 'object' && k.classList?.contains(sel.replace(':scope > .', ''))) ?? null;
+    return n;
+  };
+  const doc = { createElement: (tag) => box() };
+  const opened = [];
+  const addArrivals = new Function('document', 'openSession', `${source('oneLine')}\n${source('answerReply')}\n${source('addArrivals')}\nreturn addArrivals;`)(doc, (id) => opened.push(id));
+  const wrap = box('turn');
+  const bubble = box('bubble');
+  wrap.append(bubble);
+  addArrivals(wrap, [
+    { id: 'q-1', kind: 'steer', text: 'use the cached one', round: 12 },
+    { id: 'q-2', kind: 'answer', text: '#a3 ("C") answered the task you queued:\n> check\n\nAll 16 fields declared.', agent: '#a3', title: 'C', sessionId: 'c-c', status: 'done', round: 12 },
+  ]);
+  addArrivals(wrap, [{ id: 'q-1', kind: 'steer', text: 'use the cached one', round: 12 }]);
+  const [strip, after] = wrap.children;
+  assert.equal(strip.className, 'arrived-strip');
+  assert.equal(after, bubble, 'above the words');
+  assert.equal(strip.children.length, 2, 'each once');
+  const [steer, answer] = strip.children;
+  assert.equal(steer.className, 'arrived arrived-steer');
+  assert.deepEqual(steer.children.map((c) => c.textContent), ['You · round 12', 'use the cached one']);
+  const head = answer.children[0];
+  assert.equal(head.textContent, 'Answer from #a3 ');
+  assert.deepEqual(texts(head), ['C', ' · round 12']);
+  assert.equal(answer.children[1].textContent, 'All 16 fields declared.');
+  head.children[0].handlers.click();
+  assert.deepEqual(opened, ['c-c']);
+});
+
+test('Steer beside Queue while a turn runs; the reply keeps what reached it, live, saved, reopened and picked up (D478)', () => {
+  assert.match(panelHtml, /<button id="stop"[^>]*>Stop<\/button>\s*<button id="steerSend" type="button" class="secondary" hidden[^>]*>Steer<\/button>\s*<button id="queueSend"/);
+  assert.match(panelJs, /if \(el\('steerSend'\)\) el\('steerSend'\)\.hidden = !busy;/);
+  assert.match(panelJs, /el\('steerSend'\)\?\.addEventListener\('click', \(\) => \{\s*const text = input\.value\.trim\(\);\s*if \(!text \|\| !\(port \|\| turnInFlight\)\) return;\s*queueMessage\(text, \{ steer: true \}\);/);
+  assert.match(source('queueMessage'), /send\(MSG\.QUEUE_ADD, \{ id: session\.id, text, \.\.\.\(steer \? \{ steer: true \} : \{\}\) \}\)/);
+  // Enter still queues.
+  assert.match(panelJs, /if \(port \|\| turnInFlight\) \{\s*queueMessage\(text\);\s*return;\s*\}/);
+  assert.match(panelJs, /case 'arrived': \{\s*const \{ type: _t, \.\.\.entry \} = event;\s*if \(entry\.id && turnArrived\.some\(\(x\) => x\.id === entry\.id\)\) break;\s*turnArrived\.push\(entry\);\s*addArrivals\(target\(\)\.wrap, \[entry\]\);/);
+  assert.match(panelJs, /\.\.\.\(turnArrived\.length \? \{ arrived: turnArrived\.map\(\(a\) => \(\{ \.\.\.a \}\)\) \} : \{\}\),/, 'saved with the reply');
+  assert.match(panelJs, /\.\.\.\(m\.role === 'assistant' && Array\.isArray\(m\.arrived\) && m\.arrived\.length \? \{ arrived: m\.arrived \} : \{\}\),/, 'kept on load');
+  assert.match(panelJs, /drawRuns\(t, m\.tools \?\? \[\]\);\n\s*if \(m\.role === 'assistant' && Array\.isArray\(m\.arrived\)\) addArrivals\(t\.wrap, m\.arrived\);/, 'drawn on reopen');
+  assert.match(panelJs, /for \(const a of Array\.isArray\(snap\.arrived\) \? snap\.arrived : \[\]\) \{/, 'picked up mid-turn');
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(client, /body: \{ text, \.\.\.\(steer \? \{ steer: true \} : \{\}\) \}/);
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(handlers, /\[MSG\.QUEUE_ADD\]: \(\{ id, text, steer \}\) => agent\.queuePrompt\(id, text, steer === true\),/);
 });

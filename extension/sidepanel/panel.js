@@ -352,7 +352,8 @@ function answeredBy(t, answer) {
   const label = t.wrap.querySelector('.who > span');
   if (!label) return;
   t.wrap.classList.add('asked-by', 'agent-answer');
-  label.textContent = `Answer from ${answer.agent ? `${answer.agent} ` : ''}`;
+  const others = Array.isArray(answer.more) ? answer.more.filter((o) => o?.sessionId) : [];
+  label.textContent = `${others.length ? 'Answers' : 'Answer'} from ${answer.agent ? `${answer.agent} ` : ''}`;
   const link = document.createElement('button');
   link.type = 'button';
   link.className = 'linky asked-by-link';
@@ -361,6 +362,17 @@ function answeredBy(t, answer) {
   link.addEventListener('click', () => openSession(answer.sessionId));
   label.append(link);
   if (answer.status && answer.status !== 'done') label.append(` · ${answer.status}`);
+  // The answers sent with it, as one turn (D478).
+  for (const other of others) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'linky asked-by-link';
+    more.textContent = other.title || 'an agent';
+    more.title = 'Open the conversation that answered';
+    more.addEventListener('click', () => openSession(other.sessionId));
+    label.append(`, ${other.agent ? `${other.agent} ` : ''}`, more);
+    if (other.status && other.status !== 'done') label.append(` · ${other.status}`);
+  }
 }
 
 function turn(role, text = '', modelName = '', index = null, at = null) {
@@ -1501,13 +1513,20 @@ function runBlocks(m, describedBy) {
   return parts;
 }
 
+/** A reply's arrivals (D478) in its record, as the agent's `wire.js` writes them. */
+function arrivalBlocks(m) {
+  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => (a.kind === 'steer'
+    ? `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`
+    : `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`));
+}
+
 /**
  * AIDA's record of what an assistant line ran, or '' (D456): its `[ran]`
  * blocks under a line saying who wrote them.
  */
 function recordOf(m, { describedBy = null } = {}) {
   if (m.role !== 'assistant') return '';
-  const blocks = runBlocks(m, describedBy);
+  const blocks = [...runBlocks(m, describedBy), ...arrivalBlocks(m)];
   if (!blocks.length) return '';
   const open = "[record] What AIDA ran for the assistant's reply above, from the real runs. AIDA wrote this; the assistant never writes one.";
   return `${open}\n\n${blocks.join('\n\n')}\n[/record]`;
@@ -2911,6 +2930,8 @@ function setBusy(busy) {
   el('stop').hidden = !busy;
   // Typing goes on while a turn runs: what is sent then is queued (D459).
   if (el('queueSend')) el('queueSend').hidden = !busy;
+  // And a steer goes into the running turn at its next round (D478).
+  if (el('steerSend')) el('steerSend').hidden = !busy;
   el('input').disabled = false;
   if (!busy) el('input').focus();
   // The round counter and the rate-limit countdown both borrow this line while
@@ -3118,6 +3139,8 @@ function runTurn({ followId = null } = {}) {
   let turnSpend = null;
   // The turn's rounds as it sent them (D463), from its last `done`.
   let turnSent = null;
+  // What reached it at a round (D478): the person's steers, the agents' answers.
+  const turnArrived = [];
   // How long the turn took, as the agent measured it. Null until `done`, and
   // null for good on a turn that was cut — `turnTook` falls back to the stamps
   // rather than inventing one.
@@ -3432,6 +3455,7 @@ function runTurn({ followId = null } = {}) {
       ...(replyThinking ? { replyThinking } : {}),
       ...(turnSpend ? { spend: turnSpend } : {}),
       ...(turnSent ? { sent: turnSent } : {}),
+      ...(turnArrived.length ? { arrived: turnArrived.map((a) => ({ ...a })) } : {}),
       ...(toolRuns.size ? { tools: storableRuns(toolRuns) } : {}),
     };
     if (turnIndex === null) {
@@ -3518,6 +3542,12 @@ function runTurn({ followId = null } = {}) {
         if (Number.isInteger(snap.madeUp) && snap.madeUp > 0) turnMadeUp = snap.madeUp;
         if (snap.aside === 'ping') turnAside = 'ping';
         if (snap.scheduled === true) turnScheduled = true;
+        // What reached it before this panel was watching (D478).
+        for (const a of Array.isArray(snap.arrived) ? snap.arrived : []) {
+          if (a?.id && turnArrived.some((x) => x.id === a.id)) continue;
+          turnArrived.push(a);
+          addArrivals(target().wrap, [a]);
+        }
         // A turn that finished while nobody was watching reports no `done` to
         // this panel — the snapshot is what it gets instead. Both stamps are
         // the agent's, so the subtraction stays on one clock.
@@ -3980,6 +4010,16 @@ function runTurn({ followId = null } = {}) {
         turnMadeUp = Number.isInteger(event.rounds) ? event.rounds : turnMadeUp + 1;
         markMadeUp(first, turnMadeUp);
         break;
+
+      // A steer or an agent's answer the turn took at a round (D478): shown in
+      // the reply where it was taken, and kept with it.
+      case 'arrived': {
+        const { type: _t, ...entry } = event;
+        if (entry.id && turnArrived.some((x) => x.id === entry.id)) break;
+        turnArrived.push(entry);
+        addArrivals(target().wrap, [entry]);
+        break;
+      }
 
       // What AIDA told the model in front of the question (D462): kept on the
       // line, so every later turn sends it exactly as this one did.
@@ -4885,6 +4925,13 @@ input.addEventListener('keydown', (e) => {
 });
 // The page is written with the desktop line; a phone gets its own from the start.
 for (const hint of document.querySelectorAll('.composer-hint')) hint.textContent = COMPOSER_HINT;
+
+// Steer (D478): what is typed goes into the running turn at its next round.
+el('steerSend')?.addEventListener('click', () => {
+  const text = input.value.trim();
+  if (!text || !(port || turnInFlight)) return;
+  queueMessage(text, { steer: true });
+});
 
 el('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -6069,6 +6116,55 @@ function madeImageStrip(wrap) {
  * A turn's downloads (D390): one strip beside its pictures, before the reply.
  * Each says what it is and offers Download, Show in Files and Copy path.
  */
+/**
+ * What reached a reply at a round (D478), above its words: `You · round 12`
+ * and what you said, or `Answer from #a3 Title · round 12`, its title opening
+ * the agent's conversation. Each once.
+ */
+function addArrivals(wrap, entries) {
+  if (!wrap || !Array.isArray(entries) || !entries.length) return;
+  let strip = wrap.querySelector(':scope > .arrived-strip');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'arrived-strip';
+    const bubble = wrap.querySelector(':scope > .bubble');
+    if (bubble) bubble.before(strip);
+    else wrap.append(strip);
+  }
+  for (const a of entries) {
+    if (!a || (a.id && [...strip.children].some((n) => n.dataset.id === a.id))) continue;
+    const line = document.createElement('div');
+    line.className = `arrived arrived-${a.kind === 'steer' ? 'steer' : 'answer'}`;
+    if (a.id) line.dataset.id = a.id;
+    const head = document.createElement('div');
+    head.className = 'arrived-head';
+    const at = Number.isFinite(a.round) ? ` · round ${a.round}` : '';
+    if (a.kind === 'steer') {
+      head.textContent = `You${at}`;
+    } else {
+      head.textContent = `Answer from ${a.agent ? `${a.agent} ` : ''}`;
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'linky';
+      link.textContent = a.title || 'an agent';
+      link.title = 'Open the conversation that answered';
+      if (a.sessionId) link.addEventListener('click', () => openSession(a.sessionId));
+      head.append(link, `${a.status && a.status !== 'done' ? ` · ${a.status}` : ''}${at}`);
+    }
+    const body = document.createElement('div');
+    body.className = 'arrived-text';
+    body.textContent = a.kind === 'steer' ? (a.text ?? '') : oneLine(answerReply(a.text ?? ''));
+    line.append(head, body);
+    strip.append(line);
+  }
+}
+
+/** An answer's reply without the line naming the task, for its one-line summary. */
+function answerReply(text) {
+  const parts = String(text).split('\n\n');
+  return parts.length > 1 ? parts.slice(1).join(' ') : parts[0];
+}
+
 function addPackCard(wrap, pack) {
   if (!wrap || !pack?.stored) return;
   let strip = wrap.querySelector(':scope > .made-packs');
@@ -8925,6 +9021,9 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // A reply's rounds as sent (D463), sent back as they are: dropped here,
       // the next turn would miss the cache from this reply on.
       ...(m.role === 'assistant' && Array.isArray(m.sent) && m.sent.length ? { sent: m.sent } : {}),
+      // What reached the reply at a round (D478), which it is drawn with and a
+      // compaction reads. Named here for the reason above.
+      ...(m.role === 'assistant' && Array.isArray(m.arrived) && m.arrived.length ? { arrived: m.arrived } : {}),
       // A command run again from its card (D318). Named here for the reason
       // above: dropped, the line would read as an empty question and be sent
       // to a model as nothing.
@@ -9752,6 +9851,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
       think.summary.textContent = 'Thinking';
     }
     drawRuns(t, m.tools ?? []);
+    if (m.role === 'assistant' && Array.isArray(m.arrived)) addArrivals(t.wrap, m.arrived);
     // A rerun or scheduled line reads as the note, then the command it ran (D318).
     if (commandLine) t.wrap.querySelector(':scope > .tool-group')?.before(t.bubble);
     drawn.push(at(t.wrap, i));
@@ -13793,14 +13893,14 @@ function placeLabel(n) {
  * next free, ahead of any agent answer waiting. Text only: pictures and pages
  * attached stay attached for the next thing sent.
  */
-async function queueMessage(text) {
+async function queueMessage(text, { steer = false } = {}) {
   if (!session?.id) return;
   if (attachedTabsContext.length) {
-    notice('A queued message is text only. Send it with its attachments once this turn ends, or remove them.');
+    notice(`A ${steer ? 'steer' : 'queued message'} is text only. Send it with its attachments once this turn ends, or remove them.`);
     return;
   }
   input.value = '';
-  const res = await send(MSG.QUEUE_ADD, { id: session.id, text });
+  const res = await send(MSG.QUEUE_ADD, { id: session.id, text, ...(steer ? { steer: true } : {}) });
   if (!res.ok) {
     input.value = text;
     notice(`Could not queue it: ${explainReply(res)}`);
@@ -13861,7 +13961,7 @@ function queueTaskState(row, view = queueView) {
       if (row.progress?.approval) return `waiting for approval in “${row.title ?? 'its conversation'}”`;
       if (Number.isFinite(row.progress?.chars)) return `running · ${row.progress.chars.toLocaleString()} chars`;
       return 'running';
-    case 'answered': return view?.sending?.taskId === row.id ? `answered${ended} · being handled` : `answered${ended} · waiting for its turn`;
+    case 'answered': return view?.sending?.taskId === row.id || view?.sending?.taskIds?.includes(row.id) ? `answered${ended} · being handled` : `answered${ended} · waiting for its turn`;
     case 'handled': return `answered${ended} · handled`;
     default: return row.state ?? '';
   }
@@ -13872,6 +13972,8 @@ function queueEntryState(entry, next, view = queueView) {
   if (entry.now) return 'sending now';
   if (entry.kind === 'task') return queueTaskState(entry, view);
   const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';
+  // A steer waits for the running turn's next round (D478).
+  if (entry.kind === 'prompt' && entry.steer && !view?.paused) return 'steer · next round';
   const where = view?.paused ? 'held' : (next ? 'sent next' : 'waiting');
   return entry.kind === 'answer' ? `answered${ended} · ${where}` : where;
 }
@@ -13924,7 +14026,7 @@ function queueRow(entry, number, { view, numbers, next }) {
     span.textContent = text;
     return span;
   };
-  const tag = entry.kind === 'scheduled' ? '#sq' : (entry.kind === 'prompt' ? '' : '#aq');
+  const tag = entry.kind === 'scheduled' ? '#sq' : (entry.kind === 'prompt' ? '#msg' : '#aq');
   let who = 'You';
   let what = entry.text ?? '';
   if (entry.kind === 'scheduled') {
@@ -13941,9 +14043,10 @@ function queueRow(entry, number, { view, numbers, next }) {
   row.append(cell('queue-num', number), cell('queue-tag', tag), whoCell, cell('queue-what', oneLine(what)), cell('queue-state', queueEntryState(entry, next, view)));
   // Being sent, or handled: nothing to take back or cancel.
   if (entry.now || entry.state === 'handled') return row;
-  if (entry.kind === 'prompt') row.append(queueButton('×', 'Take back this queued message', () => unqueueMessage(entry.id)));
+  if (entry.kind === 'prompt') row.append(queueButton('×', entry.steer ? 'Take back this steer' : 'Take back this queued message', () => unqueueMessage(entry.id)));
   else if (entry.kind === 'scheduled') row.append(queueButton('×', 'Drop this waiting copy; the scheduled task stays', () => unqueueMessage(entry.id)));
-  else if (entry.kind === 'answer') row.append(queueButton('Cancel', 'Cancel this agent task', () => cancelQueued(entry.taskId)));
+  // The agent has finished (D478): this only keeps its answer from being sent here.
+  else if (entry.kind === 'answer') row.append(queueButton('×', 'Don\'t send this answer here — it stays in the agent\'s conversation', () => cancelQueued(entry.taskId)));
   else {
     if (entry.state === 'running' && entry.progress?.approval) {
       row.append(queueButton('Open', `Open “${entry.title ?? 'its conversation'}” to answer the approval`, () => openSession(entry.childId)));

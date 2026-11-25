@@ -194,6 +194,32 @@ function invalidPatch(body) {
           const v = m.answer[field];
           if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 200)) return `message answer ${field} must be a short string`;
         }
+        // The answers sent with it, as one turn (D478).
+        if (m.answer.more !== undefined) {
+          if (!Array.isArray(m.answer.more) || m.answer.more.length > 500) return 'message answer more must be a list';
+          for (const other of m.answer.more) {
+            if (!other || typeof other !== 'object' || !isSessionId(other.sessionId)) return 'each of answer more needs the agent\'s conversation id';
+            for (const field of ['agent', 'title', 'taskId', 'status']) {
+              const v = other[field];
+              if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 200)) return `message answer more ${field} must be a short string`;
+            }
+          }
+        }
+      }
+      // What reached a reply while it ran (D478), which the agent writes and a
+      // panel saves back unchanged: the person's steers, the agents' answers.
+      if (m.arrived !== undefined) {
+        if (m.role !== 'assistant' || !Array.isArray(m.arrived) || m.arrived.length > 1_000) return 'message arrived must be a list on an assistant line';
+        for (const a of m.arrived) {
+          if (!a || (a.kind !== 'steer' && a.kind !== 'answer')) return 'each arrived entry is a steer or an answer';
+          if (typeof a.text !== 'string' || a.text.length > 200_000) return 'each arrived entry needs its text';
+          if (a.round !== undefined && !Number.isFinite(a.round)) return 'arrived round must be a number';
+          if (a.at !== undefined && !Number.isFinite(a.at)) return 'arrived at must be a time';
+          for (const field of ['id', 'agent', 'title', 'sessionId', 'status']) {
+            const v = a[field];
+            if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 200)) return `arrived ${field} must be a short string`;
+          }
+        }
       }
       // The scheduled task that sent this question, which the agent writes
       // (chat/scheduler.js) and a panel saves back unchanged. Accepted here
@@ -652,7 +678,9 @@ export function sessionRoutes(ctx) {
     const text = req.body?.text;
     if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'empty_prompt', detail: 'The message is empty.' });
     if (text.length > 200_000) return res.status(400).json({ error: 'prompt_too_long', detail: 'The message is too long to queue.' });
-    const item = ctx.agentQueue.queuePrompt(req.params.id, text);
+    // A steer (D478) is taken by the running turn at its next round.
+    if (req.body?.steer !== undefined && typeof req.body.steer !== 'boolean') return res.status(400).json({ error: 'invalid_request', detail: 'steer is true or false' });
+    const item = ctx.agentQueue.queuePrompt(req.params.id, text, { steer: req.body?.steer === true });
     return res.status(201).json({ item, queue: ctx.agentQueue.view(req.params.id) });
   });
 
