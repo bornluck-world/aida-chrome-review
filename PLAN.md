@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The boot cover lifts once the list is in — 2026-11-26
+
+Settled in [D482](SUMMARIZE.md#d482). Chat asks for the live turns, the list
+and the providers at once; the page shows once the list is drawn, with the
+conversation's own cover while it arrives.
+
 ### The web panel's files kept until they change — 2026-11-26
 
 Settled in [D481](SUMMARIZE.md#d481). The files are addressed under the

@@ -44,10 +44,12 @@ function liftPicker({
   // is this panel's, against `sessionId` unless `compactingFor` names another
   // conversation (D256).
   compacting = null, locked = false, sessionId = 's-open', compactingFor = sessionId,
+  // Whether the conversation and the provider list have arrived (D482).
+  opened = true, providersRead = true,
 }) {
   const compactingHere = new Map(compacting ? [[compactingFor, compacting]] : []);
   return new Function(
-    'providerCache', 'selectedProvider', 'selectedModel', 'el', 'compactingHere', 'session', 'conversationLocked',
+    'providerCache', 'selectedProvider', 'selectedModel', 'el', 'compactingHere', 'session', 'conversationLocked', 'providersRead',
     [
       constLine('ownCompaction'),
       constLine('SUB_TYPES'),
@@ -67,7 +69,7 @@ function liftPicker({
       'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
         + ' boundChoiceKey, boundIsAvailable, chatChoices };',
     ].join('\n'),
-  )(providerCache, selectedProvider, selectedModel, el, compactingHere, { id: sessionId }, () => locked);
+  )(providerCache, selectedProvider, selectedModel, el, compactingHere, opened ? { id: sessionId } : null, () => locked, providersRead);
 }
 
 /** An element that records what was put on it, since there is no DOM here. */
@@ -217,6 +219,16 @@ test('the refusal is one condition in two sizes, and joins back to its sentence'
     null,
     'a conversation that can send is refusing nothing',
   );
+});
+
+test('while the conversation or the providers are on their way, Send says Loading and pins nothing (D482)', () => {
+  for (const p of [liftPicker({ providerCache: [], opened: false }), liftPicker({ providerCache: [], providersRead: false, selectedProvider: 'antigravity', selectedModel: 'x' })]) {
+    assert.deepEqual(p.sendRefusal(), { prompt: 'Loading…', detail: '', loading: true }, 'not "Pick a model" nor "not available"');
+    assert.equal(p.whyCannotSend(), 'Loading…');
+    const host = fakeHost();
+    p.pinModelPrompt(host, p.sendRefusal());
+    assert.equal(host.attrs.has('data-balloon-visible'), false, 'loading is not an instruction');
+  }
 });
 
 test('the instruction is pinned to the model row until a model is picked', () => {

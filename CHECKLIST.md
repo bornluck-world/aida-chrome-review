@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a reload, open the web panel on a slow link (Network tab → throttling "Slow 4G") onto a long conversation: the page should show as soon as the conversation list is in, with "Loading conversation" over the messages and Send saying Loading…, then the conversation and the model picker fill in — D482
 - **easy** · After a restart, sign in to the web panel, then reload it with the Network tab open: `panel.js` and the other files under `/ext/v-…/` should say "(disk cache)" or "(memory cache)", with only the page and the agent's answers going to 8787. Edit any file in `extension/sidepanel/` and reload: the address's `v-…` should change and the files load fresh — D481
 - **easy** · After a restart, sign in to the web panel on 8787 and open the browser's developer tools, Network tab: `panel.js` and the conversation's `/sessions/…` answer should say `Content-Encoding: gzip`, with a much smaller transferred size than its size — D480
 - **easy** · After a restart, with the hosted shell mode on auto (or an allowlist entry for `echo`), ask the model in a conversation with "Let the model manage tasks" on to schedule `echo hi` as a command in two minutes: its row should read **Switched on by the model** and the command should run in a window at that time. With the mode on approve, the same ask should save it off, and the model should say only you can turn it on — D479

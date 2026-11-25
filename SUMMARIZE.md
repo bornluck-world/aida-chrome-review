@@ -478,6 +478,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D479](#d479) | A command task the model sets up follows the shell mode for its commands: saved on where its `run_shell` would run that command unattended (auto, or an allowlist match), and checked again at the fire; saved off, for the user to turn on, anywhere else. The row says **Switched on by the model** | 2026-11-26 |
 | [D480](#d480) | Gzip for what the agent sends: JSON answers, the web panel's page and the extension files, to a client that takes it; `/chat`'s stream never. The files are served by the agent's own handler, kept gzipped with an ETag, in place of `express.static` | 2026-11-26 |
 | [D481](#d481) | The web panel's files are addressed under the extension's version (`/ext/v-<hash>/…`) and kept by the browser for a year under it; an edit to any served file gives a new version, so a reload never runs old code. The page itself is still sent each time | 2026-11-26 |
+| [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27002,4 +27003,44 @@ Checked:
 - `web-panel.test.js`, `drawboard.test.js`: the base matched with the version.
 - Full agent suite: 2,812 passing; one Windows temp-folder EPERM at close,
   passing on its own.
+- Not tried live.
+
+## D482
+
+**The boot cover lifts once the conversation list is in.** 2026-11-26.
+
+The third of the four steps for a slow first load. Before, Chat waited for
+the live turns, then the list, then the whole conversation, then the
+providers, one after another, and the boot cover hid everything until the
+last was drawn (or 20 seconds).
+
+- **At once** (`setView`, chat): the live turns (`refreshLiveTurns`) and the
+  providers (`send(MSG.PROVIDERS)`) are asked for before the list, not after
+  each other. Drawn in the old order: `loadSessions` waits on the live turns
+  before it opens a conversation (`beforeOpen`), since `openSession` reads
+  them, and `loadProviders({ answer })` draws the providers after the
+  conversation, so the tab is never briefly about no conversation.
+- **The cover** lifts when the list is drawn (`listed: endBoot` in
+  `loadSessions`), not when the conversation has arrived. The conversation's
+  own cover (`chatLoading`, over the transcript, after 120 ms) says it is on
+  its way, as it does when switching. The 20-second timer stays for a list
+  that never comes.
+- **Send while it arrives** (`sendRefusal`): with no conversation yet, or no
+  provider list answered yet (`providersRead`, set by `loadProviders` on any
+  answer, a failure included), Send is off and says **Loading…** — not "Pick a
+  model first" or "not available" about a model that is on its way. It is not
+  pinned to the model row, and focus is not moved to the picker for it.
+
+What it does not change: the conversation still arrives whole, pictures and
+all; it is only no longer hidden behind the page cover while it does. That is
+the fourth step.
+
+Checked:
+- `chat-model-binding.test.js` (+1): with no conversation, or no provider
+  list, the refusal is Loading…, the sentence is `Loading…`, nothing pinned;
+  the harness passes both as arrived for the rest.
+- `chat-ui.test.js`: the live turns asked before the list and waited on
+  before the open; the providers asked before the list and drawn after it;
+  `listed: endBoot`.
+- Full agent suite: 2,814 passing, 0 failing.
 - Not tried live.

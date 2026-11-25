@@ -8132,6 +8132,12 @@ function sendRefusal() {
         : 'This conversation is being compacted on another device.',
     };
   }
+  /*
+   * Still arriving (D482): the cover lifts once the conversation list is in,
+   * and until the conversation and the providers follow, "Pick a model" or
+   * "not available" would be said of a model that is only on its way.
+   */
+  if (!session || !providersRead) return { prompt: 'Loading…', detail: '', loading: true };
   if (!selectedProvider || !selectedModel) {
     return { prompt: 'Pick a model first', detail: '' };
   }
@@ -8148,6 +8154,7 @@ function sendRefusal() {
 function whyCannotSend() {
   const refusal = sendRefusal();
   if (!refusal) return null;
+  if (refusal.loading) return refusal.prompt;
   return refusal.detail ? `${refusal.detail} ${refusal.prompt}.` : `${refusal.prompt}.`;
 }
 
@@ -8169,7 +8176,8 @@ function whyCannotSend() {
  */
 function pinModelPrompt(host, refusal) {
   if (!host) return;
-  if (refusal) {
+  // Loading is not an instruction: nothing to pin it to (D482).
+  if (refusal && !refusal.loading) {
     host.setAttribute('aria-label', refusal.prompt);
     host.setAttribute('data-balloon-pos', 'down');
     host.setAttribute('data-balloon-visible', '');
@@ -8189,7 +8197,8 @@ function pinModelPrompt(host, refusal) {
  * that is blocking instead — which is also the control the balloon is on.
  */
 function focusChatEntry() {
-  if (sendRefusal()) el('chatModel')?.focus();
+  const refusal = sendRefusal();
+  if (refusal && !refusal.loading) el('chatModel')?.focus();
   else el('input')?.focus();
 }
 
@@ -8306,7 +8315,7 @@ let renamingSession = false;
 let transcriptTimer = null;
 
 /** Sessions are the panel's own furniture: never let one failure blank the tab. */
-async function loadSessions({ prefer = null } = {}) {
+async function loadSessions({ prefer = null, listed = null, beforeOpen = null } = {}) {
   const res = await send(MSG.SESSIONS);
   if (!res.ok) {
     showError(el('sessionState') ?? el('notice'), `Could not load conversations: ${explainReply(res)}`, {
@@ -8340,6 +8349,9 @@ async function loadSessions({ prefer = null } = {}) {
   renderSessionPicker();
   // The Agents tab lists the conversations, so a new or deleted one is news there.
   if (chatSection === 'agents') renderAgents();
+  // The list is up: the boot cover can go, and the conversation's own cover
+  // says it is on its way (D482).
+  listed?.();
   /*
    * `wanted` is undefined when nothing has been stored yet — a fresh profile,
    * or storage that has been cleared — and the old test compared it against
@@ -8352,6 +8364,8 @@ async function loadSessions({ prefer = null } = {}) {
    */
   const target = wanted ?? sessionList[0].id;
   if (target !== session?.id) {
+    // Live turns are read beside the list, but `openSession` reads them.
+    if (beforeOpen) await beforeOpen;
     await openSession(target);
     return;
   }
@@ -11752,7 +11766,7 @@ function editChip(name, shown = name) {
 /** Local models run in the agent; everything else is somebody's API. */
 const isLocal = (item) => item.type === 'local';
 
-async function loadProviders() {
+async function loadProviders({ answer = null } = {}) {
   // Whichever of these exist right now — the Models lists only once that view
   // has been built, and the Chat picker whenever Chat has been opened.
   const lists = [
@@ -11774,9 +11788,14 @@ async function loadProviders() {
     if (!list.el.childElementCount) list.el.textContent = 'Loading providers…';
   }
 
-  const res = await send(MSG.PROVIDERS);
+  // Asked for already, beside the conversation, on entering Chat (D482).
+  const res = await (answer ?? send(MSG.PROVIDERS));
+  // Whatever came back, Send stops saying it is loading: a failure is said here.
+  const first = !providersRead;
+  providersRead = true;
   if (!res.ok || !res.data?.providers) {
     for (const list of lists) showError(list.el, `Could not load providers: ${explainReply(res)}`);
+    if (first) syncChatBar();
     return;
   }
 
@@ -11812,6 +11831,8 @@ async function loadProviders() {
  * rebuilt without another round trip.
  */
 let providerCache = [];
+/** Whether a provider list has been answered yet: Send says Loading until then (D482). */
+let providersRead = false;
 
 /**
  * Provider types that are subscriptions rather than metered APIs.
@@ -19987,16 +20008,23 @@ async function setView(view) {
     // outlives this page, so a panel that has just been opened has no memory of
     // what it left running and has to ask. `openSession` reads the answer, so
     // this has to come first or a live turn is not picked up at all.
-    await refreshLiveTurns();
+    //
+    // Asked all at once, each a round trip over a slow link (D482): the live
+    // turns, the list and the providers. Drawn in the old order still — the
+    // providers after the conversation, so the tab is never briefly about no
+    // conversation at all — and the boot cover lifts once the list is drawn.
+    const turns = refreshLiveTurns().catch(() => {});
+    const providers = send(MSG.PROVIDERS);
     // Sessions first: the transcript, the instruction and the memory all come
     // from one, so loading providers before it would render a Chat tab that is
     // briefly about no conversation at all.
-    await loadSessions();
+    await loadSessions({ listed: endBoot, beforeOpen: turns });
+    await turns;
     // And again here, because `loadSessions` only opens a conversation when it
     // is not already the current one — so on a reopened panel, whose stored
     // session is already current, nothing else would reach this.
     attachLiveTurn();
-    await loadProviders();
+    await loadProviders({ answer: providers });
     // Clear and Compact mean nothing with nothing to act on, and the panel can
     // be opened straight onto an empty Chat.
     syncChatBar();

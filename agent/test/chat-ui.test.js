@@ -285,7 +285,8 @@ test('a panel with nothing stored still opens a conversation', () => {
     'undefined !== undefined is false, so nothing opens',
   );
   assert.ok(
-    panelJs.includes('const target = wanted ?? sessionList[0].id;\n  if (target !== session?.id) {\n    await openSession(target);'),
+    // The live turns asked beside the list are waited on first (D482).
+    panelJs.includes('const target = wanted ?? sessionList[0].id;\n  if (target !== session?.id) {\n    // Live turns are read beside the list, but `openSession` reads them.\n    if (beforeOpen) await beforeOpen;\n    await openSession(target);'),
     'the first conversation opens when nothing is stored',
   );
 });
@@ -2018,7 +2019,12 @@ test('a reopened panel finds the turn it left running', () => {
   assert.match(panelJs, /if \(port \|\| !session\?\.id\) return;/, 'and never attaches twice');
   const chat = panelJs.slice(panelJs.indexOf("if (view === 'chat') {"));
   const body = chat.slice(0, chat.indexOf('\n  }'));
-  assert.ok(body.indexOf('refreshLiveTurns()') < body.indexOf('loadSessions()'), 'asked before a session is opened');
+  // Asked beside the list since D482, and waited on before the open.
+  assert.ok(body.indexOf('refreshLiveTurns()') < body.indexOf('loadSessions('), 'asked before a session is opened');
+  assert.ok(body.includes('await loadSessions({ listed: endBoot, beforeOpen: turns });'));
+  // The providers asked beside the list, drawn after the conversation as before.
+  assert.ok(body.indexOf('const providers = send(MSG.PROVIDERS);') < body.indexOf('await loadSessions('));
+  assert.ok(body.indexOf('await loadProviders({ answer: providers });') > body.indexOf('await loadSessions('));
   assert.match(body, /attachLiveTurn\(\);/, 'and again after, for the already-current case');
 });
 
