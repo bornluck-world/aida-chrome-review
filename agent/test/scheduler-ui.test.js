@@ -259,6 +259,19 @@ test('a task the model added says so beside its fire-time chip (D313)', () => {
   assert.notEqual(prompt.querySelector('.task-chip'), by);
 });
 
+test('a command the model switched on says so, and why it could (D479)', () => {
+  const armedBy = { by: 'model', origin: 'hosted' };
+  const t = tab({ tasks: [
+    task({ kind: 'command', createdBy: { by: 'model' }, armedBy }),
+    task({ id: 't-b-0002', kind: 'command', createdBy: { by: 'model' }, armedBy, enabled: false }),
+  ] });
+  t.api.renderScheduler();
+  const [on, off] = t.rows();
+  assert.equal(on.querySelector('.task-by').textContent, 'Switched on by the model');
+  assert.match(on.querySelector('.task-by').title, /shell settings let it run without asking[\s\S]*checked against them again when it fires/);
+  assert.equal(off.querySelector('.task-by').textContent, 'Added by the model', 'switched off: nobody\'s yes');
+});
+
 test('the chip shows the last fire time, or never, and red with the reason on a failure', () => {
   const fired = new Date(2026, 9, 6, 14, 3, 22).getTime();
   const t = tab({ tasks: [task(), task({ id: 't-b-0002', lastFiredAt: fired }), task({ id: 't-c-0003', lastFiredAt: fired, lastError: 'no model' })] });

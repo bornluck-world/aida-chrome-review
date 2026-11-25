@@ -475,6 +475,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D476](#d476) | A conversation's idle countdown as an agent shows in Manage → Chat (`last … · idle compact in 9:12`) and in its Overview → Now (`Idle — no turn running. · idle compact in 9:12`), counting down by the second while on screen; `compacting (idle)` while the summary is written. A model change leaves the countdown running | 2026-11-25 |
 | [D477](#d477) | Codex (subscription and API key) and OpenAI-compatible keys hand back the tool rounds they run themselves, so a reply that ran tools on them is kept as sent (D463) and goes back next turn as the exact messages or items it was sent as — the model's own `arguments` string, Codex's item and call ids — instead of its words and a record; each adapter shrinks only its own turn's results | 2026-11-25 |
 | [D478](#d478) | Steer and Queue while a turn runs: a steer reaches the running turn at its next round, at the end of that round's tool result, shown in the reply and kept with it, or goes as its own turn if no round comes; agents' answers reach a running turn the same way, and those waiting when the conversation is free go as one turn; your queued messages are `#msg`; an answer waiting has × (keeps it from being sent here), not Cancel | 2026-11-25 |
+| [D479](#d479) | A command task the model sets up follows the shell mode for its commands: saved on where its `run_shell` would run that command unattended (auto, or an allowlist match), and checked again at the fire; saved off, for the user to turn on, anywhere else. The row says **Switched on by the model** | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26851,4 +26852,60 @@ Checked:
 - Related suites (83 files): 1,319 passing, 0 failing. Mutation checks: 40,
   all caught after the stop, snapshot, clip and store checks were added; the
   scribe's early write on an arrival was dropped (the next text writes it).
+- Not tried live.
+
+## D479
+
+**The model may switch on a command task, as far as the shell mode lets it.**
+2026-11-26.
+
+Asked: the model needs to run commands from the scheduler. D313 had every
+command task the model added saved off, for the user to turn on. The choice
+taken: the shell mode for the model's commands decides, the same rule as its
+own `run_shell`.
+
+- **Saved on or off** (`commandVerdict`, house-tools.js): `schedule_task` and
+  `update_task` ask the policy about the command text, for the origin the
+  model's `run_shell` has (`hosted`, or `local` for a model on this machine).
+  Allowed outright — auto, or an allowlist match — the task is saved on and
+  marked `armedBy: { by: 'model', origin }`. Anything else (approve, no
+  allowlist match, commands off) saves it off as before, and the model is told
+  why. `update_task` with `enabled: true` is refused there, with the reason; a
+  change to the command, shell or time of one that is on is decided again, and
+  switches it off where it would ask. A command the user switched on and the
+  model only relabels stays the user's.
+- **At the fire** (`runCommand`, scheduler.js): one the model switched on is
+  checked again, for its origin, before anything is made: if the mode would
+  now ask, or commands are off, it is not run and the task's last error says
+  why — no window, no approval card, since no one is there to answer. Run, its
+  job is created with that origin, so the audit says it was the model's; a job
+  that still comes back waiting for approval is refused by the task, never
+  approved. Send now is the person's own yes and runs as theirs, as before.
+- **The person's yes:** switching a command on in the Scheduler tab, or
+  changing its kind, text or shell, clears `armedBy`: from then it runs as
+  the user's task (D321, no approval asked). A label or a time does not. The
+  route cannot set `armedBy`; a task switched off has none.
+- **Shown:** the row reads **Switched on by the model**, with a hover saying
+  the shell settings let it run without asking and that it is checked again
+  at the fire. `list_tasks` gives `switchedOnBy` for a command that is on.
+  The tool texts say the rule, without the mode itself, so they do not change
+  when the mode does.
+
+Checked:
+- `house-tools.test.js`: with a policy that runs `echo …` and asks for the
+  rest, `schedule_task` saves the echo on (`armedBy` hosted, it fires) and the
+  other off with the reason, asked as `run_shell` is; `update_task` switches
+  the echo on, refuses the other, leaves a relabelled user command theirs and
+  switches off a changed one; the route's switch-on or text change makes it
+  the user's, and it cannot set `armedBy`. The commands-off test kept, with
+  the new words.
+- `scheduler-command.test.js`: an armed command runs as `hosted`; with the
+  mode tightened it is not created and the last error says why; Send now runs
+  as `local`; a job held for approval is refused by the task.
+- `scheduler-store.test.js` (the stored fields), `scheduler-ui.test.js` (the
+  chip).
+- Full agent suite: 2,833 passing; the 6 `evidence.test.js` failures
+  (`arrivalBlocks is not defined`) were there before this change and are
+  fixed in the next commit; one scheduler test that failed once in the full
+  run passes alone and again.
 - Not tried live.

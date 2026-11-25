@@ -1783,12 +1783,18 @@ to plan something and remind you, or to move a reminder to Friday.
   line are each refused with a reason.
 - **Limits.** At most 5 tasks per turn, and the usual limits per conversation.
 - **Prompt tasks** it adds are on and fire on their time.
-- **Command tasks** it adds are **saved off**. Only you can turn one on, on its
-  row; the model can't run it, and Send now is yours.
-- **Changing a command switches it off.** If the model changes the command,
-  shell or time of a command task you turned on, it is switched off again until
-  you turn it on. A new label alone leaves it on. The model can switch a
-  command off, never on.
+- **Command tasks** it adds follow your shell settings for the model's
+  commands. Where its `run_shell` would run that command without asking (auto
+  mode, or an allowlist match), the task is saved on, shows **Switched on by
+  the model**, and runs at its time. The settings are checked again then:
+  tightened since, it is not run and its row says why. Anywhere else it is
+  saved off and only you can turn it on, on its row ([D479](SUMMARIZE.md#d479)).
+  Turning it on yourself, or changing what it runs, makes it yours. Send now is
+  always yours.
+- **Changing a command is decided again.** If the model changes the command,
+  shell or time of a command task that is on, it stays on only where the
+  settings would run the new one without asking, and is switched off
+  otherwise. A new label alone leaves it as it was.
 - **Reading.** `list_tasks` gives each task's whole text, its next and last run,
   its last error and whether it is running now. `list_tasks`, `update_task` and
   `cancel_task` are offered only once the conversation has a task.

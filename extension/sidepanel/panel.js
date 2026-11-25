@@ -14411,14 +14411,19 @@ function paintTaskStatus(row, task) {
   const draft = !task.id;
   const by = row.querySelector('.task-by');
   if (by) {
-    const model = task.createdBy?.by === 'model';
+    // Switched on by the model (D479): only where the shell mode lets the
+    // command run unattended, and checked again when it fires.
+    const armed = task.kind === 'command' && task.enabled !== false && task.armedBy?.by === 'model';
+    const model = armed || task.createdBy?.by === 'model';
     by.hidden = !model;
-    by.textContent = model ? 'Added by the model' : '';
-    by.title = model
-      ? (task.kind === 'command'
-        ? 'The model added this command. It stays off until you turn it on; the model cannot run it.'
-        : 'The model added this task while it answered.')
-      : '';
+    by.textContent = armed ? 'Switched on by the model' : (model ? 'Added by the model' : '');
+    by.title = armed
+      ? 'The model switched this command on because the shell settings let it run without asking (auto, or an allowlist match). It is checked against them again when it fires. Switch it off and on yourself to make it yours.'
+      : model
+        ? (task.kind === 'command'
+          ? 'The model added this command. It stays off until you turn it on, unless the shell settings let it run without asking.'
+          : 'The model added this task while it answered.')
+        : '';
   }
   // Off: drawn pink, on green, and an off task's time passes unfired (D291).
   row.classList.toggle('is-disabled', task.enabled === false);

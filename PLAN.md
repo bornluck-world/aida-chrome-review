@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The model may switch on a command task — 2026-11-26
+
+Settled in [D479](SUMMARIZE.md#d479). A command task the model sets up is on
+where its `run_shell` would run that command unattended, checked again at the
+fire; off for the user anywhere else.
+
 ### Steer and Queue; answers reach a running turn — 2026-11-25
 
 Settled in [D478](SUMMARIZE.md#d478). While a turn runs: Steer reaches it at

@@ -492,7 +492,7 @@ test('schedule_task adds a prompt task that is on, marked as the model\'s, and c
   assert.deepEqual(model.seen.defs.at(-1), model.seen.defs[0]);
 });
 
-test('a command task the model adds is saved off, and the model is told it cannot run it', async (t) => {
+test('a command task the model adds is saved off where commands are off, and the model is told why', async (t) => {
   const agent = await startTestAgent({}, { shells: fakeShells(['bash']) });
   t.after(() => agent.close());
   agent.ctx.shells = fakeShells(['bash']);
@@ -507,7 +507,7 @@ test('a command task the model adds is saved off, and the model is told it canno
   const result = model.seen.results[0][0];
   assert.equal(result.status, 'scheduled');
   assert.equal(result.enabled, false);
-  assert.match(result.detail, /you cannot run it/);
+  assert.match(result.detail, /Running commands is turned off in the shell settings, so it runs only after the user turns it on/);
   const [task] = agent.ctx.scheduler.list(a.id);
   assert.deepEqual([task.kind, task.enabled, task.shell], ['command', false, 'bash']);
   assert.equal(task.next, null, 'an off task does not fire');
@@ -901,4 +901,97 @@ test('current_time gives the local time when a task needs it, offered with sched
   const off = conversation(agent, { autoTasks: false });
   await send(agent, off.id);
   assert.ok(!model.seen.tools.at(-1).includes('current_time'), 'not offered without scheduling');
+});
+
+/** A shell policy that runs `echo …` unattended and asks for anything else, recording what it was asked. */
+function echoPolicy() {
+  const asked = [];
+  return {
+    asked,
+    decide(command, origin) {
+      asked.push({ command, origin });
+      return command.trim().startsWith('echo')
+        ? { decision: 'allow', mode: 'allowlist', reason: 'allowlist_match' }
+        : { decision: 'ask', mode: 'allowlist', reason: 'no_allowlist_match' };
+    },
+  };
+}
+
+test('a command the model adds is saved on where the shell mode would run it unattended, and off where it would ask (D479)', async (t) => {
+  const agent = await startTestAgent({}, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  agent.ctx.shells = fakeShells(['bash']);
+  agent.ctx.policy = echoPolicy();
+  const model = scripted([[
+    { name: 'schedule_task', input: { kind: 'command', shell: 'bash', text: 'echo hi', when: 'at', at: inAnHour() } },
+    { name: 'schedule_task', input: { kind: 'command', shell: 'bash', text: 'rm -rf build', when: 'at', at: inAnHour() } },
+  ]]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+
+  await send(agent, a.id);
+  assert.match(model.seen.defs[0].find((d) => d.name === 'schedule_task').description, /let that command run without asking/);
+  const [on, off] = model.seen.results[0];
+  assert.deepEqual([on.status, on.enabled], ['scheduled', true]);
+  assert.match(on.detail, /Saved switched on/);
+  assert.deepEqual([off.status, off.enabled], ['scheduled', false]);
+  assert.match(off.detail, /asks before running this one, so it runs only after the user turns it on/);
+  assert.deepEqual(agent.ctx.policy.asked, [{ command: 'echo hi', origin: 'hosted' }, { command: 'rm -rf build', origin: 'hosted' }], 'asked as the model\'s run_shell is');
+  const [first, second] = agent.ctx.scheduler.list(a.id);
+  assert.deepEqual(first.armedBy, { by: 'model', origin: 'hosted' });
+  assert.ok(Number.isFinite(first.next), 'it fires');
+  assert.equal(second.armedBy, null);
+});
+
+test('update_task switches a command on only where the shell mode lets it run, and decides a change again (D479)', async (t) => {
+  const agent = await startTestAgent({}, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  agent.ctx.shells = fakeShells(['bash']);
+  agent.ctx.policy = echoPolicy();
+  const a = conversation(agent, { autoTasks: true });
+  const add = (text, enabled) => agent.ctx.scheduler.add({ sessionId: a.id, kind: 'command', shell: 'bash', text, when: 'every', cron: '0 9 * * *', enabled }).id;
+  const offEcho = add('echo hi', false);
+  const offOther = add('make', false);
+  const userOn = add('echo hi', true);
+  const userOn2 = add('echo hi', true);
+  const model = scripted([[
+    { name: 'update_task', input: { id: offEcho, enabled: true } },
+    { name: 'update_task', input: { id: offOther, enabled: true } },
+    { name: 'update_task', input: { id: userOn, description: 'greet' } },
+    { name: 'update_task', input: { id: userOn2, text: 'make all' } },
+  ]]);
+  withProviders(agent, [model]);
+
+  await send(agent, a.id);
+  const results = model.seen.results[0];
+  assert.deepEqual(results.map((r) => r.status), ['updated', 'refused', 'updated', 'updated']);
+  assert.equal(results[0].switchedOnBy, 'model');
+  assert.match(results[1].detail, /asks before running this one, so only the user can turn it on/);
+  assert.equal(results[2].switchedOnBy, 'user', 'a label changed: still the user\'s');
+  assert.equal(results[3].enabled, false);
+  assert.match(results[3].detail, /The command changed and the shell mode .* asks before running this one, so it is switched off/);
+  const byId = Object.fromEntries(agent.ctx.scheduler.list(a.id).map((x) => [x.id, x]));
+  assert.deepEqual(byId[offEcho].armedBy, { by: 'model', origin: 'hosted' });
+  assert.equal(byId[offOther].enabled, false);
+  assert.equal(byId[userOn].armedBy, null);
+});
+
+test('the person switching a command on, or changing what it runs, makes it theirs (D479)', async (t) => {
+  const agent = await startTestAgent({}, { shells: fakeShells(['bash']) });
+  t.after(() => agent.close());
+  agent.ctx.shells = fakeShells(['bash']);
+  const a = conversation(agent, { autoTasks: true });
+  const armed = () => agent.ctx.scheduler.add({ sessionId: a.id, kind: 'command', shell: 'bash', text: 'echo hi', when: 'every', cron: '0 9 * * *', armedBy: { by: 'model', origin: 'hosted' } });
+  const patch = async (id, body) => (await agent.fetch(`/scheduler/${id}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify(body) })).json();
+  const one = armed();
+  assert.deepEqual(one.armedBy, { by: 'model', origin: 'hosted' });
+  assert.deepEqual((await patch(one.id, { description: 'x' })).armedBy, { by: 'model', origin: 'hosted' }, 'a label is not a yes');
+  assert.equal((await patch(one.id, { enabled: true })).armedBy, null, 'switched on by the person');
+  const two = armed();
+  assert.equal((await patch(two.id, { text: 'echo bye' })).armedBy, null, 'what it runs, theirs');
+  const three = armed();
+  assert.equal((await patch(three.id, { enabled: false })).armedBy, null, 'off: nobody has switched it on');
+  // The route cannot set it.
+  const res = await agent.fetch('/scheduler', { method: 'POST', headers: auth(agent), body: JSON.stringify({ sessionId: a.id, kind: 'command', shell: 'bash', text: 'echo hi', when: 'every', cron: '0 9 * * *', armedBy: { by: 'model' } }) });
+  assert.equal((await res.json()).armedBy, null);
 });

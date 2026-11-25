@@ -178,3 +178,39 @@ test('a command can be switched to a prompt and back, and copies keep the kind a
   assert.throws(() => kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: '  ', at: kit.clock.t + 60_500 }),
     (err) => err.code === 'empty_command');
 });
+
+test('a command the model switched on runs as the model\'s, and only while the shell mode still lets it (D479)', async (t) => {
+  const { kit, jobs } = await commandKit(t);
+  let verdict = { decision: 'allow', mode: 'auto', reason: 'auto_mode' };
+  const asked = [];
+  kit.ctx.policy = { decide: (command, origin) => { asked.push({ command, origin }); return verdict; } };
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', when: 'every', cron: '* * * * *', armedBy: { by: 'model', origin: 'hosted' } });
+  assert.deepEqual(task.armedBy, { by: 'model', origin: 'hosted' });
+  kit.advance(61_000);
+  await kit.drain();
+  assert.equal(jobs.created.length, 1);
+  assert.equal(jobs.created[0].options.origin, 'hosted', 'the model\'s command, audited as one');
+  assert.deepEqual(asked[0], { command: 'echo hi', origin: 'hosted' });
+
+  // The mode tightened since: not run, no window, and said why.
+  verdict = { decision: 'ask', mode: 'approve', reason: 'approve_mode' };
+  kit.advance(60_000);
+  await kit.drain();
+  assert.equal(jobs.created.length, 1, 'nothing created');
+  assert.match(kit.scheduler.list(kit.sessionId)[0].lastError, /the shell mode for its commands \(approve\) would ask before running it\. Turn it on yourself/);
+
+  // Send now is the person's own yes: run as theirs.
+  kit.scheduler.sendNow(task.id);
+  await kit.drain();
+  assert.equal(jobs.created.length, 2);
+  assert.equal(jobs.created[1].options.origin, 'local');
+
+  // A job the policy still holds for approval is refused, never approved by the task.
+  verdict = { decision: 'allow', mode: 'auto', reason: 'auto_mode' };
+  const held = await commandKit(t, { decision: STATE.AWAITING_APPROVAL });
+  held.kit.ctx.policy = { decide: () => verdict };
+  held.kit.scheduler.add({ sessionId: held.kit.sessionId, kind: 'command', text: 'echo hi', at: held.kit.clock.t + 2_500, armedBy: { by: 'model', origin: 'hosted' } });
+  held.kit.advance(3_000);
+  await held.kit.drain();
+  assert.deepEqual(held.jobs.decided.map((d) => [d.approved, d.by]), [[false, 'task']]);
+});

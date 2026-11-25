@@ -74,7 +74,9 @@ import { wantsCompact } from './auto-compact.js';
  *     read there. A task stored with `bare: true` reads as a ping.
  *     **`kind: "command"`** is run by the chosen shell, with no model, in a
  *     window the user can see, with no approval asked (the task is the
- *     person's; execution off still refuses it). What it prints is copied
+ *     person's; execution off still refuses it). One the model switched on
+ *     (`armedBy`, D479) runs only if the shell mode for the model still lets
+ *     that command run unattended at the fire. What it prints is copied
  *     back and written into the conversation as the person's own line, with
  *     a card that ends on the exit code (D321), so a command waits for the
  *     conversation to be free, as a prompt does, but does not hold it.
@@ -146,6 +148,17 @@ function createdByOf(value) {
   return { by: 'model', turnId: typeof value.turnId === 'string' ? value.turnId.slice(0, 80) : null };
 }
 
+/**
+ * Who switched a command task on, when it was the model (D479): `{ by:
+ * 'model', origin }`, `origin` the shell origin its `run_shell` has (`hosted`,
+ * or `local` for a model on this machine). Null when the person switched it on
+ * — their tick is the yes — and for every task that is not an armed command.
+ */
+function armedByOf(value) {
+  if (!value || typeof value !== 'object' || value.by !== 'model') return null;
+  return { by: 'model', origin: value.origin === 'local' ? 'local' : 'hosted' };
+}
+
 /** A task as stored: these fields and no others. */
 function stored(task) {
   return {
@@ -165,6 +178,7 @@ function stored(task) {
     enabled: task.enabled !== false,
     description: typeof task.description === 'string' ? task.description : '',
     createdBy: createdByOf(task.createdBy),
+    armedBy: task.kind === 'command' && task.enabled !== false ? armedByOf(task.armedBy) : null,
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     firedFor: task.firedFor ?? null,
@@ -338,6 +352,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null,
         provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null, how, firedAt: t,
+        // Switched on by the model (D479): checked against the shell mode for
+        // it when it runs. Send now is the person's own yes.
+        armedBy: how === 'now' ? null : (stored(task).armedBy ?? null),
       };
       // Into the conversation's one line (D475). Send now goes right after the
       // person's own queued messages: it was asked for by somebody watching.
@@ -462,6 +479,14 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
    * says so. Execution switched off still refuses it. A command task the
    * model added is saved switched off (D313), so switching it on is the yes.
    *
+   * **Switched on by the model** (`armedBy`, D479): the model's yes stands
+   * only as far as its own `run_shell` would. It runs as the model's command
+   * (`origin` hosted, or local for a model on this machine) and only if the
+   * shell mode for that origin lets it run unattended now — auto, or an
+   * allowlist match. Anything else is not run, with no window and no ask: no
+   * one is there to answer, and the person's tick in the Scheduler tab makes
+   * it theirs.
+   *
    * The line is "Scheduled task ran a command" with a card — the output as it
    * comes, then the exit code — written when the command starts and when it
    * ends, and read by the model on the next turn as something the user did.
@@ -478,10 +503,19 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     } catch (err) {
       return failed(entry, `Its working directory could not be made: ${err.message}`);
     }
+    const armed = entry.armedBy?.by === 'model' ? entry.armedBy : null;
+    if (armed) {
+      const verdict = ctx.policy?.decide?.(entry.text, armed.origin) ?? null;
+      if (verdict?.decision !== 'allow') {
+        return failed(entry, verdict?.decision === 'deny'
+          ? 'Not run: running commands is turned off in the shell settings.'
+          : `Not run: the model switched it on, and the shell mode for its commands (${verdict?.mode ?? 'unknown'}) would ask before running it. Turn it on yourself in the Scheduler tab to run it.`);
+      }
+    }
     const job = ctx.jobs.create({
       command: entry.text,
       shell: entry.shell ?? null,
-      origin: 'local',
+      origin: armed ? armed.origin : 'local',
       cwd,
       scriptDirectory: cwd,
       scriptName: 'scheduled',
@@ -493,6 +527,11 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         : `Not run: ${job.reason}.`);
     }
     // The task was the yes. `decide` starts the job and audits who said so.
+    // The model's never is: checked above, and asked again by `create`.
+    if (job.state === STATE.AWAITING_APPROVAL && armed) {
+      ctx.jobs.decide(job.id, { approved: false, by: 'task' });
+      return failed(entry, 'Not run: the shell mode for the model\'s commands would ask before running it. Turn it on yourself in the Scheduler tab to run it.');
+    }
     if (job.state === STATE.AWAITING_APPROVAL) ctx.jobs.decide(job.id, { approved: true, by: 'task' });
     else if (job.state === STATE.RUNNING) ctx.jobs.start(job);
     if (job.state === STATE.FAILED) return failed(entry, `Not run: ${job.error}.`);
@@ -760,10 +799,10 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     /**
      * Add a task. `kind` (prompt, the default, ping or command), `text` — or
      * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
-     * the default, or every) with `at` or `cron`. `createdBy` is the agent's
-     * own to set (D313): the route never passes it.
+     * the default, or every) with `at` or `cron`. `createdBy` and `armedBy`
+     * are the agent's own to set (D313, D479): the route never passes them.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null } = {}) {
       checkConversation(sessionId);
       checkKind(kind);
       const words = checkText(text ?? prompt, kind);
@@ -774,15 +813,20 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy) });
+      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
     },
 
     /**
      * Change any of it: the kind, the text, the shell, when it runs. A later
      * time, or a different line, arms the task again, because `firedFor` no
      * longer matches — including a task that fired.
+     *
+     * Who changed it (D479): `by: 'model'` from the model's `update_task`,
+     * which says who has switched it on (`armedBy`). Anyone else is the
+     * person: switching a command on, or changing what it runs, makes it
+     * theirs.
      */
-    update(id, patch = {}) {
+    update(id, patch = {}, { by = 'user', armedBy = null } = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
       const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description'];
@@ -811,6 +855,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         has('cacheTtl') ? patch.cacheTtl : (sameModel ? task.cacheTtl : null),
       );
       Object.assign(task, { kind, text, shell, ...chosen, ...tuning, ...timing, enabled, description });
+      if (by === 'model') task.armedBy = armedByOf(armedBy);
+      else if ((has('enabled') && patch.enabled === true) || has('text') || has('prompt') || has('shell') || has('kind')) task.armedBy = null;
+      task.armedBy = stored(task).armedBy;
       task.updatedAt = now();
       save();
       announce(task.sessionId);

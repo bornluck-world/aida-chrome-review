@@ -60,10 +60,13 @@ import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js'
  *   - **`schedule_task`**, **`list_tasks`**, **`update_task`** and
  *     **`cancel_task`** (Scheduler tab, `session.autoTasks`): add, read,
  *     change or remove this conversation's tasks. A prompt or ping task (D366)
- *     is saved on and fires on its time. **A command task is saved off**: the model can
- *     write one, never run one — only the user's tick in the Scheduler tab
- *     turns it on, and a change the model makes to its command, shell or time
- *     turns it off again.
+ *     is saved on and fires on its time. **A command task follows the shell
+ *     mode for the model** (D479, D313 before it saved every one off): where
+ *     the model's own `run_shell` would run that command unattended — auto,
+ *     or an allowlist match — the task is saved on (`armedBy`) and fires on
+ *     its time, checked again then; anywhere else it is saved off and only
+ *     the user's tick in the Scheduler tab turns it on. A change the model
+ *     makes to its command, shell or time is decided again the same way.
  *   - **`list_memory`**, **`add_memory`**, **`update_memory`**,
  *     **`remove_memory`** and **`toggle_memory`** (Memory tab,
  *     `session.autoMemory`, on unless turned off): read and change long-term
@@ -333,6 +336,24 @@ function taskLine(task) {
 }
 
 /** A task as `list_tasks` and `update_task` hand it to the model: times local, text whole. */
+/**
+ * Whether a command the model sets up may run with nobody asked (D479): the
+ * answer its own `run_shell` would get, for the same origin. `{ unattended,
+ * origin, mode }`.
+ */
+function commandVerdict(ctx, provider, command) {
+  const origin = provider?.type === 'local' ? 'local' : 'hosted';
+  const verdict = typeof command === 'string' && command.trim() ? ctx.policy?.decide?.(command, origin) ?? null : null;
+  return { unattended: verdict?.decision === 'allow', origin, mode: verdict?.mode ?? null };
+}
+
+/** Why a command the model set up was saved off, in words the model reads. */
+function offBecause(mode) {
+  return mode === 'off'
+    ? 'Running commands is turned off in the shell settings'
+    : `The shell mode for your commands (${mode ?? 'approve'}) asks before running this one`;
+}
+
 function taskRead(task) {
   const text = String(task.text ?? '');
   return {
@@ -344,6 +365,7 @@ function taskRead(task) {
     ...(task.when === 'at' ? { at: localStamp(task.at) } : { cron: task.cron }),
     next: Number.isFinite(task.next) ? localStamp(task.next) : null,
     enabled: task.enabled !== false,
+    ...(task.kind === 'command' && task.enabled !== false ? { switchedOnBy: task.armedBy?.by === 'model' ? 'model' : 'user' } : {}),
     description: task.description ?? '',
     addedBy: task.createdBy?.by === 'model' ? 'model' : 'user',
     lastRun: Number.isFinite(task.lastFiredAt) ? localStamp(task.lastFiredAt) : null,
@@ -364,8 +386,10 @@ function scheduleTool(ctx, session) {
       + 'A ping task sends only its text to the model, with no instructions, history, memory or tools, '
       + 'and its reply is written here: for checking that the model answers. An empty ping sends "ping". '
       + (shells.length
-        ? 'A command task runs a shell command in a window at the time — it is saved switched off, '
-          + 'and only the user can turn it on in the Scheduler tab: you cannot run it. '
+        ? 'A command task runs a shell command in a window at the time, as your run_shell would: where '
+          + 'the shell settings let that command run without asking (auto mode, or an allowlist match) '
+          + 'it is saved on and runs then; otherwise it is saved switched off and only the user can turn '
+          + 'it on in the Scheduler tab. The answer says which. '
         : '')
       + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (call current_time for '
       + 'the time now); `when: "every"` repeats on a five-field cron line in local time, like '
@@ -428,8 +452,10 @@ function updateTool(ctx, session) {
       + 'kept. Times are as for schedule_task, and a time already past is refused. A prompt task can '
       + 'be switched on or off. '
       + (shells.length
-        ? 'A command task can be switched off but never on: only the user can turn one on. Changing '
-          + 'a command task\'s command, shell or time switches it off until the user turns it on again. '
+        ? 'A command task can be switched on only where the shell settings let that command run '
+          + 'without asking, as for schedule_task; otherwise only the user can turn it on. Changing a '
+          + 'command task\'s command, shell or time is decided again the same way, and switches it off '
+          + 'where it would ask. '
         : ''),
     input_schema: {
       type: 'object',
@@ -670,6 +696,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
           return done({ status: 'past_time', detail: `${localStamp(at)} has already passed; it is ${localStamp(Date.now())} now.` }, 'Not scheduled: that time has passed');
         }
       }
+      const verdict = kind === 'command' ? commandVerdict(ctx, provider, input?.text) : null;
       let task;
       try {
         task = ctx.scheduler.add({
@@ -680,8 +707,10 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
           when,
           at,
           cron: when === 'every' ? input?.cron : undefined,
-          // A command the model adds is never armed by it.
-          enabled: kind !== 'command',
+          // A command the model adds runs only where its run_shell would
+          // run it unattended (D479); anywhere else it waits for the user.
+          enabled: kind !== 'command' || verdict.unattended,
+          armedBy: verdict?.unattended ? { by: 'model', origin: verdict.origin } : null,
           description: typeof input?.description === 'string' ? input.description.trim().slice(0, 200) : '',
           createdBy: { by: 'model', turnId: turn.id },
         });
@@ -702,9 +731,13 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         next,
         enabled: task.enabled,
         ...(task.kind === 'command'
-          ? { detail: 'Saved switched off. It runs only after the user turns it on in the Scheduler tab; you cannot run it.' }
+          ? {
+            detail: task.enabled
+              ? 'Saved switched on: the shell settings let this command run without asking, so it runs at its time (checked again then).'
+              : `Saved switched off. ${offBecause(verdict?.mode)}, so it runs only after the user turns it on in the Scheduler tab.`,
+          }
           : {}),
-      }, `Scheduled ${task.kind === 'command' ? 'command (off until you turn it on)' : task.kind} · ${where}`);
+      }, `Scheduled ${task.kind === 'command' ? (task.enabled ? 'command (on: the shell mode lets it run)' : 'command (off until you turn it on)') : task.kind} · ${where}`);
     });
   }
 
@@ -797,11 +830,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       }
 
       const kind = patch.kind ?? task.kind;
-      if (kind === 'command' && patch.enabled === true) {
-        return done({ status: 'refused', detail: 'A command task can only be turned on by the user, in the Scheduler tab.' }, 'Not changed: only you can turn a command on');
-      }
-      // A command the user turned on was turned on as it stood: what it runs,
-      // where, and when. Any of those changing turns it off again.
+      // A command switched on was switched on as it stood: what it runs,
+      // where, and when. Any of those changing is decided again (D479).
       const differs = (key, value) => value !== undefined && value !== (task[key] ?? null);
       const armedChange = kind === 'command' && (
         kind !== task.kind
@@ -811,12 +841,28 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         || (patch.at !== undefined && Math.floor(patch.at / 1_000) * 1_000 !== task.at)
         || differs('cron', patch.cron)
       );
-      const switchedOff = armedChange && task.enabled !== false && patch.enabled !== false;
-      if (armedChange) patch.enabled = false;
+      // On after this change, and switched on or changed by the model: its
+      // yes, where the shell mode for it lets the command run unattended. A
+      // command the user switched on and the model leaves as it is stays theirs.
+      const wasOn = task.kind === 'command' && task.enabled !== false;
+      const on = patch.enabled ?? (task.enabled !== false);
+      let armedBy = wasOn && !armedChange ? (task.armedBy ?? null) : null;
+      let switchedOff = false;
+      let verdict = null;
+      if (kind === 'command' && on && (armedChange || !wasOn)) {
+        verdict = commandVerdict(ctx, provider, patch.text ?? task.text);
+        if (verdict.unattended) armedBy = { by: 'model', origin: verdict.origin };
+        else if (patch.enabled === true) {
+          return done({ status: 'refused', detail: `${offBecause(verdict.mode)}, so only the user can turn it on, in the Scheduler tab.` }, 'Not changed: only you can turn this command on');
+        } else {
+          patch.enabled = false;
+          switchedOff = task.enabled !== false;
+        }
+      }
 
       let fresh;
       try {
-        fresh = ctx.scheduler.update(task.id, patch);
+        fresh = ctx.scheduler.update(task.id, patch, { by: 'model', armedBy });
       } catch (err) {
         if (err instanceof SchedulerError) return done({ status: err.code, detail: err.message }, 'Not changed');
         throw err;
@@ -827,7 +873,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         status: 'updated',
         ...taskRead(fresh),
         ...(switchedOff
-          ? { detail: 'The command changed, so it is switched off. It runs again only after the user turns it on in the Scheduler tab.' }
+          ? { detail: `The command changed and ${offBecause(verdict?.mode).replace(/^The/, 'the').replace(/^Running/, 'running')}, so it is switched off. It runs again only after the user turns it on in the Scheduler tab.` }
           : {}),
       }, `Changed task · ${oneLine(fresh.description || fresh.text, 60)} · ${where}${switchedOff ? ' (command switched off)' : ''}`);
     });
