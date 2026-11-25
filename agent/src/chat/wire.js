@@ -208,7 +208,7 @@ function disarmBlocks(content) {
  * line after it is a user line of its own, unless `ask` names the question
  * that comes next.
  */
-export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null, ends = null, updatesAfter = null } = {}) {
+export function carryRecords(list, { thinking = false, describedBy = null, ask, binding = null, ends = null, owners = null, updatesAfter = null } = {}) {
   // A line's update from before the last Apply is not sent (D471): the head
   // composed since has everything it told, and the cache was written fresh.
   const updateOf = (m) => (typeof m.update === 'string' && m.update
@@ -219,7 +219,13 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask, 
   // asked: a compaction that finished only its first lines covers up to there.
   // A record rides on the line after its reply, so that line ends with it; a
   // reply sent as several rounds ends on its last; the asked question on none.
-  const ended = (id) => { if (ends) ends.push(id ?? null); };
+  // And whose own words each line carries (D472), into `owners`: never none,
+  // so a compaction stopped partway can say which live message its summary
+  // already holds part of. A record's line is the user line's, as in `ends`.
+  const ended = (id, own = id) => {
+    if (ends) ends.push(id ?? null);
+    if (owners) owners.push(own ?? null);
+  };
   let last = null;
   for (const m of list) {
     last = m.id ?? null;
@@ -227,7 +233,7 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask, 
     if (m.role === 'assistant' && replaysSent(m, { thinking, binding })) {
       m.sent.forEach((line, i) => {
         out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
-        ended(i === m.sent.length - 1 ? last : null);
+        ended(i === m.sent.length - 1 ? last : null, last);
       });
       continue;
     }
@@ -235,7 +241,7 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask, 
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
       const content = withEvidence(m, { thinking, describedBy });
-      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last); }
+      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last, last); }
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
@@ -246,7 +252,7 @@ export function carryRecords(list, { thinking = false, describedBy = null, ask, 
     ended(last);
     pending = [];
   }
-  if (ask !== undefined) { out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask }); ended(null); }
+  if (ask !== undefined) { out.push({ role: 'user', content: pending.length ? withRecord(ask, pending.join('\n\n')) : ask }); ended(null, null); }
   else if (pending.length) { out.push({ role: 'user', content: pending.join('\n\n') }); ended(last); }
   return out;
 }
@@ -264,6 +270,25 @@ export function coversUpTo(tail, ends, covered) {
     if (at >= 0) return tail.slice(0, at + 1).map((m) => m.id);
   }
   return [];
+}
+
+/**
+ * The live messages a compaction stopped partway already holds part of
+ * (D472): those whose words are on a line its finished parts reached
+ * (`reached`, the last line any of them touched, a first piece included) but
+ * that `covers` leaves live, in order. `owners` is from `carryRecords`. Its
+ * summary has them in part; the next compaction reads them whole again.
+ */
+export function partlyAfter(tail, owners, reached, covers) {
+  if (!Array.isArray(owners) || !Number.isInteger(reached) || reached < 0) return [];
+  const done = new Set(covers);
+  const live = new Set((tail ?? []).map((m) => m.id));
+  const out = [];
+  for (let i = 0; i <= Math.min(reached, owners.length - 1); i += 1) {
+    const id = owners[i];
+    if (id && live.has(id) && !done.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /**
@@ -303,7 +328,7 @@ export function insertUpdate(content, update) {
  * With `ask`, the question a headless turn adds, carrying the last reply's
  * record in front of it.
  */
-export function wireMessages(session, { thinking = false, ask, ends = null } = {}) {
+export function wireMessages(session, { thinking = false, ask, ends = null, owners = null } = {}) {
   const compactions = Array.isArray(session?.compactions) ? session.compactions : [];
   // A collapsed run's description goes on the wire from the next compaction
   // on (D464): sent before it, it would change a line already sent, and the
@@ -320,5 +345,5 @@ export function wireMessages(session, { thinking = false, ask, ends = null } = {
     .filter((m) => !(m.role === 'assistant' && !m.content && !m.tools?.length));
   // The model the conversation is on, which a reply's kept rounds go back to (D463).
   const binding = session?.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return carryRecords(sent, { thinking, describedBy, binding, ends, updatesAfter: session?.applied?.at ?? null, ...(ask !== undefined ? { ask } : {}) });
+  return carryRecords(sent, { thinking, describedBy, binding, ends, owners, updatesAfter: session?.applied?.at ?? null, ...(ask !== undefined ? { ask } : {}) });
 }

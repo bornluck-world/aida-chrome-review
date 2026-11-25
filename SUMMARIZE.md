@@ -468,6 +468,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D469](#d469) | Overview lists what waits for the next compaction (the rung the run holds, runs collapsed since, edits told as updates) and offers *Apply now · resets the cache*: the next message is composed fresh, on the rung then chosen, with no summary and one fresh cache write | 2026-11-24 |
 | [D470](#d470) | Overview has a Refresh beside *Sent to the model*: it reads the conversation's cache run again from the agent, then Now, Agents and the request, and redraws the waiting line and the rung picker | 2026-11-24 |
 | [D471](#d471) | Ticks are held until Apply while a cache run is going: Tools, Skills, the four house-tool boxes, agents and the rung are saved as pending, every turn keeps the applied settings, and the model is told in an `[update]` at once. Only Apply, a compaction or another model breaks the cache. Overview lists what is held, with Apply and Discard; the tabs draw the held ticks and say so | 2026-11-24 |
+| [D472](#d472) | A compaction record says how many parts it was written in, and of how many when it stopped partway, from the panel's Compact as from the agent's own; one stopped partway names the live messages its summary already holds part of (`partly`). The line under a compacted block says so | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26454,3 +26455,55 @@ Checked:
   both builders. `cache-apply.test.js` and `cache-head.test.js` updated: an
   untick is held, not a reset; the picker is free.
 - Full agent suite: 2,740 passing, 0 failing.
+
+## D472
+
+**A compaction says its parts, and what it holds in part.** 2026-11-25.
+
+Asked: check whether the parts of a compaction have ids; then, after the
+walk-through, refine it: (1) the panel's record saves the parts as the
+agent's does, (2) a stale comment, (3) name the overlap.
+
+- **Parts are not records.** One compaction writes one record, whatever
+  number of parts it took; a part's summary is superseded by the next. That
+  stays.
+- **`parts` and `of`.** The panel's Compact now saves `parts` (more than one,
+  or stopped partway) and `of` (stopped partway), as `compactStoredSession`
+  does; the agent's adds `of`. `/sessions` PATCH checks both are counts up to
+  `SUMMARY_PARTS_MAX`, and `of` at least `parts`.
+- **`partly`.** `covers` stays "summarised whole". A compaction stopped
+  partway can also hold part of a live message: the first piece of one cut
+  across parts, or a reply whose record rides on the next user line, so that
+  line is where it ends. Those are named in `partly`, in order, only when
+  there are any. Nothing changes in what the model is sent: the next
+  compaction still reads them whole.
+  - `carryRecords` (wire.js) and the panel's `forWire` fill `owners` beside
+    `ends`: whose own words each line carries, never none for a stored line
+    (a reply's rounds are all its; a record line is the user line's).
+  - `compactTranscript` tracks `reached`, the last line a finished part
+    touched (`reachedLine`, compact-split.js), and returns it with the
+    partial; `/chat/compact` answers it to `keepParts`.
+  - `partlyAfter(tail, owners, reached, covers)` (wire.js, copied in the
+    panel): the live ids up to `reached` not in `covers`. PATCH checks
+    `partly` is an array of ids.
+- **Shown.** The line under a compacted block: `codex/gpt-… · 2 of 3 parts,
+  part of 1 more message · Nov 25 12:04`, or `in 3 parts`. The panel's note
+  for one stopped partway adds that the start of N more messages is in the
+  summary too, and is read again next time.
+- The `DERAILED_SPLITS` comment said 32 parts; it is 1,000 since D467.
+
+Checked:
+- `wire-parity.test.js`: `owners` is the same in both builders, one per line,
+  equal to `ends` where that names a message; a reply with a record owns its
+  line; a kept reply's rounds are all its; `partlyAfter` for a stop after a
+  reply with a record and mid-line, nothing past `covers`, only live ids, the
+  same in the panel.
+- `compact-split.test.js`: `reachedLine`; a message cut across parts with the
+  second failing is saved with `partly: ['a']`, `parts: 1`, `of`; stopped on
+  a whole line, no `partly`; finished, no `of`; `/chat/compact` answers
+  `reached`; the panel's record wiring.
+- `compaction.test.js`: PATCH accepts and refuses `parts`, `of`, `partly`;
+  `compactedParts` wording.
+- Source shapes updated in `chat-ui`, `sessions`, `cache-head`.
+- Related suites (42 files): 875 passing, 0 failing. Mutation checks: 19, all
+  caught after one test case was added.

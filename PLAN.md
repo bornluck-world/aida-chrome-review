@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction parts on the record — 2026-11-25
+
+Settled in [D472](SUMMARIZE.md#d472). Both compactions save `parts` and `of`;
+one stopped partway names the live messages it holds part of (`partly`), shown
+under the compacted block.
+
 ### Settings held until Apply — 2026-11-24
 
 Settled in [D471](SUMMARIZE.md#d471). Ticks, agents and the rung are held

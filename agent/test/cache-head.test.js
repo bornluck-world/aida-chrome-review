@@ -284,7 +284,7 @@ test('the panel keeps a reply\'s rounds: from its done, saved with it, on reopen
   assert.match(panelJs, /if \(Array\.isArray\(event\.sent\)\) turnSent = event\.sent;/);
   assert.match(panelJs, /\.\.\.\(turnSent \? \{ sent: turnSent \} : \{\}\),/, 'saved with the reply');
   assert.match(panelJs, /\.\.\.\(m\.role === 'assistant' && Array\.isArray\(m\.sent\) && m\.sent\.length \? \{ sent: m\.sent \} : \{\}\),/, 'kept on load');
-  assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\), ends = null, applied = [^}]*\} = \{\}\)/, 'to the conversation\'s own model');
+  assert.match(panelJs, /function forWire\(list, \{ thinking = false, binding = wireBinding\(\), ends = null, owners = null, applied = [^}]*\} = \{\}\)/, 'to the conversation\'s own model');
 });
 
 test('the rung is held as the run started it until a compaction (D464)', async (t) => {

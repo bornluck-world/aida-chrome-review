@@ -132,6 +132,21 @@ test('a summary is drawn where the last line it covers used to be', () => {
   assert.deepEqual([...inline.keys()], [], 'a collapsed run draws no block of its own');
 });
 
+test('a summary says how many parts it was written in, and the live lines it holds part of (D472)', () => {
+  const from = panelJs.indexOf('function compactedParts(');
+  assert.ok(from > 0);
+  const compactedParts = new Function(`${panelJs.slice(from, panelJs.indexOf('\n}\n', from) + 2)}\nreturn compactedParts;`)();
+  assert.equal(compactedParts({}), '');
+  assert.equal(compactedParts({ parts: 1 }), '');
+  assert.equal(compactedParts({ parts: 3 }), 'in 3 parts');
+  assert.equal(compactedParts({ parts: 1, of: 4 }), '1 of 4 parts');
+  assert.equal(compactedParts({ parts: 2, of: 3, partly: ['m-5'] }), '2 of 3 parts, part of 1 more message');
+  assert.equal(compactedParts({ parts: 2, of: 3, partly: ['m-5', 'm-6'] }), '2 of 3 parts, part of 2 more messages');
+  assert.equal(compactedParts({ partly: ['m-5'] }), 'part of 1 more message');
+  // On the line under the block, between who wrote it and when.
+  assert.match(panelJs, /by\.textContent = \[wrote, compactedParts\(group\), stamp\(group\.at\)\]\.filter\(Boolean\)\.join\(' · '\);/);
+});
+
 test('compacting no longer empties the transcript', () => {
   // The regression this exists to prevent, named in the code that caused it.
   const from = panelJs.indexOf('async function compactChat');
@@ -239,6 +254,18 @@ test('a compaction record is checked like anything else written to disk', async 
   assert.equal((await patch([{ ...good, kind: 'run', covers: ['t-1'] }])).status, 200);
   assert.equal((await patch([{ ...good, kind: 'run', covers: undefined }])).status, 400);
   assert.equal((await patch([{ ...good, kind: 'everything' }])).status, 400);
+
+  // How many parts, of how many, and the live lines it holds part of (D472).
+  assert.equal((await patch([{ ...good, parts: 2, of: 3, partly: ['m-2'] }])).status, 200);
+  assert.equal((await patch([{ ...good, parts: 3 }])).status, 200);
+  assert.equal((await patch([{ ...good, parts: 0 }])).status, 400);
+  assert.equal((await patch([{ ...good, parts: 1.5 }])).status, 400);
+  assert.equal((await patch([{ ...good, parts: '2' }])).status, 400);
+  assert.equal((await patch([{ ...good, of: 1_001 }])).status, 400);
+  assert.equal((await patch([{ ...good, parts: 3, of: 2 }])).status, 400, 'of is at least its parts');
+  assert.equal((await patch([{ ...good, partly: 'm-2' }])).status, 400);
+  assert.equal((await patch([{ ...good, partly: [12] }])).status, 400);
+  assert.equal((await patch([{ ...good, partly: ['x'.repeat(65)] }])).status, 400);
 
   // The ids a run carries: what names it, and what names the job behind it.
   const withRuns = (tools) => api(

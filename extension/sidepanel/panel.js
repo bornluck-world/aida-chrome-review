@@ -1565,7 +1565,7 @@ function withRecord(content, record) {
  * with no content is a 400 from the vendor — but its record still is. One left
  * at the end, with no user line after it, is a user line of its own.
  */
-function forWire(list, { thinking = false, binding = wireBinding(), ends = null, applied = typeof session === 'undefined' ? null : session?.applied ?? null } = {}) {
+function forWire(list, { thinking = false, binding = wireBinding(), ends = null, owners = null, applied = typeof session === 'undefined' ? null : session?.applied ?? null } = {}) {
   // Which record describes each collapsed run. Indexed once for the whole
   // list rather than searched per run: a turn can carry hundreds of runs, and
   // a scan inside the map is the shape that stops working at exactly the
@@ -1584,7 +1584,11 @@ function forWire(list, { thinking = false, binding = wireBinding(), ends = null,
   // Which message each line sent ends with (D468), into `ends` when asked, as
   // `carryRecords` does in wire.js: a compaction that finished only its first
   // lines covers up to there. A record rides on the line after its reply.
-  const ended = (id) => { if (ends) ends.push(id ?? null); };
+  // And whose own words each line carries (D472), into `owners`.
+  const ended = (id, own = id) => {
+    if (ends) ends.push(id ?? null);
+    if (owners) owners.push(own ?? null);
+  };
   let last = null;
   for (const m of list) {
     // A scheduled ping's or command's line (D394): shown, never sent.
@@ -1598,7 +1602,7 @@ function forWire(list, { thinking = false, binding = wireBinding(), ends = null,
       && binding?.provider && m.provider === binding.provider && m.model === binding.model) {
       m.sent.forEach((line, i) => {
         out.push({ role: line.role, content: line.role === 'assistant' ? disarmBlocks(line.content) : line.content });
-        ended(i === m.sent.length - 1 ? last : null);
+        ended(i === m.sent.length - 1 ? last : null, last);
       });
       continue;
     }
@@ -1606,7 +1610,7 @@ function forWire(list, { thinking = false, binding = wireBinding(), ends = null,
       const record = recordOf(m, { describedBy });
       if (record) pending.push(record);
       const content = withEvidence(m, { thinking, describedBy });
-      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last); }
+      if (content) { out.push({ role: 'assistant', content }); ended(record ? null : last, last); }
       continue;
     }
     const content = withEvidence(m, { thinking, describedBy });
@@ -1634,6 +1638,23 @@ function coversUpTo(tail, ends, covered) {
     if (at >= 0) return tail.slice(0, at + 1);
   }
   return [];
+}
+
+/**
+ * The live messages a compaction stopped partway already holds part of
+ * (D472): ids on a line its parts reached that `covers` leaves live, in order.
+ * `partlyAfter` in wire.js.
+ */
+function partlyAfter(tail, owners, reached, covers) {
+  if (!Array.isArray(owners) || !Number.isInteger(reached) || reached < 0) return [];
+  const done = new Set(covers);
+  const live = new Set((tail ?? []).map((m) => m.id));
+  const out = [];
+  for (let i = 0; i <= Math.min(reached, owners.length - 1); i += 1) {
+    const id = owners[i];
+    if (id && live.has(id) && !done.has(id) && !out.includes(id)) out.push(id);
+  }
+  return out;
 }
 
 /**
@@ -7714,6 +7735,8 @@ async function compactChat({ auto = null, fit = null } = {}) {
   // Which message each line sent ends with: stopped or failed partway, the
   // parts done are kept for the messages they finished (D468).
   const ends = [];
+  // And whose words each line carries, for the ones it holds only part of (D472).
+  const owners = [];
   const res = await send(MSG.CHAT_COMPACT, {
     // Which conversation this is about: the agent locks it while the summary
     // is written, on every device (D236).
@@ -7728,7 +7751,7 @@ async function compactChat({ auto = null, fit = null } = {}) {
     // A turn's own working does not go back to the model on every later turn —
     // it already spent it — but a summariser deciding what a turn was *for*
     // has nothing else to read it from.
-    messages: forWire(tail, { thinking: true, ends }),
+    messages: forWire(tail, { thinking: true, ends, owners }),
     // A part that fails, or Stop, keeps the parts done (D468): answered with
     // their summary and how many of these lines it stands for.
     keepParts: true,
@@ -7792,7 +7815,14 @@ async function compactChat({ auto = null, fit = null } = {}) {
     summary,
     provider,
     ...(res.data.model ? { model: res.data.model } : {}),
+    // How many parts it was written in, and of how many when it stopped
+    // partway, as the agent's own compaction saves them (D434, D472).
+    ...(Number.isInteger(res.data.parts) && (res.data.parts > 1 || incomplete) ? { parts: res.data.parts } : {}),
+    ...(incomplete && Number.isInteger(res.data.of) ? { of: res.data.of } : {}),
   };
+  // The live messages its summary already holds part of (D472).
+  const overlap = incomplete ? partlyAfter(tail, owners, res.data.reached, group.covers) : [];
+  if (overlap.length) group.partly = overlap;
   // The arrays on screen when this is still the conversation shown — a sync
   // may have replaced them since it started — and the ones it started with
   // when it is not.
@@ -7826,7 +7856,9 @@ async function compactChat({ auto = null, fit = null } = {}) {
   const partly = incomplete
     ? `Compacted the first ${many} (${res.data.parts} of ${res.data.of ?? '?'} parts) and kept them; ${incomplete.error === 'compact_stopped'
       ? 'it was stopped before the rest'
-      : `the rest could not be done: ${incomplete.detail ?? incomplete.error}`}. Compacting again carries on from there.`
+      : `the rest could not be done: ${incomplete.detail ?? incomplete.error}`}. Compacting again carries on from there.${overlap.length
+      ? ` The start of ${overlap.length === 1 ? '1 more message is' : `${overlap.length} more messages are`} in the summary too, and is read again then.`
+      : ''}`
     : null;
   if (!onScreen()) {
     // Nothing on screen is about it, so it is said once, by name.
@@ -9482,11 +9514,26 @@ function compactedBlock(group) {
   // and showing one of them made a summary the one thing in the transcript
   // that said less than it knew.
   const wrote = [group.provider ? providerShown(group.provider) : null, group.model].filter(Boolean).join('/');
-  by.textContent = [wrote, stamp(group.at)].filter(Boolean).join(' · ');
+  by.textContent = [wrote, compactedParts(group), stamp(group.at)].filter(Boolean).join(' · ');
 
   details.append(head, body);
   if (by.textContent) details.append(by);
   return details;
+}
+
+/**
+ * How many parts a compaction was written in (D434, D472): "2 of 3 parts",
+ * stopped partway, saying how many live messages it holds part of; "in 3
+ * parts" when it finished; nothing for one request.
+ */
+function compactedParts(group) {
+  const parts = Number.isInteger(group?.parts) ? group.parts : null;
+  const of = Number.isInteger(group?.of) ? group.of : null;
+  const partly = Array.isArray(group?.partly) ? group.partly.length : 0;
+  const also = partly ? `, part of ${partly} more message${partly === 1 ? '' : 's'}` : '';
+  if (parts && of) return `${parts} of ${of} parts${also}`;
+  if (parts > 1) return `in ${parts} parts${also}`;
+  return partly ? also.slice(2) : '';
 }
 
 /**

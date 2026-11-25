@@ -16,6 +16,7 @@ import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/
 import { isTaskId } from '../chat/scheduler.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
+import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -426,6 +427,22 @@ function invalidPatch(body) {
         }
         if (typeof group[field] === 'string' && group[field].length > 120) {
           return `compaction ${field} is too long`;
+        }
+      }
+      // How many parts it was written in, and of how many when it stopped
+      // partway (D434, D472).
+      for (const field of ['parts', 'of']) {
+        if (group[field] !== undefined && (!Number.isInteger(group[field]) || group[field] < 1 || group[field] > SUMMARY_PARTS_MAX)) {
+          return `compaction ${field} must be a count of parts`;
+        }
+      }
+      if (Number.isInteger(group.parts) && Number.isInteger(group.of) && group.of < group.parts) {
+        return 'compaction of must be at least its parts';
+      }
+      // The live messages its summary already holds part of (D472).
+      if (group.partly !== undefined) {
+        if (!Array.isArray(group.partly) || group.partly.some((id) => typeof id !== 'string' || !id || id.length > ID_LIMIT)) {
+          return 'compaction partly must be message ids';
         }
       }
     }

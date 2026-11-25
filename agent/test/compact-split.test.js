@@ -8,7 +8,7 @@ import { ProviderError } from '../src/providers/base.js';
 import { saveSub } from '../src/subs/store.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import {
-  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
+  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../src/chat/compact-split.js';
 
 /**
@@ -309,6 +309,29 @@ test('D468: a failure on the first part keeps nothing, and half of one message i
   assert.match(cut.seen[0].text, /\[This message continues in the next part\.\]/);
   const groups = agent.ctx.sessions.get(big.id).compactions ?? [];
   assert.ok(groups.every((g) => !g.covers.includes('a')), 'the cut message is not covered');
+  // And the record says the summary holds part of it, and how far it got (D472).
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].covers, ['q']);
+  assert.deepEqual(groups[0].partly, ['a']);
+  assert.equal(groups[0].parts, 1);
+  assert.equal(groups[0].of, cut.seen.length);
+});
+
+test('D472: stopped on a whole line, the record holds nothing in part; finished, it says no "of"', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider } = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
+  withProvider(agent, provider);
+  const s = conversation(agent, 8, 3_000);
+  await compact(agent, s.id);
+  const [group] = agent.ctx.sessions.get(s.id).compactions;
+  assert.deepEqual([group.parts, group.of, 'partly' in group], [1, 4, false]);
+  const again = summariser();
+  withProvider(agent, again.provider);
+  await compact(agent, s.id);
+  const later = agent.ctx.sessions.get(s.id).compactions[1];
+  assert.equal('of' in later, false);
+  assert.equal('partly' in later, false);
 });
 
 test('D468: /chat/compact answers the parts done to a caller that keeps them, and refuses any other as before', async (t) => {
@@ -328,6 +351,8 @@ test('D468: /chat/compact answers the parts done to a caller that keeps them, an
   assert.equal(kept.body.summary, 'summary 1');
   assert.equal(kept.body.covered, askedIn(seen[0].text).length);
   assert.deepEqual([kept.body.parts, kept.body.of], [1, 4]);
+  // The last line its parts touched, whole here (D472).
+  assert.equal(kept.body.reached, kept.body.covered - 1);
   assert.equal(kept.body.incomplete.error, 'backend_error');
   assert.match(kept.body.incomplete.detail, /^Part 2 of 4: /);
   // Without it, the refusal it always was: its summary would be put over every message.
@@ -340,7 +365,7 @@ test('D468: /chat/compact answers the parts done to a caller that keeps them, an
 
 test('D468: the panel keeps the parts done for the lines they finished, and a Send waiting on it still does not go', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends \}\),\n(?:.*\n){2}\s+keepParts: true,/);
+  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends, owners \}\),\n(?:.*\n){2}\s+keepParts: true,/);
   assert.match(panelJs, /const covered = incomplete \? coversUpTo\(tail, ends, res\.data\.covered\) : tail;/);
   assert.match(panelJs, /covers: covered\.map\(\(m\) => m\.id\),/);
   assert.match(panelJs, /Compacting again carries on from there\./);
@@ -362,6 +387,19 @@ test('D468: the pieces say which message each part finished', () => {
   assert.equal(wholeLines([entries[0]]), 1);
   assert.equal(wholeLines(front, 1), 1, 'half of a message finishes nothing more');
   assert.equal(wholeLines(back, 1), 2);
+  // How far they reached, half a message included (D472).
+  assert.equal(reachedLine([entries[0]]), 0);
+  assert.equal(reachedLine(front, 0), 1, 'half of a message is reached');
+  assert.equal(reachedLine([], 3), 3);
+  assert.equal(reachedLine(undefined), -1);
+});
+
+test('D472: the panel saves the parts and the lines it holds part of, as the agent does', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /\.\.\.\(Number\.isInteger\(res\.data\.parts\) && \(res\.data\.parts > 1 \|\| incomplete\) \? \{ parts: res\.data\.parts \} : \{\}\),/);
+  assert.match(panelJs, /\.\.\.\(incomplete && Number\.isInteger\(res\.data\.of\) \? \{ of: res\.data\.of \} : \{\}\),/);
+  assert.match(panelJs, /const overlap = incomplete \? partlyAfter\(tail, owners, res\.data\.reached, group\.covers\) : \[\];\n\s+if \(overlap\.length\) group\.partly = overlap;/);
+  assert.match(panelJs, /The start of \$\{overlap\.length === 1 \? '1 more message is'/);
 });
 
 test(`D434: a model that refuses every part stops at ${SUMMARY_PARTS_MAX} parts, said in words`, async (t) => {

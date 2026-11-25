@@ -593,7 +593,10 @@ prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
 or you press Stop there, parts 1–3 are kept: their summary replaces the
 messages they covered, and the rest stays as it was. Compacting again (or the
 next Send) carries on from there instead of starting over
-([D468](SUMMARIZE.md#d468)).
+([D468](SUMMARIZE.md#d468)). The summary's footer says how far it got
+(`2 of 5 parts`), and if it already holds the start of a message it did not
+finish, `part of 1 more message`: that message is read again, whole, next time
+([D472](SUMMARIZE.md#d472)).
 
 **The rung is held until you Apply.** Once a conversation has sent a message,
 its messages keep the reasoning effort they started with until you Apply,

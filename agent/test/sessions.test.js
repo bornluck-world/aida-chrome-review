@@ -446,7 +446,7 @@ test('none of it reaches a provider', () => {
   // live portion: a turn sends what no compaction covers, and compaction sends
   // what it is about to cover.
   assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/, 'a turn sends the live portion');
-  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends \}\)/, 'compaction summarises the live portion');
+  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends, owners \}\)/, 'compaction summarises the live portion');
   assert.ok(
     !/forWire\(messages\)/.test(panelJs),
     'nothing sends the archive — it is kept, not transmitted',
@@ -460,7 +460,7 @@ test('none of it reaches a provider', () => {
   // Each line goes out as `{ role, content }` and nothing else; a reply's record
   // leads the next user line (D456).
   assert.match(body, /out\.push\(\{ role: m\.role, content: lead\.length \? withRecord\(content, lead\.join\('\\n\\n'\)\) : content \}\)/);
-  assert.match(body, /if \(content\) \{ out\.push\(\{ role: 'assistant', content \}\); ended\(record \? null : last\); \}/);
+  assert.match(body, /if \(content\) \{ out\.push\(\{ role: 'assistant', content \}\); ended\(record \? null : last, last\); \}/);
   // Read off the objects being sent, not the whole function: the body also
   // resolves which runs were collapsed, and that lookup legitimately mentions a
   // group's `id`. What matters is that none of it reaches what is sent.

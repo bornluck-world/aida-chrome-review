@@ -78,6 +78,16 @@ export function wholeLines(part, before = 0) {
   return Math.max(before, end.whole === false ? end.line : end.line + 1);
 }
 
+/**
+ * The last line the parts done so far touched (D472), a first piece of one
+ * included: past `wholeLines` exactly when a part ended on half a message.
+ * -1 before any.
+ */
+export function reachedLine(part, before = -1) {
+  const end = part?.at(-1);
+  return Number.isInteger(end?.line) ? Math.max(before, end.line) : before;
+}
+
 /** The entries as one transcript. */
 export function entriesText(entries) {
   return entries.map((e) => `${e.speaker}: ${e.text}`).join('\n\n');

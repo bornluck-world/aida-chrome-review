@@ -24,11 +24,11 @@ import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
-import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo } from '../chat/wire.js';
+import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS } from '../chat/spend.js';
 import {
-  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
+  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
 import { log } from '../logger.js';
 
@@ -51,7 +51,7 @@ const MAX_CHARS = 4_000_000;
 /**
  * How many times one compaction divides a part that ended early with nothing
  * written, before it says so (D451). Each is a request that may have run for
- * minutes, so not the 32 a part too long may take.
+ * minutes, so not the 1,000 a part too long may take (SUMMARY_PARTS_MAX).
  */
 const DERAILED_SPLITS = 3;
 /**
@@ -1892,6 +1892,8 @@ async function compactTranscript(ctx, body) {
   let written = earlier;
   let done = 0;
   let covered = 0;
+  // The last line a finished part touched, half a message included (D472).
+  let reached = -1;
   let derailedSplits = 0;
   try {
     while (parts.length) {
@@ -1925,13 +1927,14 @@ async function compactTranscript(ctx, body) {
             ? `It is too long for ${model ?? provider.name} even in ${SUMMARY_PARTS_MAX} parts. ${asked.detail ?? ''}`.trim()
             : more ? `Part ${done + 1} of ${done + parts.length}: ${asked.detail ?? ''}`.trim() : asked.detail,
           // What the finished parts wrote, for the messages they finished (D468).
-          ...(done > 0 && covered > 0 ? { partial: { summary: written, parts: done, covered, of: done + parts.length } } : {}),
+          ...(done > 0 && covered > 0 ? { partial: { summary: written, parts: done, covered, reached, of: done + parts.length } } : {}),
         };
         break;
       }
       written = asked.summary;
       done += 1;
       covered = wholeLines(part, covered);
+      reached = reachedLine(part, reached);
       parts.shift();
     }
     if (!answer) answer = { summary: written, parts: done };
@@ -1989,7 +1992,9 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const tail = liveTail(session);
   // Which stored message each line ends with, for a compaction that finishes only its first ones (D468).
   const ends = [];
-  const messages = wireMessages(session, { thinking: true, ends });
+  // And whose words each line carries, for the ones it holds only part of (D472).
+  const owners = [];
+  const messages = wireMessages(session, { thinking: true, ends, owners });
   if (tail.length === 0 || messages.length === 0) return refuse(409, 'nothing_to_compact', 'Everything in it is in the summary already.');
   const writer = provider ?? session.provider;
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
@@ -2008,6 +2013,8 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const partly = done.error && done.partial ? coversUpTo(tail, ends, done.partial.covered) : [];
   if (done.error && partly.length === 0) return refuse(done.status, done.error, done.detail);
   const written = partly.length ? { ...done.partial, covers: partly } : { ...done, covers: tail.map((m) => m.id) };
+  // The live messages its summary already has part of (D472).
+  const overlap = partly.length ? partlyAfter(tail, owners, done.partial.reached, partly) : [];
 
   // Read again: a rename or a setting may have landed while it was written.
   const now = ctx.sessions.get(sessionId);
@@ -2022,8 +2029,12 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     summary: written.summary,
     provider: written.provider,
     ...(written.model ? { model: written.model } : {}),
-    // How many requests it took, when one was not enough (D434).
-    ...(written.parts > 1 ? { parts: written.parts } : {}),
+    // How many requests it took, when one was not enough (D434); stopped
+    // partway, how many parts were done of how many (D472).
+    ...(written.parts > 1 || Number.isInteger(written.of) ? { parts: written.parts } : {}),
+    ...(Number.isInteger(written.of) ? { of: written.of } : {}),
+    // The live messages its summary already holds part of (D472).
+    ...(overlap.length ? { partly: overlap } : {}),
   };
   // The held ticks go into effect with it: a compaction resets the cache anyway (D471).
   const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary, ...(pendingPatch(now) ?? {}) });
@@ -2244,8 +2255,9 @@ export function chatRoutes(ctx) {
     // messages it sent, and why the rest was not done. Any other caller is
     // refused as before — it would put this summary over every message.
     if (done.error && done.partial && req.body.keepParts === true) {
-      const { summary, covered, parts, of, model } = done.partial;
-      return res.json({ summary, replaced: covered, covered, model, parts, of, incomplete: { error: done.error, detail: done.detail } });
+      const { summary, covered, reached, parts, of, model } = done.partial;
+      // `reached`: the last line its parts touched, for the ones it holds part of (D472).
+      return res.json({ summary, replaced: covered, covered, reached, model, parts, of, incomplete: { error: done.error, detail: done.detail } });
     }
     if (done.error) return res.status(done.status).json({ error: done.error, detail: done.detail });
     res.json({ summary: done.summary, replaced: done.replaced, model: done.model, ...(Number.isInteger(done.parts) ? { parts: done.parts } : {}) });

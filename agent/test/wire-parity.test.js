@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { wireMessages, madeUpRecord as agentMadeUp, disarm as agentDisarm } from '../src/chat/wire.js';
+import { wireMessages, madeUpRecord as agentMadeUp, disarm as agentDisarm, coversUpTo, partlyAfter } from '../src/chat/wire.js';
 import { DEFAULT_INSTRUCTION } from '../src/chat/default-instruction.js';
 
 /**
@@ -15,6 +15,7 @@ import { DEFAULT_INSTRUCTION } from '../src/chat/default-instruction.js';
  */
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelJsText = panelJs;
 
 function source(name) {
   const from = panelJs.indexOf(`function ${name}(`);
@@ -23,9 +24,9 @@ function source(name) {
 }
 
 /** The panel's `forWire(liveView().tail)`, over one conversation's record. */
-function panelWire(session, { thinking = false, ends = null } = {}) {
+function panelWire(session, { thinking = false, ends = null, owners = null } = {}) {
   // `session` as the panel holds it: its `applied` (D469) is read from there.
-  const run = new Function('messages', 'compactions', 'thinking', 'binding', 'ends', 'session', `
+  const run = new Function('messages', 'compactions', 'thinking', 'binding', 'ends', 'owners', 'session', `
     ${source('liveView')}
     ${source('withEvidence')}
     ${source('runBlocks')}
@@ -35,11 +36,11 @@ function panelWire(session, { thinking = false, ends = null } = {}) {
     ${source('withRecord')}
     ${source('disarmBlocks')}
     ${source('forWire')}
-    return forWire(liveView().tail, { thinking, binding, ends });
+    return forWire(liveView().tail, { thinking, binding, ends, owners });
   `);
   // The model the conversation is on, as the panel's \`session\` holds it (D463).
   const binding = session.provider ? { provider: session.provider, model: session.model ?? null } : null;
-  return run(session.messages, session.compactions ?? [], thinking, binding, ends, session);
+  return run(session.messages, session.compactions ?? [], thinking, binding, ends, owners, session);
 }
 
 const conversations = {
@@ -230,6 +231,67 @@ for (const [name, session] of Object.entries(conversations)) {
     assert.deepEqual(agentEnds, panelEnds);
   });
 }
+
+// Whose words each line carries (D472): the same in both, one for every line,
+// and never none where a line ends on a message.
+for (const [name, session] of Object.entries(conversations)) {
+  test(`a compaction's lines carry the same messages' words in both: ${name}`, () => {
+    const [agentEnds, agentOwners, panelOwners] = [[], [], []];
+    const lines = wireMessages(session, { thinking: true, ends: agentEnds, owners: agentOwners });
+    panelWire(session, { thinking: true, owners: panelOwners });
+    assert.equal(agentOwners.length, lines.length, 'one for every line');
+    assert.deepEqual(agentOwners, panelOwners);
+    agentEnds.forEach((id, i) => { if (id) assert.equal(agentOwners[i], id); });
+  });
+}
+
+test("a reply whose record rides on the next line still owns its own line, and the rounds of one kept as sent are all its (D472)", () => {
+  const owners = [];
+  wireMessages(conversations['runs and an empty reply'], { thinking: true, owners });
+  assert.deepEqual(owners, ['m-1', 'm-2', 'm-3', 'm-5']);
+  const session = {
+    provider: 'p',
+    model: 'x',
+    messages: [
+      { id: 'm-1', role: 'user', content: 'go' },
+      { id: 'm-2', role: 'assistant', content: 'done', provider: 'p', model: 'x', sent: [
+        { role: 'assistant', content: 'round 1' }, { role: 'user', content: 'result' }, { role: 'assistant', content: 'done' },
+      ] },
+      { id: 'm-3', role: 'user', content: 'next' },
+    ],
+  };
+  // Not to a compaction (D463), so to a turn: each round is m-2's.
+  const turnOwners = [];
+  const turnEnds = [];
+  wireMessages(session, { ends: turnEnds, owners: turnOwners });
+  assert.deepEqual(turnEnds, ['m-1', null, null, 'm-2', 'm-3']);
+  assert.deepEqual(turnOwners, ['m-1', 'm-2', 'm-2', 'm-2', 'm-3']);
+});
+
+test('a compaction stopped partway names the live lines its summary holds part of, the same in the panel (D472)', () => {
+  const from = panelJsText.indexOf('function partlyAfter(');
+  const panelPartly = new Function(`${panelJsText.slice(from, panelJsText.indexOf('\n}\n', from) + 2)}\nreturn partlyAfter;`)();
+  const session = conversations['runs and an empty reply'];
+  const tail = session.messages;
+  const ends = [];
+  const owners = [];
+  wireMessages(session, { thinking: true, ends, owners });
+  // Stopped after line 1, m-2's words: m-2 ends on m-3's line, so it is not
+  // covered, but its words are in the summary.
+  const covers = coversUpTo(tail, ends, 2);
+  assert.deepEqual(covers, ['m-1']);
+  assert.deepEqual(partlyAfter(tail, owners, 1, covers), ['m-2']);
+  // Half of m-3's line done: m-1 and m-2 covered, m-3 in part.
+  assert.deepEqual(partlyAfter(tail, owners, 2, coversUpTo(tail, ends, 2)), ['m-2', 'm-3']);
+  assert.deepEqual(partlyAfter(tail, owners, 1, ['m-1', 'm-2']), [], 'nothing past what it covers');
+  assert.deepEqual(partlyAfter(tail, owners, -1, []), []);
+  assert.deepEqual(partlyAfter(tail, null, 1, []), []);
+  // Only live lines: one no longer in the tail is not named.
+  assert.deepEqual(partlyAfter(tail, ['m-1', 'm-gone', 'm-2'], 2, []), ['m-1', 'm-2']);
+  for (const args of [[tail, owners, 1, covers], [tail, owners, 2, ['m-1']], [tail, owners, 3, ['m-1', 'm-2']], [tail, owners, 9, []], [tail, ['m-1', 'm-gone', 'm-2'], 2, []]]) {
+    assert.deepEqual(panelPartly(tail.map((m) => ({ ...m })), ...args.slice(1)), partlyAfter(...args));
+  }
+});
 
 test('a record rides with the line after its reply, so that line is where the reply ends (D468)', () => {
   const ends = [];
