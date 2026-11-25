@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Codex and OpenAI-compatible keep their rounds — 2026-11-25
+
+Settled in [D477](SUMMARIZE.md#d477). A reply that ran tools on Codex or an
+OpenAI-compatible key goes back next turn as the exact messages or items it
+was sent as, so the cache reads on from it, as Claude's has since D463.
+
 ### Idle countdown in Manage and Overview — 2026-11-25
 
 Settled in [D476](SUMMARIZE.md#d476). `idle compact in 9:12` on the Manage →

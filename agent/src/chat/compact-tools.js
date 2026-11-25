@@ -266,9 +266,11 @@ export function compactHouseTools(conversation, { keep = KEEP_VERBATIM, budget =
  * cannot reach the conversation this walks
  * ([D173](../../../SUMMARIZE.md#d173)).
  */
-export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
+export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget, from = 0 } = {}) {
   const slots = [];
-  for (const message of conversation ?? []) {
+  // From `from` on, as in the house shape (D466): earlier turns' results go
+  // back as they were sent (D477) and are not shrunk again here.
+  for (const message of (conversation ?? []).slice(from)) {
     if (message?.role !== 'tool' || typeof message.content !== 'string') continue;
     slots.push({
       read: () => message.content,
@@ -284,9 +286,10 @@ export function compactOpenAiTools(conversation, { keep = KEEP_VERBATIM, budget 
  * Used by the Codex subscription adapter (/backend-api/codex/responses), which
  * runs its own tool loop over flat `input` item lists.
  */
-export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget } = {}) {
+export function compactResponsesTools(items, { keep = KEEP_VERBATIM, budget = COMPACTED_RESULT_CHARS, contextLimit, tokenBudget, from = 0 } = {}) {
   const slots = [];
-  for (const item of items ?? []) {
+  // From `from` on: the turn's own outputs (D477), as above.
+  for (const item of (items ?? []).slice(from)) {
     if (item?.type !== 'function_call_output' || typeof item.output !== 'string') continue;
     slots.push({
       read: () => item.output,

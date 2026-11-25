@@ -19,6 +19,9 @@ import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, t
 import { selectedModels } from './selection.js';
 import { openaiImageSize } from '../chat/image-params.js';
 import { seenPicturesText } from './content.js';
+import {
+  isRoundLine, chatMessagesOf, responsesItemsOf, roundsFromChat, roundsFromResponses, withRounds, assistantText as assistantWords,
+} from './openai-rounds.js';
 
 const SUB_ID = 'codex';
 const ROUNDS_WORTH_SAYING = 8;
@@ -323,7 +326,14 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // returned.
       const inputItems = [];
       for (const m of messages) {
-        const content = formatResponsesContent(m.content);
+        // A reply's kept rounds (D477) go back as the items they were sent as.
+        if (isRoundLine(m)) {
+          inputItems.push(...responsesItemsOf(m));
+          continue;
+        }
+        // A reply's words as blocks go back as the string an assistant
+        // message takes: `input_text` is a user's part, not a reply's.
+        const content = assistantWords(m) ?? formatResponsesContent(m.content);
         const hasContent = typeof content === 'string' ? content.length > 0 : Boolean(content?.length);
         if (hasContent) {
           inputItems.push({
@@ -352,6 +362,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       if (system && !inputItems.some((m) => m.role === 'system')) {
         inputItems.unshift({ role: 'system', content: system });
       }
+      // What this turn adds from here is handed back on `done` (D477).
+      const start = inputItems.length;
+      const pictures = new Map();
+      const skip = new Set();
+      let lastText = '';
 
       // A platform key sends its key and nothing that names a ChatGPT
       // account or client: it is an ordinary API call.
@@ -411,6 +426,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         let res;
         let currentCalls;
         let roundUsage;
+        lastText = '';
         for (let streamTry = 0; ; streamTry += 1) {
           let spentText = null;
           for (let attempt = 0; attempt < OVERLOAD_ATTEMPTS; attempt++) {
@@ -565,9 +581,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
                     yield thinkingEvent(data.delta);
                   } else if (data.type === 'response.output_text.delta' && data.delta) {
                     spoke = true;
+                    lastText += data.delta;
                     yield textEvent(data.delta);
                   } else if (data.type === 'response.content_part.delta' && data.delta?.text) {
                     spoke = true;
+                    lastText += data.delta.text;
                     yield textEvent(data.delta.text);
                   } else if (data.type === 'response.output_item.added' && item?.type === 'function_call') {
                     currentCalls.push({
@@ -629,7 +647,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         if (currentCalls.length === 0 || !runTools) {
-          yield doneEvent('end_turn', turnTotals(roundUsage));
+          yield withRounds(doneEvent('end_turn', turnTotals(roundUsage)), roundsFromResponses(inputItems.slice(start), { pictures, skip }), lastText);
           return;
         }
 
@@ -680,12 +698,18 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // output of the round, so each call keeps its output next to it.
         const seenPictures = outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : []));
         if (seenPictures.length) {
-          inputItems.push({
+          const shown = {
             role: 'user',
             content: [
               { type: 'input_text', text: seenPicturesText(seenPictures) },
               ...seenPictures.map((i) => ({ type: 'input_image', image_url: `data:${i.mediaType};base64,${i.data}` })),
             ],
+          };
+          inputItems.push(shown);
+          skip.add(shown);
+          currentCalls.forEach((call, i) => {
+            const images = outcomes[i]?.result?.images;
+            if (Array.isArray(images) && images.length) pictures.set(call.call_id, images);
           });
         }
 
@@ -693,17 +717,23 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // The model's own window: a flat 1,050,000 put the half-window trigger
         // at 525,000 tokens whatever the model was (D278).
         const contextLimit = (platform ? null : subLimits(account, model, storeOpts)?.contextTokens) ?? 272_000;
-      compactResponsesTools(inputItems, { contextLimit });
+      compactResponsesTools(inputItems, { contextLimit, from: start });
       }
     } else {
       // Pay-as-you-go developer API key fallback (Chat Completions API)
-      const conversation = messages.map((m) => ({
+      // A reply's kept rounds (D477) go back as the messages they were sent
+      // as, and a reply's words as blocks as its words.
+      const conversation = messages.flatMap((m) => (isRoundLine(m) ? chatMessagesOf(m) : [{
         role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content),
-      }));
+        content: typeof m.content === 'string' ? m.content : (assistantWords(m) ?? JSON.stringify(m.content)),
+      }]));
       if (system && !conversation.some((m) => m.role === 'system')) {
         conversation.unshift({ role: 'system', content: system });
       }
+      // What this turn adds from here is handed back on `done` (D477).
+      const start = conversation.length;
+      const pictures = new Map();
+      const skip = new Set();
 
       const guard = createLoopGuard(REPEAT_LIMIT);
 
@@ -878,7 +908,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         }
 
         if (validCalls.length === 0 || !runTools) {
-          yield doneEvent('end_turn', turnTotals(roundUsage));
+          yield withRounds(doneEvent('end_turn', turnTotals(roundUsage)), roundsFromChat(conversation.slice(start), { pictures, skip }), assistantText);
           return;
         }
 
@@ -925,17 +955,23 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // Pictures the model asked to see (D418), as a user message after the tool messages.
         const seenPictures = outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : []));
         if (seenPictures.length) {
-          conversation.push({
+          const shown = {
             role: 'user',
             content: [
               { type: 'text', text: seenPicturesText(seenPictures) },
               ...seenPictures.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
             ],
+          };
+          conversation.push(shown);
+          skip.add(shown);
+          validCalls.forEach((call, i) => {
+            const images = outcomes[i]?.result?.images;
+            if (Array.isArray(images) && images.length) pictures.set(call.id, images);
           });
         }
 
-        // Condense older tool results
-        compactOpenAiTools(conversation);
+        // Condense older tool results: this turn's only (D477).
+        compactOpenAiTools(conversation, { from: start });
       }
     }
   }

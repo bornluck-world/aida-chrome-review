@@ -1538,9 +1538,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
             // usage for the conversation's.
             // The turn's tool rounds as they were sent, and its last words, to
             // be sent back as they are on every turn after (D463).
-            const sent = sentOf(conversation.slice(body.messages.length), event.content, roundText);
+            // An adapter that ran its own rounds (Codex, OpenAI-compatible)
+            // hands them back on `done` (D477), and its last words as the
+            // reply's final blocks; they are kept, not sent on to the panel.
+            const { rounds: ownRounds, ...said } = event;
+            const sent = Array.isArray(ownRounds)
+              ? sentOf(ownRounds, said.content, '')
+              : sentOf(conversation.slice(body.messages.length), said.content, roundText);
             const finished = {
-              ...event,
+              ...said,
               ms: Date.now() - started,
               ...(turn.scheduled ? { scheduled: true } : {}),
               ...(turn.aside ? { aside: turn.aside } : {}),

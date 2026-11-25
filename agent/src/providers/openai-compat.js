@@ -13,6 +13,7 @@ import { log } from '../logger.js';
 import { parseSSE } from './sse.js';
 import { compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
+import { isRoundLine, chatMessagesOf, roundsFromChat, withRounds } from './openai-rounds.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -697,8 +698,15 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // The same resolution the body below uses, so a model that cannot see is
     // the model actually being sent to.
     const takesImages = entry(reqModel || model)?.images === true;
-    const shaped = messages.map((m) => ({ ...m, content: asContent(m.content, takesImages) }));
+    // A reply's kept rounds (D477) go back as the messages they were sent as.
+    const shaped = messages.flatMap((m) => (isRoundLine(m) ? chatMessagesOf(m) : [{ ...m, content: asContent(m.content, takesImages) }]));
     const conversation = system ? [{ role: 'system', content: system }, ...shaped] : [...shaped];
+    // What this turn adds from here is handed back on `done` (D477), the
+    // pictures a result showed beside its call, the messages that carried them
+    // left out.
+    const start = conversation.length;
+    const pictures = new Map();
+    const skip = new Set();
 
     // The same resolution the preview shows. One place decides `max_tokens`.
     const params = describe({ maxTokens, effort, model: reqModel });
@@ -828,7 +836,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
          * draws a total nobody measured.
          */
         const finalUsage = withCacheCounts(collected.usage);
-        yield doneEvent(
+        yield withRounds(doneEvent(
           collected.finishReason ?? 'end_turn',
           spent.reported
             ? {
@@ -840,7 +848,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
               ...(spent.cacheWrite !== undefined ? { turnCacheWrite: spent.cacheWrite } : {}),
             }
             : finalUsage,
-        );
+        ), roundsFromChat(conversation.slice(start), { pictures, skip }), collected.text);
         return;
       }
 
@@ -889,12 +897,18 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       // only on this dialect, so they follow as a user message.
       const seenPictures = takesImages ? outcomes.flatMap((o) => (Array.isArray(o?.result?.images) ? o.result.images : [])) : [];
       if (seenPictures.length) {
-        conversation.push({
+        const shown = {
           role: 'user',
           content: [
             { type: 'text', text: seenPicturesText(seenPictures) },
             ...seenPictures.map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.data}` } })),
           ],
+        };
+        conversation.push(shown);
+        skip.add(shown);
+        calls.forEach((call, i) => {
+          const images = outcomes[i]?.result?.images;
+          if (Array.isArray(images) && images.length) pictures.set(call.id, images);
         });
       }
 
@@ -903,7 +917,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       // model has already acted on. Done here rather than in the route because
       // this adapter owns its loop: the route runs once for it and never sees
       // this conversation.
-      compactOpenAiTools(conversation);
+      // Only this turn's results (D477): earlier turns' went as they were sent.
+      compactOpenAiTools(conversation, { from: start });
     }
   }
 

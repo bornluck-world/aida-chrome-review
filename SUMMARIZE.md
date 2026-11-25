@@ -473,6 +473,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D474](#d474) | The web panel's width: 720px unless this browser says otherwise, set from a Settings card first in its top bar or by dragging either side of the column; kept in that browser's storage. Web only: the shim mounts it, and the side panel and the options page are unchanged | 2026-11-25 |
 | [D475](#d475) | One queue per conversation: scheduled fires wait in the agent queue with the person's messages and agents' answers (messages first, then by arrival, Send now after the messages). The Queue list numbers rows 1, 2, 3… in send order, drawn highest first, with `#sq #tN` / `#aq #aN`, ten rows then scrolling; the button reads `Queue (n)` / `Close Queue`; Refresh in the heading. After an agent restart every queue with anything in it is paused until Resume | 2026-11-25 |
 | [D476](#d476) | A conversation's idle countdown as an agent shows in Manage → Chat (`last … · idle compact in 9:12`) and in its Overview → Now (`Idle — no turn running. · idle compact in 9:12`), counting down by the second while on screen; `compacting (idle)` while the summary is written. A model change leaves the countdown running | 2026-11-25 |
+| [D477](#d477) | Codex (subscription and API key) and OpenAI-compatible keys hand back the tool rounds they run themselves, so a reply that ran tools on them is kept as sent (D463) and goes back next turn as the exact messages or items it was sent as — the model's own `arguments` string, Codex's item and call ids — instead of its words and a record; each adapter shrinks only its own turn's results | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26718,3 +26719,65 @@ Checked:
 - `flow-ui.test.js`: the queue's helper exempt by name, one caller.
 - Related suites (98 files): 1,567 passing, 0 failing. Mutation checks: 20,
   all caught after the draw-path check was added.
+
+## D477
+
+**Codex and OpenAI-compatible hand back their rounds.** 2026-11-25.
+
+From the cache notes (item 1). D463 keeps a turn's rounds as they were sent
+and sends them back on every later turn, but only for adapters that hand
+each round back to the route — Claude and Antigravity. Codex and the
+OpenAI-compatible adapter run their own tool loops (`executeTool`), so the
+route saw one `done` and no rounds, kept nothing, and the next turn sent
+such a reply as its words and a record of its runs: nothing that had been
+sent, so every turn after one that ran a command wrote the cache again from
+that reply on.
+
+- **Handed back.** The three loops that run tools themselves — Codex on
+  Responses (subscription), Codex on Chat Completions (API key), and
+  OpenAI-compatible — add `rounds` to their final `done`: what the turn added
+  to its request, in the house blocks kept rounds are stored as
+  (`agent/src/providers/openai-rounds.js`). A call is a `tool_use` carrying
+  the model's own `arguments` string (an `input` stringified again would not
+  space it the same) and, on Responses, the call's item id (`itemId`); a
+  result is a `tool_result`. Taken after the adapter's own shrinking, so they
+  are what its last request sent. Pictures a result showed ride on it as
+  `images` and the message that carried them is left out, so D463's rule
+  applies as on Claude (the note in their place). A reply cut at the output
+  cap keeps its pieces and the ask to carry on, as the strings they went as.
+  The last request's words are the `done`'s `content`, so the kept reply ends
+  with what the model said last, not with the whole turn's text.
+- **The route** keeps them as `sent` (`sentOf`), and takes `rounds` off the
+  `done` it sends on: a panel, the scribe and an agent task read `sent` as
+  before. A turn with no round of its own adds nothing.
+- **Sent back**, to the same model only, as before: a kept line holding a
+  call or a result goes back as what it was sent as — on Chat Completions an
+  assistant message with `tool_calls` (`content` null without words) and a
+  `tool` message per result; on Responses a `function_call` with its item and
+  call ids and a `function_call_output`. A reply's words kept as blocks go
+  back as a string: `input_text` is a user's part, and the API-key branch
+  sent such a line as JSON.
+- **Only this turn's results shrink** in the adapters' own loops (`from` on
+  `compactOpenAiTools` and `compactResponsesTools`), as D466 did for the
+  route's: earlier turns' results now go back as they were sent, and
+  shrinking them would change lines already sent.
+
+Not changed: Claude and Antigravity; the stored shape (the blocks already
+pass); a stopped turn keeps no rounds (cache item 4, open); the local
+adapter. A gateway that rewrites `tool_calls` still gets a valid request,
+and may miss the cache once.
+
+Checked:
+- `sent-openai.test.js` (10), through the agent's `/chat` with only the
+  vendor's URL stubbed, over two turns: on OpenAI-compatible, Codex on
+  Responses and Codex on an API key, the next turn's first request starts
+  with the last request of the turn before, item for item, then the answer
+  as a string and the question; `arguments` byte for byte (odd spacing kept);
+  Codex's `fc_` item id and call id kept; `rounds` not sent on; another
+  model gets the words. Pictures beside their result and their message left
+  out (both dialects), then the note; a cut reply's pieces kept; a turn with
+  no rounds adds nothing; earlier turns' results not shrunk, this turn's
+  oldest still shrunk (both dialects); both shapes round-trip.
+- Related suites (26 files): 631 passing, 0 failing. Mutation checks: 29,
+  all caught after the pictures, no-round and shrinking checks were added.
+- Not tried against a real Codex or OpenRouter model.

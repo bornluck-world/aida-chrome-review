@@ -620,8 +620,10 @@ next message resets the cache* and why. **Refresh**, beside
 **Earlier turns are sent as they went.** A turn that ran commands goes back to
 the model on later turns as its calls, their results and its reasoning, exactly
 as they were first sent, rather than rewritten as a summary of what ran, so the
-whole conversation is read from the cache ([D463](SUMMARIZE.md#d463)). Pictures
-a command showed are not sent again.
+whole conversation is read from the cache ([D463](SUMMARIZE.md#d463)). On
+Codex and OpenAI-compatible keys too, which run their commands inside the
+adapter: each hands its rounds back, and they go back as the exact messages it
+sent ([D477](SUMMARIZE.md#d477)). Pictures a command showed are not sent again.
 
 **Overview shows what the cache did.** Under the parameters, **last reply ·
 cache** lists each call the last reply made: how much of the prompt was read
