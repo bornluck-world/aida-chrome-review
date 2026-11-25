@@ -1,5 +1,6 @@
 import { MSG } from '../lib/messages.js';
 import { createHandlers, dispatch, servePort } from '../lib/worker-handlers.js';
+import { mountLayout } from './layout.js';
 
 /**
  * The side panel, served by the agent to a browser with no extension (D210).
@@ -256,4 +257,17 @@ const setup = document.getElementById('setup');
 if (setup) {
   setup.textContent = 'Sign out';
   setup.setAttribute('aria-label', 'Sign out of the web panel');
+}
+
+// Settings, first in the bar, and the column's width (D474): this page's
+// alone, never the side panel's. Not inside the drawboard's Conversation tab,
+// whose frame decides the width.
+if (document.documentElement.dataset.embed !== 'board') {
+  let store = null;
+  try {
+    store = globalThis.localStorage ?? null;
+  } catch {
+    // Blocked site data: the width is 720 and does not stick.
+  }
+  mountLayout({ doc: document, win: window, storage: store });
 }

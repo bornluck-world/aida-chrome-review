@@ -470,6 +470,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D471](#d471) | Ticks are held until Apply while a cache run is going: Tools, Skills, the four house-tool boxes, agents and the rung are saved as pending, every turn keeps the applied settings, and the model is told in an `[update]` at once. Only Apply, a compaction or another model breaks the cache. Overview lists what is held, with Apply and Discard; the tabs draw the held ticks and say so | 2026-11-24 |
 | [D472](#d472) | A compaction record says how many parts it was written in, and of how many when it stopped partway, from the panel's Compact as from the agent's own; one stopped partway names the live messages its summary already holds part of (`partly`). The line under a compacted block says so | 2026-11-25 |
 | [D473](#d473) | The queue moves out of the transcript into a Queue button in the chat bar, between Selector and Compact: it says how many wait and when one waits for an approval, and opens the list over the foot of the chat, as tall as its rows up to 40% of the panel. Only the button closes it; handled tasks fold behind Show N handled | 2026-11-25 |
+| [D474](#d474) | The web panel's width: 720px unless this browser says otherwise, set from a Settings card first in its top bar or by dragging either side of the column; kept in that browser's storage. Web only: the shim mounts it, and the side panel and the options page are unchanged | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26545,3 +26546,48 @@ Checked:
   switch closing it, the wiring.
 - Related suites (38 files): 716 passing, 0 failing. Mutation checks: 14, all
   caught after one assertion was added.
+
+## D474
+
+**The web panel's width, from Settings or its sides.** 2026-11-25.
+
+Asked: make the web panel 720px by default, and let it be widened by
+dragging the sides. Then: a reset in the options page; then instead a
+Settings button in the web panel's top bar, first, that brings out a card,
+applying to the web only, nothing in the options page.
+
+- **`extension/web/layout.js`**, mounted by the shim (`mountLayout`) and
+  loaded by nothing else, so the Chrome side panel keeps Chrome's width. Not
+  inside the drawboard's Conversation tab (`data-embed="board"`), whose frame
+  sets the width.
+- **The width** is `--web-width` on the page; `html[data-web] body.panel`
+  takes `max-width: var(--web-width, 720px)` where it had a fixed 720px. It is
+  whole pixels, at least 360 (the panel's minimum) and at most the window's
+  width when set (`clampWidth`). Saved in `localStorage` under
+  `aida-web:width`, apart from the panel's own settings; 720 is saved as
+  nothing; anything unreadable is 720 (`readWidth`, `saveWidth`). A window
+  narrower than it is filled, and the width is kept for when it is wide
+  again.
+- **Settings** (`#webSettingsBtn`), prepended to `.bar-right`. It toggles a
+  card (`#webSettings`) under the top bar, over what is below; only the button
+  puts it away, and it shows as pressed (`active`, `aria-expanded`) while
+  open. The card: *Layout*, *Width [ n ] px* (applied on Enter or on leaving
+  the box; nothing typed puts the width back), *Reset to 720*, and that it is
+  saved in this browser only.
+- **The sides** (`.web-edge`, two `role="separator"` strips, fixed at the
+  column's edges). Dragging one sets the width to twice its distance from the
+  middle (`widthAt`), so both move; it is saved when let go. Double-click is
+  720; the arrow keys move it by 20. Shown, with the column's side borders
+  (`data-web-edges`, which replaced the `min-width: 760px` media rule), only
+  when the window is wider than the column.
+
+Checked:
+- `web-layout.test.js` (7): the limits and the drag width; reading and
+  saving, with storage refusing; Settings first in the bar, the card toggled
+  only by it and its words; typed, out of range, Enter only, Reset; a drag
+  saved on release only, double-click, the arrows; sides and borders by the
+  window's width, the width kept; the shim mounting it outside the board, the
+  side panel not loading it, the CSS.
+- Related suites (26 files): 545 passing, 0 failing. Mutation checks: 20, all
+  caught.
+- Not yet looked at in a real browser.

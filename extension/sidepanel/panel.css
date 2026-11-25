@@ -3899,13 +3899,55 @@ html[data-web] {
 html[data-web] body.panel {
   height: var(--aida-vh, 100dvh);
   width: 100%;
-  max-width: 720px;
+  /* 720 unless this browser says otherwise: Settings, or a side dragged (D474). */
+  max-width: var(--web-width, 720px);
   margin: 0 auto;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-@media (min-width: 760px) {
-  html[data-web] body.panel { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+/* Bordered when the window is wider than the column, which is when its sides
+   can be dragged (`data-web-edges`, set by web/layout.js). */
+html[data-web][data-web-edges] body.panel { border-left: 1px solid var(--line); border-right: 1px solid var(--line); }
+/* The column's two sides, for dragging its width (D474). Fixed at its edges:
+   it is centered, so each is half its width either side of the middle. */
+html[data-web] .web-edge {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 40;
+  cursor: ew-resize;
+  touch-action: none;
 }
+html[data-web] .web-edge[hidden] { display: none; }
+html[data-web] .web-edge-left { left: calc(50% - var(--web-width, 720px) / 2 - 4px); }
+html[data-web] .web-edge-right { left: calc(50% + var(--web-width, 720px) / 2 - 4px); }
+html[data-web] .web-edge:hover,
+html[data-web] .web-edge:focus-visible { background: color-mix(in srgb, var(--accent) 35%, transparent); outline: none; }
+/* Settings' card (D474): out from under the top bar, over what is below. */
+html[data-web] header.bar { position: relative; }
+.web-settings {
+  position: absolute;
+  top: calc(100% + 2px);
+  right: 8px;
+  z-index: 60;
+  width: min(340px, calc(100% - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  box-shadow: 0 8px 22px rgba(0,0,0,0.2);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.web-settings[hidden] { display: none; }
+.web-settings-title { font-size: 13px; }
+.web-settings-section { font-weight: 600; color: var(--muted); margin-top: 2px; }
+.web-settings-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.web-settings-row { display: flex; align-items: center; gap: 6px; }
+.web-settings-row input { width: 76px; font: inherit; padding: 2px 4px; }
+.web-settings-note { color: var(--muted); font-size: 11px; }
 /*
  * Readable under a thumb. The panel's fields are 11-12px for a desktop side
  * panel; on a touch screen that is too small to type into comfortably. Zoom

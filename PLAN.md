@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Web panel width — 2026-11-25
+
+Settled in [D474](SUMMARIZE.md#d474). 720px unless the browser says otherwise:
+a Settings card first in the web panel's top bar, or a side dragged. Web only.
+
 ### Queue in the chat bar — 2026-11-25
 
 Settled in [D473](SUMMARIZE.md#d473). The queue opens from a Queue button
