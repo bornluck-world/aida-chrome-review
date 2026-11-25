@@ -1535,8 +1535,15 @@ skills, tools, memory and history. The question is marked "Asked by
   - The Agents tab says it beside the count: `3 of 32 · #a1 compacts in 9:12
     · #a2 in 3:40`, then `#a1 compacting (idle)` while that summary is
     written, in every conversation that has it attached.
-  - It uses the conversation's own model, or the one that last answered when
-    it has none. The asking conversation gets its answer and goes on at once.
+  - So do **Manage → Chat**, on the conversation's own row (`last … · idle
+    compact in 9:12`, then `compacting (idle)`), and its **Overview → Now**
+    (`Idle — no turn running. · idle compact in 9:12`, then `Compacting
+    (idle)`) ([D476](SUMMARIZE.md#d476)). Each counts down by the second
+    while it is on screen.
+  - It uses the conversation's own model when the countdown runs out —
+    changing the model meanwhile keeps the countdown and has the new one
+    write it — or the one that last answered when it has none. The asking
+    conversation gets its answer and goes on at once.
   - A task that stopped or failed isn't compacted and starts no countdown.
   - The countdown is kept in the agent's memory only: after a restart, the
     agent waits for its next finished task.

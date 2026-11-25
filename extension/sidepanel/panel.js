@@ -12957,8 +12957,14 @@ function agentCallPhase(call) {
  * `''` for the turn, `sub` for what is under it, `wait` for something waiting
  * on a person, `idle` for nothing running.
  */
-function overviewTurnLines(turn) {
-  if (!turn || (turn.state !== 'running' && turn.state !== 'paused')) return [['Idle — no turn running.', 'idle']];
+function overviewTurnLines(turn, self = null) {
+  if (!turn || (turn.state !== 'running' && turn.state !== 'paused')) {
+    // This conversation as someone's agent (D476): its idle summary, or the
+    // countdown to it.
+    if (self?.idleCompacting) return [['Compacting (idle)', 'sub']];
+    if (Number.isFinite(self?.compactInMs)) return [['Idle — no turn running.', 'idle', { due: compactDueOf(self) }]];
+    return [['Idle — no turn running.', 'idle']];
+  }
   const lines = [];
   const took = Number.isFinite(turn.startedAt) ? elapsedLabel((turn.now ?? Date.now()) - turn.startedAt) : null;
   const model = turn.model ? displayChoiceLabel(`${turn.provider ?? ''}::${turn.model}`) : null;
@@ -12993,12 +12999,15 @@ function overviewAgentLines(agents, list) {
 
 function paintNowLines(host, lines) {
   if (!host) return;
-  host.replaceChildren(...lines.map(([text, kind]) => {
+  host.replaceChildren(...lines.map(([text, kind, extra]) => {
     const row = document.createElement('div');
     row.className = kind ? `now-line is-${kind}` : 'now-line';
     row.textContent = text;
+    // An idle countdown after the words (D476).
+    if (Number.isFinite(extra?.due)) row.append(idleCountdownSpan(extra.due));
     return row;
   }));
+  tickIdleCountdowns();
 }
 
 /** Read this conversation's turn and draw Now and Agents; keep ticking while one runs. */
@@ -13018,7 +13027,8 @@ async function refreshOverviewNow() {
   const live = turns
     .filter((t) => t.sessionId === id && (t.state === 'running' || t.state === 'paused'))
     .sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0))[0] ?? null;
-  paintNowLines(el('overviewNow'), res.ok ? overviewTurnLines(live) : [['Could not ask the agent what is running.', 'idle']]);
+  const self = sessionList.find((s) => s.id === id) ?? null;
+  paintNowLines(el('overviewNow'), res.ok ? overviewTurnLines(live, self) : [['Could not ask the agent what is running.', 'idle']]);
   if (live) overviewTimer = setTimeout(refreshOverviewNow, OVERVIEW_TICK_MS);
 }
 
@@ -13350,6 +13360,50 @@ function countdownClock(ms) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/*
+ * The idle countdown where a conversation is listed (D476): Manage → Chat's
+ * row and Overview's Now, as the Agents tab has it beside its count (D458).
+ * A span that knows when it runs out, so one clock can redraw them all
+ * without reading or drawing anything else.
+ */
+const IDLE_COUNTDOWN_TITLE = 'Summarised after 10 minutes idle as an agent; a message of your own in it cancels this.';
+
+function idleCountdownText(due, now = Date.now()) {
+  const left = due - now;
+  return left > 0 ? ` · idle compact in ${countdownClock(left)}` : '';
+}
+
+function idleCountdownSpan(due, now = Date.now()) {
+  const span = document.createElement('span');
+  span.className = 'idle-countdown';
+  span.dataset.due = String(due);
+  span.title = IDLE_COUNTDOWN_TITLE;
+  span.textContent = idleCountdownText(due, now);
+  return span;
+}
+
+/**
+ * The countdowns' clock (D476): once a second while one is on screen, and
+ * not at all otherwise. Stops itself when the last one is gone or hidden —
+ * Manage or Overview left, or the agent saying it was cancelled or ran out.
+ */
+let idleCountdownTimer = null;
+function tickIdleCountdowns() {
+  if (idleCountdownTimer) return;
+  const showing = () => [...(document.querySelectorAll?.('.idle-countdown') ?? [])].filter((s) => s.isConnected && s.offsetParent !== null);
+  if (!showing().length) return;
+  idleCountdownTimer = setInterval(() => {
+    const spans = showing();
+    if (!spans.length) {
+      clearInterval(idleCountdownTimer);
+      idleCountdownTimer = null;
+      return;
+    }
+    const now = Date.now();
+    for (const span of spans) span.textContent = idleCountdownText(Number(span.dataset.due), now);
+  }, 1_000);
+}
+
 /**
  * The Agents tab's count, and beside it each attached conversation's summary
  * as an agent (D458): `3 of 32 · #a1 compacts in 9:12 · #a2 in 3:40` while
@@ -13651,6 +13705,8 @@ async function refreshAgentLinks() {
   sessionList = res.data.sessions;
   renderSessionPicker();
   if (chatSection === 'agents') renderAgents();
+  // Its idle countdown is in Now too (D476).
+  if (chatSection === 'overview') refreshOverviewNow();
 }
 
 el('agentAdd')?.addEventListener('click', () => {
@@ -13668,7 +13724,9 @@ el('agentAdd')?.addEventListener('click', () => {
  */
 function agentActivity(event) {
   const agentsShowing = activeView === 'chat' && chatSection === 'agents';
-  if (event.change === 'working' && agentsShowing) refreshAgentLinks();
+  // Overview's Now shows this conversation's own countdown (D476).
+  const overviewShowing = activeView === 'chat' && chatSection === 'overview';
+  if (event.change === 'working' && (agentsShowing || overviewShowing)) refreshAgentLinks();
   if (event.change === 'queue') {
     if (event.id === session?.id) loadQueueCard();
     if (agentsShowing) refreshAgentLinks();
@@ -13988,6 +14046,17 @@ function renderQueueCard(view) {
   const shown = rows.querySelectorAll?.('.queue-row') ?? [];
   const tall = shown.length > QUEUE_ROWS ? shown[0]?.offsetHeight : 0;
   if (rows.style) rows.style.maxHeight = tall ? `${tall * QUEUE_ROWS}px` : '';
+  holdQueuePlace(rows, fromFoot);
+}
+
+/**
+ * The queue's rows, drawn again, put back where the reader had them (D475):
+ * the same distance from the foot, so a list at its foot (where the next one
+ * is, and where it opens) stays there, and one scrolled up is not moved by an
+ * update arriving. Not an auto-scroll: it never goes anywhere the reader was
+ * not. Called from `renderQueueCard` alone.
+ */
+function holdQueuePlace(rows, fromFoot) {
   rows.scrollTop = Math.max(0, (rows.scrollHeight ?? 0) - (rows.clientHeight ?? 0) - fromFoot);
 }
 
@@ -18324,6 +18393,8 @@ function manageChatRow(item) {
   when.textContent = forWhom
     ? `${compacting ? 'compacting' : 'working'} for ${forWhom}`
     : (compacting ? (item.idleCompacting ? 'compacting (idle)' : 'compacting now') : (item.running ? 'running now' : `last ${firedLabel(lastChatAt(item))}`));
+  // Its idle countdown as an agent (D476), only when nothing else is going on.
+  if (!forWhom && !compacting && !item.running && Number.isFinite(item.compactInMs)) when.append(idleCountdownSpan(compactDueOf(item)));
 
   // First, as Conversation is the first of Chat's tabs.
   const talk = manageChip(manageCount(item.messageCount ?? 0, 'message'), 'Open its Conversation tab', () => openFromManage(item.id, 'conversation'));
@@ -18481,6 +18552,7 @@ function renderManage() {
     chats.replaceChildren(...found.map(manageChatRow));
     if (!sessions.length) chats.textContent = 'No conversations yet.';
     else if (!found.length) chats.textContent = `No conversation matches “${manageSearch.chats.trim()}”.`;
+    tickIdleCountdowns();
   }
   const running = sessions.filter((s) => s.running === true).length;
   if (el('manageChatCount')) el('manageChatCount').textContent = `${manageShown(found.length, sessions.length, manageSearch.chats)}${running ? ` · ${running} running` : ''}`;

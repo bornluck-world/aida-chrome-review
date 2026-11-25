@@ -223,7 +223,13 @@ test('no polled list scrolls itself on every render', () => {
   const panBody = panelJs.slice(panAt, panelJs.indexOf('\n}\n', panAt));
   assert.equal([...panelJs.matchAll(/(?<!function )holdLogPlace\(/g)].length, 1, 'the zoom is the only caller');
   assert.match(panelJs.slice(panelJs.indexOf('function setLogZoom(')).slice(0, 1200), /holdLogPlace\(/);
-  const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
+  // And `holdQueuePlace` (D475): the queue's rows, rebuilt on every update,
+  // put back the same distance from their foot — the reader's place, kept.
+  const queueAt = panelJs.indexOf('function holdQueuePlace(');
+  const queueBody = panelJs.slice(queueAt, panelJs.indexOf('\n}\n', queueAt));
+  assert.equal([...panelJs.matchAll(/(?<!function )holdQueuePlace\(/g)].length, 1, 'the queue list is the only caller');
+  assert.match(queueBody, /rows\.scrollHeight \?\? 0\) - \(rows\.clientHeight \?\? 0\) - fromFoot/, 'back to where the reader was, from the foot');
+  const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').replace(queueBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {
     // `readerIsAway()` is the third: a command still printing goes to the end

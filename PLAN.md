@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Idle countdown in Manage and Overview — 2026-11-25
+
+Settled in [D476](SUMMARIZE.md#d476). `idle compact in 9:12` on the Manage →
+Chat row and in Overview → Now, ticking while shown; a model change keeps it.
+
 ### One queue per conversation — 2026-11-25
 
 Settled in [D475](SUMMARIZE.md#d475). Scheduled fires share the agent queue;

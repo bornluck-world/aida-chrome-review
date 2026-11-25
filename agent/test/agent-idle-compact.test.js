@@ -171,6 +171,9 @@ test('below 70%, a finished task starts the idle countdown, and its end writes t
   const row = await listed();
   assert.ok(row.compactInMs > 0 && row.compactInMs <= 200, 'the list says how long is left');
   assert.equal(row.idleCompacting, undefined);
+  // And so does Manage (D476).
+  const counted = (await (await agent.fetch('/manage', { headers: auth(agent) })).json()).sessions.find((x) => x.id === b.id);
+  assert.ok(counted.compactInMs > 0 && counted.compactInMs <= 200, 'Manage says how long is left');
 
   kid.hold();
   await waitFor(() => kid.seen.summaries === 1);
@@ -180,6 +183,7 @@ test('below 70%, a finished task starts the idle countdown, and its end writes t
   assert.equal(writing.compactInMs, undefined);
   const manage = await (await agent.fetch('/manage', { headers: auth(agent) })).json();
   assert.equal(manage.sessions.find((x) => x.id === b.id).idleCompacting, true);
+  assert.equal(manage.sessions.find((x) => x.id === b.id).compactInMs, undefined, 'no countdown while it is written');
   kid.release();
   await waitFor(() => compactions() === 1);
   await waitFor(() => summaryState(agent.ctx, b.id) === null);
@@ -233,6 +237,8 @@ test('another parent, the person, or any turn in the child cancels its countdown
   // The person, typing in the child itself.
   await ask(agent, b.id, 'hello yourself');
   assert.equal(summaryState(agent.ctx, b.id), null, 'gone at once');
+  const manage = await (await agent.fetch('/manage', { headers: auth(agent) })).json();
+  assert.equal(manage.sessions.find((x) => x.id === b.id).compactInMs, undefined, 'and from Manage (D476)');
   await wait(260);
   assert.equal(kid.seen.summaries, 0, 'and nothing started after the person\'s own turn');
 });

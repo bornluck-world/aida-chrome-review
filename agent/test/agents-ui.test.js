@@ -951,7 +951,7 @@ test('beside the count: each child\'s idle countdown, or its summary being writt
 });
 
 test('the count line reads again when an agent\'s task, summary or countdown begins or ends (D458)', () => {
-  assert.match(panelJs, /if \(event\.change === 'working' && agentsShowing\) refreshAgentLinks\(\);/);
+  assert.match(panelJs, /if \(event\.change === 'working' && \(agentsShowing \|\| overviewShowing\)\) refreshAgentLinks\(\);/);
   assert.match(panelJs, /refreshAgentLinks\(\);\s*agentActivity\(event\);/);
   assert.match(panelJs, /el\('agentCount'\)\.textContent = agentCountText\(rows, sessionList\);\s*tickAgentCount\(\);/);
   // The card and the Chat List name the idle summary.
@@ -1002,6 +1002,7 @@ function liftQueue({ view = null, sent = [], open = true, next = null } = {}) {
     ${source('refreshQueue')}
     ${source('resumeQueue')}
     ${source('queueRow')}
+    ${source('holdQueuePlace')}
     ${source('renderQueueCard')}
     return { renderQueueCard, queueTaskState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled };
   `)(document, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);

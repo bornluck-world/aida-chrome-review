@@ -53,6 +53,8 @@ export function manageRoutes(ctx) {
       const whole = ctx.sessions.get(s.id);
       const groups = Array.isArray(whole?.compactions) ? whole.compactions : [];
       const tail = whole ? liveTail(whole) : [];
+      // Its summary as an agent: being written, or the countdown to it (D458).
+      const after = summaryState(ctx, s.id);
       return {
         id: s.id,
         title: s.title,
@@ -70,8 +72,10 @@ export function manageRoutes(ctx) {
         // Held as an agent for another conversation (D444), in memory only:
         // while its task runs (D445, D458).
         workingFor: workingFor(ctx, s.id),
-        // Its summary as an agent being written after 10 min idle (D458).
-        idleCompacting: summaryState(ctx, s.id)?.summary === 'idle',
+        // Its summary as an agent being written after 10 min idle (D458),
+        // and how long is left on the countdown before it (D476).
+        idleCompacting: after?.summary === 'idle',
+        ...(after?.compactAt ? { compactInMs: Math.max(0, after.compactAt - Date.now()) } : {}),
         agents: Array.isArray(s.agents) ? s.agents.length : 0,
         tasks: own.length,
         tasksOn: own.filter((t) => t.enabled !== false).length,

@@ -51,6 +51,7 @@ function makeDocument() {
 }
 
 const LIFTED = [
+  'countdownClock', 'compactDueOf', 'idleCountdownText', 'idleCountdownSpan', 'tickIdleCountdowns',
   'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageSpentLine', 'manageChatRow', 'manageTaskRow',
   'modelTitle', 'providerShown', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
@@ -164,6 +165,9 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     ${constBlock('FILE_VIEW_WORDS')}
     ${panelJs.match(/^const MANAGE_SEARCH_BOXES = .*$/m)[0]}
     let manageHeldCell = null;
+    const compactDue = new WeakMap();
+    const IDLE_COUNTDOWN_TITLE = 'idle title';
+    let idleCountdownTimer = null;
     let manageRedrawWaiting = false;
     let sessionList = [{ id: 'c-a' }, { id: 'c-b' }];
     let messages = [];
@@ -1256,4 +1260,71 @@ test('a row says how many tokens the conversation has spent, with in and out on 
   assert.equal(a.children.indexOf(line), 2, 'between the model line and the chips');
   assert.equal(b.querySelector('.manage-spent').title, '1 reply', 'a local model: how far it moved, no in and out');
   assert.equal(c.querySelector('.manage-spent'), null, 'nothing counted, nothing drawn');
+});
+
+test('a row counting down to its idle summary says how long is left, and only when nothing else is going on (D476)', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', updatedAt: T0, compactInMs: 552_000 }),
+        chat({ id: 'c-b', updatedAt: T0 - 1 }),
+        chat({ id: 'c-c', updatedAt: T0 - 2, compactInMs: 60_000, running: true }),
+        chat({ id: 'c-d', updatedAt: T0 - 3, compactInMs: 60_000, compacting: true, idleCompacting: true }),
+        chat({ id: 'c-e', updatedAt: T0 - 4, compactInMs: 60_000, workingFor: { id: 'c-p', title: 'Planning' } }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const row = (id) => t.chats().find((r) => r.dataset.session === id);
+  const when = row('c-a').querySelector('.manage-when');
+  const [clock] = when.children;
+  assert.equal(clock.className, 'idle-countdown');
+  assert.match(clock.textContent, /^ · idle compact in 9:1[12]$/);
+  assert.equal(clock.title, 'idle title');
+  assert.ok(Math.abs(Number(clock.dataset.due) - (Date.now() + 552_000)) < 2_000, 'when it runs out, for the clock');
+  assert.equal(row('c-b').querySelector('.idle-countdown'), null, 'none without a countdown');
+  assert.equal(row('c-c').querySelector('.idle-countdown'), null, 'none while a turn runs');
+  assert.equal(row('c-d').querySelector('.manage-when').textContent, 'compacting (idle)');
+  assert.equal(row('c-d').querySelector('.idle-countdown'), null);
+  assert.equal(row('c-e').querySelector('.idle-countdown'), null, 'none while it works for another');
+});
+
+test('the countdowns\' clock runs only while one is on screen, redraws only them, and stops itself (D476)', () => {
+  const source2 = (name) => {
+    const at = panelJs.indexOf(`function ${name}(`);
+    return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+  };
+  const spans = [];
+  const intervals = [];
+  let cleared = 0;
+  const document = { querySelectorAll: (sel) => (sel === '.idle-countdown' ? spans : []) };
+  const lifted = new Function('document', 'setInterval', 'clearInterval', `
+    let idleCountdownTimer = null;
+    ${source2('countdownClock')}
+    ${source2('idleCountdownText')}
+    ${source2('tickIdleCountdowns')}
+    return { tickIdleCountdowns, idleCountdownText, running: () => idleCountdownTimer };
+  `)(document, (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, () => { cleared += 1; });
+  lifted.tickIdleCountdowns();
+  assert.equal(intervals.length, 0, 'nothing on screen, no clock');
+  const due = Date.now() + 65_000;
+  const shown = { isConnected: true, offsetParent: {}, dataset: { due: String(due) }, textContent: '' };
+  const hidden = { isConnected: true, offsetParent: null, dataset: { due: String(due) }, textContent: 'left alone' };
+  spans.push(shown, hidden);
+  lifted.tickIdleCountdowns();
+  lifted.tickIdleCountdowns();
+  assert.equal(intervals.length, 1, 'one clock');
+  assert.equal(intervals[0].ms, 1_000);
+  intervals[0].fn();
+  assert.match(shown.textContent, /^ · idle compact in 1:0[45]$/);
+  assert.equal(hidden.textContent, 'left alone', 'a hidden one is not drawn');
+  assert.equal(lifted.idleCountdownText(Date.now() - 1), '', 'run out: nothing, until the agent says it is written');
+  spans.length = 0;
+  intervals[0].fn();
+  assert.equal(cleared, 1, 'stopped with none left');
+  assert.equal(lifted.running(), null);
+  // Started by both places that draw one: Manage's list and Overview's Now.
+  assert.match(source2('renderManage'), /chats\.replaceChildren\(\.\.\.found\.map\(manageChatRow\)\);[\s\S]*?tickIdleCountdowns\(\);\n  \}/);
+  assert.match(source2('paintNowLines'), /\}\)\);\n  tickIdleCountdowns\(\);\n\}/);
 });

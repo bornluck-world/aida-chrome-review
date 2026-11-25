@@ -472,6 +472,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D473](#d473) | The queue moves out of the transcript into a Queue button in the chat bar, between Selector and Compact: it says how many wait and when one waits for an approval, and opens the list over the foot of the chat, as tall as its rows up to 40% of the panel. Only the button closes it; handled tasks fold behind Show N handled | 2026-11-25 |
 | [D474](#d474) | The web panel's width: 720px unless this browser says otherwise, set from a Settings card first in its top bar or by dragging either side of the column; kept in that browser's storage. Web only: the shim mounts it, and the side panel and the options page are unchanged | 2026-11-25 |
 | [D475](#d475) | One queue per conversation: scheduled fires wait in the agent queue with the person's messages and agents' answers (messages first, then by arrival, Send now after the messages). The Queue list numbers rows 1, 2, 3… in send order, drawn highest first, with `#sq #tN` / `#aq #aN`, ten rows then scrolling; the button reads `Queue (n)` / `Close Queue`; Refresh in the heading. After an agent restart every queue with anything in it is paused until Resume | 2026-11-25 |
+| [D476](#d476) | A conversation's idle countdown as an agent shows in Manage → Chat (`last … · idle compact in 9:12`) and in its Overview → Now (`Idle — no turn running. · idle compact in 9:12`), counting down by the second while on screen; `compacting (idle)` while the summary is written. A model change leaves the countdown running | 2026-11-25 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26669,3 +26670,51 @@ Checked:
   for the `ask_agent` flag and the `unclaim` wake were added (one apparent
   miss had hit a different function).
 - Not yet tried with real models, nor a real restart of the agent.
+
+## D476
+
+**The idle countdown in Manage and Overview.** 2026-11-25.
+
+Asked: the idle compaction should show under Manage → Chat; then in
+Overview too (its Agents section was taken to have it already — it is the
+Agents tab's count line that does, D458). Wording: `idle compact in 9:12`.
+Asked too whether a model change discards the countdown: it does not, and
+the choice was to keep it so (option A) — the countdown runs on and the
+model the conversation has when it runs out writes the summary.
+
+- **`/manage`** adds `compactInMs` to a row while its countdown runs, as
+  `/sessions` has since D458 (`summaryState` read once per row).
+- **Manage → Chat**: the row's status line gets ` · idle compact in 9:12`
+  after `last …`, only when it is not working for another conversation, not
+  compacting and not running a turn; `compacting (idle)` while the summary
+  is written, as before.
+- **Overview → Now**: with no turn running, this conversation as someone's
+  agent reads `Idle — no turn running. · idle compact in 9:12`, or
+  `Compacting (idle)` while its summary is written; a running turn is said
+  as before. From the session list the panel holds, read again
+  (`refreshAgentLinks`) on a `working` frame while Overview shows, which
+  then redraws Now.
+- **One clock** (`tickIdleCountdowns`): the countdown is a span
+  (`idleCountdownSpan`) carrying when it runs out, with the tooltip
+  *Summarised after 10 minutes idle as an agent; a message of your own in it
+  cancels this.* Once a second while any is shown (not hidden), it redraws
+  those spans' text only, and stops itself when none is. A run-out one reads
+  nothing until the agent says the summary has begun. Shared timing with the
+  Agents tab (`compactDueOf`, `countdownClock`).
+- **The queue's place-keeping** (D475) is now `holdQueuePlace`, named and
+  exempted in the panel's no-auto-scroll rule as `holdLogPlace` is: the rule
+  test (flow-ui) had not been in D475's run, and flagged its bare
+  `scrollTop =`. Same behaviour.
+
+Checked:
+- `agent-idle-compact.test.js`: `/manage` carries `compactInMs` while
+  counting, not while written, and not after a turn in it cancels it.
+- `manage-ui.test.js`: the row's countdown, and none without one, while
+  running, compacting (idle) or working for another; the clock starting only
+  with a shown countdown, once, drawing only shown ones, stopping itself,
+  and both draw paths starting it.
+- `overview-now.test.js`: Now's countdown line and span, `Compacting
+  (idle)`, a running turn said instead, read from the list.
+- `flow-ui.test.js`: the queue's helper exempt by name, one caller.
+- Related suites (98 files): 1,567 passing, 0 failing. Mutation checks: 20,
+  all caught after the draw-path check was added.

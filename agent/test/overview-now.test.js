@@ -18,8 +18,9 @@ const source = (name) => {
 };
 
 function node(tag) {
-  const n = { tag, className: '', textContent: '', children: [] };
+  const n = { tag, className: '', textContent: '', title: '', children: [], dataset: {} };
   n.replaceChildren = (...kids) => { n.children = kids; };
+  n.append = (...kids) => { n.children.push(...kids); };
   return n;
 }
 
@@ -40,8 +41,11 @@ function lift({ session = null, sessionList = [], turns = [], ok = true, open = 
     overviewTimer: null,
     setTimeout: (fn, ms) => { timers.push(ms); return 1; },
     clearTimeout: () => {},
+    compactDue: new WeakMap(),
+    IDLE_COUNTDOWN_TITLE: 'idle title',
+    idleCountdownTimer: null,
   };
-  const names = ['elapsedLabel', 'agentCallPhase', 'overviewTurnLines', 'overviewAgentLines', 'paintNowLines', 'refreshOverviewNow'];
+  const names = ['elapsedLabel', 'agentCallPhase', 'countdownClock', 'compactDueOf', 'idleCountdownText', 'idleCountdownSpan', 'tickIdleCountdowns', 'overviewTurnLines', 'overviewAgentLines', 'paintNowLines', 'refreshOverviewNow'];
   const code = `${names.map(source).join('\n')}\nreturn { ${names.join(', ')} };`;
   // eslint-disable-next-line no-new-func
   const fns = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -172,4 +176,29 @@ test('a call waiting for its agent to finish a task for this conversation says s
   assert.equal(agentCallPhase({ phase: 'queued' }), 'waiting for it to finish its task for this conversation');
   const live = panelJs.slice(panelJs.indexOf("case 'agent_progress': {"), panelJs.indexOf("case 'fallback':"));
   assert.match(live, /event\.phase === 'queued'\) \{[\s\S]{0,200}?setAgentLine\(asked, `Waiting for “[\s\S]{0,80}?to finish its task for this conversation`\);\s*working\.set\(`Waiting for \$\{name\}`\)/);
+});
+
+test('Now: this conversation\'s idle countdown as someone\'s agent, or its idle summary; a turn running is said instead (D476)', async () => {
+  const { overviewTurnLines, paintNowLines, ids } = lift();
+  const self = { id: 'c-a', compactInMs: 552_000 };
+  const [line] = overviewTurnLines(null, self);
+  assert.deepEqual(line.slice(0, 2), ['Idle — no turn running.', 'idle']);
+  assert.ok(Math.abs(line[2].due - (Date.now() + 552_000)) < 2_000);
+  paintNowLines(ids.overviewNow, [line]);
+  const [row] = ids.overviewNow.children;
+  assert.equal(row.textContent, 'Idle — no turn running.');
+  assert.equal(row.children[0].className, 'idle-countdown');
+  assert.match(row.children[0].textContent, /^ · idle compact in 9:1[12]$/);
+  assert.equal(row.children[0].title, 'idle title');
+  assert.deepEqual(overviewTurnLines(null, { id: 'c-a', idleCompacting: true, compactInMs: 10 }), [['Compacting (idle)', 'sub']]);
+  assert.deepEqual(overviewTurnLines(null, { id: 'c-a' }), [['Idle — no turn running.', 'idle']]);
+  const running = overviewTurnLines({ state: 'running', startedAt: Date.now(), now: Date.now() }, self);
+  assert.equal(running[0][0].startsWith('Running'), true, 'a turn running is what Now says');
+  assert.equal(running[0][2], undefined);
+
+  // Read from the list the panel holds.
+  const read = lift({ session: { id: 'c-a', agents: [] }, sessionList: [{ id: 'c-a', compactInMs: 60_000 }] });
+  await read.refreshOverviewNow();
+  assert.equal(read.ids.overviewNow.children[0].children[0].className, 'idle-countdown');
+  assert.match(panelJs, /if \(chatSection === 'overview'\) refreshOverviewNow\(\);/, 'redrawn when the list is read again');
 });
