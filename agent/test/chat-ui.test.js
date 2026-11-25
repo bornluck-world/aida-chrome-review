@@ -1310,7 +1310,7 @@ test('the panel keeps its own voice out of the renderer', () => {
   // AIDA talking about the conversation, not part of it. A stray asterisk in
   // an error message must not change how the error reads.
   const turnFn = panelJs.slice(panelJs.indexOf('function turn(role'));
-  assert.match(turnFn.slice(0, 6_000), /plain: role === 'error'/);
+  assert.match(turnFn.slice(0, 8_000), /plain: role === 'error'/);
   assert.match(panelJs, /setBubble\(t\.bubble, 'This turn ended before the reply was written\.', \{ plain: true \}\)/);
 });
 

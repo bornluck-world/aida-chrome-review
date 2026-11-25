@@ -84,6 +84,8 @@ export const MSG = {
   SESSIONS: 'aida/sessions',
   SESSION_NEW: 'aida/sessionNew',
   SESSION_GET: 'aida/sessionGet',
+  // One picture of a conversation, by its link (D483).
+  SESSION_PICTURE: 'aida/sessionPicture',
   // A chat's Settings (D385): who draws for it, its speech model, and the choices.
   SESSION_MEDIA: 'aida/sessionMedia',
   BOARD_SUMMARY: 'aida/boardSummary',

@@ -479,6 +479,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D480](#d480) | Gzip for what the agent sends: JSON answers, the web panel's page and the extension files, to a client that takes it; `/chat`'s stream never. The files are served by the agent's own handler, kept gzipped with an ETag, in place of `express.static` | 2026-11-26 |
 | [D481](#d481) | The web panel's files are addressed under the extension's version (`/ext/v-<hash>/…`) and kept by the browser for a year under it; an edit to any served file gives a new version, so a reload never runs old code. The page itself is still sent each time | 2026-11-26 |
 | [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
+| [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27043,4 +27044,65 @@ Checked:
   before the open; the providers asked before the list and drawn after it;
   `listed: endBoot`.
 - Full agent suite: 2,814 passing, 0 failing.
+- Not tried live.
+
+## D483
+
+**A conversation's pictures by link.** 2026-11-26.
+
+The last of the four steps for a slow first load, changed by what was
+measured: pictures kept in the conversation as base64 are 90% or more of the
+big ones (24.7 of 27.5 MB) and gzip barely touches them, so sending only the
+last part of a conversation would still have sent 7.3 MB. The user chose
+pictures by link, loaded as they scroll into view, and no tail-first.
+
+- **Linked** (`linkPictures`, chat/pictures.js): what a panel is sent —
+  `GET /sessions/:id`, and the session in every save, Apply and Discard answer
+  (`withWorkdir`, `withWorkdirOf`) — has each picture part, anywhere in a line
+  (a reply's rounds as sent too), as `{ type: 'image', mediaType, ref, bytes }`:
+  `ref` the first 32 hex of the data's SHA-256, `bytes` its size. Nothing on
+  disk changes. `?pictures=data` sends them inline, as before.
+- **One picture** at `GET /sessions/:id/pictures/:ref`: `{ mediaType, data }`,
+  behind the token or the web session as the conversation is, `Cache-Control:
+  private, max-age=31536000, immutable` (the link is the picture's hash). 400
+  for a malformed link, 404 for one the conversation does not hold.
+- **Filled** (`fillPictures`, `fillBody`): whatever a panel sends back has its
+  links filled from the stored conversation before anything reads it — the
+  save (`PATCH /sessions/:id`, before its checks), a turn's history and
+  question (`/chat`, and the socket's `start`, `fillTurnPictures`), a
+  compaction (`/chat/compact`). A link filled is the stored part itself, so a
+  save that only carried links back compares equal to what is stored and moves
+  nothing. A link to a picture the conversation does not hold is refused with
+  a 400, so a save can never write a link where a picture was. A branch's save
+  names the conversation it came from (`picturesFrom`), whose pictures its
+  lines link to; it is not stored.
+- **The panel** (`turn`): a picture with a link is drawn as a box its size
+  (`is-pending`) and loaded when it comes within 800 px of the log's view
+  (`watchPicture`, an `IntersectionObserver` on `#log`; at once where there is
+  none). Asked for once per link and kept (`pictureOf`, `SESSION_PICTURE`); one
+  that will not load is a dashed box saying so. Clicking opens it full size, as
+  before, fetching it first if needed. Since only the last ten turns are drawn
+  until Show earlier, only their pictures are fetched.
+- A model sees exactly what it saw before: the agent fills the pictures in
+  before the wire is built.
+
+Measured on the five biggest conversations, with each picture a link: 27.5 MB
+→ 2.80 MB (0.59 MB gzipped), 11.3 → 0.73 (0.16), 10.3 → 0.01 (0.01), 4.9 →
+0.71 (0.18), 4.9 → 0.35 (0.08).
+
+Checked:
+- `pictures-link.test.js` (5): link and fill round-trip to the same JSON,
+  nested parts included, a line with no picture the same object, missing refs
+  named; the conversation sent with links, inline on asking, a picture at its
+  address with the cache header, 404, 400, 401; a save of linked lines keeps
+  the pictures and does not move the transcript, a link to nothing refused
+  with nothing written, a branch refused alone and filled with
+  `picturesFrom`, a bad `picturesFrom` refused; a turn and a compaction sent
+  with links reach the model with the pictures and no link, an unknown link
+  refused, the socket's fill; the panel's drawing, observer, click, branch and
+  wiring.
+- `attach-preview.test.js`, `chat-ui.test.js`: the click opens the fetched
+  data; a wider slice of `turn`.
+- Full agent suite: 2,815 passing; the 4 failures were Windows temp-folder
+  EPERM at close, and the two files pass alone.
 - Not tried live.

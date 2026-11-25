@@ -17,6 +17,7 @@ import { isTaskId } from '../chat/scheduler.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
+import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -502,12 +503,14 @@ function invalidAgents(ctx, id, agents) {
   return null;
 }
 
-function withWorkdir(ctx, session) {
+function withWorkdir(ctx, session, { inline = false } = {}) {
   // The cached head (D462) is the agent's working copy of what it sends, tens
   // of kilobytes no panel reads.
   const { head: _head, ...shown } = session;
   // What a panel needs of it (D464): the run it is in, and the rung it holds.
   const cacheRun = cacheRunOf(session);
+  // Pictures by link (D483), unless asked for inline (`?pictures=data`).
+  if (!inline && Array.isArray(shown.messages)) shown.messages = linkPictures(shown.messages);
   return { ...shown, workdir: sessionWorkdir(ctx.config, session.id), ...(cacheRun ? { cacheRun } : {}) };
 }
 
@@ -788,13 +791,50 @@ export function sessionRoutes(ctx) {
     ctx.sessions.reload(req.params.id);
     const session = ctx.sessions.get(req.params.id);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
-    res.json(withWorkdir(ctx, session));
+    // Each picture a link the panel fetches when it draws it (D483); a caller
+    // that wants them inline, as before, asks with `?pictures=data`.
+    res.json(withWorkdir(ctx, session, { inline: req.query?.pictures === 'data' }));
+  });
+
+  /**
+   * One picture of a conversation, by the link its lines are sent with
+   * (D483): `{ mediaType, data }`. The link is a hash of the picture, so what
+   * it names never changes and the browser may keep it.
+   */
+  router.get('/sessions/:id/pictures/:ref', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    if (!REF_PATTERN.test(req.params.ref)) return res.status(400).json({ error: 'invalid_request', detail: 'not a picture link' });
+    const session = ctx.sessions.get(req.params.id);
+    if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    const found = pictureIndex(session.messages ?? []).get(req.params.ref);
+    if (!found) return res.status(404).json({ error: 'unknown_picture', detail: 'This conversation has no such picture.' });
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    return res.json({ mediaType: found.mediaType ?? 'image/png', data: found.data });
   });
 
   router.patch('/sessions/:id', async (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
+    /*
+     * Pictures by link (D483): a panel holds each as a link, and saves its
+     * lines that way. Filled from what this conversation has stored — and, for
+     * a branch, from the one it was branched from (`picturesFrom`) — so a
+     * save never writes a link where a picture was. A link to a picture
+     * neither has is refused.
+     */
+    if (req.body?.picturesFrom !== undefined && !isSessionId(req.body.picturesFrom)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'picturesFrom must be a session id' });
+    }
+    const unfilled = fillBody(req.body, 'messages', [
+      ctx.sessions.get(req.params.id),
+      req.body?.picturesFrom ? ctx.sessions.get(req.body.picturesFrom) : null,
+    ]);
+    if (unfilled) return res.status(400).json({ error: 'invalid_request', detail: unfilled });
+    if (req.body && typeof req.body === 'object') delete req.body.picturesFrom;
+
     // The cached head (D462) is written by the agent's turns, never by a save.
     const invalid = (req.body?.head !== undefined ? 'head is the agent\'s own' : null)
       // Set by Apply (D469), never by a save.

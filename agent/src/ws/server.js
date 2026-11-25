@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { WebSocketServer } from 'ws';
 
-import { runChatTurn, followTurn, busyReason } from '../routes/chat.js';
+import { runChatTurn, followTurn, busyReason, fillTurnPictures } from '../routes/chat.js';
 import { createRooms } from '../chat/rooms.js';
 import { isSameOrigin, isAllowed } from '../middleware/origin.js';
 import { isLoopback } from '../middleware/remote.js';
@@ -232,6 +232,12 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
           const channel = wsChannel(socket, sub, { onClose: () => subs.delete(sub) });
           subs.set(sub, channel);
           const { sub: _sub, type: _type, ...body } = frame;
+          // Pictures by link (D483), filled as the route fills them.
+          const unfilled = fillTurnPictures(ctx, body);
+          if (unfilled) {
+            subs.delete(sub);
+            return fail(sub, 'invalid_request', unfilled);
+          }
           // The socket's own id is the writer, so this device is not told
           // about the lines it is already watching being written.
           await runChatTurn(ctx, { body, provider, stream: channel, client: socket.aidaClientId ?? null });

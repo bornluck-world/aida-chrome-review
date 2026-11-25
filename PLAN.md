@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A conversation's pictures by link — 2026-11-26
+
+Settled in [D483](SUMMARIZE.md#d483). Pictures are sent to a panel as links
+and fetched as they scroll into view; the agent fills them back into whatever
+the panel sends. Sending only the last part of a conversation was dropped:
+with pictures linked, the biggest is 0.59 MB gzipped.
+
 ### The boot cover lifts once the list is in — 2026-11-26
 
 Settled in [D482](SUMMARIZE.md#d482). Chat asks for the live turns, the list

@@ -19,6 +19,7 @@ import { estimateTokens } from '../providers/tokenizer.js';
 // what a message is; the count was left duplicated, and a transcript one
 // accepts and the other rejects is a conversation you can hold and never send.
 import { isSessionId, isModelRef, pendingPatch, withPending } from '../sessions/store.js';
+import { fillBody, linkPictures } from '../chat/pictures.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
@@ -176,6 +177,17 @@ function validateTranscript(body, { asText = false } = {}) {
   }
   if (body.system !== undefined && typeof body.system !== 'string') return 'system must be a string';
   return null;
+}
+
+/**
+ * A turn's history and question with their picture links filled from the
+ * conversation (D483), before anything reads them: the model is sent the
+ * pictures, never a link. Null when filled or there were none, else why not.
+ */
+export function fillTurnPictures(ctx, body) {
+  if (!body || typeof body !== 'object') return null;
+  const stored = isSessionId(body.sessionId) ? ctx.sessions?.get?.(body.sessionId) ?? null : null;
+  return fillBody(body, 'messages', [stored]) ?? fillBody(body, 'question', [stored]);
 }
 
 export function validateBody(body) {
@@ -447,6 +459,8 @@ export function cacheRunOf(session, head = session?.head) {
 /** A conversation as `GET /sessions/:id` answers it: no head, its workdir and run (`withWorkdir` in sessions.js). */
 function withWorkdirOf(ctx, session) {
   const { head: _head, ...shown } = session;
+  // Pictures by link, as the session routes send them (D483).
+  if (Array.isArray(shown.messages)) shown.messages = linkPictures(shown.messages);
   const cacheRun = cacheRunOf(session);
   return { ...shown, workdir: sessionWorkdir(ctx.config, session.id), ...(cacheRun ? { cacheRun } : {}) };
 }
@@ -2267,6 +2281,9 @@ export function chatRoutes(ctx) {
    * keeps, and this is the one step it cannot do itself.
    */
   router.post('/chat/compact', async (req, res) => {
+    // A panel's lines carry their pictures as links (D483): filled first.
+    const unfilled = isSessionId(req.body?.sessionId) ? fillBody(req.body, 'messages', [ctx.sessions.get(req.body.sessionId)]) : null;
+    if (unfilled) return res.status(400).json({ error: 'invalid_request', detail: unfilled });
     const invalid = validateTranscript(req.body, { asText: true });
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
     // What the previous compaction of this conversation produced, if there was
@@ -2659,6 +2676,8 @@ export function chatRoutes(ctx) {
   });
 
   router.post('/chat', async (req, res) => {
+    const unfilled = fillTurnPictures(ctx, req.body);
+    if (unfilled) return res.status(400).json({ error: 'invalid_request', detail: unfilled });
     const invalid = validateBody(req.body);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 

@@ -451,16 +451,30 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
       if (part?.type !== 'image') continue;
       const img = document.createElement('img');
       img.className = 'bubble-image';
-      // A data URI built from fields the panel produced itself. Never `src`
-      // from anything a page or a peer sent.
-      img.src = `data:${part.mediaType};base64,${part.data}`;
       img.alt = 'attached image';
+      // A link (D483): the conversation was sent without its pictures, and
+      // this one is fetched when it scrolls into view.
+      const linked = !part.data && typeof part.ref === 'string' && session?.id ? { id: session.id, ref: part.ref } : null;
+      if (linked) {
+        img.classList.add('is-pending');
+        img.dataset.pictureSession = linked.id;
+        img.dataset.pictureRef = linked.ref;
+        if (Number.isFinite(part.bytes)) img.title = `Picture · ${formatPictureBytes(part.bytes)}`;
+        watchPicture(img);
+      } else {
+        // A data URI built from fields the panel produced itself. Never `src`
+        // from anything a page or a peer sent.
+        img.src = `data:${part.mediaType};base64,${part.data}`;
+      }
       // Its own size in a new tab, from the bytes it was drawn from (D328).
       // A picture type only, so nothing opened here can run.
       if (RASTER_TYPES.has(part.mediaType)) {
         img.classList.add('is-openable');
-        img.title = 'Open in a new tab';
-        img.addEventListener('click', () => openBlob(blobFromBase64(part.data, part.mediaType)));
+        img.title = linked && Number.isFinite(part.bytes) ? `Open in a new tab · ${formatPictureBytes(part.bytes)}` : 'Open in a new tab';
+        img.addEventListener('click', async () => {
+          const data = linked ? (await pictureOf(linked.id, linked.ref))?.data : part.data;
+          if (data) openBlob(blobFromBase64(data, part.mediaType));
+        });
       }
       bubble.append(img);
     }
@@ -1786,6 +1800,8 @@ async function branchFrom(id) {
   const patch = await send(MSG.SESSION_PATCH, {
     id: created.data.id,
     messages: upto,
+    // Its pictures are links to this conversation's (D483): filled from here.
+    ...(session?.id ? { picturesFrom: session.id } : {}),
     ...(groups.length ? { compactions: groups } : {}),
     ...(conversationSummary ? { shortMemory: conversationSummary } : {}),
     // Named after where it came from, so the picker does not fill with
@@ -6750,6 +6766,68 @@ async function blobIsText(blob) {
  * page; revoked after a delay rather than at once, because the panel cannot
  * see the other tab finish loading.
  */
+/**
+ * A conversation's pictures by link (D483).
+ *
+ * A conversation arrives with each picture as `{ ref, bytes }` and no data;
+ * `watchPicture` loads one when it comes within a screen of the log's view,
+ * so only the turns drawn — the last ten, until Show earlier — cost anything.
+ * Each is asked for once per link and kept (`pictureOf`); the link is a hash
+ * of the picture, so the agent's answer is kept by the browser too.
+ */
+const pictureAsks = new Map();
+
+function pictureOf(id, ref) {
+  const key = `${id}/${ref}`;
+  if (!pictureAsks.has(key)) {
+    const asked = send(MSG.SESSION_PICTURE, { id, ref }).then((res) => {
+      if (res?.ok && typeof res.data?.data === 'string') return res.data;
+      pictureAsks.delete(key);
+      return null;
+    });
+    pictureAsks.set(key, asked);
+  }
+  return pictureAsks.get(key);
+}
+
+async function loadPicture(img) {
+  const { pictureSession: id, pictureRef: ref } = img.dataset;
+  if (!id || !ref || img.dataset.pictureAsked) return;
+  img.dataset.pictureAsked = '1';
+  const picture = await pictureOf(id, ref);
+  if (!picture) {
+    img.classList.remove('is-pending');
+    img.classList.add('is-missing');
+    img.alt = 'This picture could not be loaded';
+    delete img.dataset.pictureAsked;
+    return;
+  }
+  img.src = `data:${picture.mediaType};base64,${picture.data}`;
+  img.classList.remove('is-pending');
+}
+
+let pictureWatch = null;
+
+function watchPicture(img) {
+  if (typeof IntersectionObserver === 'undefined') {
+    loadPicture(img);
+    return;
+  }
+  pictureWatch ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      pictureWatch.unobserve(entry.target);
+      loadPicture(entry.target);
+    }
+  }, { root: el('log'), rootMargin: '800px 0px' });
+  pictureWatch.observe(img);
+}
+
+function formatPictureBytes(bytes) {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
 function openBlob(blob) {
   const url = URL.createObjectURL(blob);
   const tab = window.open(url, '_blank');

@@ -250,5 +250,6 @@ test('a picture in a sent message opens in a new tab, picture types only', () =>
   const turnFn = panelJs.slice(panelJs.indexOf('function turn(role'));
   const part = turnFn.slice(0, turnFn.indexOf("bubble.append(img);"));
   assert.match(part, /if \(RASTER_TYPES\.has\(part\.mediaType\)\) \{/);
-  assert.match(part, /img\.addEventListener\('click', \(\) => openBlob\(blobFromBase64\(part\.data, part\.mediaType\)\)\);/);
+  // From its own data, or fetched by its link first (D483).
+  assert.match(part, /const data = linked \? \(await pictureOf\(linked\.id, linked\.ref\)\)\?\.data : part\.data;\n\s+if \(data\) openBlob\(blobFromBase64\(data, part\.mediaType\)\);/);
 });

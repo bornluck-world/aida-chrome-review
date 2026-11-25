@@ -2651,6 +2651,14 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 .tag-badge:hover .tag-preview, .tag-preview:focus-visible { opacity: 1; color: var(--fg); }
 .bubble-image.is-openable { cursor: zoom-in; }
+/* A picture by link, not yet loaded (D483): a box its size will fill. */
+.bubble-image.is-pending,
+.bubble-image.is-missing {
+  width: 160px;
+  height: 120px;
+  background: var(--line);
+}
+.bubble-image.is-missing { border-style: dashed; }
 
 .tag-remove {
   border: 0;

@@ -765,6 +765,11 @@ export async function getSession(id) {
   return request(`/sessions/${encodeURIComponent(id)}`);
 }
 
+/** One picture of a conversation, by its link (D483): `{ mediaType, data }`. */
+export async function sessionPicture(id, ref) {
+  return request(`/sessions/${encodeURIComponent(id)}/pictures/${encodeURIComponent(ref)}`);
+}
+
 /** A chat's Settings as the agent reads them (D385). */
 export async function sessionMedia(id) {
   return request(`/sessions/${encodeURIComponent(id)}/media`);
