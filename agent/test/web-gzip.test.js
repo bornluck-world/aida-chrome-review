@@ -151,3 +151,56 @@ test('the chat stream is never gzipped, so its events arrive as they are written
   assert.equal(res.headers['content-encoding'], undefined);
   assert.match(res.body.toString(), /yyyy/);
 });
+
+test('the page names its files under the extension version; those are kept, an old version is asked about again (D481)', async (t) => {
+  const { extensionVersion } = await import('../src/web/routes.js');
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const cookie = await signedIn(agent);
+  const page = (await raw(agent, '/', { headers: { cookie } })).body.toString();
+  const version = extensionVersion();
+  assert.match(version, /^[0-9a-f]{12}$/);
+  assert.ok(page.includes(`<base href="/ext/v-${version}/sidepanel/" />`), 'relative addresses resolve under the version');
+  assert.ok(page.includes(`<script type="module" src="/ext/v-${version}/web/shim.js"></script>`), 'the shim too, so its imports are the panel\'s');
+
+  const kept = await raw(agent, `/ext/v-${version}/sidepanel/panel.js`, { headers: { cookie } });
+  assert.equal(kept.status, 200);
+  assert.equal(kept.headers['cache-control'], 'private, max-age=31536000, immutable');
+  const lib = await raw(agent, `/ext/v-${version}/lib/messages.js`, { headers: { cookie } });
+  assert.equal(lib.headers['cache-control'], 'private, max-age=31536000, immutable');
+
+  const old = await raw(agent, '/ext/v-000000000000/sidepanel/panel.js', { headers: { cookie } });
+  assert.equal(old.status, 200, 'a page opened before an edit still loads');
+  assert.equal(old.headers['cache-control'], 'no-cache');
+  assert.equal((await raw(agent, '/ext/sidepanel/panel.js', { headers: { cookie } })).headers['cache-control'], 'no-cache');
+
+  // The rules hold under the version too.
+  assert.equal((await raw(agent, `/ext/v-${version}/sidepanel/panel.js`)).status, 401);
+  assert.equal((await raw(agent, `/ext/v-${version}/sidepanel/mermaid-frame.html`)).status, 200, 'the frame resolves here and has no cookie');
+  assert.equal((await raw(agent, `/ext/v-${version}/manifest.json`, { headers: { cookie } })).status, 404);
+  assert.equal((await raw(agent, `/ext/v-${version}/sidepanel/%2e%2e/manifest.json`, { headers: { cookie } })).status, 404);
+  assert.equal((await raw(agent, '/ext/v-zz/sidepanel/panel.js', { headers: { cookie } })).status, 404, 'not a version: a folder that is not served');
+
+  const board = (await raw(agent, '/drawboard', { headers: { cookie } })).body.toString();
+  assert.ok(board.includes(`<base href="/ext/v-${version}/drawboard/" />`));
+});
+
+test('an edit to any served file gives a new version', async (t) => {
+  const { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const { extensionVersion } = await import('../src/web/routes.js');
+  const root = mkdtempSync(join(tmpdir(), 'aida-ext-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'lib', 'deep'), { recursive: true });
+  writeFileSync(join(root, 'lib', 'deep', 'a.js'), 'one');
+  writeFileSync(join(root, 'ui.css'), 'x');
+  const first = extensionVersion({ root });
+  assert.equal(extensionVersion({ root }), first, 'the same files, the same version');
+  writeFileSync(join(root, 'lib', 'deep', 'a.js'), 'two');
+  utimesSync(join(root, 'lib', 'deep', 'a.js'), new Date(), new Date(Date.now() + 5_000));
+  const second = extensionVersion({ root });
+  assert.notEqual(second, first);
+  writeFileSync(join(root, 'ui.css'), 'xy');
+  assert.notEqual(extensionVersion({ root }), second, 'ui.css counts');
+});

@@ -477,6 +477,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D478](#d478) | Steer and Queue while a turn runs: a steer reaches the running turn at its next round, at the end of that round's tool result, shown in the reply and kept with it, or goes as its own turn if no round comes; agents' answers reach a running turn the same way, and those waiting when the conversation is free go as one turn; your queued messages are `#msg`; an answer waiting has × (keeps it from being sent here), not Cancel | 2026-11-25 |
 | [D479](#d479) | A command task the model sets up follows the shell mode for its commands: saved on where its `run_shell` would run that command unattended (auto, or an allowlist match), and checked again at the fire; saved off, for the user to turn on, anywhere else. The row says **Switched on by the model** | 2026-11-26 |
 | [D480](#d480) | Gzip for what the agent sends: JSON answers, the web panel's page and the extension files, to a client that takes it; `/chat`'s stream never. The files are served by the agent's own handler, kept gzipped with an ETag, in place of `express.static` | 2026-11-26 |
+| [D481](#d481) | The web panel's files are addressed under the extension's version (`/ext/v-<hash>/…`) and kept by the browser for a year under it; an edit to any served file gives a new version, so a reload never runs old code. The page itself is still sent each time | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -26962,4 +26963,43 @@ Checked:
 - `web-panel`, `diagram`, `drawboard` tests unchanged and passing.
 - Full agent suite: 2,810 passing; one countdown test (D458) failed once
   under load and passes alone, twice.
+- Not tried live.
+
+## D481
+
+**The web panel's files kept by the browser until they change.** 2026-11-26.
+
+The second of the four steps for a slow first load. Before, every visit asked
+the agent about each of the 16 files again (`max-age=0` and an ETag): a 304
+each, but a round trip each over a slow link, some only after the file that
+imports them.
+
+- **The version** (`extensionVersion`, web/routes.js): a SHA-256, 12 hex, over
+  every served file's path, size and modification time (the five folders and
+  `ui.css`), worked out at most once a second. An edit to any of them gives a
+  new one, with no restart.
+- **The pages** put it in their addresses: `<base href="/ext/v-<version>/sidepanel/">`
+  and the shim at `/ext/v-<version>/web/shim.js` (the drawboard's base the
+  same). Every relative address — the stylesheets, the panel's and the shim's
+  imports, the diagram frame — resolves under it, so the shim and the panel
+  still share one copy of each module.
+- **Served** under `/ext/v-<version>/…` as the same file. Under the version in
+  force: `Cache-Control: private, max-age=31536000, immutable` — kept by that
+  browser, never by a cache between, since it is behind the login. Under an
+  older version, or with none: `no-cache`, so it is asked about again with its
+  ETag. A page opened before an edit therefore still loads, and the next page
+  load names the new version. The rules are the same under the version:
+  signed in except the diagram frame, the served folders only, `safeRelative`.
+- **The page** itself stays `no-store` (it carries the session's CSRF token),
+  gzipped since D480: one request a visit.
+
+Checked:
+- `web-gzip.test.js` (+2): the page's base and shim under the version, the
+  drawboard's too; a file under it kept for a year, an old version and none
+  `no-cache`, 401 signed out, the frame without a cookie, 404 for the manifest
+  and `%2e%2e` under it, `v-zz` not a version; an edit to a nested file or to
+  `ui.css` gives a new version and the same files the same one.
+- `web-panel.test.js`, `drawboard.test.js`: the base matched with the version.
+- Full agent suite: 2,812 passing; one Windows temp-folder EPERM at close,
+  passing on its own.
 - Not tried live.

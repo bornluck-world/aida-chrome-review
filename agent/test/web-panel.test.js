@@ -200,10 +200,11 @@ test('signed in, / is the real side panel with the shim injected', async (t) => 
 
   const { page, csrf } = await signedIn(agent);
   assert.ok(csrf, 'the CSRF token rides in the page');
-  assert.match(page, /<base href="\/ext\/sidepanel\/" \/>/);
+  // Under the extension version (D481).
+  assert.match(page, /<base href="\/ext\/v-[0-9a-f]{12}\/sidepanel\/" \/>/);
   // Shim first: module scripts run in document order, and the panel's first
   // message needs `chrome` to exist.
-  assert.ok(page.indexOf('/ext/web/shim.js') < page.indexOf('src="panel.js"'), 'shim before panel');
+  assert.ok(page.indexOf('/web/shim.js') < page.indexOf('src="panel.js"'), 'shim before panel');
   assert.match(page, /id="composer"/, 'this is the extension\'s own markup');
 });
 

@@ -199,7 +199,7 @@ test('/drawboard: locked with no password, the login when signed out, the page w
   const page = await agent.fetch('/drawboard', { headers: { cookie } });
   assert.equal(page.headers.get('cache-control'), 'no-store');
   const html = await page.text();
-  assert.match(html, /<base href="\/ext\/drawboard\/" \/>/);
+  assert.match(html, /<base href="\/ext\/v-[0-9a-f]{12}\/drawboard\/" \/>/);
   const csrf = /<meta name="aida-csrf" content="([^"]+)"/.exec(html)?.[1];
   assert.ok(csrf, 'the session’s CSRF token');
   assert.ok(!html.includes(agent.token), 'never the bearer token');

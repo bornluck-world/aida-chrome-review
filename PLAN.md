@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The web panel's files kept until they change — 2026-11-26
+
+Settled in [D481](SUMMARIZE.md#d481). The files are addressed under the
+extension's version and kept by the browser; an edit gives a new version.
+
 ### Gzip for what the agent sends — 2026-11-26
 
 Settled in [D480](SUMMARIZE.md#d480). JSON answers, the web panel's page and

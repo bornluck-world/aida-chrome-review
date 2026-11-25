@@ -1,6 +1,6 @@
 import { Router } from 'express';
-import { randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { safeEqual } from '../token.js';
@@ -32,6 +32,58 @@ export const DIAGRAM_FILES = {
   '/ext/sidepanel/mermaid-frame.js': 'sidepanel/mermaid-frame.js',
   '/ext/vendor/mermaid.min.js': 'vendor/mermaid.min.js',
 };
+
+/**
+ * The extension files' version (D481): a hash of every served file's path,
+ * size and modification time, so any edit on disk gives a new one. The pages
+ * put it in their file addresses (`/ext/v-<version>/…`), and a file asked for
+ * under the version now in force may be kept by the browser without asking
+ * again. Worked out at most once a second: a page load stats a few dozen
+ * files.
+ */
+const VERSION_TTL_MS = 1_000;
+let versionAt = 0;
+let versionNow = null;
+
+export function extensionVersion({ root = EXTENSION, now = Date.now() } = {}) {
+  if (root === EXTENSION && versionNow && now - versionAt < VERSION_TTL_MS) return versionNow;
+  const hash = createHash('sha256');
+  const walk = (rel) => {
+    let entries;
+    try {
+      entries = readdirSync(join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = `${rel}/${entry.name}`;
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        const info = statSync(join(root, path));
+        hash.update(`${path}\0${info.size}\0${Math.floor(info.mtimeMs)}\n`);
+      }
+    }
+  };
+  for (const dir of EXTENSION_DIRS) walk(dir);
+  try {
+    const info = statSync(join(root, 'ui.css'));
+    hash.update(`ui.css\0${info.size}\0${Math.floor(info.mtimeMs)}\n`);
+  } catch {
+    // No ui.css: nothing to add.
+  }
+  const version = hash.digest('hex').slice(0, 12);
+  if (root === EXTENSION) {
+    versionNow = version;
+    versionAt = now;
+  }
+  return version;
+}
+
+/** Where the pages' files are: under the version when there is one. */
+const extPrefix = (version) => (version ? `/ext/v-${version}/` : '/ext/');
+
+/** Kept for a year by the browser that asked, never by a cache between: it is behind the login. */
+const KEEP = 'private, max-age=31536000, immutable';
 
 function parseCookies(header = '') {
   const out = {};
@@ -65,19 +117,23 @@ function attr(value) {
  * extension's own file is never edited for this, so the extension cannot drift
  * from what is served.
  */
-export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepanel', 'index.html'), 'utf8') }) {
+export function panelHtml({ csrf, version = null, source = readFileSync(join(EXTENSION, 'sidepanel', 'index.html'), 'utf8') }) {
   // The viewport is the web copy's alone: a side panel has no viewport to
   // declare, and a phone without one lays the page out 980px wide and shrinks
   // it. Zoom is locked by decision (D215), which also stops iOS zooming in on
   // a focused field. `resizes-content` has Android shrink the page for the
   // keyboard, so the composer stays above it; iOS is handled in the shim.
   const viewport = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content';
-  const head = `<head>\n    <base href="/ext/sidepanel/" />\n    <meta name="viewport" content="${viewport}" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />`;
-  const shim = '<script type="module" src="/ext/web/shim.js"></script>\n    <script type="module" src="panel.js"></script>';
+  // Under the version (D481): every relative address resolves under it, the
+  // shim's and the panel's imports alike, so both share one copy of each
+  // module and the browser keeps them all until a file changes.
+  const prefix = extPrefix(version);
+  const head = `<head>\n    <base href="${prefix}sidepanel/" />\n    <meta name="viewport" content="${viewport}" />\n    <meta name="aida-csrf" content="${attr(csrf)}" />`;
+  const shim = `<script type="module" src="${prefix}web/shim.js"></script>\n    <script type="module" src="panel.js"></script>`;
   const out = source
     .replace(/<head>/i, head)
     .replace(/<script type="module" src="panel\.js"><\/script>/, shim);
-  if (!out.includes('/ext/web/shim.js')) {
+  if (!out.includes(`${prefix}web/shim.js`)) {
     // The panel without its shim calls `chrome.runtime` on a page that has
     // none and dies on its first message. Better to say so than to serve that.
     throw Object.assign(new Error('side panel markup changed; the shim could not be injected'), {
@@ -92,11 +148,11 @@ export function panelHtml({ csrf, source = readFileSync(join(EXTENSION, 'sidepan
  * is: a `<base>` under `/ext/drawboard/`, the viewport, and the session's
  * CSRF token for the page's own calls.
  */
-export function drawboardHtml({ csrf, source = readFileSync(join(EXTENSION, 'drawboard', 'index.html'), 'utf8') }) {
+export function drawboardHtml({ csrf, version = null, source = readFileSync(join(EXTENSION, 'drawboard', 'index.html'), 'utf8') }) {
   // Zoom is the board's own (pinch on the canvas), so the page itself never zooms.
   const viewport = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content';
   const head = `<head>
-    <base href="/ext/drawboard/" />
+    <base href="${extPrefix(version)}drawboard/" />
     <meta name="viewport" content="${viewport}" />
     <meta name="aida-csrf" content="${attr(csrf)}" />`;
   const out = source.replace(/<head>/i, head);
@@ -171,7 +227,7 @@ export function createWeb(ctx) {
     if (!session) return res.sendFile(page('login.html'));
     let html;
     try {
-      html = panelHtml({ csrf: session.csrf });
+      html = panelHtml({ csrf: session.csrf, version: extensionVersion() });
     } catch (err) {
       return next(err);
     }
@@ -200,7 +256,7 @@ export function createWeb(ctx) {
     if (!session) return res.sendFile(page('login.html'));
     let html;
     try {
-      html = drawboardHtml({ csrf: session.csrf });
+      html = drawboardHtml({ csrf: session.csrf, version: extensionVersion() });
     } catch (err) {
       return next(err);
     }
@@ -264,10 +320,14 @@ export function createWeb(ctx) {
   const files = createFileServer(EXTENSION);
   router.use('/ext', (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).json({ error: 'not_found' });
-    const target = safeRelative(EXTENSION, req.path);
+    // `/ext/v-<version>/…` (D481): the same file, kept by the browser when the
+    // version is the one in force. An older or unknown one is still served —
+    // a page opened before an edit finishes loading — but asked about again.
+    const versioned = /^\/v-([0-9a-f]{6,64})(\/.*)$/.exec(req.path);
+    const target = safeRelative(EXTENSION, versioned ? versioned[2] : req.path);
     const served = target && (target.rel === 'ui.css' || (EXTENSION_DIRS.includes(target.rel.split('/')[0]) && target.rel.includes('/')));
     if (!served) return res.status(404).json({ error: 'not_found' });
-    const headers = {};
+    const headers = { 'Cache-Control': versioned && versioned[1] === extensionVersion() ? KEEP : 'no-cache' };
     if (diagram.has(target.rel)) {
       if (target.rel.endsWith('.html')) {
         headers['Content-Security-Policy'] = "sandbox allow-scripts; frame-ancestors 'self'";
