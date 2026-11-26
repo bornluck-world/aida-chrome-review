@@ -1,5 +1,155 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## Latest capture: 2026-11-27 — Windows: Claude Code 2.1.332, Codex 0.171.0-alpha.13.2, Antigravity `hub/2.35.1` & `cli/1.5.18`
+
+Re-checked all four `config.json` `subs` clients on this Windows 10 machine (`10.0.19045`, x64) via local-redirect traffic capture. `config.json` itself and `agent/src/subs/` were not modified in this pass; differences against `config.json` are documented below.
+
+### How it was captured
+- **Tool:** `node <repo>\proxy\capture.mjs` with mitmproxy in local redirect mode (`--app` scoped; no system proxy setting changed).
+- **VS Code restart:** VS Code was initially running older extension processes (`anthropic.claude-code` `2.1.327`, `openai.chatgpt` `26.1111.21308`), even though `2.1.332` and `26.1120.50957` were already installed on disk. `Code.exe` was stopped and relaunched with the capture CA environment variables (`NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`) pointing to `.aida/proxy-ca/`, loading `anthropic.claude-code@2.1.332` and `openai.chatgpt@26.1120.50957`.
+- **Why `--redact` was dropped for the final runs:** `--redact` pipes `mitmdump`'s stdout through the `capture.mjs start` Node process (`pipeRedacted`), which exits/breaks when the shell command ends and stops `mitmdump`. Running without `--redact` lets `mitmdump` write directly to disk detached.
+- **Captures used:**
+  1. `capture-20261126-223729`: `--app Code.exe --app claude.exe --app codex.exe --app "Antigravity IDE.exe" --app agy.exe`.
+     - Ran `agy.exe` (`capture.mjs run -- C:\Users\user\.gemini\bin\agy.exe -p "reply ok" --output-format text --print-timeout 20s`), sent one prompt in Antigravity IDE, and sent one prompt in Codex (`gpt-6.2-sol`).
+     - `api.anthropic.com` was added to `passthrough.txt` mid-run after a dual-stack IPv6/IPv4 Happy Eyeballs socket close (`connection closed early` while `HEAD /api/hello` by `Bun/1.4.6` succeeded 200), preventing decryption of Claude's `/v1/messages` in this capture.
+  2. `capture-20261126-223953`: `--app claude.exe --app Code.exe --no-passthrough`.
+     - Sent one prompt in Claude Code `2.1.332` (`claude-opus-5-5`). `mitmdump`'s `dumper.py` raised `UnicodeEncodeError: 'charmap' codec can't encode character '\u2192'` when writing the body to `capture.log`, so the request/response bodies and `x-anthropic-billing-header` were inspected directly from `flows.mitm`.
+- **Earlier baseline captures in the same session (pre-VS-Code-restart, `2.1.327` & `26.1111.21308`):** `capture-20261126-222941` and `capture-20261126-223302` observed `claude-cli/2.1.327 (external, claude-vscode, agent-sdk/0.3.327)` (with `cc_version=2.1.327.28e`) and `codex_vscode/0.169.0-alpha.11.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1111.21308)`.
+- **Cleanup & state:** Capture stopped; `mitmproxy` CA verified removed from the Windows user Root store (`certutil -user -verifystore Root mitmproxy` → `NTE_NOT_FOUND`). Capture directories remain under `aida-temp-script/conversation-c-mwy4dtrc-k1ch/` (`capture-20261126-222941`, `capture-20261126-223302`, `capture-20261126-223516`, `capture-20261126-223729`, `capture-20261126-223953`); the unredacted ones (`223729`, `223953`) hold raw credentials/bodies and should be deleted when no longer needed. VS Code should also be restarted normally to drop inherited capture CA environment variables.
+
+---
+
+### Claude Code 2.1.332 (VS Code extension `anthropic.claude-code@2.1.332`)
+
+#### Observed endpoints and `User-Agent`s
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `POST /v1/messages?beta=true` (`main` + `auxiliary`, ×2) | `api.anthropic.com` | 200 | `claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)` |
+| `POST /v1/mcp/mcpsrv_...` (×2) | `mcp-proxy.anthropic.com` | 200 | `claude-code/2.1.332 (claude-vscode, agent-sdk/0.3.332)` |
+| `POST /api/event_logging/v2/batch` | `api.anthropic.com` | 200 | `claude-code/2.1.332` |
+| `HEAD /api/hello` | `api.anthropic.com` | 200 | `Bun/1.4.6` |
+| `POST /api/v2/logs` | `http-intake.logs.us5.datadoghq.com` | 202 | `axios/1.15.2` |
+
+#### `POST https://api.anthropic.com/v1/messages?beta=true` headers (`main` turn)
+- `Accept: application/json`
+- `Content-Type: application/json`
+- `Authorization: Bearer <redacted>`
+- `User-Agent: claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)`
+- `anthropic-version: 2023-06-01`
+- `anthropic-dangerous-direct-browser-access: true`
+- `anthropic-dispatch-id: v2d`
+- `x-app: cli`
+- `x-claude-1p-request-class: main` (`followup-generation` on the auxiliary follow-up call)
+- `x-claude-code-request-class: main` (`auxiliary` on the follow-up call)
+- `x-claude-code-prompt-id: <uuid>` (present on `main`; omitted on `auxiliary`)
+- `x-claude-code-sandy-plover: []`
+- `X-Claude-Code-Session-Id: <uuid>`
+- `x-client-request-id: <uuid>`
+- `Accept-Encoding: gzip, deflate, br, zstd`
+- **Stainless SDK headers:**
+  - `X-Stainless-Arch: x64`
+  - `X-Stainless-Lang: js`
+  - `X-Stainless-OS: Windows`
+  - `X-Stainless-Package-Version: 0.128.0`
+  - `X-Stainless-Retry-Count: 0`
+  - `X-Stainless-Runtime: node`
+  - `X-Stainless-Runtime-Version: v26.12.1`
+  - `X-Stainless-Timeout: 600`
+- **`anthropic-beta` on `main` (20 entries):**
+  `claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,context-management-2025-06-27,prompt-caching-scope-2026-01-05,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,mid-conversation-system-clear-at-2026-08-21,effort-2025-11-24,dangerous-tool-use-2026-09-03,thinking-binding-controls-2026-08-01,thinking-display-updates-2026-08-18,afk-mode-2026-01-31,extended-cache-ttl-2025-04-11,cache-diagnosis-2026-04-07,message-threads-2026-08-12`
+- **`anthropic-beta` on `auxiliary` (`followup-generation`, 21 entries):**
+  Drops `afk-mode-2026-01-31`, adds `server-side-fallback-2026-07-01` and `fallback-credit-2026-06-01`.
+
+#### `POST /v1/messages?beta=true` body, billing marker, and cache usage
+- **Top-level keys (`main`):** `model`, `messages`, `system`, `tools` (17), `metadata` (`user_id`), `max_tokens` (`128000`), `thinking` (`{"type":"adaptive","display":"updates"}`), `context_management` (`{"edits":[{"type":"clear_thinking_20251015","keep":"all"}]}`), `safeguards` (`dangerous_tool_use` with `classifier_context`), `data_flow`, `output_config` (`{"effort":"max"}`), `thread` (`{"type":"create"}`), `diagnostics`, `stream` (`true`).
+  - `auxiliary` swaps `thread` for `fallbacks: "default"`.
+- **`billingHeader` prefix in `/v1/messages` (`system[0].text`):**
+  - `main`: `x-anthropic-billing-header: cc_version=2.1.332.caf; cc_entrypoint=claude-vscode; cch=cec32; cc_prev_req=req_011ChSLoeCnBQbVoQqea3bC6; cc_prompt_id=4714ada3-6c7c-43fc-a91d-a57ba8432593; cc_turn_origin=human; cc_prompt_index=5; cc_turn_index=5;`
+  - `auxiliary`: `x-anthropic-billing-header: cc_version=2.1.332.caf; cc_entrypoint=claude-vscode; cch=49d9a; cc_prev_req=req_011ChSLwS2XMiZM5M91bZWaM;`
+  - Prefix for config: `x-anthropic-billing-header: cc_version=2.1.332.caf; cc_entrypoint=claude-vscode;`
+- **`system` cache layout (4 blocks, `claude-opus-5-5`):**
+  - `system[0]`: billing line, no `cache_control`
+  - `system[1]` (94 chars, `"You are Claude Code, Anthropic's official CLI..."`): no `cache_control`
+  - `system[2]` (2,699 chars): `{"type":"ephemeral","ttl":"1h","scope":"global"}`
+  - `system[3]` (9,365 chars): `{"type":"ephemeral","ttl":"1h"}`
+- **SSE `usage`:**
+  - `main`: `input_tokens: 4`, `cache_read_input_tokens: 44637`, `cache_creation_input_tokens: 12` (`ephemeral_1h_input_tokens: 12`), `output_tokens: 473` (`thinking_tokens: 319`).
+  - `auxiliary`: `input_tokens: 506`, `cache_read_input_tokens: 44649`, `cache_creation_input_tokens: 475` (`ephemeral_1h_input_tokens: 475`), `output_tokens: 212` (`thinking_tokens: 210`).
+- **`authUserAgent`:** `axios/1.15.2` observed live on telemetry (`http-intake.logs.us5.datadoghq.com`) and confirmed in `anthropic.claude-code-2.1.332-win32-x64/extension.js` (`"axios/"+...` with `1.15.2`). `/api/oauth/profile` was not triggered because the extension was already signed in.
+- **Diff vs `config.json`:** `2.1.330` / `0.3.330` / `2.1.330.047` → `2.1.332` / `0.3.332` / `2.1.332.caf`; `authUserAgent` unchanged (`axios/1.15.2`).
+
+---
+
+### Codex (`openai.chatgpt@26.1120.50957`, bundled `codex-cli 0.171.0-alpha.13.2`)
+
+#### Observed endpoints and headers
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `GET /backend-api/codex/responses` (WebSocket upgrade, model `gpt-6.2-sol`) | `chatgpt.com` | 101 | `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)` |
+| `GET /backend-api/ps/plugins/tooling-state/turtle` | `chatgpt.com` | 200 | `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)` |
+| `GET /backend-api/ps/plugins/suggested/codex?scope=GLOBAL&includeInstalled=false` | `chatgpt.com` | 200 | `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)` |
+| `POST /backend-api/codex/analytics-events/events` | `chatgpt.com` | 200 | `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)` |
+
+#### WebSocket `/backend-api/codex/responses` handshake headers
+- `Connection: Upgrade`, `Upgrade: websocket`, `Sec-WebSocket-Version: 13`, `sec-websocket-extensions: permessage-deflate; client_max_window_bits`
+- `user-agent: codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)`
+- `originator: codex_vscode`
+- `version: 0.171.0-alpha.13.2`
+- `openai-beta: responses_websockets=2026-02-06`
+- `x-codex-beta-features: remote_compaction_v2`
+- `x-codex-routing-hint: model=gpt-6.2-sol`
+- `x-client-request-id: <uuid>`, `session-id: <uuid>`, `thread-id: <uuid>`, `x-codex-window-id: <uuid>:0`
+- `x-codex-turn-metadata`: JSON object containing `installation_id`, `session_id`, `thread_id`, `agent_name`, `turn_id`, `window_id`, `window_number`, `context_window_id`, `request_kind` (`"turn"`), `history_initialization` (`"cold_resume"`), `root_turn_id`, `thread_source` (`"user"`), `turn_trigger` (`"composer"`), `sandbox` (`"windows_elevated"`), `sandbox_mode` (`"workspace-write"`), `auto_review_enabled`, `node_repl_auto_review_required`, `node_repl_disabled`, `turn_started_at_unix_ms`, `analytics_enabled`, `client_type` (`"extension"`), `in_space`, `model` (`"gpt-6.2-sol"`), `reasoning_effort` (`"high"`), `source` (`"codex"`), `workspace_kind` (`"project"`).
+- `chatgpt-account-id`, `authorization`, `cookie` (all sent; omitted).
+- **101 response headers of note:** `x-codex-websocket-max-message-bytes: 134217728`, `x-models-etag`, `x-oai-request-id`, `x-openai-proxy-wasm: v0.1`.
+- **Plugin GET requests** also send `oai-product-sku: codex`, `accept: */*`, `accept-encoding: zstd,gzip`.
+- **Diff vs `config.json`:** `config.json` had `unknown (VS Code; 26.1120.50957)`. The `vscode/1.143.1` terminal segment in this capture was a shell-relaunch artifact (`TERM_PROGRAM=vscode`, `TERM_PROGRAM_VERSION=1.143.1` inherited from AIDA's shell when restarting `Code.exe`), analogous to Mac's `Apple_Terminal/455.1`; a normally launched VS Code sends `unknown`, so `config.json` keeps `unknown (VS Code; 26.1120.50957)`.
+
+---
+
+### Antigravity IDE (`Antigravity IDE 1.107.0` / `ideVersion 2.8.0`)
+
+`Antigravity IDE.exe` spawns `C:\Users\user\.gemini\bin\agy.exe --hub --hub-port=... --app_data_dir=antigravity`, which handles all Google API calls.
+
+#### Observed endpoints and `User-Agent`
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `POST /v1internal:streamGenerateContent?alt=sse` | `daily-cloudcode-pa.googleapis.com` | 200 | `antigravity/hub/2.35.1 (aidev_client; os_type=windows; arch=amd64; cl=1029496841)` |
+| `GET /v1internal/cascadeNuxes?page_size=1000` | `daily-cloudcode-pa.googleapis.com` | 200 | `antigravity/hub/2.35.1 (aidev_client; os_type=windows; arch=amd64; cl=1029496841)` |
+| `GET /v1alpha:fetchConfig` | `aicode.googleapis.com` | 200 | `antigravity/hub/2.35.1 (aidev_client; os_type=windows; arch=amd64; cl=1029496841)` |
+
+#### Headers & `streamGenerateContent` payload shape
+- **Request headers:** `Authorization: Bearer <redacted>`, `Content-Type: application/json`, `Accept-Encoding: gzip`, `User-Agent: antigravity/hub/2.35.1 (aidev_client; os_type=windows; arch=amd64; cl=1029496841)` (no `x-goog-api-client`).
+- **Top-level body keys:** `project` (`"aicode-consumers"`), `requestId` (`"agent/<cascade_id>/<unix_ms>/<trajectory_id>/25"`), `model` (`"gemini-4-carbon-high"`), `userAgent` (`"antigravity"`), `requestType` (`"agent"`), `request`.
+- **`request` keys:** `contents`, `systemInstruction` (`role: "user"`, 1 part), `tools`, `labels`, `generationConfig` (`{"maxOutputTokens": 262144, "thinkingConfig": {"includeThoughts": true, "thinkingLevel": "HIGH"}}`), `sessionId`.
+- **Observed `request.labels`:** `cascade_id`, `root_cascade_id`, `trajectory_id`, `request_id` (`"<trajectory_id>-10"`), `last_step_index` (`"24"`), `last_execution_id` (`<uuid>`), `model_enum` (`"MODEL_PLACEHOLDER_M427"`), `used_claude` (`"false"`), `used_claude_conservative` (`"false"`), `used_non_gemini_model` (`"false"`).
+- **Diff vs `config.json`:** `config.json` had `antigravity/hub/2.35.2 ... cl=1030252320`; the installed IDE's hub process on this machine sent `2.35.1` (`cl=1029496841`).
+
+---
+
+### Antigravity CLI (`C:\Users\user\.gemini\bin\agy.exe` `1.5.18`)
+
+#### Observed endpoints and `User-Agent`
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `POST /v1internal:loadCodeAssist` (`{"metadata":{"ideType":"ANTIGRAVITY"}}`) | `daily-cloudcode-pa.googleapis.com` | 200 | `antigravity/cli/1.5.18 (aidev_client; os_type=windows; arch=amd64; cl=1030252320; auth_method=consumer)` |
+| `POST /v1internal:fetchAdminControls` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:fetchUserInfo` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:retrieveUserQuotaSummary` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:fetchAvailableModels` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:listExperiments` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:writeTrajectoryAcls` (`{"trajectoryId":"<uuid>"}`) | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `POST /v1internal:streamGenerateContent?alt=sse` | `daily-cloudcode-pa.googleapis.com` | 200 | same |
+| `GET /v1alpha:fetchConfig` | `aicode.googleapis.com` | 200 | same |
+| `GET /v1alpha:fetchLicenses` | `aicode.googleapis.com` | 200 | same |
+
+#### Headers & `streamGenerateContent` payload shape
+- **Request headers:** `Authorization: Bearer <redacted>`, `Content-Type: application/json`, `Accept-Encoding: gzip`, `User-Agent: antigravity/cli/1.5.18 (aidev_client; os_type=windows; arch=amd64; cl=1030252320; auth_method=consumer)` (no `x-goog-api-client`).
+- **Top-level body keys:** `project` (`"aicode-consumers"`), `requestId` (`"agent/<cascade_id>/<unix_ms>/<trajectory_id>/1"`), `model` (`"gemini-4-neon-high"`), `userAgent` (`"antigravity"`), `requestType` (`"agent"`), `request`.
+- **`request` keys:** `contents`, `systemInstruction` (`role: "user"`, 1 part), `tools`, `labels`, `generationConfig` (`{"maxOutputTokens": 262144, "thinkingConfig": {"includeThoughts": true, "thinkingLevel": "HIGH"}}`), `sessionId`.
+- **Observed `request.labels` (turn 1):** `cascade_id`, `root_cascade_id`, `trajectory_id`, `request_id` (`"<trajectory_id>-0"`), `last_step_index` (`"0"`), `model_enum` (`"MODEL_PLACEHOLDER_M532"`), `trajectory_source` (`"CORTEX_TRAJECTORY_SOURCE_CLI"`), `used_claude` (`"false"`), `used_claude_conservative` (`"false"`), `used_non_gemini_model` (`"false"`).
+- **Diff vs `config.json`:** `1.5.8` → `1.5.18`, and the string now includes `cl=1030252320;` before `auth_method=consumer` (matching `cl=1030252320` in `config.json`'s `antigravity` entry).
+
 ## Latest capture: 2026-11-26 — macOS: Claude Code 2.1.330, Codex 0.171.0-alpha.13.2, Antigravity `hub/2.35.2`
 
 The first captures on a Mac (Darwin x86_64, macOS 15.7.9, VS Code 1.148.0), run under the plan below. The versions were then applied to `config.json`, the compiled floors and the tests (D494; see *What was applied* at the end). The stored records were not touched: Refresh writes them.

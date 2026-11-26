@@ -23,7 +23,7 @@ const HAIKU = 'claude-haiku-4-5-20251001';
 // user message whatever the model. It is derived from that message, by a
 // formula not yet known, and the backend has accepted a fixed one so far (D275).
 export const CLAUDE_BILLING_HEADER =
-  'x-anthropic-billing-header: cc_version=2.1.330.047; cc_entrypoint=claude-vscode;';
+  'x-anthropic-billing-header: cc_version=2.1.332.caf; cc_entrypoint=claude-vscode;';
 
 const CLAUDE_ALIASES = {
   fable: 'claude-fable-5-1',

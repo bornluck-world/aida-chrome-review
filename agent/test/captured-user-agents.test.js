@@ -35,8 +35,8 @@ test('Codex on a Mac names the macOS version, not the Darwin kernel', () => {
   assert.equal(osVersion({ platform: 'win32', read: () => { throw new Error('read'); } }).length > 0, true);
 });
 
-test('Claude Code 2.1.330 with no extension installed falls back to the captured header', () => {
-  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)');
+test('Claude Code 2.1.332 with no extension installed falls back to the captured header', () => {
+  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)');
 });
 
 /* ---------- D275: the 2026-10-06 captures ---------- */

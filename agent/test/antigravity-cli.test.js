@@ -52,6 +52,11 @@ test('the header is the one the CLI sends, version and build as captured', () =>
   );
   assert.equal(cliUserAgent({ userAgent: 'stated/1' }), 'stated/1', 'a stated header wins');
   assert.equal(CLI_BUILDS['1.4.7'], 1006008713);
+  assert.equal(CLI_BUILDS['1.5.18'], 1030252320);
+  assert.equal(
+    cliUserAgent({ platform: 'win32', arch: 'x64', version: '1.5.18' }),
+    'antigravity/cli/1.5.18 (aidev_client; os_type=windows; arch=amd64; cl=1030252320; auth_method=consumer)',
+  );
 });
 
 test('the version is asked of the installed agy, and the floor answers when there is none', () => {
@@ -63,6 +68,7 @@ test('the version is asked of the installed agy, and the floor answers when ther
   assert.equal(cliVersion({ paths: ['/agy'], exists: () => true, run: () => { throw new Error('no'); } }), null);
   const win = cliPaths({ platform: 'win32', env: { LOCALAPPDATA: 'C:\\L' }, home: 'C:\\H' });
   assert.equal(win[0], join('C:\\L', 'agy', 'bin', 'agy.exe'));
+  assert.equal(win[1], join('C:\\H', '.gemini', 'bin', 'agy.exe'));
   assert.equal(cliPaths({ platform: 'win32', env: {}, cliPath: 'X:\\agy.exe' })[0], 'X:\\agy.exe', 'a stated path first');
 });
 

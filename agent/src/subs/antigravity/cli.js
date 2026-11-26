@@ -28,7 +28,7 @@ import { goPlatform, goArch, claimedVersion } from './constants.js';
 export const CLI_ID = 'antigravity-cli';
 
 /** The version the capture was taken from: the CLI's floor. */
-export const CLI_MIN_VERSION = '1.4.7';
+export const CLI_MIN_VERSION = '1.5.18';
 
 /**
  * The build number each version sends as `cl=`, as captured. A version not
@@ -36,14 +36,14 @@ export const CLI_MIN_VERSION = '1.4.7';
  * which carries none, is answered, and a number paired with the wrong version
  * is a claim nothing made.
  */
-export const CLI_BUILDS = { '1.4.7': 1006008713 };
+export const CLI_BUILDS = { '1.4.7': 1006008713, '1.5.18': 1030252320 };
 
 /** Where `agy` is installed, in the order looked at; a stated `cliPath` first. */
 export function cliPaths({ platform = process.platform, env = process.env, home = homedir(), cliPath = null } = {}) {
   const found = cliPath ? [cliPath] : [];
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA || join(home, 'AppData', 'Local');
-    found.push(join(local, 'agy', 'bin', 'agy.exe'));
+    found.push(join(local, 'agy', 'bin', 'agy.exe'), join(home, '.gemini', 'bin', 'agy.exe'));
   } else {
     found.push(join(home, '.local', 'bin', 'agy'), '/usr/local/bin/agy', '/opt/homebrew/bin/agy');
   }

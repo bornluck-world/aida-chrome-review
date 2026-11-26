@@ -498,6 +498,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D496](#d496) | Add account always lists all four subscriptions with their accounts and the `#mN` it adds next (`next` on `/subs`), greyed with why when `#m1` is signed out or nine are taken; every account has an Enabled box (`disabled: true` in its record, `PUT /subs/:id/enabled`), and a disabled one is not offered in any picker while a chat already on it still sends | 2026-11-26 |
 | [D500](#d500) | **Renew**, between a conversation's name and its arrow, gives it a new upstream id by its model's provider: a new `trajectoryId` on Antigravity and the Antigravity CLI (subs and their `#mN` accounts), a new `promptCacheKey` on Codex and an OpenAI key. Off, saying why, for a provider that sends neither | 2026-11-27 |
 | [D501](#d501) | Renew on an OpenRouter chat (its key, or an API endpoint at `openrouter.ai`) gives it a new `session_id`, kept as `routerSessionId`; until then the conversation's id is sent, as before | 2026-11-27 |
+| [D502](#d502) | Headers updated to the 2026-11-27 Windows captures: Claude Code `2.1.332` (`agent-sdk/0.3.332`, billing `cc_version=2.1.332.caf`, `authUserAgent` `axios/1.15.2`), Antigravity CLI `1.5.18` (`cl=1030252320`, `.gemini/bin/agy.exe` added to Windows `cliPaths`); Codex `0.171.0-alpha.13.2` / `26.1120.50957` and Antigravity IDE `hub/2.35.2` kept | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27968,3 +27969,28 @@ Checked:
 - Full agent suite: 2,900 passing; the 2 failing (`sessions.test.js` "none
   of it reaches a provider", `sub-swap.test.js`) failed before.
 - Not tried live.
+
+## D502
+
+**Headers from the 2026-11-27 Windows captures — 2026-11-27**
+
+Asked: re-check all four `config.json` `subs` clients (`claude`, `codex`,
+`antigravity`, `antigravity-cli`) on Windows 10 (`10.0.19045`, x64) with
+`proxy/capture.mjs` and update `config.json` and related constants
+(`docs/user-agent-findings.md`, *Latest capture: 2026-11-27*).
+
+| | Captured | In `config.json` after |
+| --- | --- | --- |
+| Claude Code `2.1.332` | `claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)`, billing `cc_version=2.1.332.caf; cc_entrypoint=claude-vscode;`, `axios/1.15.2` | Updated to `2.1.332` / `0.3.332` / `.caf` |
+| Antigravity CLI `1.5.18` | `antigravity/cli/1.5.18 (aidev_client; os_type=windows; arch=amd64; cl=1030252320; auth_method=consumer)` | Updated to `1.5.18` with `cl=1030252320` |
+| Codex `26.1120.50957` | `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) vscode/1.143.1 (VS Code; 26.1120.50957)` | Kept `unknown` (`vscode/1.143.1` came from inherited `TERM_PROGRAM`) |
+| Antigravity IDE `2.8.0` | `antigravity/hub/2.35.1 (aidev_client; os_type=windows; arch=amd64; cl=1029496841)` | Kept `hub/2.35.2` (`cl=1030252320` from D494, matching `agy` `1.5.18`) |
+
+- **`agent/src/subs/antigravity/cli.js`:** `CLI_MIN_VERSION` `'1.5.18'`,
+  `CLI_BUILDS` adds `'1.5.18': 1030252320`, and `cliPaths()` on Windows also
+  checks `%USERPROFILE%\.gemini\bin\agy.exe` after `%LOCALAPPDATA%\agy\bin\agy.exe`.
+- **Floors:** `FALLBACK.claude` `'2.1.332'` and the Claude fallback header
+  (`extension-version.js`); `CLAUDE_BILLING_HEADER` `2.1.332.caf`
+  (`providers/claude.js`).
+- **Tests:** updated `antigravity-cli.test.js`, `captured-user-agents.test.js`,
+  `extension-version.test.js` and `subs-codex-claude.test.js`.
