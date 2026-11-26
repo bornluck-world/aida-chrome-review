@@ -6508,10 +6508,13 @@ function shownCard(file, id, { covered = false } = {}) {
 
   const head = document.createElement('div');
   head.className = 'shown-head';
+  // A picture readied by a bare file name kept that name as its path until
+  // D485; where it was found is its full path.
+  const fullPath = /^([A-Za-z]:[\\/]|[\\/])/.test(file.path) || typeof file.real !== 'string' ? file.path : file.real;
   const name = document.createElement('strong');
   name.className = 'shown-name';
   name.textContent = file.name ?? file.path;
-  name.title = file.path;
+  name.title = fullPath;
   const facts = document.createElement('span');
   facts.className = 'shown-facts';
   facts.textContent = shownFacts(file);
@@ -6555,7 +6558,7 @@ function shownCard(file, id, { covered = false } = {}) {
     return b;
   };
   const copy = act('Copy path', 'Copy its full path on this machine', async (b) => {
-    flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');
+    flash(b, (await copyText(fullPath)) ? 'Copied' : 'Copy blocked');
   });
   acts.append(copy);
   foot.append(tick, acts);

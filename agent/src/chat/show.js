@@ -314,8 +314,14 @@ export function shownRecord(ctx, sessionId, path) {
 export async function reachShown(record, home) {
   let real;
   let info;
+  // `ready_images` takes a bare file name, found in the chat's working
+  // folder, and kept that name as the path until D485: read against the
+  // agent's own folder, it was never there. Such a record is checked at the
+  // real path it was found at.
+  const where = isAbsolute(record.path) ? record.path : record.real;
   try {
-    real = await realpath(record.path);
+    if (typeof where !== 'string' || !isAbsolute(where)) throw new Error('no path');
+    real = await realpath(where);
     info = await stat(real);
   } catch {
     return { unloaded: 'It is no longer there: moved or deleted.' };

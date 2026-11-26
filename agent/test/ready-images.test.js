@@ -126,7 +126,7 @@ test('sends an upload, an attached picture and the working folder\'s, whole, in 
   assert.deepEqual(r.shown.files.map((f) => [f.path, f.kind, f.seen, f.real]), [
     [upload, 'image', true, realpathSync(upload)],
     [join(elsewhere, 'photo.png'), 'image', true, realpathSync(join(elsewhere, 'photo.png'))],
-    ['chart.png', 'image', true, realpathSync(join(work, 'chart.png'))],
+    [realpathSync(join(work, 'chart.png')), 'image', true, realpathSync(join(work, 'chart.png'))],
   ]);
   assert.equal(r.shown.files[0].name, 'receipt.png', 'an upload by its own name, not the stored one');
   assert.equal(r.shown.files[2].name, 'chart.png');
@@ -277,4 +277,33 @@ test('the Tools tab says whether ready_images is offered, and why not; the card\
   assert.equal(row({ id: 'other', ready: { offered: true } }).children[0].checked, false, 'another chat\'s answer is not this one\'s');
   assert.match(panelJs, /host\.append\(showToolRow\(\)\);\n {2}host\.append\(readyToolRow\(\)\);/);
   assert.match(panelJs, /seen\.title = 'Sent to the model with this tool call, for that turn only\./);
+});
+
+test('a picture readied by a bare name keeps its full path on its card, and one kept by its name alone still loads (D485)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const { home, work } = place(t);
+  const r = await readyImages({ input: { paths: ['chart.png'] }, home, provider: { type: 'claude' }, workdir: work });
+  const full = realpathSync(join(work, 'chart.png'));
+  assert.equal(r.shown.files[0].path, full, 'where it was found, not the name asked');
+  assert.equal(r.images[0].path, 'chart.png', 'the model is answered by the name it asked');
+
+  // As kept before D485: the name alone as the path, the real path beside it.
+  const old = { ...r.shown.files[0], path: 'chart.png' };
+  const chat = agent.ctx.sessions.create({ title: 'x' });
+  agent.ctx.sessions.update(chat.id, {
+    messages: [{ id: 'm', role: 'assistant', content: 'x', tools: [{ command: 'ready_images {}', shown: { files: [old, { ...old, path: 'gone.png', real: join(work, 'gone.png') }] } }] }],
+  });
+  const preview = (path) => agent.fetch(`/sessions/${chat.id}/shown/preview`, { method: 'POST', headers: auth, body: JSON.stringify({ path }) });
+  const got = await preview('chart.png');
+  assert.equal(got.status, 200, 'read at the real path it was found at, not against the agent\'s folder');
+  assert.ok(Buffer.from((await got.json()).data, 'base64').equals(png(60, 20)));
+  const gone = await preview('gone.png');
+  assert.equal(gone.status, 404);
+  assert.match((await gone.json()).detail, /moved or deleted/);
+
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.ok(panelJs.includes(String.raw`const fullPath = /^([A-Za-z]:[\\/]|[\\/])/.test(file.path) || typeof file.real !== 'string' ? file.path : file.real;`));
+  assert.match(panelJs, /copyText\(fullPath\)/);
 });

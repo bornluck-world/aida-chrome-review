@@ -1,4 +1,5 @@
 import { readFile, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 
 import { imageTypeOf, pictureFinder } from './images.js';
 import { imageDimensions } from './image-dims.js';
@@ -142,7 +143,9 @@ export async function readyImages({ input, home, provider = null, workdir = null
   })), { sessionId });
   const files = sent.map((f) => ({
     // The name it is known by: an upload's own, not the name it was stored under.
-    path: f.path, real: f.real, name: nameOf(f.real, f.origin, home), kind: 'image', mediaType: f.mediaType, bytes: f.bytes.length, at: f.at,
+    // The card's path is where it was found when it was asked for by a bare
+    // name (D485): a name alone was read against the agent's folder later.
+    path: isAbsolute(f.path) ? f.path : f.real, real: f.real, name: nameOf(f.real, f.origin, home), kind: 'image', mediaType: f.mediaType, bytes: f.bytes.length, at: f.at,
     ...(f.dims ? { width: f.dims.width, height: f.dims.height } : {}),
     seen: true,
   }));
@@ -150,7 +153,8 @@ export async function readyImages({ input, home, provider = null, workdir = null
     images: sent.map((f) => ({ path: f.path, mediaType: f.mediaType, data: f.bytes.toString('base64') })),
     payload: {
       status: 'sent',
-      sent: files.map(({ path, bytes, width, height }) => ({ path, bytes, ...(width ? { width, height } : {}) })),
+      // By the name it asked for, as `images` are.
+      sent: files.map(({ bytes, width, height }, i) => ({ path: sent[i].path, bytes, ...(width ? { width, height } : {}) })),
       ...(notSent.length ? { notSent } : {}),
       detail: 'The pictures in `sent` come with this result, in that order, for this turn only: look at them now. '
         + 'Later turns have only their paths. The user sees them in the chat.',

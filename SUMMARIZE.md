@@ -481,6 +481,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
 | [D484](#d484) | A button that says "Copied" for a moment gives its name back even when pressed again while it said so; it used to say "Copied" for good | 2026-11-27 |
+| [D485](#d485) | A picture the model readied by its file name ("Ready for the model") no longer says it was moved or deleted: its card keeps the full path it was found at, and one kept by its name alone is read there | 2026-11-27 |
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
@@ -27818,4 +27819,42 @@ Checked:
   still says it until 1.2 s after that press, then gives the name back; a
   later flash starts from the name again.
 - `shown-files-ui.test.js`, `chat-ui.test.js` pass.
+- Not tried live.
+
+## D485
+
+**"Ready for the model" pictures said they were moved or deleted.** 2026-11-27.
+
+Seen in a conversation where the model readied seven pictures from its
+working folder by their file names: every card, once it loaded, said "Not
+available — It is no longer there: moved or deleted.", though the files were
+where they had been found.
+
+`ready_images` (D429) takes a bare file name and finds it in the chat's
+working folder (`pictureFinder`), but kept the name as asked as the card's
+`path`, with the real path beside it. A card's bytes are read through
+`reachShown` (chat/show.js), which resolved `path` again: a bare name,
+against the agent's own folder, where it never was. `show_files` was never
+hit, as it takes absolute paths only.
+
+- **New cards** (`readyImages`): a picture asked for by a bare name keeps the
+  full path it was found at as its card's `path`. The model is still answered
+  by the name it asked for (`images`, `payload.sent`).
+- **Cards already kept by a name alone** (`reachShown`): checked at the real
+  path they were found at, with the same checks as before (it resolves to
+  that same real path, is a file, is not in the agent's folder). One that is
+  really gone still says so.
+- **The card** (`shownCard`, panel.js): Copy path and the name's tooltip give
+  the full path, also for a card kept by a name alone.
+
+Checked:
+- `ready-images.test.js`: a picture readied by a bare name has its full path
+  on its card and its name in the model's answer; a card kept the old way is
+  read through `/sessions/:id/shown/preview`, and one whose file is gone
+  still says moved or deleted; the panel's full path. The D429 test now
+  expects the full path on the working folder's card.
+- `show-files.test.js`, `shown-files-ui.test.js`, `house-tools.test.js` pass.
+- Full agent suite: 2,893 passing, 4 failing; the two scheduler ones pass
+  alone, and `sessions.test.js` ("none of it reaches a provider") and
+  `sub-swap.test.js` fail the same without this change.
 - Not tried live.
