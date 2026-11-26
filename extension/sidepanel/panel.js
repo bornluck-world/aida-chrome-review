@@ -11200,6 +11200,9 @@ async function refreshLive() {
     const turnState = reconcileOpenTurn();
     liveNote(`This conversation: ${turnState}`);
     if (turnState.startsWith('ended')) await syncOpenSession({ now: true });
+    // Accounts copied into `.aida/subs/` or deleted there by hand (D495),
+    // before the models are read, so a copied one is in the picker now.
+    await rescanAccounts();
     // Then everything else on screen another device or the agent may have
     // moved: the models, this conversation's settings, commands its finished
     // turns left running, and whichever tab is showing (D309).
@@ -11215,6 +11218,30 @@ async function refreshLive() {
     // in which case the next frame moves the mark without another press.
     renderLiveMark(socketAlive() ? 'live' : livePort ? 'connecting' : 'off');
   }
+}
+
+/**
+ * Ask the agent to look in `.aida/subs/` again (D495), for the mark's press.
+ *
+ * An account past the first is built when the agent starts or when it is
+ * signed into here; a record copied in from another PC was neither, so its
+ * card showed its ticks and the picker did not offer it. The agent now builds
+ * what has a record and forgets what has none, and says which, for the
+ * balloon. The model list is read straight after, by `refreshOnScreen`.
+ */
+async function rescanAccounts() {
+  const res = await send(MSG.PROVIDERS_RESCAN, {});
+  if (!res?.ok) {
+    liveNote(`Accounts: could not look again: ${res?.error ?? 'no answer'}`);
+    return;
+  }
+  const named = (list) => list.map((a) => `${a.handle} (${a.id})`).join(', ');
+  const { added = [], dropped = [] } = res.data ?? {};
+  const changes = [
+    ...(added.length ? [`picked up ${named(added)}`] : []),
+    ...(dropped.length ? [`dropped ${named(dropped)}`] : []),
+  ];
+  liveNote(`Accounts: ${changes.join('; ') || 'none new'}`);
 }
 
 /**

@@ -60,6 +60,8 @@ function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch }
     // This conversation's turn, made to agree with the agent (D309); its own
     // cases are in refresh-turn.test.js.
     reconcileOpenTurn: () => { calls.push(['reconcileOpenTurn']); return stubs.turnState ?? 'idle'; },
+    // Accounts copied in by hand (D495); its own cases are below.
+    rescanAccounts: async () => { calls.push(['rescanAccounts']); },
     refreshOnScreen: async () => { calls.push(['refreshOnScreen']); return ['models']; },
     refreshOpenMeta: async () => { calls.push(['refreshOpenMeta']); return { model: 'p / m', compacting: false }; },
     syncChatBar: () => calls.push(['syncChatBar']),
@@ -69,7 +71,7 @@ function panel({ alive = false, port = {}, session = { id: 's1' }, poke, watch }
   };
   const made = new Function(
     'stubs', 'busyPeek',
-    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, reconcileOpenTurn, refreshOnScreen, refreshOpenMeta, syncChatBar, liveNote, liveWhich, MSG } = stubs;
+    `const { startLive, send, syncOpenSession, refreshLiveTurns, loadSessions, reconcileOpenTurn, rescanAccounts, refreshOnScreen, refreshOpenMeta, syncChatBar, liveNote, liveWhich, MSG } = stubs;
      const session = stubs.session;
      const sessionList = [{ id: 's1' }, { id: 's2' }];
      const livePort = stubs.port;
@@ -88,7 +90,7 @@ test('a press revives the port, checks the socket, re-asserts the room, then cat
   const { refreshLive, calls } = panel();
   await refreshLive();
 
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen', 'syncChatBar']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'rescanAccounts', 'refreshOnScreen', 'syncChatBar']);
   // The port first: the two after it are messages to the worker, and a worker
   // Chrome has collected has to be woken before it can be asked anything.
   assert.equal(calls[1][1], 'aida/livePoke');
@@ -175,7 +177,7 @@ test('a conversation has to be open before there is a room to ask for', async ()
 
   // No room to ask for — but the list is still read, and reading it is what
   // opens a conversation when none is (D259).
-  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'refreshOnScreen', 'syncChatBar']);
+  assert.deepEqual(kinds(calls), ['startLive', 'send', 'refreshLiveTurns', 'loadSessions', 'refreshOpenMeta', 'syncOpenSession', 'reconcileOpenTurn', 'rescanAccounts', 'refreshOnScreen', 'syncChatBar']);
   assert.equal(calls[1][1], 'aida/livePoke');
 });
 
@@ -219,6 +221,62 @@ test('nothing rotates the live mark, and no rule is left behind that would', () 
   for (const rule of panelCss.match(/\.live-mark[^{]*\{[^}]*\}/gs) ?? []) {
     assert.doesNotMatch(rule, /rotate|animation/, rule);
   }
+});
+
+/* ---------- D495: accounts copied into .aida/subs/ by hand ---------- */
+
+function liftRescan(answer) {
+  const notes = [];
+  const sent = [];
+  const run = new Function('stubs', `
+    const MSG = { PROVIDERS_RESCAN: 'aida/providersRescan' };
+    const send = async (kind, body) => { stubs.sent.push([kind, body]); return stubs.answer; };
+    const liveNote = (t) => stubs.notes.push(t);
+    ${source('rescanAccounts')}
+    return rescanAccounts;
+  `)({ answer, notes, sent });
+  return { run, notes, sent };
+}
+
+test('the press asks the agent to look for accounts before the models are read (D495)', async () => {
+  const { run, notes, sent } = liftRescan({ ok: true, data: {
+    added: [{ id: 'antigravity-cli-2', handle: '#m2' }, { id: 'codex-3', handle: '#m3' }],
+    dropped: [{ id: 'claude-2', handle: '#m2' }],
+  } });
+  await run();
+  assert.deepEqual(sent, [['aida/providersRescan', {}]]);
+  assert.deepEqual(notes, ['Accounts: picked up #m2 (antigravity-cli-2), #m3 (codex-3); dropped #m2 (claude-2)']);
+
+  // Before refreshOnScreen, which is what reads /providers for the picker.
+  const body = source('refreshLive');
+  assert.ok(body.indexOf('await rescanAccounts();') > 0);
+  assert.ok(body.indexOf('await rescanAccounts();') < body.indexOf('refreshOnScreen()'));
+  assert.match(panelJs, /PROVIDERS_RESCAN/);
+  // Wired through to the route, as a POST: it changes what the agent offers.
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(client, /export async function rescanProviders\(\) \{\n {2}return request\('\/providers\/rescan', \{ method: 'POST' \}\);/);
+  assert.match(messages, /PROVIDERS_RESCAN: 'aida\/providersRescan',/);
+  assert.match(handlers, /\[MSG\.PROVIDERS_RESCAN\]: \(\) => agent\.rescanProviders\(\),/);
+});
+
+test('nothing new says so, and an agent that cannot look says why (D495)', async () => {
+  const quiet = liftRescan({ ok: true, data: { added: [], dropped: [] } });
+  await quiet.run();
+  assert.deepEqual(quiet.notes, ['Accounts: none new']);
+
+  const old = liftRescan({ ok: true, data: { added: [{ id: 'codex-2', handle: '#m2' }], dropped: [] } });
+  await old.run();
+  assert.deepEqual(old.notes, ['Accounts: picked up #m2 (codex-2)']);
+
+  const failed = liftRescan({ ok: false, error: 'agent_unreachable' });
+  await failed.run();
+  assert.deepEqual(failed.notes, ['Accounts: could not look again: agent_unreachable']);
+
+  const silent = liftRescan(undefined);
+  await silent.run();
+  assert.deepEqual(silent.notes, ['Accounts: could not look again: no answer']);
 });
 
 /* ---------- D449: the model, the compaction and the picker, whatever was seen ---------- */

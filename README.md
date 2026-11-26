@@ -1392,6 +1392,10 @@ connection, asks again to watch this conversation, and reloads:
   whether it's being compacted, taking the agent's word over what the panel
   last saw ([D449](SUMMARIZE.md#d449));
 - the transcript and its running turn;
+- the accounts in `.aida/subs/`: an `#m2`…`#m9` record copied in from
+  another PC is offered in the model picker with its ticks, and one deleted
+  there is no longer offered, without restarting the agent. The hover log
+  says which it picked up ([D495](SUMMARIZE.md#d495));
 - the models, this chat's settings, and the tab on screen, Settings
   included;
 - the bar under the chat: Compact or Stop, and Send.

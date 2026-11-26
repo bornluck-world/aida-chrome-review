@@ -18,6 +18,7 @@ import {
 import { selectedModels, setSelectedModels } from '../providers/selection.js';
 import { listKeys } from '../providers/api-keys.js';
 import { SUB_NAMES } from '../providers/index.js';
+import { accountHandle } from '../subs/accounts.js';
 import { log } from '../logger.js';
 
 /**
@@ -116,6 +117,23 @@ export function providerRoutes(ctx) {
    * (D253): the edit form has no key field — the key is changed from its own
    * dialog — and editing the URL or the model still deserves a Test.
    */
+  /**
+   * Look in `.aida/subs/` again for accounts past the first (D495): one whose
+   * record was copied in is offered, one whose record was deleted is not. The
+   * Live mark's press asks this before it reads `/providers`, so a copied
+   * account's models are in the picker without a restart. Ids and handles
+   * only — nothing from the records.
+   */
+  router.post('/providers/rescan', (req, res) => {
+    const { added, dropped } = ctx.providers.adoptAccounts();
+    // A record that comes back later is read afresh, not through a token
+    // cached for the one that left.
+    for (const id of dropped) ctx.subs?.get?.(id)?.auth?.forgetAccess?.({ home: ctx.config.home, account: id });
+    if (added.length || dropped.length) log.info('accounts_rescanned', { added, dropped });
+    const named = (ids) => ids.map((id) => ({ id, handle: accountHandle(id) }));
+    res.json({ added: named(added), dropped: named(dropped) });
+  });
+
   router.post('/endpoints/test', async (req, res) => {
     const typed = typeof req.body?.key === 'string' ? req.body.key.trim() : '';
     const stored = !typed && isEndpoint(req.body?.name) ? providerKey(req.body.name, 'openai-compat') : null;

@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Live mark picks up copied account records — 2026-11-26
+
+Settled in [D495](SUMMARIZE.md#d495). Pressing the Live mark has the agent
+look in `.aida/subs/` again, so an `#m2`…`#m9` record copied in by hand is in
+the model picker with its ticks without a restart. Not tried live yet.
+
 ### Refetch on a Mac reads the Keychain — 2026-11-26
 
 Settled in [D492](SUMMARIZE.md#d492). Claude Code keeps its Mac sign-in in

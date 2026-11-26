@@ -12,6 +12,8 @@ import { providerKey, keySource } from './keys.js';
 import { listKeys, readKey, isKeyId, KEY_TYPE, GOOGLE_KEY_TYPE, OPENROUTER_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
 import { createOpenRouterKeyProvider } from './openrouter-key.js';
 import { aidaHome } from '../config.js';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 /**
  * The subscriptions, whose provider name *is* their type.
@@ -167,6 +169,49 @@ export function createRegistry(config) {
     }
   }
 
+  /** Stop offering a provider, disposing of what it holds. */
+  function forget(name) {
+    const previous = providers.get(name);
+    if (previous && typeof previous.dispose === 'function') {
+      Promise.resolve(previous.dispose()).catch(() => {});
+    }
+    providers.delete(name);
+    broken.delete(name);
+  }
+
+  /**
+   * Agree with `.aida/subs/` about which accounts past the first exist (D495).
+   *
+   * They are built at startup and on a sign-in from the panel, and nothing
+   * else looked again — so a record copied in by hand, from another PC, had
+   * its ticks shown on its card and no place in the model picker until the
+   * agent restarted. This builds every account with a record that is not
+   * built, and forgets every one whose record file is gone.
+   *
+   * Gone means no file, not a file that will not parse: a record the agent is
+   * half-way through writing from another process must not take its account
+   * out of the picker. `#m1` is a configured provider and never touched here.
+   */
+  function adoptAccounts() {
+    const added = [];
+    const dropped = [];
+    for (const type of SUB_NAMES) {
+      for (const name of extraAccounts(type, config.home ? { home: config.home } : {})) {
+        if (providers.has(name)) continue;
+        build(name);
+        added.push(name);
+      }
+    }
+    const subsDir = join(config.home ?? aidaHome(), 'subs');
+    // A subscription's factory does not throw, so an account is never in `broken`.
+    for (const name of [...providers.keys()]) {
+      if (!isSubAccount(name) || existsSync(join(subsDir, `${name}.json`))) continue;
+      forget(name);
+      dropped.push(name);
+    }
+    return { added, dropped };
+  }
+
   for (const name of Object.keys(config.providers ?? {})) build(name);
   // Every signed-in account past the first, as a provider of its type.
   for (const type of SUB_NAMES) {
@@ -245,14 +290,8 @@ export function createRegistry(config) {
      * broken, and a removed endpoint listed forever as `unknown_provider` would
      * be a ghost row nobody can clear.
      */
-    forget(name) {
-      const previous = providers.get(name);
-      if (previous && typeof previous.dispose === 'function') {
-        Promise.resolve(previous.dispose()).catch(() => {});
-      }
-      providers.delete(name);
-      broken.delete(name);
-    },
+    forget,
+    adoptAccounts,
     /** Whether a provider currently has a key, and where it came from. Never the key. */
     keyStatus(name) {
       const entry = config.providers?.[name];

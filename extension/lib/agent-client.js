@@ -274,6 +274,11 @@ export async function subSwap(id) {
   return request(`/subs/${encodeURIComponent(id)}/swap`, { method: 'POST' });
 }
 
+/** Have the agent look in `.aida/subs/` again for accounts copied in or deleted (D495). */
+export async function rescanProviders() {
+  return request('/providers/rescan', { method: 'POST' });
+}
+
 /** Drop the agent's in-memory token, so the next request reads the saved file again. */
 export async function subReload(id) {
   return request(`/subs/${encodeURIComponent(id)}/reload`, { method: 'POST' });

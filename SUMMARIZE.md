@@ -491,6 +491,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D492](#d492) | Refetch on a Mac reads Claude Code's sign-in from the login Keychain (`Claude Code-credentials`, with `security`, read only) where there is no `~/.claude/.credentials.json`, and Claude's address from `~/.claude.json`; the real Keychain is never asked under `node --test` or with a HOME that is not the user's own | 2026-11-26 |
 | [D493](#d493) | Traffic capture runs on macOS: the CA is trusted in the login keychain (user domain) and removed by its SHA-1 with its trust setting; Windows keeps `certutil -user` | 2026-11-26 |
 | [D494](#d494) | Headers updated to the 2026-11-26 macOS captures: Claude Code `2.1.330` (billing `.047`), Codex `0.171.0-alpha.13.2` / `26.1120.50957`, Antigravity IDE `hub/2.35.2` `cl=1030252320`; Codex on a Mac names the macOS version, not the Darwin kernel's | 2026-11-26 |
+| [D495](#d495) | Pressing the Live mark has the agent look in `.aida/subs/` again: an `#m2`…`#m9` record copied in by hand is built as a provider, so the model picker offers it with its ticks without a restart, and one whose file is gone is forgotten (`POST /providers/rescan`) | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27676,3 +27677,55 @@ has. 208 pass in those files. The full suite has 4 failures (`auth`,
 `config`, `relay`, `sessions`) that fail the same way with this change
 stashed.
 
+## D495
+
+**The Live mark picks up account records copied in by hand — 2026-11-26**
+
+Asked: account records copied into `.aida/subs/` from the other PC showed
+their ticks on their Subs cards, and the model picker did not offer them;
+pressing the Live mark should bring them in, without restarting the agent.
+
+**Why it happened.** Ticks are read from the record on every request, so
+they were never stale. The account was missing: an account past the first
+([D344](#d344)) is a provider of its own, built when the agent starts and
+when it is signed into on its card, and nothing else looked again. The agent
+had started at 20:06:04 and `antigravity-cli-2.json` was written at 20:07.
+`#m1` is a configured provider, so a copied `#m1` record was always read.
+
+- **`registry.adoptAccounts()`** (`providers/index.js`) builds every account
+  past the first that has a record and is not built, and forgets every one
+  whose record file is gone. Gone is no file, not one that will not parse,
+  so a record half-way through being written keeps its account. `#m1` and
+  anything that is not an account are never dropped. `forget` is now one
+  function used by both.
+- **`POST /providers/rescan`** answers `{ added, dropped }` as ids and
+  handles, nothing from the records. A dropped account's cached access
+  token is forgotten too, so a record copied back is read afresh. It logs
+  `accounts_rescanned` when anything changed.
+- **The press** (`refreshLive`) calls `rescanAccounts()` straight before
+  `refreshOnScreen`, which reads `/providers` for the picker. The balloon
+  says `Accounts: picked up #m2 (antigravity-cli-2)`, `dropped …`,
+  `none new`, or why it could not look. `MSG.PROVIDERS_RESCAN`,
+  `rescanProviders()` and its worker handler carry it.
+- **Only on the press.** The panel's poll does not rescan.
+- **Removed as redundant:** a check that a build succeeded before reporting
+  it and a pass over `broken`, because a subscription's factory does not
+  throw.
+
+**Tests:** new `registry-adopt.test.js` (5) covers:
+- a record written after start is picked up, with its ticks as `models`, in
+  account order, and later tick changes show without a rebuild;
+- a second look rebuilds nothing;
+- a deleted record drops its account, while `#m1`, a half-written file and
+  a non-account provider stay;
+- a record with no token is not taken in;
+- the route, end to end through `/providers`, and the dropped account's
+  token being forgotten.
+
+`live-refresh.test.js` gains the step's place in the press, its balloon
+lines (including a failure and no answer) and the client, message and
+handler wiring. 1457 pass in the related files. Mutation: 24 mutants, all
+killed after one survivor (the client's `POST`) got an assertion.
+
+**Not tried live yet.** The agent restart that loads this also picks up the
+records already copied.
