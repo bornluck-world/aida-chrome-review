@@ -247,7 +247,11 @@ test('a failed compaction is logged and the next entry still runs', async (t) =>
   kit.scheduler.sendNow(a.id);
   kit.scheduler.sendNow(b.id);
   await kit.drain();
-  assert.equal(provider.sent.length, 2);
+  const turns = provider.sent.filter((m) => !m.some((c) => c.startsWith('<transcript>')));
+  assert.equal(turns.length, 2, 'both entries ran');
+  // The second no longer fits after the first (90 of 100): compacted first,
+  // under the hold its fire took (D490), which used to refuse it.
+  assert.equal(provider.sent.length - turns.length, 1, 'one summary, to fit');
 });
 
 test('the share: measured over a stated window, never a guessed one', () => {

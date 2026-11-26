@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Send that compacts first keeps the message — 2026-11-26
+
+Settled in [D490](SUMMARIZE.md#d490). Text alone goes to the queue, which
+compacts and sends it; with attachments the box is locked and the message is
+never sent into another conversation. What the queue sends is compacted to
+fit, and a scheduled prompt's fit now runs.
+
 ### A compaction survives the panel closing — 2026-11-26
 
 Settled in [D489](SUMMARIZE.md#d489). The panel's Compact is compacted and

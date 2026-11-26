@@ -491,15 +491,18 @@ export function nextPromptTokens(ctx, session) {
  * conversation as it is after, or as it was when nothing was needed or the
  * compaction could not be done (logged; the turn then says what the model
  * said).
+ *
+ * `held` (D490): the caller holds the conversation already (the queue's
+ * send, a scheduled prompt), so its own hold does not refuse the compaction.
  */
-export async function fitForModel(ctx, session, provider, model) {
+export async function fitForModel(ctx, session, provider, model, { held = false } = {}) {
   if (!session?.id || !provider) return session;
   const window = statedWindowFor(provider, model);
   if (!window) return session;
   const used = nextPromptTokens(ctx, session);
   if (used <= window * AUTO_COMPACT_AT) return session;
   log.info('compact_to_fit', { sessionId: session.id, provider: provider.name, model, used, window });
-  const done = await compactStoredSession(ctx, session.id, { provider: provider.name, model });
+  const done = await compactStoredSession(ctx, session.id, { provider: provider.name, model, held });
   if (done?.error) {
     log.warn('compact_to_fit_failed', { sessionId: session.id, provider: provider.name, model, error: done.error, detail: done.detail });
     // The parts done were kept (D468): the turn goes on what is stored now.
@@ -2016,6 +2019,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
     if (sessionId && !ctx.compactions.busy(sessionId)) {
       ctx.live?.announceCompacting?.(sessionId, false);
       ctx.live?.announceActivity?.(sessionId, 'compact');
+      // What waited in its queue behind the compaction goes now (D490).
+      ctx.agentQueue?.wake?.();
     }
   }
   if (answer.error) {
@@ -2055,13 +2060,14 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
  * the one record is rewritten as the next finishes: an agent stopped partway
  * leaves what a Stop would have (D468), and the next compaction carries on.
  */
-export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null } = {}) {
+export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null, held = false } = {}) {
   const refuse = (status, error, detail) => ({ ok: false, status, error, detail });
   if (!isSessionId(sessionId)) return refuse(400, 'invalid_session_id', 'not a session id');
   const session = ctx.sessions.get(sessionId);
   if (!session) return refuse(404, 'unknown_session', `No session ${sessionId}.`);
   if (ctx.compactions.busy(sessionId)) return refuse(409, 'compacting', 'A summary is already being written for it.');
-  if (!isFree(ctx, sessionId) || isClaimed(ctx, sessionId)) {
+  // `held` (D490): the caller's own hold, taken to send into it once this is done.
+  if (!isFree(ctx, sessionId) || (!held && isClaimed(ctx, sessionId))) {
     return refuse(409, 'turn_running', 'A turn is running in it. Compact it when the turn ends.');
   }
   const tail = liveTail(session);

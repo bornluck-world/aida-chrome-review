@@ -4945,12 +4945,31 @@ el('composer').addEventListener('submit', async (e) => {
   }
   /*
    * Too big for the model it goes to (D467): compacted first, in parts as it
-   * needs, and sent once that is done. A compaction that fails or is stopped
-   * leaves the message in the box, unsent, and says why.
+   * needs, and sent once that is done.
    */
   const fit = needsFit();
   if (fit) {
-    const fitted = await compactChat({ fit });
+    /*
+     * Text alone goes to the agent (D490), whose queue compacts it to fit and
+     * then sends it: the panel may close, or open another conversation, and
+     * the message still reaches this one. With attachments it cannot (the
+     * queue is text only), so the panel compacts and sends it as before.
+     */
+    if (!attachedTabsContext.length && await queueMessage(text)) {
+      notice(`Compacting first to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window; your message is in the queue and goes when that is done.`);
+      return;
+    }
+    const from = session?.id;
+    const title = session?.title || 'New session';
+    const fitted = await compactUnderLock({ fit });
+    // Into the conversation it was typed in, never the one opened meanwhile (D490).
+    if (session?.id !== from) {
+      holdMessage(from, text);
+      // The box is the panel's, not the conversation's: it still shows the message here.
+      if (input.value.trim() === text) input.value = '';
+      notice(`Not sent: you moved to another conversation while “${title}” was compacted. Your message is back in its box when you open it again; closing the panel before then loses it.`);
+      return;
+    }
     if (!fitted) {
       notice(`Not sent: the conversation is too big for ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window and could not be compacted to fit. Your message is still in the box.`);
       focusChatEntry();
@@ -8037,6 +8056,42 @@ async function settleTranscript() {
 }
 
 /**
+ * Send's compaction to fit, with the box and Attach locked while it runs
+ * (D490): what is sent is what was in the box at Send, and anything typed
+ * after would be cleared with it.
+ */
+async function compactUnderLock(options) {
+  const attach = el('attachMore');
+  input.readOnly = true;
+  if (attach) attach.disabled = true;
+  try {
+    return await compactChat(options);
+  } finally {
+    input.readOnly = false;
+    if (attach) attach.disabled = false;
+  }
+}
+
+/** Messages not sent because their conversation was left while it compacted, by conversation (D490). */
+const heldMessages = new Map();
+
+function holdMessage(id, text) {
+  if (id && text) heldMessages.set(id, text);
+}
+
+/** Back in the box of the conversation it was typed in, unless something else is there now. */
+function restoreHeldMessage(id) {
+  const text = heldMessages.get(id);
+  if (!text) return;
+  heldMessages.delete(id);
+  if (input.value.trim()) {
+    notice(`A message you did not send here: “${text.length > 80 ? `${text.slice(0, 79)}…` : text}”. It was not put in the box, which already has text.`);
+    return;
+  }
+  input.value = text;
+}
+
+/**
  * Whether the next request would not fit the model it goes to (D467), and
  * what that model holds. Past the auto-compact line of its window — as when
  * a conversation is moved from a 1M-window model to a 200k or 500k one — it
@@ -9136,6 +9191,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
     renderSkills();
     renderTools();
   }
+  // A message held for it when you left while it was compacted (D490).
+  restoreHeldMessage(id);
   // Last, and not awaited: a command that outlived its turn is caught up with
   // after the conversation is on screen, never in front of it.
   resumeLiveRuns();
@@ -13981,20 +14038,22 @@ function placeLabel(n) {
  * next free, ahead of any agent answer waiting. Text only: pictures and pages
  * attached stay attached for the next thing sent.
  */
+/** Queue a message on the agent; true when it was queued (D490: Send's fit hands one here). */
 async function queueMessage(text, { steer = false } = {}) {
-  if (!session?.id) return;
+  if (!session?.id) return false;
   if (attachedTabsContext.length) {
     notice(`A ${steer ? 'steer' : 'queued message'} is text only. Send it with its attachments once this turn ends, or remove them.`);
-    return;
+    return false;
   }
   input.value = '';
   const res = await send(MSG.QUEUE_ADD, { id: session.id, text, ...(steer ? { steer: true } : {}) });
   if (!res.ok) {
     input.value = text;
     notice(`Could not queue it: ${explainReply(res)}`);
-    return;
+    return false;
   }
   renderQueueCard(res.data?.queue ?? null);
+  return true;
 }
 
 async function loadQueueCard() {
@@ -14057,6 +14116,8 @@ function queueTaskState(row, view = queueView) {
 
 /** Where one entry of the line is (D475): the next one says so; after a restart, all are held. */
 function queueEntryState(entry, next, view = queueView) {
+  // Sent once the agent has compacted it to fit (D490).
+  if (entry.now && entry.kind === 'prompt' && conversationLocked()) return 'compacting to fit, then sent';
   if (entry.now) return 'sending now';
   if (entry.kind === 'task') return queueTaskState(entry, view);
   const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';

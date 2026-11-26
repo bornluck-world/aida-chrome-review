@@ -219,7 +219,7 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
   ctx.subLimits = createLimitsRefresher(ctx);
   // A conversation compacted first when its next request no longer fits the
   // model (D467), for the turns no panel drives: scheduled, agents', the API's.
-  ctx.fitForModel = (session, provider, model) => fitForModel(ctx, session, provider, model);
+  ctx.fitForModel = (session, provider, model, options) => fitForModel(ctx, session, provider, model, options);
   ctx.scheduler = createScheduler(ctx, {
     runTurn: (options) => runChatTurn(ctx, options),
     validate: validateBody,

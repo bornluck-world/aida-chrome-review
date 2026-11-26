@@ -588,6 +588,15 @@ next Send compacts it before your message goes, in as many parts as that model
 needs; the Compact button shows `part 2/5` as it goes. If it cannot be
 compacted, your message stays in the box and the reason is shown. Scheduled
 prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
+A text-only message goes to the conversation's queue instead
+([D490](SUMMARIZE.md#d490)): the box clears at once, the queue row says
+`compacting to fit, then sent`, and the agent compacts and sends it, so
+closing the panel or opening another conversation meanwhile loses nothing. A
+message with attachments is compacted for in the panel with the box locked;
+if you open another conversation before it is done, it is not sent there but
+put back in its own box when you return (closing the panel before then loses
+it). A message queued while a turn runs is compacted to fit the same way, and
+one queued during a compaction goes as soon as the compaction ends.
 
 **A compaction stopped partway keeps what it finished.** If part 4 of 5 fails,
 or you press Stop there, parts 1–3 are kept: their summary replaces the

@@ -149,6 +149,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
 
   /** Nothing in it and nothing about to be: the one test both runners use. */
   function free(id) {
+    // `isFree` is false while it is compacted too; a compaction's end wakes this (D490).
     return Boolean(ctx.sessions?.get(id)) && isFree(ctx, id) && !isClaimed(ctx, id) && !agentOccupied(ctx, id);
   }
 
@@ -582,7 +583,21 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     sending.set(parentId, answers.length > 1 ? { ...item, taskIds: answers.map((i) => i.taskId) } : item);
     save();
     announce(parentId);
-    runHeadless({ body, provider, runTurn, answer })
+    /*
+     * Compacted first when it no longer fits its model (D490), as a scheduled
+     * prompt is (D467): the panel's Send hands a message here when it needs
+     * that, and one queued behind a long turn may need it too. Under the hold
+     * just taken, and sent on what is stored after.
+     */
+    Promise.resolve(ctx.fitForModel ? ctx.fitForModel(session, provider, model, { held: true }) : session)
+      .catch(() => session)
+      .then((fitted) => runHeadless({
+        // Built again on what is stored now: the store changes the conversation in place.
+        body: fitted ? headlessBody(fitted, { provider, model, effort: fitted.effort ?? null, ask: text }) : body,
+        provider,
+        runTurn,
+        answer,
+      }))
       .catch((err) => log.warn('agent_queue_send_failed', { sessionId: parentId, message: err?.message }))
       .finally(() => {
         unclaim(ctx, parentId);

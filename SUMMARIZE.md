@@ -486,6 +486,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D487](#d487) | `tell_parent`: a conversation working on another's task sends it a note (5 a task, 1,000 characters), shown in the asker's queue as `#msg` from `#a2`, never You; a running turn takes it at its next round, an idle one is not woken and gets it with the task's answer; the task framing points to it | 2026-11-26 |
 | [D488](#d488) | Memory line lengths: short-term lines after the summary at most 10,000 characters, whoever writes them; long-term lines and the summary, #smf1, have no limit; #smf1 is changed only by Compact and Refine, so it has no Edit and the agent refuses an edit of it | 2026-11-26 |
 | [D489](#d489) | The panel's Compact is saved by the agent: it saves its lines first, then the agent compacts the stored conversation with the model the panel names and writes the record and #smf1 itself, so a panel closed or cut off loses nothing; a compaction in parts is saved after each part, so an agent stopped partway keeps the finished ones; the 70% compaction waits up to 10 s for a turn the agent is still closing | 2026-11-26 |
+| [D490](#d490) | Send that needs compacting first hands a text-only message to the agent's queue, which compacts it to fit and sends it, so the panel may close or open another conversation; with attachments the panel compacts with the box and Attach locked and never sends into a conversation opened meanwhile, keeping the message for its own; what the queue sends is compacted to fit, a compaction's end wakes the queue, and a compaction under the caller's own hold runs (which also fixes a scheduled prompt's fit, refused by its own hold) | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27413,3 +27414,61 @@ the answer, the stamp, the route's checks), manage-ui (partway said),
 compact-lock, chat-ui, compaction, wire-parity updated. Saves already sent
 waited for, and a record without `covers` not applied, added after the
 mutation run found them untested; 34 mutants, all killed.
+
+## D490
+
+**A message sent while its conversation must be compacted first is not lost** — 2026-11-26
+
+The person asked whether Send's compaction to fit (D467) could lose the
+message. It could:
+
+1. it was only in the box, so a panel closed or reloaded during the
+   compaction lost it;
+2. what was sent was the box at Send, and the box was cleared after, so
+   anything typed meanwhile was lost;
+3. a conversation opened meanwhile got the message, and its box was cleared;
+4. a message queued while a turn ran (D459) was sent without the fit check;
+   and while the queue already waited out a compaction (`isFree`), nothing
+   woke it when the compaction ended, so a message queued meanwhile sat
+   until something else did.
+
+Tracing it found a fifth: a scheduled prompt's fit (D467) ran under the
+hold its fire had taken (D475), and `compactStoredSession` refused a held
+conversation, so it never compacted.
+
+**Now.**
+- **Text alone goes to the queue.** Send, needing a fit and with nothing
+  attached, queues the message (`queueMessage` now says whether it did) and
+  says "Compacting first to fit …'s N-token window; your message is in the
+  queue and goes when that is done." The row reads `compacting to fit, then
+  sent` while it is being sent under a compaction. The agent compacts and
+  sends it, whatever the panel does meanwhile. A message the queue refuses
+  falls back to the panel's way below.
+- **With attachments** (the queue is text only) the panel compacts as
+  before, through `compactUnderLock`: the box is read-only and Attach
+  disabled while it runs, let go however it ends. If another conversation is
+  open when it ends, the message is not sent: it is kept for its own
+  (`heldMessages`), the box is cleared if it still shows it (the box is the
+  panel's, not the conversation's), and it is said: "Not sent: you moved to
+  another conversation while “T” was compacted. Your message is back in its
+  box when you open it again; closing the panel before then loses it."
+  Opening that conversation puts it back once, unless the box has other text,
+  when it is said instead.
+- **The queue fits what it sends.** `sendNext` takes the hold, then
+  `ctx.fitForModel(…, { held: true })`, and builds the request again on what
+  is stored after (the store changes the conversation in place, so it is
+  always built again). It already did not send while the conversation was
+  being compacted (`isFree`); now every compaction's end wakes it.
+- **`held`.** `compactStoredSession` and `fitForModel` take `held`: the
+  caller's own hold does not refuse the compaction; anybody else's still
+  does. The scheduler's prompt fits with it, so a scheduled prompt that no
+  longer fits is now compacted first, as D467 meant.
+
+**Tests:** queue-fit (a queued message that no longer fits compacted first
+and sent on the summary, one that fits sent as it is; the queue waits under a
+compaction and sends when it ends; the hold), send-fit-ui (the Send path, the
+lock however it ends, the held message, `queueMessage`'s answer and the row's
+state), compact-fit and scheduler-aside updated (the scheduled prompt now
+compacts). 26 mutants, all killed but one: a second "not while compacting"
+check in the queue's `free`, which `isFree` already makes, so it was taken
+out again.

@@ -408,8 +408,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     if (chosen && entry.model && offered.length && !offered.includes(entry.model)) {
       return failed(entry, `The task's model is not available: ${provider.name} no longer offers ${entry.model}.`);
     }
-    // Compacted first when it no longer fits its model (D467).
-    const fitted = entry.kind === 'ping' ? session : ((await ctx.fitForModel?.(session, provider, model)) ?? session);
+    // Compacted first when it no longer fits its model (D467), under the hold
+    // `runEntry` took for it (D490), which would otherwise refuse it.
+    const fitted = entry.kind === 'ping' ? session : ((await ctx.fitForModel?.(session, provider, model, { held: true })) ?? session);
     const body = headlessBody(fitted, {
       provider,
       model,
