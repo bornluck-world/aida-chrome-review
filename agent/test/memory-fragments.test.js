@@ -374,11 +374,11 @@ test('routes: a chat\'s lists, its short-term lines, its long-term ticks, and Ma
 
 /* ---------- the tools ---------- */
 
-function toolKit(t, store, session, { provider = { supportsTools: true } } = {}) {
+function toolKit(t, store, session, { provider = { supportsTools: true }, asked } = {}) {
   const ctx = { sessions: store, config: {}, live: { announceActivity: () => 1 } };
   const events = [];
   const turn = { id: 'n-1', emit: (e) => events.push(e), signal: new AbortController().signal };
-  const house = createHouseCalls(ctx, { turn, sessionId: session.id, provider });
+  const house = createHouseCalls(ctx, { turn, sessionId: session.id, provider, ...(asked ? { asked } : {}) });
   const run = async (name, input = {}) => JSON.parse((await house.run(name, input)).content);
   const names = () => houseTools(ctx, store.get(session.id), { provider }).map((tool) => tool.name);
   return { ctx, run, names, events };
@@ -462,10 +462,9 @@ test('list, update and remove: either list, by its #lmfN or #smfN; the first lin
   assert.equal(store.longList()[1].text, 'shared, changed');
   assert.equal((await run(UPDATE_MEMORY_TOOL, { id: ' SMF2 ', text: 'mine, changed' })).scope, 'short', 'without the # and in any case');
   assert.equal(store.memoryLists(chat.id).short[1].text, 'mine, changed');
-  for (const id of ['#lmf1', '#smf1']) {
-    assert.match((await run(UPDATE_MEMORY_TOOL, { id, text: 'x' })).detail, new RegExp(`^${id}, the first line`), id);
-    assert.equal((await run(REMOVE_MEMORY_TOOL, { id })).status, 'refused', id);
-  }
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#lmf1', text: 'x' })).detail, /^#lmf1, the first line/);
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x' })).detail, /^#smf1 is the summary Compact writes; it is rewritten only when the user asks/, 'not asked (D484)');
+  for (const id of ['#lmf1', '#smf1']) assert.equal((await run(REMOVE_MEMORY_TOOL, { id })).status, 'refused', id);
   assert.equal(store.longMemory, 'the person wrote this');
   assert.equal(store.get(chat.id).shortMemory, 'the summary');
   for (const id of ['#smf9', '#lmf3', short.id, CORE_ID, SUMMARY_ID, '#xmf2']) {
@@ -477,6 +476,43 @@ test('list, update and remove: either list, by its #lmfN or #smfN; the first lin
   assert.equal((await run(REMOVE_MEMORY_TOOL, { id: '#lmf2' })).status, 'removed');
   assert.deepEqual(store.longList().map((f) => f.id), [CORE_ID]);
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => f.id), [SUMMARY_ID]);
+});
+
+test('update_memory on #smf1 (D484): only when this turn names it; the whole summary, up to 8,000 or its length; #lmf1 never', async (t) => {
+  const store = createSessionStore({ home: await withHome(t) });
+  const chat = store.create();
+  store.setLongMemory('the person wrote this');
+  store.update(chat.id, { shortMemory: 'the summary' });
+  let said = 'refine #smf1 and #lmf1, please';
+  let announced = 0;
+  const { ctx, run, events } = toolKit(t, store, chat, { asked: () => said });
+  ctx.live.announceActivity = (id, what) => { if (id === chat.id && what === 'memory') announced += 1; };
+
+  const done = await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: '  a shorter summary\n' });
+  assert.deepEqual([done.status, done.id, done.scope], ['updated', '#smf1', 'short']);
+  assert.equal(store.get(chat.id).shortMemory, 'a shorter summary', 'trimmed');
+  assert.equal(announced, 1, 'the Memory tab is told');
+  assert.match(events.filter((e) => e.type === 'tool_finished').at(-1).note, /^Refined #smf1 · a shorter summary/);
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#lmf1', text: 'x' })).detail, /^#lmf1, the first line/, 'named, still the person\'s');
+  assert.equal(store.longMemory, 'the person wrote this');
+  assert.equal((await run(REMOVE_MEMORY_TOOL, { id: '#smf1' })).status, 'refused', 'never removed');
+  assert.equal((await run(TOGGLE_MEMORY_TOOL, { id: '#smf1', on: false })).status, 'refused', 'never ticked off');
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: '   ' })).detail, /cannot be empty/);
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1' })).status, 'refused', 'no text');
+
+  // As long as the person may write a line, or as the summary already is.
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x'.repeat(FRAGMENT_MAX) })).status, 'updated');
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x'.repeat(FRAGMENT_MAX + 1) })).detail, /at most 8000 characters/);
+  store.update(chat.id, { shortMemory: 'y'.repeat(9_000) });
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(9_000) })).status, 'updated', 'a long summary is not cut');
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(9_001) })).detail, /at most 9000 characters/);
+
+  said = 'make it shorter';
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'not asked' })).status, 'refused');
+  assert.equal(store.get(chat.id).shortMemory, 'z'.repeat(9_000));
+
+  const update = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } }).find((x) => x.name === UPDATE_MEMORY_TOOL);
+  assert.match(update.description, /#lmf1, the first long-term line, cannot be changed\. #smf1 is the summary Compact writes: rewrite it only when the user's message names it/);
 });
 
 test('toggle_memory (D448): a short-term line ticked off and on, this chat only; long-term and the summary refused', async (t) => {

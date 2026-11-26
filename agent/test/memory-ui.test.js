@@ -282,12 +282,29 @@ test('Refine puts the line, named and quoted, at the top of the message on the C
   assert.deepEqual(buttons(h.ids.memoryLongList.children[1]), ['Edit', 'Delete']);
 });
 
+test('Refine on the summary, once written (D484): #smf1 quoted at the top of the message; never #lmf1, nor with the tick off', async () => {
+  const lists = { ...LISTS, short: [{ ...LISTS.short[0], text: 'we planned the trip\nto Lisbon' }, LISTS.short[1]] };
+  const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
+  await h.renderMemory();
+  const summary = h.ids.memoryShortList.children[0];
+  assert.match(button(summary, 'Refine').title, /^Ask the model to rewrite the summary, #smf1:/);
+  assert.deepEqual(buttons(h.ids.memoryLongList.children[0]), ['Edit'], 'the first long-term line is the person\'s alone');
+  const input = h.ids.input;
+  input.value = '';
+  button(summary, 'Refine').handlers.click();
+  assert.equal(input.value, 'Refine memory #smf1:\n> we planned the trip\n> to Lisbon\n\n');
+  assert.deepEqual(h.sections, ['conversation']);
+  h.session = { ...h.session, autoMemory: false };
+  h.drawMemory();
+  assert.deepEqual(buttons(h.ids.memoryShortList.children[0]), ['Edit', 'Copy to long-term']);
+});
+
 test('the summary, once written, has Copy to long-term in the Memory tab; the copy is asked of the agent (D400)', async () => {
   const lists = { ...LISTS, short: [{ ...LISTS.short[0], text: 'we planned the trip' }, LISTS.short[1]] };
   const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
   await h.renderMemory();
   const summary = h.ids.memoryShortList.children[0];
-  assert.deepEqual(buttons(summary), ['Edit', 'Copy to long-term']);
+  assert.deepEqual(buttons(summary), ['Refine', 'Edit', 'Copy to long-term'], 'Refine too, once written (D484)');
   await button(summary, 'Copy to long-term').handlers.click();
   assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_TO_LONG), [MSG.SESSION_MEMORY_TO_LONG, { id: 's1', fid: 'summary' }]);
   assert.equal(h.sent.at(-1)[0], MSG.SESSION_MEMORY, 'read again');

@@ -1260,8 +1260,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     offered.clear();
     for (const t of tools) offered.add(t.name);
   };
+  /*
+   * What the user said this turn: the message, and a steer taken since
+   * (D478). `update_memory` rewrites the summary only when it names it (D484).
+   */
+  const userSaid = () => [body.messages.at(-1)?.content, ...(turn.arrived ?? []).filter((a) => a.kind === 'steer').map((a) => a.text)]
+    .map((c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : ''))
+    .join('\n');
   let house = session?.id
-    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider })
+    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid })
     : null;
   /*
    * The room this turn has left in its model's window, in tokens, for
@@ -1443,7 +1450,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     if (!bare) ({ system, systemParts, tools } = composeTurn(ctx, provider, body.system, session, model, { delegated }));
     offered.clear();
     for (const t of tools) offered.add(t.name);
-    house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider }) : null;
+    house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid }) : null;
     windowTokens = contextWindowFor(provider, model);
     reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
     fellBack = { from, reason };

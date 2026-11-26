@@ -1,4 +1,4 @@
-import { MODEL_FRAGMENT_MAX, memoryLabel, parseLabel } from '../sessions/memory.js';
+import { FRAGMENT_MAX, MODEL_FRAGMENT_MAX, SUMMARY_ID, memoryLabel, parseLabel } from '../sessions/memory.js';
 
 /**
  * Memory the model keeps itself (D399): `list_memory`, `add_memory`,
@@ -12,6 +12,11 @@ import { MODEL_FRAGMENT_MAX, memoryLabel, parseLabel } from '../sessions/memory.
  * A line is named by its number (D403): `#lmf3` long-term, `#smf3`
  * short-term, as the Memory tab shows it and as the system prompt leads each
  * line with it. The first lines are `#lmf1` and `#smf1`.
+ *
+ * `#smf1`, the summary, is Compact's, except that `update_memory` rewrites it
+ * in a turn whose message names it (D484): Refine on the summary puts
+ * `Refine memory #smf1:` there. Asked for, it may be as long as a line the
+ * person writes, or as long as the summary already is.
  *
  * `toggle_memory` ticks a short-term line on or off, short-term only (D448):
  * that line is this chat's alone, so nothing another chat does can change it
@@ -38,6 +43,11 @@ export const memoryOffered = (session) => Boolean(session) && session.autoMemory
 
 const FIRST_LINES = [memoryLabel('long', 1), memoryLabel('short', 1)].join(' and ');
 
+const SUMMARY_LABEL = memoryLabel('short', 1);
+
+/** Whether what the user said this turn names the summary, `#smf1` or `smf1` (D484). */
+export const namesSummary = (text) => /\bsmf1(?!\d)/i.test(String(text ?? ''));
+
 const SCOPE_WORDS = 'Short-term (the default) is this conversation only. Long-term is shared by every conversation: use it only '
   + 'when the user says the memory is for all chats, every conversation, always or globally.';
 
@@ -56,7 +66,8 @@ export function memoryTools(ctx, session) {
       description:
         'Read your memory in full: the long-term lines shared by every conversation, and this conversation\'s '
         + 'short-term lines, each with its id (#lmfN long-term, #smfN short-term) and whether it is ticked on (sent to you with every message). '
-        + `The first line of each (${FIRST_LINES}) is fixed: the user writes long-term's, and short-term's is the summary Compact writes.`,
+        + `The first line of each (${FIRST_LINES}) is fixed: the user writes long-term's, and short-term's is the summary Compact writes, `
+        + 'which you rewrite only when the user asks you to refine it.',
       input_schema: { type: 'object', properties: {} },
     },
     {
@@ -79,7 +90,8 @@ export function memoryTools(ctx, session) {
       name: UPDATE_MEMORY_TOOL,
       description: 'Rewrite one memory line, by its id: #lmfN or #smfN, as list_memory and your memory show it. '
         + 'When the user asks you to refine one, rewrite it here rather than adding another. '
-        + `The first line of each list (${FIRST_LINES}) cannot be changed.`,
+        + `${memoryLabel('long', 1)}, the first long-term line, cannot be changed. ${SUMMARY_LABEL} is the summary Compact writes: `
+        + 'rewrite it only when the user\'s message names it to refine, as the whole summary, keeping what they do not ask to change.',
       input_schema: {
         type: 'object',
         properties: {
@@ -127,7 +139,7 @@ const said = (f) => ({ id: f.label, text: f.text, ...(f.first ? { first: true } 
  * One turn's runner for the memory tools, on the house tools' `call`.
  * Returns `{ run(name, input) }`, null for a name that is not one of these.
  */
-export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) {
+export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {}, asked = () => '' }) {
   let added = 0;
   const changed = () => {
     ctx.live?.announceActivity?.(sessionId, 'memory');
@@ -186,8 +198,12 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
       const found = find(name);
       if (!found) return done({ status: 'missing', detail: `No memory line ${name || '(none given)'}.` }, 'Not changed');
       const { fragment, scope } = found;
+      if (fragment.first && scope === 'short' && namesSummary(asked())) return refineSummary(done, fragment, input?.text);
       if (fragment.first) {
-        return done({ status: 'refused', detail: `${fragment.label}, the first line of each memory list, is not yours to change.` }, 'Not changed');
+        const detail = scope === 'short'
+          ? `${fragment.label} is the summary Compact writes; it is rewritten only when the user asks (Refine in the Memory tab).`
+          : `${fragment.label}, the first line of each memory list, is not yours to change.`;
+        return done({ status: 'refused', detail }, 'Not changed');
       }
       const result = scope === 'long'
         ? ctx.sessions.updateLong(fragment.id, { text: input?.text, max: MODEL_FRAGMENT_MAX })
@@ -197,6 +213,20 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {} }) 
       changed();
       return done({ status: 'updated', id: fragment.label, scope }, `Changed ${fragment.label} · ${oneLine(result.fragment.text)}`);
     });
+  }
+
+  /** The summary rewritten, asked for (D484): as long as the person may write, or as it already is. */
+  async function refineSummary(done, fragment, raw) {
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return done({ status: 'refused', detail: 'The summary cannot be empty.' }, 'Not changed');
+    const max = Math.max(FRAGMENT_MAX, String(fragment.text ?? '').length);
+    if (text.length > max) return done({ status: 'refused', detail: `The summary may be at most ${max} characters.` }, 'Not changed');
+    const result = ctx.sessions.updateShort(sessionId, SUMMARY_ID, { text });
+    if (result.error) return done({ status: 'refused', detail: result.error }, 'Not changed');
+    await flushed('short');
+    changed();
+    return done({ status: 'updated', id: fragment.label, scope: 'short', detail: 'The summary, sent from the next message on.' },
+      `Refined ${fragment.label} · ${oneLine(text)}`);
   }
 
   function remove(input) {

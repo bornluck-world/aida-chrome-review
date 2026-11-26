@@ -480,6 +480,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D481](#d481) | The web panel's files are addressed under the extension's version (`/ext/v-<hash>/…`) and kept by the browser for a year under it; an edit to any served file gives a new version, so a reload never runs old code. The page itself is still sent each time | 2026-11-26 |
 | [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
+| [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27106,3 +27107,52 @@ Checked:
 - Full agent suite: 2,815 passing; the 4 failures were Windows temp-folder
   EPERM at close, and the two files pass alone.
 - Not tried live.
+
+## D484
+
+**Refine on the summary.** 2026-11-26.
+
+Asked: "smf1 add a refine button".
+
+Refine (D403) was on every line but the first, because `update_memory` refused
+both first lines: a Refine on `#smf1` would have asked for something the model
+could not do.
+
+- **The button** (`memoryRow`): on `#smf1` too, in the chat's Memory tab only,
+  while **Let the model keep memory** is ticked, and only once the summary has
+  been written. It puts `Refine memory #smf1:` and the summary, quoted, at the
+  top of the message, as for any line. `#lmf1` still has none; Manage still
+  has none.
+- **The tool** (`update_memory`, `refineSummary`): rewrites `#smf1` only in a
+  turn whose message names it — `#smf1` or `smf1`, any case, never `#smf10`
+  (`namesSummary`) — or a steer taken in that turn (D478). The route passes
+  the turn's question and steers as `asked` through `createHouseCalls` to
+  `createMemoryCalls`. In any other turn it is refused: "#smf1 is the summary
+  Compact writes; it is rewritten only when the user asks (Refine in the
+  Memory tab)." `#lmf1` is refused as before, named or not; `remove_memory`
+  and `toggle_memory` still refuse `#smf1`.
+- **How long:** trimmed, not empty, and at most 8,000 characters (a line the
+  person writes) or the summary's present length, whichever is more, so a
+  refine never has to cut a long one. The card says `Refined #smf1 · …`.
+- **What follows:** the summary is the session's `shortMemory`, so the refined
+  text goes in the system prompt from the next message, and the next Compact
+  builds on it. Each compaction's own record keeps what it wrote. Like any
+  memory edit, the next message writes the cache again.
+- The tools' descriptions change once, to fixed text (D462): `update_memory`
+  says when the summary may be rewritten, and `list_memory` that it is
+  rewritten only when asked.
+
+Checked:
+- `memory-fragments.test.js`: #smf1 refused when not named, rewritten and
+  trimmed when named, the Memory tab told, the card's note; #lmf1 refused
+  though named; remove and toggle refused; empty and missing text refused;
+  8,000 allowed and 8,001 refused on a short summary, 9,000 allowed and 9,001
+  refused on a 9,000-character one; the description.
+- `refine-summary.test.js` (3), through `/chat` on a stub: refused for a
+  message that does not name it, rewritten for one that does, in blocks too;
+  a steer naming `smf1`, taken at the next round, lets that round rewrite it;
+  what names it.
+- `memory-ui.test.js`: Refine on a written summary, its title and text, the
+  tab switch; none on `#lmf1`, an empty summary or with the tick off.
+- Mutation check: 23 mutants, all killed.
+- Related tests: 146 passing. Not tried live.

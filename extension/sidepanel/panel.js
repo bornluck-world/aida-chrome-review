@@ -16094,7 +16094,7 @@ function memoryChars(lists) {
  * a line (unless `moveLines` is false) and Copy to long-term on a summary
  * (D400); `onReorder(ids)` draws a grip on every line but the first;
  * `onRefine(f)` draws Refine on every line but the first (D403, the chat's
- * Memory tab only); `group` names the lines a drag moves among; `facts` and
+ * Memory tab only), and on a summary that has been written (D484); `group` names the lines a drag moves among; `facts` and
  * `chips` add to its line of facts. Each line leads its facts with its name,
  * `#lmfN` or `#smfN` (D403).
  */
@@ -16179,8 +16179,12 @@ function memoryRow(f, opts = {}) {
     b.addEventListener('click', () => onClick(b));
     return b;
   };
-  if (opts.onRefine && !f.first && f.label) {
-    acts.append(act('Refine', `Ask the model to rewrite ${f.label}: put it in your message, then say how`, () => opts.onRefine(f)));
+  // The summary too, once written (D484): the model rewrites it when your message names it.
+  const summary = f.first && opts.scope === 'short';
+  if (opts.onRefine && f.label && (!f.first || (summary && said))) {
+    acts.append(act('Refine', summary
+      ? `Ask the model to rewrite the summary, ${f.label}: put it in your message, then say how`
+      : `Ask the model to rewrite ${f.label}: put it in your message, then say how`, () => opts.onRefine(f)));
   }
   if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, f, opts)));
   if (opts.onToLong && f.first && opts.scope === 'short' && said) {

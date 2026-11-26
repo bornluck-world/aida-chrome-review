@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Refine on the summary — 2026-11-26
+
+Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
+model rewrites the summary only in a turn whose message names it. `#lmf1`
+stays the person's.
+
 ### A conversation's pictures by link — 2026-11-26
 
 Settled in [D483](SUMMARIZE.md#d483). Pictures are sent to a panel as links

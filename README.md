@@ -1443,8 +1443,11 @@ every turn, long-term first:
 - **Refine**, in a chat's Memory tab, puts a line at the top of your message
   as `Refine memory #smf3:` with its text quoted, and switches to
   Conversation. Write how it should change and send; the model rewrites that
-  line. It is shown on every line but the first, while **Let the model keep
-  memory** is ticked.
+  line. It is shown on every line but `#lmf1`, while **Let the model keep
+  memory** is ticked; on the summary, `#smf1`, once Compact has written it.
+  The model rewrites the summary only in a turn whose message names `#smf1`,
+  up to 8,000 characters or the summary's length if longer
+  ([D484](SUMMARIZE.md#d484)).
 - **MD | Source**, at the right of the tab's heading and of Manage → Memory's,
   says how lines are drawn: **MD** (the default) draws each as Markdown, the
   way a reply is; **Source** shows it exactly as stored and sent. One choice

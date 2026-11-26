@@ -578,7 +578,7 @@ async function announceSettings(ctx, id, metaAtBefore) {
  * `refresh` rebuilds the turn's tool list after a change. The per-turn task
  * count lives here, so it is one turn's and not the conversation's.
  */
-export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, provider = null }) {
+export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, provider = null, asked = () => '' }) {
   let added = 0;
 
   const call = (name, input, fn) => {
@@ -1121,7 +1121,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     [BOARD_EXPORT_TOOL, boardGate(BOARD_EXPORT_TOOL, exportBoard)],
   ]);
 
-  const memory = createMemoryCalls(ctx, { sessionId, call, refresh });
+  // `asked`: what the user said this turn, which may name the summary to refine (D484).
+  const memory = createMemoryCalls(ctx, { sessionId, call, refresh, asked });
 
   return {
     /** Run a house tool by name, or null when the name is not one. */
