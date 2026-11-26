@@ -172,7 +172,7 @@ test('the Subs tab Refresh repaints open cards too, through the same read as the
   const handler = panelJs.slice(at, panelJs.indexOf('\n});', at));
   assert.match(handler, /flushSubModels\(\)\.then\(\(\) => loadSubs\(\{ saved: true \}\)\)/);
   // And it reaches the read: loadSubs → subCard → the card painted open.
-  assert.match(slice('loadSubs'), /subCard\(sub, \{ saved \}\)/);
+  assert.match(slice('loadSubs'), /subCard\(sub, \{ saved, first: byId\.get\(sub\.type\) \?\? null \}\)/);
   assert.match(slice('subCard'), /if \(startOpen && sub\.connected\) loadDetail\(\{ saved \}\)/);
 });
 
@@ -563,14 +563,20 @@ function cardDom() {
   return { createElement: make };
 }
 
-function liftCard() {
+function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads: [], providers: 0, errors: [] } } = {}) {
   const document = cardDom();
-  return new Function(
+  const send = async (type, payload) => { seen.sent.push({ type, payload }); return reply(type, payload); };
+  // `subSwapNote` is the panel's one-shot line after a Swap: held here so a
+  // test can set it before a card is drawn and read it after a press.
+  const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
     'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote',
-    `${slice('subCard')}\nreturn subCard;`,
-  )(document, async () => ({ ok: true }), {}, new Map(), () => false, () => {}, async () => {}, () => {}, () => {},
-    async () => {}, () => {}, () => '', () => '');
+    `let subSwapNote = null;\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
+      + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
+  )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch' }, new Map(), () => false, () => {}, async () => {},
+    (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
+    async () => {}, (host, text) => { seen.errors.push(text); host.textContent = text; }, (r) => r.detail ?? r.error ?? '', () => '');
+  return Object.assign(lifted.subCard, { lifted, seen });
 }
 
 const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
@@ -591,6 +597,84 @@ test('each account is its own card: #m2 has no Refetch and leaves on Sign out', 
   const alone = subCard({ ...base, id: 'codex', type: 'codex', handle: '#m1', accounts: 1, cliFile: null, label: 'OpenAI Codex' });
   assert.equal(titleOf(alone), 'OpenAI Codex', 'one account: no handle to tell apart');
   assert.ok(!buttonsOf(alone).some((b) => b.textContent === 'Add account'));
+});
+
+test('Swap is on an #m2 card where Refetch is on #m1, only while both are signed in (D491)', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'Anthropic Claude', type: 'claude', accounts: 3 };
+  const first = { ...base, id: 'claude', handle: '#m1', email: 'one@example.com', cliFile: '~/.claude/.credentials.json' };
+  const second = { ...base, id: 'claude-2', handle: '#m2', email: 'two@example.com', cliFile: null };
+
+  assert.deepEqual(buttonsOf(subCard(second, { first })).map((b) => b.textContent), ['Sign out', 'Swap', 'Refresh']);
+  assert.equal(buttonsOf(subCard(second, { first })).find((b) => b.textContent === 'Swap').title, 'Swap this account with Anthropic Claude #m1');
+  assert.deepEqual(buttonsOf(subCard(first, { first })).map((b) => b.textContent), ['Sign out', 'Refetch', 'Refresh'], '#m1 keeps Refetch, and has no Swap');
+  assert.ok(!buttonsOf(subCard(second, { first: { ...first, connected: false } })).some((b) => b.textContent === 'Swap'), '#m1 signed out: nothing to swap with');
+  assert.ok(!buttonsOf(subCard(second)).some((b) => b.textContent === 'Swap'), '#m1 not known');
+  assert.ok(!buttonsOf(subCard({ ...second, connected: false }, { first })).some((b) => b.textContent === 'Swap'), 'this account signed out');
+});
+
+test('Swap asks with a second press, says what happens to the conversations, then redraws (D491)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const subCard = liftCard({ reply: async () => ({ ok: true, data: { first: { email: 'two@example.com' }, second: { email: 'one@example.com' } } }) });
+  const base = { built: true, connected: true, label: 'Anthropic Claude', type: 'claude', accounts: 2 };
+  const first = { ...base, id: 'claude', handle: '#m1', email: 'one@example.com' };
+  const card = subCard({ ...base, id: 'claude-2', handle: '#m2', email: 'two@example.com', cliFile: null }, { first });
+  const swap = buttonsOf(card).find((b) => b.textContent === 'Swap');
+  const note = flatten(card).find((n) => n.className === 'sub-note');
+
+  await swap.handlers.click();
+  assert.equal(subCard.seen.sent.length, 0, 'the first press only asks');
+  assert.equal(swap.textContent, 'Confirm swap');
+  assert.equal(note.textContent, 'Swap Anthropic Claude #m2 (two@example.com) with #m1 (one@example.com)? '
+    + 'Conversations on #m1 will then run as two@example.com, and those on #m2 as one@example.com. Press Confirm swap to go ahead.');
+
+  t.mock.timers.tick(8_000);
+  assert.equal(swap.textContent, 'Swap', 'not pressed again in time: put back');
+  assert.equal(note.textContent, '');
+
+  await swap.handlers.click();
+  await swap.handlers.click();
+  assert.deepEqual(subCard.seen.sent, [{ type: 'aida/subSwap', payload: { id: 'claude-2' } }]);
+  assert.deepEqual(subCard.seen.loads, [{ saved: true }]);
+  assert.equal(subCard.seen.providers, 1, 'the picker is read again: its labels name the accounts');
+  assert.deepEqual(subCard.lifted.note.get(), { id: 'claude', text: 'Swapped: #m1 is now two@example.com, #m2 is one@example.com.' });
+  assert.equal(swap.textContent, 'Swap');
+  assert.notEqual(swap.disabled, true);
+
+  // The list drawn again: #m1's card says it, once, and no other card takes it.
+  const other = subCard({ ...base, id: 'claude-2', handle: '#m2', email: 'one@example.com' }, { first });
+  assert.equal(flatten(other).find((n) => n.className === 'sub-note').textContent, '');
+  assert.notEqual(subCard.lifted.note.get(), null);
+  const again = subCard(first, { first });
+  assert.equal(flatten(again).find((n) => n.className === 'sub-note').textContent, 'Swapped: #m1 is now two@example.com, #m2 is one@example.com.');
+  assert.equal(subCard.lifted.note.get(), null);
+  assert.equal(flatten(subCard(first, { first })).find((n) => n.className === 'sub-note').textContent, '');
+});
+
+test('a refused Swap says why on the card and draws nothing again (D491)', async () => {
+  const subCard = liftCard({ reply: async () => ({ ok: false, error: 'account_busy', detail: 'Anthropic Claude #m1 is answering or renewing its sign-in; swap when it is done.' }) });
+  const base = { built: true, connected: true, label: 'Anthropic Claude', type: 'claude', accounts: 2 };
+  const card = subCard({ ...base, id: 'claude-2', handle: '#m2', email: 'two@example.com' }, { first: { ...base, id: 'claude', handle: '#m1', email: null } });
+  const swap = buttonsOf(card).find((b) => b.textContent === 'Swap');
+  await swap.handlers.click();
+  assert.match(flatten(card).find((n) => n.className === 'sub-note').textContent, /^Swap Anthropic Claude #m2 \(two@example\.com\) with #m1 \(#m1’s account\)\? Conversations on #m1 will then run as two@example\.com, and those on #m2 as #m1’s account\./, 'no address known: named by its handle');
+  await swap.handlers.click();
+  const note = flatten(card).find((n) => n.className === 'sub-note');
+  assert.equal(note.textContent, 'Could not swap: Anthropic Claude #m1 is answering or renewing its sign-in; swap when it is done.');
+  assert.deepEqual(subCard.seen.errors, ['', 'Could not swap: Anthropic Claude #m1 is answering or renewing its sign-in; swap when it is done.'],
+    'through showError, so it can be dismissed; the question cleared one before');
+  assert.deepEqual(subCard.seen.loads, []);
+  assert.equal(subCard.lifted.note.get(), null);
+  assert.equal(subCard.seen.providers, 0);
+  assert.equal(swap.textContent, 'Swap');
+});
+
+test('after a Swap, an account with no address is named by the handle it left (D491)', () => {
+  const note = new Function(`${slice('subSwappedNote')}\nreturn subSwappedNote;`)();
+  const sub = { type: 'codex', handle: '#m3' };
+  assert.deepEqual(note(sub, { first: { email: 'three@example.com' }, second: { email: null } }),
+    { id: 'codex', text: 'Swapped: #m1 is now three@example.com, #m3 is the account that was #m1.' });
+  assert.equal(note(sub, {}).text, 'Swapped: #m1 is now the account that was #m3, #m3 is the account that was #m1.');
 });
 
 test('with no CLI file on this machine, Refetch is greyed out and says why', () => {

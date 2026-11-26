@@ -2608,6 +2608,14 @@ numbered within its subscription.
 - **Its own card.** Each account gets a card, for example **Anthropic Claude
   #m2**, with its own model ticks, quota, Refresh and Sign out. Signing out of
   `#m2` or later removes that account.
+- **Swap.** The card of `#m2` or later has **Swap** where `#m1` has Refetch,
+  while both accounts are signed in. It exchanges that account with `#m1`, ticks, effort and
+  quota included, so `#m1` can be any of your accounts. The first press says
+  what changes and the button turns into **Confirm swap** for 8 seconds; press
+  it again to swap. Conversations stay set to the handle, not the person: after
+  swapping `#m2` with `#m1`, a conversation on `#m1` runs as the account that
+  was `#m2`. Swap is refused while either account is answering a turn or
+  renewing its sign-in; try again when it is done.
 - **In the picker.** Once a subscription has two accounts, its models are
   listed once per account: `subs · claude #m1 · …` and `subs · claude #m2 · …`.
   A conversation, agent or scheduled task keeps the account it was set to.
@@ -2616,6 +2624,7 @@ numbered within its subscription.
 - **Limits.**
   - The same account can't be added twice. Two copies of one sign-in would
     sign each other out.
-  - **Refetch** from a CLI's credential file is for `#m1` only.
+  - **Refetch** from a CLI's credential file is for `#m1` only. To Refetch
+    another account, Swap it into `#m1` first.
   - A conversation set to an account that was removed shows its model as
     unavailable until you pick another.

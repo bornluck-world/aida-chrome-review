@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Swap an account with #m1 — 2026-11-26
+
+Settled in [D491](SUMMARIZE.md#d491). An `#m2`…`#m9` card has Swap where
+`#m1` has Refetch: it exchanges the two accounts whole, so any account can be
+the one Refetch copies into. Refused while either is busy; conversations stay
+with the handle.
+
 ### Send that compacts first keeps the message — 2026-11-26
 
 Settled in [D490](SUMMARIZE.md#d490). Text alone goes to the queue, which

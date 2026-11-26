@@ -20,6 +20,7 @@ export const MSG = {
   SUB_MODELS: 'aida/subModels',
   SUB_QUOTA: 'aida/subQuota',
   SUB_REFETCH: 'aida/subRefetch',
+  SUB_SWAP: 'aida/subSwap',
   SUB_RELOAD: 'aida/subReload',
   SUB_SET_MODELS: 'aida/subSetModels',
   SUB_SET_EFFORT: 'aida/subSetEffort',

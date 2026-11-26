@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub } from '../subs/store.js';
+import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub, swapSubs } from '../subs/store.js';
 import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
@@ -8,6 +8,9 @@ import { log } from '../logger.js';
 import { loadCatalog } from '../subs/catalog.js';
 import { openCallbackPort } from '../subs/callback-port.js';
 import { forgetAuth } from '../subs/pkce.js';
+import { TURN_STATE } from '../chat/turns.js';
+
+const TURN_ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
 /**
  * The first time a connection's models are seen, tick the ones it is for.
@@ -365,6 +368,50 @@ export function subsRoutes(ctx) {
       log.warn('sub_refetch_failed', { id: req.params.id, code: err?.code ?? null });
       res.status(status).json({ error: err?.code ?? 'refetch_failed', detail: err?.message ?? 'Refetch failed.' });
     }
+  });
+
+  /**
+   * Swap (D491): exchange an account past the first with `#m1`, records and
+   * all, so whoever was `#m2` is `#m1` now — the account Refetch copies into.
+   *
+   * Conversations stay bound to the handle (`claude`, `claude-2`), so they run
+   * as whoever holds it after; the panel says so before it asks. Refused while
+   * either account answers a turn or has a write to its record on the way (a
+   * token refresh, an address being learnt): that write would land on the
+   * other account's file once the two had moved.
+   */
+  router.post('/subs/:id/swap', (req, res) => {
+    const id = req.params.id;
+    const sub = ctx.subs.get(id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
+    if (!isExtraAccount(id)) {
+      return res.status(400).json({ error: 'not_extra_account', detail: `${sub.label} #m1 is the account the others swap with: press Swap on another account's card.` });
+    }
+    const home = ctx.config.home;
+    const type = accountType(id);
+    if (!subStatus(id, { home }).connected) {
+      return res.status(404).json({ error: 'unknown_account', detail: `No ${sub.label} ${accountHandle(id)}: add one with Add account.` });
+    }
+    if (!subStatus(type, { home }).connected) {
+      return res.status(409).json({ error: 'not_connected', detail: `${sub.label} #m1 is not signed in, so there is nothing to swap ${accountHandle(id)} with.` });
+    }
+    const turns = ctx.turns?.list?.() ?? [];
+    const busy = [type, id].find((account) => sub.auth.writePending?.({ home, account })
+      || turns.some((t) => t.provider === account && !TURN_ENDED.has(t.state)));
+    if (busy) {
+      return res.status(409).json({ error: 'account_busy', detail: `${sub.label} ${accountHandle(busy)} is answering or renewing its sign-in; swap when it is done.` });
+    }
+    try {
+      swapSubs(type, id, { home });
+    } catch (err) {
+      log.warn('sub_swap_failed', { id, with: type, code: err?.code ?? null });
+      return res.status(500).json({ error: 'swap_failed', detail: `Could not swap: ${err?.message ?? 'the files could not be written'}. Both accounts are as they were.` });
+    }
+    // Each cached token is the other person's now.
+    sub.auth.forgetAccess?.({ home, account: type });
+    sub.auth.forgetAccess?.({ home, account: id });
+    log.info('sub_swapped', { id, with: type });
+    res.json({ swapped: [type, id], first: subStatus(type, { home }), second: subStatus(id, { home }) });
   });
 
   /**

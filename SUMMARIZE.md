@@ -487,6 +487,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D488](#d488) | Memory line lengths: short-term lines after the summary at most 10,000 characters, whoever writes them; long-term lines and the summary, #smf1, have no limit; #smf1 is changed only by Compact and Refine, so it has no Edit and the agent refuses an edit of it | 2026-11-26 |
 | [D489](#d489) | The panel's Compact is saved by the agent: it saves its lines first, then the agent compacts the stored conversation with the model the panel names and writes the record and #smf1 itself, so a panel closed or cut off loses nothing; a compaction in parts is saved after each part, so an agent stopped partway keeps the finished ones; the 70% compaction waits up to 10 s for a turn the agent is still closing | 2026-11-26 |
 | [D490](#d490) | Send that needs compacting first hands a text-only message to the agent's queue, which compacts it to fit and sends it, so the panel may close or open another conversation; with attachments the panel compacts with the box and Attach locked and never sends into a conversation opened meanwhile, keeping the message for its own; what the queue sends is compacted to fit, a compaction's end wakes the queue, and a compaction under the caller's own hold runs (which also fixes a scheduled prompt's fit, refused by its own hold) | 2026-11-26 |
+| [D491](#d491) | Swap on an `#m2`…`#m9` card exchanges that account's record with `#m1`'s (tokens, address, ticks, effort, limits), so any account can be the one Refetch copies into; asked by a second press, refused while either account runs a turn or has a write to its record on the way; conversations stay with the handle | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27472,3 +27473,63 @@ state), compact-fit and scheduler-aside updated (the scheduled prompt now
 compacts). 26 mutants, all killed but one: a second "not while compacting"
 check in the queue's `free`, which `isFree` already makes, so it was taken
 out again.
+
+## D491
+
+**Swap an account with `#m1` — 2026-11-26**
+
+Asked: "subs Refetch can be in m1 m2 m3", then "instead of Refetch, using
+swap". Picked from three readings: swap with `#m1` (not push into the CLI's
+file, nor a two-way exchange with it). Refetch stays `#m1`'s (D344: a CLI
+holds one sign-in); Swap is how another account becomes `#m1`.
+
+**Agent.**
+- **`swapSubs(a, b)`** (`subs/store.js`). An account is its one record, so
+  exchanging the two files moves each whole account. The text is moved as
+  written. Each side is written beside its target (`.swap`, 0600) and renamed
+  over it; a failed first rename moves nothing, a failed second puts the
+  first back, and neither leaves a `.swap` behind. `deps.rename` is for tests.
+- **`POST /subs/:id/swap`**, for an account past the first:
+  - 400 `not_extra_account` on `#m1`; 404 `unknown_subscription` and
+    `unknown_account`; 409 `not_connected` when `#m1` is signed out (moving
+    into an empty `#m1` was offered and not taken).
+  - 409 `account_busy` while either account has a turn that has not ended
+    (`ctx.turns`, by provider name), or a write to its record on the way:
+    `writePending` in the Claude and Codex auth modules, true while a refresh
+    writes the rotated tokens back and, for Claude, while an address is learnt
+    in the background. Either would write onto the other account's file once
+    the two had moved. Antigravity writes nothing when it renews.
+  - 500 `swap_failed` "…Both accounts are as they were."
+  - Then both cached tokens are dropped, logged as `sub_swapped` with the ids
+    only, and answered `{ swapped, first, second }`.
+- Conversations stay bound to the handle (`claude`, `claude-2`), so after a
+  swap they run as whoever holds it. The panel says so before asking.
+
+**Panel.**
+- An `#m2`…`#m9` card shows **Swap** before Refresh, where `#m1` has Refetch,
+  while it and `#m1` are signed in (`loadSubs` hands each card its type's
+  `#m1`). Its tooltip is "Swap this account with … #m1".
+- The first press writes the question in the card's note: "Swap Anthropic
+  Claude #m2 (b@…) with #m1 (a@…)? Conversations on #m1 will then run as b@…,
+  and those on #m2 as a@…. Press Confirm swap to go ahead." The button reads
+  **Confirm swap** for 8 seconds. An account with no address is named by its
+  handle.
+- Done: the list and the picker are drawn again, and `#m1`'s card says once
+  "Swapped: #m1 is now b@…, #m2 is a@…". Refused: "Could not swap: …" through
+  `showError`, and nothing is drawn again.
+- `SUB_SWAP` → `subSwap(id)` → the route.
+
+**Tests:** `sub-swap.test.js` (8): the whole record moved byte for byte and
+back again, the tokens re-read, 0600 and no leftovers; each refusal; a turn
+on either account and not one on another or ended; a refresh in flight on
+Claude, an address learnt in the background, Codex's refresh; a swap failing
+at either rename; the 500. `subs-ui.test.js` (+4): where Swap is drawn and
+not, the second press and its timeout, the note on `#m1` once, the refusal,
+the wording for an account with no address; `flow-ui`'s dismissible-error rule
+holds.
+
+32 mutants: 30 killed at once. Of the two left, one showed the after-swap
+note on any card (now asserted: only `#m1`'s takes it), and the other was a
+filter in `loadSubs` that the lookup by type already made, so it was taken
+out.
+

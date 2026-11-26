@@ -20593,7 +20593,7 @@ function saveSubModels(id, models) {
 }
 
 /** One subscription's collapsible: connect/sign-out, and its models + quota. */
-function subCard(sub, { saved = false } = {}) {
+function subCard(sub, { saved = false, first = null } = {}) {
   const card = document.createElement('details');
   card.className = 'sub-card';
   card.dataset.sub = sub.id;
@@ -20809,10 +20809,59 @@ function subCard(sub, { saved = false } = {}) {
         }
       });
       status.insertBefore(refetch, refresh);
+    } else if (sub.connected && sub.type && sub.id !== sub.type && first?.connected) {
+      // Swap (D491): where Refetch sits on `#m1`. Refetch copies into `#m1`
+      // alone, so this is how another account becomes the one it copies into.
+      const swap = document.createElement('button');
+      swap.type = 'button';
+      swap.className = 'secondary sub-btn sub-swap';
+      swap.textContent = 'Swap';
+      swap.title = `Swap this account with ${sub.label} #m1`;
+      // Asked by a second press rather than a dialog: the first says what the
+      // swap does to the conversations on each, and arms the button for a while.
+      let armed = null;
+      const disarm = () => {
+        clearTimeout(armed);
+        armed = null;
+        swap.textContent = 'Swap';
+      };
+      swap.addEventListener('click', async () => {
+        if (!armed) {
+          showError(note, '');
+          note.textContent = subSwapQuestion(sub, first);
+          note.dataset.tone = '';
+          swap.textContent = 'Confirm swap';
+          armed = setTimeout(() => { disarm(); note.textContent = ''; }, SUB_SWAP_ARM_MS);
+          return;
+        }
+        disarm();
+        swap.disabled = true;
+        swap.textContent = 'Swapping…';
+        try {
+          const res = await send(MSG.SUB_SWAP, { id: sub.id });
+          if (!res.ok) {
+            showError(note, `Could not swap: ${explainReply(res)}`);
+            return;
+          }
+          subSwapNote = subSwappedNote(sub, res.data);
+          loadSubs({ saved: true });
+          loadProviders();
+        } finally {
+          swap.textContent = 'Swap';
+          swap.disabled = false;
+        }
+      });
+      status.insertBefore(swap, refresh);
     }
   }
   const note = document.createElement('div');
   note.className = 'sub-note';
+  // What a Swap from another card did, said on `#m1`'s, once.
+  if (subSwapNote?.id === sub.id) {
+    note.textContent = subSwapNote.text;
+    note.dataset.tone = 'ok';
+    subSwapNote = null;
+  }
   bodyWrap.append(status, note);
 
   const detail = document.createElement('div');
@@ -20950,6 +20999,28 @@ function pollSubs(id) {
   poll.timer = setTimeout(tick, 2_000);
 }
 
+/** Who is who before a Swap, and what it does to the conversations on each (D491). */
+function subSwapQuestion(sub, first) {
+  // An account with no address on record is named by where it is now.
+  const who = (s, handle) => (typeof s?.email === 'string' && s.email.includes('@') ? s.email : `${handle}’s account`);
+  const mine = who(sub, sub.handle);
+  const theirs = who(first, '#m1');
+  return `Swap ${sub.label} ${sub.handle} (${mine}) with #m1 (${theirs})? `
+    + `Conversations on #m1 will then run as ${mine}, and those on ${sub.handle} as ${theirs}. Press Confirm swap to go ahead.`;
+}
+
+/** How long Swap waits for its second press. */
+const SUB_SWAP_ARM_MS = 8_000;
+
+/** The line a card shows once the list is drawn again after a Swap. */
+function subSwappedNote(sub, data) {
+  const who = (s, was) => (typeof s?.email === 'string' && s.email.includes('@') ? s.email : `the account that was ${was}`);
+  return { id: sub.type, text: `Swapped: #m1 is now ${who(data?.first, sub.handle)}, ${sub.handle} is ${who(data?.second, '#m1')}.` };
+}
+
+/** Set by a Swap, shown once on `#m1`'s card when the list is drawn again. */
+let subSwapNote = null;
+
 /** What a Refetch did, in a line: which tokens changed, by name only. */
 function subRefetchNote({ from, created, changed } = {}) {
   if (created) return `Signed in from ${from}.`;
@@ -20975,7 +21046,10 @@ async function loadSubs({ saved = false } = {}) {
   // the same shape the person left — this time across a reopened panel too, not
   // only across this paint.
   list.innerHTML = '';
-  for (const sub of res.data.subs) list.append(subCard(sub, { saved }));
+  // An account past the first is drawn knowing `#m1` — its type's id — which
+  // its Swap needs signed in.
+  const byId = new Map(res.data.subs.map((s) => [s.id, s]));
+  for (const sub of res.data.subs) list.append(subCard(sub, { saved, first: byId.get(sub.type) ?? null }));
   subsShown = res.data.subs;
   renderSubsAdd();
 }

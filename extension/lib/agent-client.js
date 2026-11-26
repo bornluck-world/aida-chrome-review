@@ -269,6 +269,11 @@ export async function subRefetch(id) {
   return request(`/subs/${encodeURIComponent(id)}/refetch`, { method: 'POST' });
 }
 
+/** Exchange an account past the first with `#m1`, records and all (D491). */
+export async function subSwap(id) {
+  return request(`/subs/${encodeURIComponent(id)}/swap`, { method: 'POST' });
+}
+
 /** Drop the agent's in-memory token, so the next request reads the saved file again. */
 export async function subReload(id) {
   return request(`/subs/${encodeURIComponent(id)}/reload`, { method: 'POST' });

@@ -165,6 +165,11 @@ function tokenExpiry(token) {
 /** One refresh at a time per home: a refresh token is spent by the first. */
 const refreshing = new Map();
 
+/** Whether a refresh is writing this account's record now, so Swap is refused (D491). */
+export function writePending({ home, account = SUB_ID } = {}) {
+  return refreshing.has(cacheKey(home, account));
+}
+
 /**
  * The bearer for a Codex request, from `.aida/subs/codex.json` alone.
  *

@@ -219,13 +219,17 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
   if (!forceRefresh && stored.accessToken && !isExpired) {
     cacheAccess(stored.accessToken, stored.expiresAt ? Math.max(60, Math.floor((stored.expiresAt - Date.now()) / 1000)) : 3600, home, account);
     if (emailIsStale(stored)) {
+      // Held in `repairing` while it runs: it writes `stored` back, and a
+      // Swap meanwhile would have it land on the other account (D491).
+      const key = cacheKey(home, account);
+      repairing.add(key);
       fetchEmail(stored.accessToken, { ...deps, config, home }).then((em) => {
         if (em) {
           stored.email = em;
           stored.emailFrom = emailFingerprint(stored.refreshToken || stored.accessToken);
           saveSub(account, stored, home ? { home } : {});
         }
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => repairing.delete(key));
     }
     return stored.accessToken;
   }
@@ -260,6 +264,17 @@ export async function accessToken({ config = {}, home, deps = {}, forceRefresh =
 }
 
 const refreshing = new Map();
+const repairing = new Set();
+
+/**
+ * Whether a write to this account's record is on its way (D491): a refresh,
+ * which writes the rotated tokens back, or an address being learnt. Swap waits
+ * for neither and is refused instead, so neither lands on the other account.
+ */
+export function writePending({ home, account = SUB_ID } = {}) {
+  const key = cacheKey(home, account);
+  return refreshing.has(key) || repairing.has(key);
+}
 
 /** Spend the stored refresh token, and write what comes back to `claude.json`. */
 async function refreshInto(stored, { config, home, deps, account }) {

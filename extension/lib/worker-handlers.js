@@ -30,6 +30,7 @@ export function createHandlers(extras = {}) {
     [MSG.SUB_MODELS]: ({ id, saved }) => agent.subModels(id, { saved: saved === true }),
     [MSG.SUB_QUOTA]: ({ id }) => agent.subQuota(id),
     [MSG.SUB_REFETCH]: ({ id }) => agent.subRefetch(id),
+    [MSG.SUB_SWAP]: ({ id }) => agent.subSwap(id),
     [MSG.SUB_RELOAD]: ({ id }) => agent.subReload(id),
     [MSG.SUB_SET_MODELS]: ({ id, models }) => agent.subSetModels(id, models),
     [MSG.SUB_SET_EFFORT]: ({ id, effort }) => agent.subSetEffort(id, effort),

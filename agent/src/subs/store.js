@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -401,6 +401,44 @@ export function replaceSub(id, record, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return;
   if (record) write(id, record, home);
   else rmSync(file(id, home), { force: true });
+}
+
+/**
+ * Exchange two accounts' records (D491): Swap on an `#mN` card, with `#m1`.
+ *
+ * Everything an account is lives in its one file — tokens, address, ticks,
+ * effort, limits, catalog — so exchanging the files moves each whole account to
+ * the other's handle. The text is moved as it is, not parsed and written back.
+ * Each side is written beside its target first and renamed over it, so a file
+ * is never half written; a second rename that fails puts the first back, and
+ * neither account is left holding the other's sign-in alone. `deps.rename` is
+ * for tests.
+ */
+export function swapSubs(a, b, { home = aidaHome(), deps = {} } = {}) {
+  if (!isSubId(a) || !isSubId(b) || a === b) throw coded('bad_swap', `Cannot swap ${a} with ${b}.`);
+  const rename = deps.rename ?? renameSync;
+  const pa = file(a, home);
+  const pb = file(b, home);
+  const textA = readFileSync(pa, 'utf8');
+  const textB = readFileSync(pb, 'utf8');
+  const ta = `${pa}.swap`;
+  const tb = `${pb}.swap`;
+  const drop = () => { for (const t of [ta, tb]) { try { rmSync(t, { force: true }); } catch {} } };
+  try {
+    writeFileSync(ta, textB, { mode: 0o600, flag: 'w' });
+    writeFileSync(tb, textA, { mode: 0o600, flag: 'w' });
+    rename(ta, pa);
+  } catch (err) {
+    drop();
+    throw err;
+  }
+  try {
+    rename(tb, pb);
+  } catch (err) {
+    writeFileSync(pa, textA, { mode: 0o600, flag: 'w' });
+    drop();
+    throw err;
+  }
 }
 
 /**
