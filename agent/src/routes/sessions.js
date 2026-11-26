@@ -195,6 +195,9 @@ function invalidPatch(body) {
           const v = m.answer[field];
           if (v !== undefined && v !== null && (typeof v !== 'string' || v.length > 200)) return `message answer ${field} must be a short string`;
         }
+        // How many agents' notes went with it, and a turn of notes alone (D487).
+        if (m.answer.notes !== undefined && (!Number.isInteger(m.answer.notes) || m.answer.notes < 1 || m.answer.notes > 1_000)) return 'message answer notes must be a count';
+        if (m.answer.kind !== undefined && m.answer.kind !== 'notes') return 'message answer kind must be notes';
         // The answers sent with it, as one turn (D478).
         if (m.answer.more !== undefined) {
           if (!Array.isArray(m.answer.more) || m.answer.more.length > 500) return 'message answer more must be a list';
@@ -212,7 +215,7 @@ function invalidPatch(body) {
       if (m.arrived !== undefined) {
         if (m.role !== 'assistant' || !Array.isArray(m.arrived) || m.arrived.length > 1_000) return 'message arrived must be a list on an assistant line';
         for (const a of m.arrived) {
-          if (!a || (a.kind !== 'steer' && a.kind !== 'answer')) return 'each arrived entry is a steer or an answer';
+          if (!a || !['steer', 'answer', 'note'].includes(a.kind)) return 'each arrived entry is a steer, an answer or a note';
           if (typeof a.text !== 'string' || a.text.length > 200_000) return 'each arrived entry needs its text';
           if (a.round !== undefined && !Number.isFinite(a.round)) return 'arrived round must be a number';
           if (a.at !== undefined && !Number.isFinite(a.at)) return 'arrived at must be a time';

@@ -273,12 +273,19 @@ test('a reply\'s arrivals and a batch\'s answers are checked when saved (D478)',
   const other = agent.ctx.sessions.create({ title: 'Child' }).id;
   assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'steer', text: 'hi', round: 1, at: 5 }] }])).status, 200);
   assert.equal((await save([{ id: 'm-1', role: 'user', content: 'x', arrived: [{ kind: 'steer', text: 'hi' }] }])).status, 400, 'on a reply only');
-  assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'note', text: 'hi' }] }])).status, 400);
+  assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'reply', text: 'hi' }] }])).status, 400);
+  // An agent's note (D487).
+  assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'note', text: 'hi', agent: '#a2', sessionId: other }] }])).status, 200);
   assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'steer' }] }])).status, 400);
   assert.equal((await save([{ id: 'm-1', role: 'assistant', content: 'x', arrived: [{ kind: 'steer', text: 'hi', round: 'one' }] }])).status, 400);
   assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, agent: '#a1', more: [{ sessionId: other, agent: '#a2' }] } }])).status, 200);
   assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, more: [{ agent: '#a2' }] } }])).status, 400);
   assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, more: 'two' } }])).status, 400);
+  // Notes with it, or a turn of notes alone (D487).
+  assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, notes: 2 } }])).status, 200);
+  assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, notes: 1, kind: 'notes' } }])).status, 200);
+  for (const notes of [0, 1.5, '2', 1_001]) assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, notes } }])).status, 400, String(notes));
+  assert.equal((await save([{ id: 'm-2', role: 'user', content: 'x', answer: { sessionId: other, kind: 'answers' } }])).status, 400);
 });
 
 test('a turn stopped during a call takes nothing: the steer stays for a turn that reads it (D478)', async (t) => {

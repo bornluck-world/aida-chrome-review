@@ -205,7 +205,9 @@ test('a parent asks an attached conversation, which answers in its own conversat
   assert.deepEqual(call.messages.slice(0, 2), [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
   assert.equal(call.messages.at(-1).content, 'cheapest laptop?\n\n(Asked by another of the user\'s conversations, "Planning". '
     + 'Do the task, then end with a short answer for it: the result, not how you got there. '
-    + 'Your answer reaches it when you finish; don\'t message it while you work.)', 'the framing, whole (D485)');
+    + 'Your answer reaches it when you finish. To tell it something it needs before then, use tell_parent; '
+    + 'don\'t post to it any other way.)', 'the framing, whole (D485, D487)');
+  assert.ok(call.tools.includes('tell_parent'), 'a turn working on a task may send its asker a note (D487)');
   assert.ok(!call.tools.includes('ask_agent'), 'depth one: the child is never offered ask_agent');
 
   // The answer came back as the tool result.

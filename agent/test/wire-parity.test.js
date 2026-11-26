@@ -68,6 +68,23 @@ const conversations = {
     ],
     applied: { at: 1, through: 'k-r1' },
   },
+  'a reply that a steer, an answer and an agent\'s note reached (D478, D487)': {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'go' },
+      {
+        id: 'm-2',
+        role: 'assistant',
+        content: 'done',
+        arrived: [
+          { id: 'q-1', kind: 'steer', text: 'use the cached one', round: 1, at: 5 },
+          { id: 'q-2', kind: 'answer', text: '#a3 ("C") answered the task you queued:\n> check\n\nfine', agent: '#a3', title: 'C', sessionId: 'c-c', status: 'done', round: 2, at: 6 },
+          { id: 'q-3', kind: 'note', text: 'the cache is the cause', agent: '#a2', title: 'B', sessionId: 'c-b', round: 2, at: 7 },
+        ],
+      },
+      { id: 'm-3', role: 'user', content: 'next' },
+    ],
+    compactions: [],
+  },
   plain: {
     messages: [
       { id: 'm-1', role: 'user', content: 'hi' },

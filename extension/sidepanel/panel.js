@@ -353,7 +353,10 @@ function answeredBy(t, answer) {
   if (!label) return;
   t.wrap.classList.add('asked-by', 'agent-answer');
   const others = Array.isArray(answer.more) ? answer.more.filter((o) => o?.sessionId) : [];
-  label.textContent = `${others.length ? 'Answers' : 'Answer'} from ${answer.agent ? `${answer.agent} ` : ''}`;
+  // A turn of an agent's notes alone (D487), or answers with notes among them.
+  const noted = Number.isInteger(answer.notes) ? answer.notes : 0;
+  const what = answer.kind === 'notes' ? (noted > 1 ? 'Notes' : 'Note') : (others.length ? 'Answers' : 'Answer');
+  label.textContent = `${what} from ${answer.agent ? `${answer.agent} ` : ''}`;
   const link = document.createElement('button');
   link.type = 'button';
   link.className = 'linky asked-by-link';
@@ -373,6 +376,7 @@ function answeredBy(t, answer) {
     label.append(`, ${other.agent ? `${other.agent} ` : ''}`, more);
     if (other.status && other.status !== 'done') label.append(` · ${other.status}`);
   }
+  if (noted && answer.kind !== 'notes') label.append(` · ${noted === 1 ? 'a note' : `${noted} notes`} sent while working`);
 }
 
 function turn(role, text = '', modelName = '', index = null, at = null) {
@@ -1529,9 +1533,12 @@ function runBlocks(m, describedBy) {
 
 /** A reply's arrivals (D478) in its record, as the agent's `wire.js` writes them. */
 function arrivalBlocks(m) {
-  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => (a.kind === 'steer'
-    ? `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`
-    : `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`));
+  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => {
+    if (a.kind === 'steer') return `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`;
+    // An agent's note (D487): its own words, not the user's, and not its answer.
+    if (a.kind === 'note') return `[note] ${a.agent ?? 'An agent'} sent this while working on its task, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/note]`;
+    return `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`;
+  });
 }
 
 /**
@@ -6150,7 +6157,7 @@ function addArrivals(wrap, entries) {
   for (const a of entries) {
     if (!a || (a.id && [...strip.children].some((n) => n.dataset.id === a.id))) continue;
     const line = document.createElement('div');
-    line.className = `arrived arrived-${a.kind === 'steer' ? 'steer' : 'answer'}`;
+    line.className = `arrived arrived-${a.kind === 'steer' || a.kind === 'note' ? a.kind : 'answer'}`;
     if (a.id) line.dataset.id = a.id;
     const head = document.createElement('div');
     head.className = 'arrived-head';
@@ -6158,18 +6165,19 @@ function addArrivals(wrap, entries) {
     if (a.kind === 'steer') {
       head.textContent = `You${at}`;
     } else {
-      head.textContent = `Answer from ${a.agent ? `${a.agent} ` : ''}`;
+      // An agent's note (D487), named as the agent, never as you.
+      head.textContent = `${a.kind === 'note' ? 'Note from' : 'Answer from'} ${a.agent ? `${a.agent} ` : ''}`;
       const link = document.createElement('button');
       link.type = 'button';
       link.className = 'linky';
       link.textContent = a.title || 'an agent';
-      link.title = 'Open the conversation that answered';
+      link.title = a.kind === 'note' ? 'Open the conversation that sent it' : 'Open the conversation that answered';
       if (a.sessionId) link.addEventListener('click', () => openSession(a.sessionId));
       head.append(link, `${a.status && a.status !== 'done' ? ` · ${a.status}` : ''}${at}`);
     }
     const body = document.createElement('div');
     body.className = 'arrived-text';
-    body.textContent = a.kind === 'steer' ? (a.text ?? '') : oneLine(answerReply(a.text ?? ''));
+    body.textContent = a.kind === 'steer' || a.kind === 'note' ? (a.text ?? '') : oneLine(answerReply(a.text ?? ''));
     line.append(head, body);
     strip.append(line);
   }
@@ -14083,6 +14091,9 @@ function queueEntryState(entry, next, view = queueView) {
   const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';
   // A steer waits for the running turn's next round (D478).
   if (entry.kind === 'prompt' && entry.steer && !view?.paused) return 'steer · next round';
+  // An agent's note (D487): taken by a running turn, else with its task's answer.
+  if (entry.kind === 'note' && entry.waits && !view?.paused) return 'note · next round or with its answer';
+  if (entry.kind === 'note') return `note · ${view?.paused ? 'held' : (next ? 'sent next' : 'waiting')}`;
   const where = view?.paused ? 'held' : (next ? 'sent next' : 'waiting');
   return entry.kind === 'answer' ? `answered${ended} · ${where}` : where;
 }
@@ -14135,15 +14146,17 @@ function queueRow(entry, number, { view, numbers, next }) {
     span.textContent = text;
     return span;
   };
-  const tag = entry.kind === 'scheduled' ? '#sq' : (entry.kind === 'prompt' ? '#msg' : '#aq');
+  // An agent's note (D487) is a message too, from the agent.
+  const tag = entry.kind === 'scheduled' ? '#sq' : (entry.kind === 'prompt' || entry.kind === 'note' ? '#msg' : '#aq');
   let who = 'You';
   let what = entry.text ?? '';
+  if (entry.kind === 'note') who = entry.agent ?? 'Agent';
   if (entry.kind === 'scheduled') {
     const n = numbers.get(entry.taskId);
     who = n ? `#t${n}` : '#t–';
     const fired = view?.paused && Number.isFinite(entry.firedAt) ? ` · fired ${stamp(entry.firedAt)}` : '';
     what = `${(numbers.has(entry.taskId) && view?.scheduledTasks?.find((t) => t.id === entry.taskId)?.description) || entry.text || ''}${fired}`;
-  } else if (entry.kind !== 'prompt') {
+  } else if (entry.kind !== 'prompt' && entry.kind !== 'note') {
     who = entry.agent ?? 'agent';
     what = entry.task ?? '';
   }
@@ -14164,6 +14177,7 @@ function queueRow(entry, number, { view, numbers, next }) {
   if (entry.now || entry.state === 'handled') return row;
   if (entry.kind === 'prompt') row.append(queueButton('×', entry.steer ? 'Take back this steer' : 'Take back this queued message', () => unqueueMessage(entry.id)));
   else if (entry.kind === 'scheduled') row.append(queueButton('×', 'Drop this waiting copy; the scheduled task stays', () => unqueueMessage(entry.id)));
+  else if (entry.kind === 'note') row.append(queueButton('×', 'Don\'t send this note here; the agent goes on with its task', () => unqueueMessage(entry.id)));
   // The agent has finished (D478): this only keeps its answer from being sent here.
   else if (entry.kind === 'answer') row.append(queueButton('×', 'Don\'t send this answer here — it stays in the agent\'s conversation', () => cancelQueued(entry.taskId)));
   else {
@@ -14279,7 +14293,8 @@ function renderQueueCard(view) {
   head.className = 'queue-head';
   const title = document.createElement('strong');
   const count = (kind) => entries.filter((e) => e.kind === kind).length;
-  const messages = count('prompt');
+  // An agent's note is a message too (D487).
+  const messages = count('prompt') + count('note');
   const fires = count('scheduled');
   const agentTasks = count('answer') + count('task');
   const parts = [];

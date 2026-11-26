@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### tell_parent — 2026-11-26
+
+Settled in [D487](SUMMARIZE.md#d487). An agent working on a task may send
+its asker a note, shown as `#msg` from `#a2`. A running asker takes it at its
+next round; an idle one gets it with the task's answer. This replaces the
+open question in D485's entry.
+
 ### The queue list fits its room; row balloons — 2026-11-26
 
 Settled in [D486](SUMMARIZE.md#d486). The list is as tall as the room above

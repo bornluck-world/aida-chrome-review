@@ -1941,6 +1941,8 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 .arrived-strip { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
 .arrived { border-left: 3px solid var(--line); padding: 2px 0 2px 8px; }
 .arrived-steer { border-left-color: var(--accent); }
+/* An agent's note (D487): the agent's, not yours. */
+.arrived-note { border-left-color: var(--ok); }
 .arrived-head { color: var(--muted); font-size: 0.85em; }
 .arrived-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .arrived-answer .arrived-text { color: var(--muted); }

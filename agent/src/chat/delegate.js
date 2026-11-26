@@ -660,7 +660,7 @@ function saveReply(ctx, { parentSession, who, task, reply, callId }) {
  * passed in rather than imported: they live in `routes/chat.js`, which imports
  * this file.
  */
-export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null, fromQueue = false }) {
+export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null, fromQueue = false, taskId = null }) {
   const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
   const task = typeof input?.task === 'string' ? input.task.trim() : '';
   const callId = `a-${randomUUID()}`;
@@ -833,8 +833,10 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   const parentTitle = parentSession?.title ?? 'another conversation';
   const framed = `${task}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
     + 'Do the task, then end with a short answer for it: the result, not how you got there. '
-    // D485: an agent once posted its progress into the parent's queue as steers.
-    + 'Your answer reaches it when you finish; don\'t message it while you work.)';
+    // D485: an agent once posted its progress into the parent's queue as
+    // steers. D487: tell_parent is the way to say something before the end.
+    + 'Your answer reaches it when you finish. To tell it something it needs before then, use tell_parent; '
+    + 'don\'t post to it any other way.)';
   // Compacted first when it no longer fits its model (D467).
   const fittedChild = ((await ctx.fitForModel?.(child, provider, model)) ?? child);
   const body = headlessBody(fittedChild, {
@@ -939,7 +941,14 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       runTurn,
       // The row's cache length goes with the row's model. With its own model
       // the child's record decides, as for any of its turns.
-      delegated: { parentTurnId: parentTurn.id, parentTools, ...(own ? {} : { cacheTtl: found.cacheTtl }) },
+      // Who asked (D487), for tell_parent: the conversation, and the queued task.
+      delegated: {
+        parentTurnId: parentTurn.id,
+        parentTools,
+        parentId: parentSession?.id ?? null,
+        taskId: fromQueue ? taskId : null,
+        ...(own ? {} : { cacheTtl: found.cacheTtl }),
+      },
       onTurn: (turn) => {
         childTurn = turn;
         who.turnId = turn.id;

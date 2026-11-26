@@ -24,6 +24,7 @@ import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
 import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
+import { tellParentTool } from '../chat/tell-parent.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
@@ -533,7 +534,9 @@ function sessionOf(ctx, id) {
  */
 function ownTools(ctx, session, { delegated = null, provider = null } = {}) {
   const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
-  return [...(agents ? [agents] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider })];
+  // A turn working on another conversation's task may send it a note (D487).
+  const tell = delegated?.parentId && provider?.supportsTools && typeof ctx.agentQueue?.queueNote === 'function' ? [tellParentTool()] : [];
+  return [...(agents ? [agents] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider }), ...tell];
 }
 
 function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null, clock = true } = {}) {
@@ -1268,7 +1271,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     .map((c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : ''))
     .join('\n');
   let house = session?.id
-    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid })
+    ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid, delegated })
     : null;
   /*
    * The room this turn has left in its model's window, in tokens, for
@@ -1305,9 +1308,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     if (!taken.length) return result;
     const at = Date.now();
     for (const a of taken) {
-      turn.emit(a.kind === 'steer'
-        ? { type: 'arrived', kind: 'steer', id: a.id, text: a.text, round, at }
-        : { type: 'arrived', kind: 'answer', id: a.id, text: clipArrival(a.text), agent: a.agent, title: a.title, sessionId: a.sessionId, status: a.status, round, at });
+      if (a.kind === 'steer') turn.emit({ type: 'arrived', kind: 'steer', id: a.id, text: a.text, round, at });
+      // An agent's note (D487): its words, and who sent it.
+      else if (a.kind === 'note') turn.emit({ type: 'arrived', kind: 'note', id: a.id, text: a.text, agent: a.agent, title: a.title, sessionId: a.sessionId, round, at });
+      else turn.emit({ type: 'arrived', kind: 'answer', id: a.id, text: clipArrival(a.text), agent: a.agent, title: a.title, sessionId: a.sessionId, status: a.status, round, at });
     }
     const said = arrivalsText(taken);
     const content = typeof result.content === 'string' ? `${result.content}\n\n${said}`
@@ -1450,7 +1454,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     if (!bare) ({ system, systemParts, tools } = composeTurn(ctx, provider, body.system, session, model, { delegated }));
     offered.clear();
     for (const t of tools) offered.add(t.name);
-    house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid }) : null;
+    house = session?.id ? createHouseCalls(ctx, { turn, sessionId: session.id, refresh: rebuildOwnTools, provider, asked: userSaid, delegated }) : null;
     windowTokens = contextWindowFor(provider, model);
     reserveTokens = Math.min(outputCeilingFor(provider, model), Math.floor(windowTokens / 4));
     fellBack = { from, reason };

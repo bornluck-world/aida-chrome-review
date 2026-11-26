@@ -8,6 +8,7 @@ import { createWriter } from '../sessions/writer.js';
 import { log } from '../logger.js';
 import { headlessBody, runHeadless } from './headless-turn.js';
 import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isFree } from './delegate.js';
+import { noteText } from './wire.js';
 
 /**
  * Queued agent tasks (D459): a parent hands a task to a subagent and does not
@@ -44,6 +45,13 @@ import { askAgent, attachedAgents, agentOccupied, claim, unclaim, isClaimed, isF
  * that round's tool result, and so does every answer waiting for it. A steer
  * no round took is sent as its own turn, as a queued message is. Answers
  * still waiting when the conversation is free go in together, as one turn.
+ *
+ * **An agent's note (D487).** `tell_parent` in a turn working on a task puts
+ * a `note` in the asker's line (`queueNote`), in arrival order with the
+ * answers. A running turn takes it at its next round, as a steer. With none
+ * running it does not start one: a queued task's note waits while its task
+ * waits or runs and goes in with its answer; a waiting call's note goes only
+ * into the turn that waited, and is dropped once that turn is over.
  *
  * **Paused by a restart (D475).** Every conversation with anything queued when
  * the agent starts is paused: nothing is sent into it and none of its tasks
@@ -268,6 +276,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         compact,
         room: null,
         fromQueue: true,
+        taskId: task.id,
       }))
       .then((result) => {
         let payload = {};
@@ -297,7 +306,11 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     delete task.control;
     delete task.progress;
     const child = ctx.sessions?.get(task.childId);
-    const items = inbox.get(task.parentId) ?? [];
+    // Its notes (D487) move up to just before it, so nothing that came
+    // between them (a scheduled fire) sends a note without its answer.
+    const all = inbox.get(task.parentId) ?? [];
+    const own = all.filter((i) => i.kind === 'note' && i.taskId === task.id);
+    const items = [...all.filter((i) => !own.includes(i)), ...own];
     items.push({
       id: `q-${randomUUID()}`,
       kind: 'answer',
@@ -339,6 +352,36 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   }
 
   /**
+   * An agent's note to the conversation that gave it a task (D487): at the
+   * end of the line, with the answers. Named as the asker names the agent.
+   * Null when the asker is gone.
+   */
+  function queueNote(parentId, { text, childId, taskId = null }) {
+    const parent = ctx.sessions?.get(parentId);
+    if (!parent) return null;
+    const found = attachedAgents(ctx, parent).find((a) => a.id === childId);
+    const item = {
+      id: `q-${randomUUID()}`,
+      kind: 'note',
+      text,
+      childId,
+      taskId,
+      agent: found?.name ?? null,
+      title: ctx.sessions?.get(childId)?.title ?? null,
+      at: Date.now(),
+    };
+    inbox.set(parentId, [...(inbox.get(parentId) ?? []), item]);
+    save();
+    announce(parentId);
+    wake();
+    return item;
+  }
+
+  /** Whether a note waits for its task (D487): one still waiting or running. */
+  const noteWaits = (i) => i.kind === 'note' && Boolean(i.taskId)
+    && tasks.some((t) => t.id === i.taskId && (t.state === 'waiting' || t.state === 'running'));
+
+  /**
    * A scheduled task's fire (D475): `entry` is what the scheduler runs, the
    * text as it was at the fire. In arrival order after the person's
    * messages; Send now (`front`) right after them.
@@ -376,12 +419,12 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   }
 
   /**
-   * Take back a queued message of the person's, or drop a scheduled fire's
-   * copy (the task stays); whether there was one.
+   * Take back a queued message of the person's, drop a scheduled fire's
+   * copy (the task stays), or an agent's note (D487); whether there was one.
    */
   function removeItem(sessionId, id) {
     const items = inbox.get(sessionId) ?? [];
-    const gone = items.find((i) => (i.kind === 'prompt' || i.kind === 'scheduled') && i.id === id);
+    const gone = items.find((i) => (i.kind === 'prompt' || i.kind === 'scheduled' || i.kind === 'note') && i.id === id);
     if (!gone) return false;
     const next = items.filter((i) => i !== gone);
     if (next.length) inbox.set(sessionId, next);
@@ -409,7 +452,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   function takeForTurn(sessionId) {
     if (paused.has(sessionId)) return [];
     const items = inbox.get(sessionId) ?? [];
-    const taken = items.filter((i) => (i.kind === 'prompt' && i.steer) || i.kind === 'answer');
+    // An agent's note too (D487), whether or not its task has answered.
+    const taken = items.filter((i) => (i.kind === 'prompt' && i.steer) || i.kind === 'answer' || i.kind === 'note');
     if (!taken.length) return [];
     const rest = items.filter((i) => !taken.includes(i));
     if (rest.length) inbox.set(sessionId, rest);
@@ -421,9 +465,11 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     prune(sessionId);
     save();
     announce(sessionId);
-    return taken.map((i) => (i.kind === 'answer'
-      ? { kind: 'answer', id: i.id, text: answerText(i), agent: i.agent ?? null, title: i.title ?? null, sessionId: i.childId ?? null, status: i.status ?? null }
-      : { kind: 'steer', id: i.id, text: i.text }));
+    return taken.map((i) => {
+      if (i.kind === 'answer') return { kind: 'answer', id: i.id, text: answerText(i), agent: i.agent ?? null, title: i.title ?? null, sessionId: i.childId ?? null, status: i.status ?? null };
+      if (i.kind === 'note') return { kind: 'note', id: i.id, text: i.text, agent: i.agent ?? null, title: i.title ?? null, sessionId: i.childId ?? null };
+      return { kind: 'steer', id: i.id, text: i.text };
+    });
   }
 
   /** What an answer says to the parent's model, and on its line. */
@@ -437,8 +483,21 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   }
 
   function sendNext(parentId) {
-    const items = inbox.get(parentId);
-    const item = items?.[0];
+    let items = inbox.get(parentId);
+    // A waiting call's note (D487) went only into the turn that waited, and
+    // that turn is over: the conversation is free.
+    const loose = (items ?? []).filter((i) => i.kind === 'note' && !i.taskId);
+    if (loose.length) {
+      log.info('agent_note_dropped', { sessionId: parentId, notes: loose.length });
+      items = items.filter((i) => !loose.includes(i));
+      if (items.length) inbox.set(parentId, items);
+      else inbox.delete(parentId);
+      save();
+      announce(parentId);
+    }
+    // A note whose task still waits or runs waits for its answer (D487).
+    const ready = (items ?? []).filter((i) => !noteWaits(i));
+    const item = ready[0];
     if (!item) return;
     const session = ctx.sessions?.get(parentId);
     if (!session) {
@@ -450,7 +509,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     // approvals, a command that does not hold the conversation, the summary
     // after. This line only says when.
     if (item.kind === 'scheduled') {
-      items.shift();
+      items.splice(items.indexOf(item), 1);
       if (items.length) inbox.set(parentId, items);
       else inbox.delete(parentId);
       sending.set(parentId, item);
@@ -486,17 +545,27 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
     delete item.blocked;
     const model = session.model ?? provider.model;
-    // Answers waiting at the front go in together, as one turn (D478).
+    // Answers waiting at the front go in together, as one turn (D478), with
+    // the agents' notes among them that are ready (D487).
+    const fromAgent = (i) => i?.kind === 'answer' || i?.kind === 'note';
     let batch = 1;
-    if (item.kind === 'answer') while (items[batch]?.kind === 'answer') batch += 1;
-    const answers = items.slice(0, batch).filter((i) => i.kind === 'answer');
+    if (fromAgent(item)) while (fromAgent(ready[batch])) batch += 1;
+    const group = ready.slice(0, batch);
+    const answers = group.filter((i) => i.kind === 'answer');
+    const notes = group.filter((i) => i.kind === 'note');
     const who = (i) => ({ agent: i.agent, sessionId: i.childId, title: i.title, taskId: i.taskId, status: i.status });
-    const answer = item.kind === 'answer'
-      ? { ...who(item), ...(answers.length > 1 ? { more: answers.slice(1).map(who) } : {}) }
+    const lead = answers[0] ?? notes[0];
+    const answer = fromAgent(item)
+      ? {
+        ...who(lead),
+        ...(answers.length > 1 ? { more: answers.slice(1).map(who) } : {}),
+        ...(notes.length ? { notes: notes.length } : {}),
+        ...(answers.length ? {} : { kind: 'notes' }),
+      }
       : null;
     const text = !answer ? item.text
-      : answers.length === 1 ? answerText(item)
-        : `${answers.length} agents answered tasks you queued.\n\n${answers.map(answerText).join('\n\n---\n\n')}`;
+      : group.length === 1 && item.kind === 'answer' ? answerText(item)
+        : `${batchHead(answers.length, notes.length)}\n\n${group.map((i) => (i.kind === 'note' ? noteText(i) : answerText(i))).join('\n\n---\n\n')}`;
     const body = headlessBody(session, { provider, model, effort: session.effort ?? null, ask: text });
     const invalid = validate(body);
     if (invalid) {
@@ -507,7 +576,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
     // Claimed in the same step as the check, as the scheduler does.
     claim(ctx, parentId);
-    items.splice(0, batch);
+    items = items.filter((i) => !group.includes(i));
     if (items.length) inbox.set(parentId, items);
     else inbox.delete(parentId);
     sending.set(parentId, answers.length > 1 ? { ...item, taskIds: answers.map((i) => i.taskId) } : item);
@@ -529,6 +598,14 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         announce(parentId);
         wake();
       });
+  }
+
+  /** What a turn of answers and notes says first (D478, D487). */
+  function batchHead(answered, noted) {
+    const notes = noted === 1 ? 'a note' : `${noted} notes`;
+    if (!answered) return `${noted === 1 ? 'A note' : `${noted} notes`} from agents working on tasks you queued.`;
+    const tasksSaid = answered === 1 ? 'An agent answered a task you queued' : `${answered} agents answered tasks you queued`;
+    return noted ? `${tasksSaid}, with ${notes} sent while working.` : `${tasksSaid}.`;
   }
 
   /** Done rows stay on the card while anything else is pending, then go. */
@@ -568,7 +645,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       count += 1;
     }
     const ids = new Set(tasks.filter((t) => t.state === 'cancelled').map((t) => t.id));
-    const items = (inbox.get(parentId) ?? []).filter((i) => !(i.kind === 'answer' && ids.has(i.taskId)));
+    // An agent's note goes with its task (D487).
+    const items = (inbox.get(parentId) ?? []).filter((i) => !((i.kind === 'answer' || i.kind === 'note') && ids.has(i.taskId)));
     if (items.length) inbox.set(parentId, items);
     else inbox.delete(parentId);
     const touched = tasks.filter((t) => t.state === 'cancelled').map((t) => t.childId);
@@ -671,6 +749,12 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     // What waits to be sent into it, in the order it will be (D475).
     const lineOf = (i) => {
       if (i.kind === 'prompt') return { id: i.id, kind: 'prompt', text: i.text, at: i.at, ...(i.steer ? { steer: true } : {}) };
+      if (i.kind === 'note') {
+        return {
+          id: i.id, kind: 'note', text: i.text, agent: i.agent ?? null, childId: i.childId ?? null, title: i.title ?? null,
+          taskId: i.taskId ?? null, at: i.at, ...(noteWaits(i) ? { waits: true } : {}),
+        };
+      }
       if (i.kind === 'scheduled') {
         const e = i.entry ?? {};
         return { id: i.id, kind: 'scheduled', taskId: e.taskId ?? null, taskKind: e.kind ?? 'prompt', text: e.text ?? '', how: e.how ?? null, firedAt: e.firedAt ?? i.at, at: i.at };
@@ -714,6 +798,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     joinBlocking,
     hasWork,
     queuePrompt,
+    queueNote,
     takeForTurn,
     removeItem,
     // The name it had before scheduled fires shared the line.

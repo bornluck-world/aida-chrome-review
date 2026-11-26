@@ -42,6 +42,7 @@ import { SHOW_TOOL, showTool, showFiles, rememberShown, canSee } from './show.js
 import { READY_TOOL, readyOffered, readyTool, readyImages } from './ready.js';
 import { pictureLimits } from './picture-limits.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
+import { TELL_PARENT_TOOL, createTellParent } from './tell-parent.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -94,7 +95,7 @@ export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, TIME_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
-  BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS,
+  BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS, TELL_PARENT_TOOL,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -578,7 +579,7 @@ async function announceSettings(ctx, id, metaAtBefore) {
  * `refresh` rebuilds the turn's tool list after a change. The per-turn task
  * count lives here, so it is one turn's and not the conversation's.
  */
-export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, provider = null, asked = () => '' }) {
+export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, provider = null, asked = () => '', delegated = null }) {
   let added = 0;
 
   const call = (name, input, fn) => {
@@ -1123,12 +1124,15 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
 
   // `asked`: what the user said this turn, which may name the summary to refine (D484).
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh, asked });
+  // A note to the conversation that gave this turn its task (D487).
+  const tellParent = createTellParent(ctx, { sessionId, delegated, call });
 
   return {
     /** Run a house tool by name, or null when the name is not one. */
     run(name, input) {
       const remembered = memory.run(name, input);
       if (remembered) return remembered;
+      if (name === TELL_PARENT_TOOL) return tellParent(input);
       if (name === SHOW_TOOL) return show(input);
       if (name === READY_TOOL) return ready(input);
       if (name === IMAGE_TOOL) return generateImage(input);

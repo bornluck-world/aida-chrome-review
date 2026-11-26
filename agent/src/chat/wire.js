@@ -124,8 +124,18 @@ export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
  */
 export function arrivalsText(taken) {
   const steers = taken.filter((a) => a.kind === 'steer').map((a) => `The user says, while you work:\n${a.text}`);
-  const answers = taken.filter((a) => a.kind === 'answer').map((a) => a.text);
-  return ['(This reached the conversation while you worked.)', ...steers, ...answers].join('\n\n');
+  // An agent's note (D487) and the answers, in the order they came.
+  const agents = taken.filter((a) => a.kind === 'answer' || a.kind === 'note').map((a) => (a.kind === 'note' ? noteText(a) : a.text));
+  return ['(This reached the conversation while you worked.)', ...steers, ...agents].join('\n\n');
+}
+
+/**
+ * An agent's note (D487) as the asking model reads it: who, and that it came
+ * while the agent worked on the task, not as its answer.
+ */
+export function noteText(note) {
+  const who = `${note.agent ?? 'An agent'}${note.title ? ` ("${note.title}")` : ''}`;
+  return `${who} says, while it works on a task you gave it:\n${note.text ?? ''}`;
 }
 
 /** How much of an answer a reply keeps of it (D478); the model had it whole. */
@@ -137,9 +147,12 @@ export function clipArrival(text) {
 
 /** A reply's arrivals (D478) in its record, so a compaction and another model read them. */
 function arrivalBlocks(m) {
-  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => (a.kind === 'steer'
-    ? `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`
-    : `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`));
+  return (Array.isArray(m.arrived) ? m.arrived : []).map((a) => {
+    if (a.kind === 'steer') return `[steer] The user said this while the reply was being worked on, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/steer]`;
+    // An agent's note (D487): its own words, not the user's, and not its answer.
+    if (a.kind === 'note') return `[note] ${a.agent ?? 'An agent'} sent this while working on its task, at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/note]`;
+    return `[answer] Reached the reply at round ${a.round ?? '?'}:\n${a.text ?? ''}\n[/answer]`;
+  });
 }
 
 /** AIDA's record of what an assistant line ran, or '' (D456), and what reached it (D478). */

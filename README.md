@@ -1525,8 +1525,20 @@ Nothing is cut, however long, and it doesn't say which model each agent uses;
 an ordinary turn **in the other conversation**, with its own instruction,
 skills, tools, memory and history. The question is marked "Asked by
 ‹conversation›" there, and only the final reply comes back. It also tells the
-agent that its answer reaches the asker when it finishes, and not to message
-the asker while it works ([D485](SUMMARIZE.md#d485)).
+agent that its answer reaches the asker when it finishes
+([D485](SUMMARIZE.md#d485)), and that to tell it something before then it
+uses `tell_parent`.
+
+- **`tell_parent`** ([D487](SUMMARIZE.md#d487)): a conversation working on
+  another's task may send it a short note (at most 5 a task, 1,000
+  characters each). It shows in the asker's Queue as `#msg` from the agent
+  (`#a2`), never as **You**. A running turn takes it at its next round, read
+  as "#a2 ("B") says, while it works on a task you gave it: …", and the reply
+  shows it as **Note from #a2**. With no turn running it does not start one:
+  it waits (`note · next round or with its answer`) and goes in with that
+  task's answer, as one turn. × drops it; cancelling the task drops it too. A
+  note from a waiting (not queued) call goes only into the turn waiting for
+  it.
 
 - **Compacted when full, or after 10 minutes idle.** When a call ends `done`,
   the agent compacts that conversation itself, as the Chat List's Compact

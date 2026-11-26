@@ -483,6 +483,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
+| [D487](#d487) | `tell_parent`: a conversation working on another's task sends it a note (5 a task, 1,000 characters), shown in the asker's queue as `#msg` from `#a2`, never You; a running turn takes it at its next round, an idle one is not woken and gets it with the task's answer; the task framing points to it | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27231,3 +27232,79 @@ Checked:
 - Mutation check: 29 mutants, all killed (two survived first: the constants,
   which the harness defines; now pinned to the panel's).
 - Related tests: 231 passing. Not tried live.
+
+## D487
+
+**`tell_parent`: an agent's note to the conversation that gave it the task.** 2026-11-26.
+
+Asked: "about tell_agent like the screenshot just now; it happens frequently,
+so can add tell_agent instead of me? #msg #aN for marking", then
+"1. tell_parent", and for a note that reaches an asker with no turn running,
+"A": hold it for the task's answer rather than wake the asker.
+
+Agents kept posting progress into their asker's queue through the agent's
+own HTTP route, where each read as the person's steer (D485). This is the
+way instead.
+
+- **The tool** (`chat/tell-parent.js`): `tell_parent { text }`, offered only
+  in a turn running as an agent task (`ownTools`, when `delegated.parentId`
+  is set; never to the asker or any ordinary turn). Trimmed, not empty, at
+  most `NOTE_MAX` (1,000) characters, at most `NOTES_PER_TASK` (5) per task
+  turn; refused with the reason otherwise, or when the asker is gone. The
+  card says `Told “‹asker›” · …`. A house tool (`HOUSE_TOOLS`), run by
+  `createHouseCalls`, which now takes the turn's `delegated`.
+- **Who asked** (`delegate.js`): a task turn's `delegated` carries
+  `parentId`, and `taskId` for a queued task (`askAgent` takes it from the
+  queue's runner).
+- **The note** (`agent-queue.js`, `queueNote`): a `note` item at the end of
+  the asker's line — text, `childId`, `taskId`, and the agent's name and
+  title as the asker has them.
+  - A running asker turn takes it at its next round (`takeForTurn`), whether
+    or not its task has answered.
+  - With no turn running, a queued task's note waits while its task waits
+    or runs (`noteWaits`; `waits` in the view), and starts no turn. When the
+    task answers (`deliver`), its notes move up to just before the answer,
+    and go in with it as one turn (`sendNext`'s batch takes ready notes with
+    answers). The turn opens "An agent answered a task you queued, with a
+    note sent while working." and its question line's `answer` has `notes`.
+  - A note whose task is gone goes alone: "A note from agents working on
+    tasks you queued.", `answer.kind: 'notes'`.
+  - A waiting call's note (no `taskId`) goes only into the turn waiting for
+    it; once the asker is free it is dropped (`agent_note_dropped`).
+  - × (`removeItem`) and cancelling its task drop it.
+- **How it reads** (`wire.js`): `noteText` — `#a2 ("B") says, while it works
+  on a task you gave it:` and the note. `arrivalsText` puts the person's
+  steers first, then answers and notes in the order they came. The reply's
+  `arrived` keeps it as `kind: 'note'` with the agent; its record says
+  `[note] #a2 sent this while working on its task, at round N: … [/note]`,
+  the panel's copy the same.
+- **Saved** (`routes/sessions.js`): `arrived` takes `note`; `answer.notes`
+  (1–1,000) and `answer.kind: 'notes'`.
+- **The panel**: the row is `#msg` with the agent as who (`Agent` without a
+  name), class `queue-note`, state `note · next round or with its answer`,
+  `note · sent next` / `waiting` / `held`, × "Don't send this note here; the
+  agent goes on with its task"; the heading counts it as a message. In the
+  reply, **Note from #a2 ‹title›** with the words whole, green. A turn of
+  notes reads **Note(s) from**; answers with notes add "· a note sent while
+  working".
+- **The framing** (D485's line): "Your answer reaches it when you finish. To
+  tell it something it needs before then, use tell_parent; don't post to it
+  any other way."
+
+Checked:
+- `tell-parent.test.js` (6), through `/chat` on stubs: an idle asker not
+  woken, the note waiting from `#a2` with its task, then one turn with the
+  note and the answer, `answer.notes`; only the task turn offered the tool;
+  a running asker taking it at round 2, the tool result's text, `arrived`
+  and the record; its answer later alone; a left-over waiting-call note
+  dropped; × and cancel; no asker; the note moved up past a scheduled fire
+  to its answer; a note alone marked as notes; the tool's refusals and
+  limits; the wording.
+- `agents-ui.test.js`: the row, its states, ×, the heading, the reply's
+  line, the turn's label. `wire-parity.test.js`: a reply with a steer, an
+  answer and a note, the same from the panel. `steer.test.js`: saved
+  fields. `ask-agent.test.js`: the framing whole, the tool offered.
+- Mutation check: 47 mutants, all killed (a note sent alone past a
+  scheduled fire was found this way and fixed: notes now move up to their
+  answer).
+- Related tests: 381 passing. Not tried live.

@@ -1023,7 +1023,7 @@ function liftQueue({ view = null, sent = [], open = true, next = null, room = nu
     ${source('queueRow')}
     ${source('holdQueuePlace')}
     ${source('renderQueueCard')}
-    return { renderQueueCard, queueTaskState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled, tipItem: () => queueTipItem };
+    return { renderQueueCard, queueTaskState, queueEntryState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled, tipItem: () => queueTipItem };
   `)(page, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);
   if (view) fn.renderQueueCard(view);
   return { host, button, opened, sent, notices, scope, body, ...fn };
@@ -1428,6 +1428,69 @@ test('what reached a reply is drawn above its words, each once, an answer\'s tit
   assert.equal(answer.children[1].textContent, 'All 16 fields declared.');
   head.children[0].handlers.click();
   assert.deepEqual(opened, ['c-c']);
+});
+
+test('an agent\'s note is #msg from the agent, never You: its state, ×, the heading, the reply and the turn it came in (D487)', async () => {
+  const note = (extra = {}) => ({ id: 'q-20', kind: 'note', text: 'the cache is the cause', agent: '#a2', childId: 'c-b', title: 'B', taskId: 'q-3', ...extra });
+  const q = liftQueue({ view: { ...SAMPLE, line: [...SAMPLE.line, note({ waits: true })] } });
+  const rows = rowsOf(q);
+  const row = rows.find((r) => texts(r)[3] === 'the cache is the cause');
+  assert.deepEqual(texts(row).slice(1), ['#msg', '#a2', 'the cache is the cause', 'note · next round or with its answer', '×']);
+  assert.ok(row.className.includes('queue-note'));
+  assert.equal(row.dataset.tip, '#a2 (“B”) · the cache is the cause · note · next round or with its answer');
+  assert.equal(row.children.at(-1).attrs['aria-label'], 'Don\'t send this note here; the agent goes on with its task');
+  assert.match(q.host.children[0].children[0].textContent, /^Queue · 2 messages · /, 'a note is a message');
+  await row.children.at(-1).handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'remove', body: { id: 'c-p', itemId: 'q-20' } });
+  // Its task answered: it goes next, or waits its place; held after a restart; no name, Agent.
+  assert.equal(q.queueEntryState(note(), true, {}), 'note · sent next');
+  assert.equal(q.queueEntryState(note(), false, {}), 'note · waiting');
+  assert.equal(q.queueEntryState(note({ waits: true }), false, { paused: { since: 1 } }), 'note · held');
+  const nameless = rowsOf(liftQueue({ view: { line: [note({ agent: null })], tasks: [] } }))[0];
+  assert.equal(texts(nameless)[2], 'Agent');
+
+  // In the reply it reached: from the agent, its words whole, its conversation a click away.
+  const box = (cls = '') => {
+    const n = node('div');
+    n.className = cls;
+    n.before = (other) => { const at = n.parent.children.indexOf(n); n.parent.children.splice(at, 0, other); other.parent = n.parent; };
+    const append = n.append;
+    n.append = (...kids) => { for (const k of kids) if (k && typeof k === 'object') k.parent = n; append(...kids); };
+    n.querySelector = (sel) => n.children.find((k) => typeof k === 'object' && k.classList?.contains(sel.replace(':scope > .', ''))) ?? null;
+    return n;
+  };
+  const opened = [];
+  const addArrivals = new Function('document', 'openSession', `${source('oneLine')}\n${source('answerReply')}\n${source('addArrivals')}\nreturn addArrivals;`)({ createElement: () => box() }, (id) => opened.push(id));
+  const wrap = box('turn');
+  wrap.append(box('bubble'));
+  addArrivals(wrap, [{ id: 'q-20', kind: 'note', text: 'line one\nline two', agent: '#a2', title: 'B', sessionId: 'c-b', round: 4 }]);
+  const [line] = wrap.children[0].children;
+  assert.equal(line.className, 'arrived arrived-note');
+  assert.equal(line.children[0].textContent, 'Note from #a2 ');
+  assert.deepEqual(texts(line.children[0]), ['B', ' · round 4']);
+  assert.equal(line.children[0].children[0].title, 'Open the conversation that sent it');
+  assert.equal(line.children[1].textContent, 'line one\nline two', 'whole, as it was written');
+  line.children[0].children[0].handlers.click();
+  assert.deepEqual(opened, ['c-b']);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.arrived-note \{ border-left-color: var\(--ok\); \}/);
+
+  // The turn it went in: notes alone, or answers with notes.
+  const answeredBy = new Function('document', 'openSession', `${source('answeredBy')}\nreturn answeredBy;`)(document, () => {});
+  const label = (answer) => {
+    const w = node('div');
+    const who = node('div');
+    who.className = 'who';
+    const span = node('span');
+    who.append(span);
+    w.append(who);
+    answeredBy({ wrap: w }, answer);
+    return [span.textContent, ...texts(span)].join('|');
+  };
+  assert.equal(label({ agent: '#a2', sessionId: 'c-b', title: 'B', notes: 2, kind: 'notes' }), 'Notes from #a2 |B');
+  assert.equal(label({ agent: '#a2', sessionId: 'c-b', title: 'B', notes: 1, kind: 'notes' }), 'Note from #a2 |B');
+  assert.equal(label({ agent: '#a2', sessionId: 'c-b', title: 'B', notes: 1 }), 'Answer from #a2 |B| · a note sent while working');
+  assert.equal(label({ agent: '#a2', sessionId: 'c-b', title: 'B', notes: 3, more: [{ agent: '#a1', sessionId: 'c-a', title: 'A' }] }), 'Answers from #a2 |B|, #a1 |A| · 3 notes sent while working');
 });
 
 test('Steer beside Queue while a turn runs; the reply keeps what reached it, live, saved, reopened and picked up (D478)', () => {
