@@ -496,6 +496,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D494](#d494) | Headers updated to the 2026-11-26 macOS captures: Claude Code `2.1.330` (billing `.047`), Codex `0.171.0-alpha.13.2` / `26.1120.50957`, Antigravity IDE `hub/2.35.2` `cl=1030252320`; Codex on a Mac names the macOS version, not the Darwin kernel's | 2026-11-26 |
 | [D495](#d495) | Pressing the Live mark has the agent look in `.aida/subs/` again: an `#m2`…`#m9` record copied in by hand is built as a provider, so the model picker offers it with its ticks without a restart, and one whose file is gone is forgotten (`POST /providers/rescan`) | 2026-11-26 |
 | [D496](#d496) | Add account always lists all four subscriptions with their accounts and the `#mN` it adds next (`next` on `/subs`), greyed with why when `#m1` is signed out or nine are taken; every account has an Enabled box (`disabled: true` in its record, `PUT /subs/:id/enabled`), and a disabled one is not offered in any picker while a chat already on it still sends | 2026-11-26 |
+| [D500](#d500) | **Renew**, between a conversation's name and its arrow, gives it a new upstream id by its model's provider: a new `trajectoryId` on Antigravity and the Antigravity CLI (subs and their `#mN` accounts), a new `promptCacheKey` on Codex and an OpenAI key. Off, saying why, for a provider that sends neither | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27881,4 +27882,55 @@ Checked:
 - `rate-limit-words.test.js`: `explain` run on a 429 with Google's words, with
   none, and with a bare echo; another code unchanged.
 - `chat-ui.test.js` passes.
+- Not tried live.
+
+## D500
+
+**Renew a conversation's trajectory id or cache key.** 2026-11-27.
+
+Asked for: a button between `#sessionName` and `#chatSession`, Renew, that by
+the model's type renews `trajectoryId` for Antigravity and `promptCacheKey`
+for Codex, on subs, API and keys.
+
+A conversation's ids were made from its own id (D283, D284) and so never
+changed: the same conversation always started from the same trajectory and
+the same cache key. Renew draws new ones.
+
+- **Which id** (`renewableKey`, `RENEWED_BY_TYPE` in sessions/keys.js), by
+  the type of the provider the chat is on, so an extra account
+  (`antigravity-cli-2`, `codex-2`) goes by its type:
+  - `antigravity`, `antigravity-cli` (Subs): `trajectoryId`, sent as
+    `labels.trajectory_id`.
+  - `codex` (Subs), `codex-key` (Keys, an OpenAI key): `promptCacheKey`, sent
+    as `prompt_cache_key`.
+  - Nothing for the rest, because they send neither: a Google key (the
+    public Gemini API takes no `labels`), Claude and an Anthropic key, an API
+    endpoint (`openai-compat`), OpenRouter, a local model. Their button is off
+    and its tooltip says why.
+- **Drawn, not derived** (`freshKey`): a random UUIDv4 trajectory, a UUIDv7
+  cache key stamped now — the shapes `ensureKeys` checks, so it keeps them.
+  Stored on the conversation (`renewKey`); neither timecode moves, as
+  `ensureKeys` moves none. The other id is kept.
+- **Route** `POST /sessions/:id/renew { provider }`: `{ renewed, value }`;
+  409 `not_renewable` for a provider that sends neither, 400 for an unknown
+  provider or a bad id, 404 for no such conversation. Logged as
+  `session_key_renewed` with the field, not the value.
+- **The panel**: a segment of the name box, between the name and the arrow,
+  hidden while the arrow's list is open. On for an Antigravity or Codex chat,
+  with a tooltip saying what it does (a Codex renew means the next turn pays
+  full price for its input once); flashes "Renewed". The panel's own map is a
+  copy for the button's state only, held equal to the agent's by a test.
+
+Checked:
+- `session-renew.test.js`: fresh ids are the right UUID version, new each
+  time, the v7 stamped with the time given; `renewableKey` for every type;
+  the route renews a trajectory for an `antigravity-cli-2` account and a cache
+  key for Codex, keeps the other id and both timecodes, writes the file, and
+  `ensureKeys` keeps it; refuses an API endpoint (409), an unknown provider,
+  an empty one, a bad id (400), an unknown conversation (404), no token
+  (401); the button between the two in index.html, the panel's map equal to
+  the agent's, and its message, handler and client call.
+- Full agent suite: 2,897 passing; 4 failing: the two scheduler ones pass
+  alone, and `sessions.test.js` ("none of it reaches a provider") and
+  `sub-swap.test.js` failed the same before this change.
 - Not tried live.

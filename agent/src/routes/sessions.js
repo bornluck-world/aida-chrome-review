@@ -18,6 +18,7 @@ import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
+import { renewableKey } from '../sessions/keys.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -718,6 +719,37 @@ export function sessionRoutes(ctx) {
     if (!ctx.sessions.get(req.params.id)) return res.status(404).json({ error: 'unknown_session', detail: 'No such conversation.' });
     const resumed = ctx.agentQueue.resume(req.params.id);
     return res.json({ resumed, queue: ctx.agentQueue.view(req.params.id) });
+  });
+
+  /**
+   * Renew (D500): a new upstream id for this conversation, chosen by the type
+   * of the provider named — `trajectoryId` for Antigravity, `promptCacheKey`
+   * for Codex and an OpenAI key. One whose provider sends neither is refused,
+   * saying so.
+   */
+  router.post('/sessions/:id/renew', async (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    const name = req.body?.provider;
+    if (typeof name !== 'string' || !name || name.length > ID_LIMIT) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'provider must name the chat’s provider' });
+    }
+    let type = null;
+    try {
+      type = ctx.providers?.resolve?.(name)?.type ?? null;
+    } catch {
+      return res.status(400).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
+    }
+    const field = renewableKey(type);
+    if (!field) {
+      return res.status(409).json({ error: 'not_renewable', detail: `${name} sends no conversation id, so there is nothing to renew.` });
+    }
+    const session = ctx.sessions.renewKey(req.params.id, field);
+    if (!session) return res.status(404).json({ error: 'not_found', detail: 'No conversation by that id.' });
+    await ctx.sessions.flush(session.id);
+    log.info('session_key_renewed', { sessionId: session.id, provider: name, field });
+    return res.json({ renewed: field, value: session[field] });
   });
 
   router.post('/sessions/:id/rerun', (req, res) => {

@@ -89,6 +89,12 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### Renew a conversation's trajectory id or cache key — 2026-11-27
+
+Settled in [D500](SUMMARIZE.md#d500). Renew, between the name and the arrow,
+draws a new `trajectoryId` (Antigravity) or `promptCacheKey` (Codex, an
+OpenAI key); off for a provider that sends neither.
+
 ### A rate limit says the provider's own words — 2026-11-27
 
 Settled in [D499](SUMMARIZE.md#d499). The fixed "try again shortly" hid

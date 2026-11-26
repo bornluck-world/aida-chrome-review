@@ -312,6 +312,24 @@ body.panel { min-width: 360px; }
 }
 .session-pick select:focus { outline: none; }
 
+/* Renew (D500): a segment of the same box, between the name and the arrow. */
+.session-pick .session-renew {
+  flex: 0 0 auto;
+  border: 0;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--field);
+  color: var(--fg);
+  font: inherit;
+  font-size: 11px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+.session-pick .session-renew:hover:not(:disabled) { color: var(--accent); }
+.session-pick .session-renew:disabled { color: var(--muted); cursor: default; }
+.session-pick .session-renew:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
+.chat-session.is-picking .session-pick .session-renew { display: none; }
+
 /*
   Hidden by width, not by `display: none`.
 

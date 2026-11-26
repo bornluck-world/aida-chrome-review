@@ -1480,6 +1480,11 @@ every turn, long-term first:
   for both places, kept in this browser. Edit always opens the source
   ([D413](SUMMARIZE.md#d413)). A line longer than its box (about ten lines)
   fades at the foot until you scroll it to the end ([D426](SUMMARIZE.md#d426)).
+- **Renew**, between the conversation's name and its arrow, gives it a new
+  id upstream: a new trajectory on Antigravity, a new prompt cache key on
+  Codex or an OpenAI key (the next turn then pays full price for its input
+  once). Greyed out for a model whose provider sends neither
+  ([D500](SUMMARIZE.md#d500)).
 
 ### Chat Settings
 

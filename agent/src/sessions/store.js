@@ -5,7 +5,7 @@ import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
-import { conversationKeys, isUuid } from './keys.js';
+import { conversationKeys, freshKey, isUuid } from './keys.js';
 import {
   CORE_ID, SUMMARY_ID, SHORT_LINE_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
@@ -558,6 +558,22 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         changed = true;
       }
       if (changed) persist(session);
+      return session;
+    },
+
+    /**
+     * Renew (D500): a new `trajectoryId` or `promptCacheKey` for this
+     * conversation, drawn at random, so the provider's next turn starts a
+     * trajectory or a cache of its own. Like `ensureKeys`, neither timecode
+     * moves: the id is neither a setting nor a line.
+     */
+    renewKey(id, field) {
+      const session = visible(id);
+      if (!session) return null;
+      const fresh = freshKey(field);
+      if (!fresh) return null;
+      session[field] = fresh;
+      persist(session);
       return session;
     },
 

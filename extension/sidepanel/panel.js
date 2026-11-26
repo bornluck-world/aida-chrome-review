@@ -8563,6 +8563,8 @@ function renderSessionPicker() {
     name.title = session ? `Conversation ${session.id}\nFiles: ${session.workdir ?? '—'}` : '';
   }
 
+  syncRenew();
+
   const del = el('sessionDelete');
   // The last one cannot go: deleting it would leave the tab with no
   // conversation, which is the state `loadSessions` exists to prevent. Nor may
@@ -11503,6 +11505,56 @@ async function chooseSession(select) {
   await openSession(select.value);
   el('sessionName')?.focus();
 }
+
+/**
+ * Renew (D500), between the name and the arrow: a new upstream id for this
+ * conversation, by its model's provider — Antigravity's trajectory id, or
+ * Codex's and an OpenAI key's prompt cache key. The agent decides which from
+ * the provider's type; this map is only for the button's state and words, and
+ * a test holds it equal to the agent's.
+ */
+const RENEWED_BY_TYPE = {
+  antigravity: 'trajectoryId',
+  'antigravity-cli': 'trajectoryId',
+  codex: 'promptCacheKey',
+  'codex-key': 'promptCacheKey',
+};
+const RENEW_WORDS = {
+  trajectoryId: 'Give this conversation a new trajectory id: Antigravity takes the next turn as the start of a new trajectory.',
+  promptCacheKey: 'Give this conversation a new prompt cache key: the next turn starts a new cache, so it pays full price for its input once.',
+};
+let renewing = false;
+
+function renewField() {
+  const type = providerCache.find((p) => p.name === selectedProvider)?.type;
+  return Object.hasOwn(RENEWED_BY_TYPE, type ?? '') ? RENEWED_BY_TYPE[type] : null;
+}
+
+function syncRenew() {
+  const button = el('sessionRenew');
+  if (!button) return;
+  const field = renewField();
+  button.disabled = renewing || !session || !field;
+  button.title = !session ? ''
+    : !selectedProvider ? 'Pick a model first: Renew gives a new id to the one its provider sends.'
+      : !field ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id) and Codex or an OpenAI key (a new prompt cache key).`
+        : RENEW_WORDS[field];
+}
+
+el('sessionRenew')?.addEventListener('click', async () => {
+  const button = el('sessionRenew');
+  if (!session || !selectedProvider || !renewField()) return;
+  renewing = true;
+  syncRenew();
+  const res = await send(MSG.SESSION_RENEW, { id: session.id, provider: selectedProvider });
+  renewing = false;
+  syncRenew();
+  if (!res.ok) {
+    notice(`Could not renew: ${explainReply(res)}`);
+    return;
+  }
+  flash(button, 'Renewed');
+});
 
 el('sessionName')?.addEventListener('input', () => { renamingSession = true; });
 el('sessionName')?.addEventListener('blur', () => { renamingSession = false; });

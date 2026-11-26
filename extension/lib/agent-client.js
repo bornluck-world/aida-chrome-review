@@ -785,6 +785,11 @@ export async function sessionPicture(id, ref) {
   return request(`/sessions/${encodeURIComponent(id)}/pictures/${encodeURIComponent(ref)}`);
 }
 
+/** Renew (D500): a new trajectory id or cache key for this conversation, by its provider's type. */
+export async function renewSessionKey(id, provider) {
+  return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });
+}
+
 /** A chat's Settings as the agent reads them (D385). */
 export async function sessionMedia(id) {
   return request(`/sessions/${encodeURIComponent(id)}/media`);

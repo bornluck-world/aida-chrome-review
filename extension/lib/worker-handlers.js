@@ -70,6 +70,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
     [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
     [MSG.SESSION_PICTURE]: ({ id, ref }) => agent.sessionPicture(id, ref),
+    [MSG.SESSION_RENEW]: ({ id, provider }) => agent.renewSessionKey(id, provider),
     [MSG.SESSION_MEDIA]: ({ id }) => agent.sessionMedia(id),
     [MSG.BOARD_SUMMARY]: ({ id }) => agent.boardSummary(id),
     [MSG.SESSION_PATCH]: ({ id, ...fields }) => agent.patchSession(id, fields),

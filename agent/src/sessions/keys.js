@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /**
  * The ids a conversation is known by upstream, made from its own AIDA id
@@ -68,6 +68,41 @@ export function trajectoryIdFor(id) {
 /** Whether a stored value is a UUID of this version. */
 export function isUuid(value, version) {
   return typeof value === 'string' && UUID.exec(value)?.[1] === String(version);
+}
+
+/**
+ * Renew (D500): which of a conversation's ids a provider of this type sends,
+ * so which one Renew draws again. Antigravity's subscriptions send
+ * `labels.trajectory_id`; Codex and an OpenAI key send `prompt_cache_key`. A
+ * Google key, Claude, an API endpoint, OpenRouter and a local model send
+ * neither, so there is nothing to renew for them.
+ */
+export const RENEWED_BY_TYPE = Object.freeze({
+  antigravity: 'trajectoryId',
+  'antigravity-cli': 'trajectoryId',
+  codex: 'promptCacheKey',
+  'codex-key': 'promptCacheKey',
+});
+
+export function renewableKey(type) {
+  return Object.hasOwn(RENEWED_BY_TYPE, type) ? RENEWED_BY_TYPE[type] : null;
+}
+
+/**
+ * A new id for `field`, drawn rather than derived (D500): what Renew stores.
+ * The same shape as the derived one — a UUIDv4 trajectory, a UUIDv7 cache
+ * key stamped now — so `ensureKeys` keeps it.
+ */
+export function freshKey(field, now = Date.now()) {
+  const bytes = randomBytes(16);
+  if (field === 'trajectoryId') return stamp(bytes, 4);
+  if (field !== 'promptCacheKey') return null;
+  let ms = BigInt(Math.floor(now)) & 0xffffffffffffn;
+  for (let i = 5; i >= 0; i -= 1) {
+    bytes[i] = Number(ms & 0xffn);
+    ms >>= 8n;
+  }
+  return stamp(bytes, 7);
 }
 
 /** What a record carries, for a conversation with this id. */

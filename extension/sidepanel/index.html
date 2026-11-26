@@ -831,6 +831,12 @@
             placeholder="Name this conversation"
             aria-label="Name of this conversation"
           />
+          <!--
+            Renew (D500): a new trajectory id (Antigravity) or cache key
+            (Codex, an OpenAI key) for this conversation, by its model's
+            provider. Off, saying why, for one that sends neither.
+          -->
+          <button type="button" id="sessionRenew" class="session-renew" disabled>Renew</button>
           <select id="chatSession" aria-label="Switch conversation"></select>
         </div>
         <!--
