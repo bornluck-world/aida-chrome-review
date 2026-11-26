@@ -97,9 +97,35 @@ Measured with a renamed `node.exe` under `--app`: plain, the first fetch failed
 listed as passed through; under `run`, a fresh host was decrypted, its request
 header in `capture.log`, and the passed-through one still answered.
 
+## On macOS
+
+Verified on macOS 15.7.9 (Intel) with mitmproxy 11.0.2 (D493).
+
+- **Python.** The venv is made with `python3`, which on some Macs is an old
+  framework build: 3.7 can only install mitmproxy 5.3.0, which has no local
+  mode. Build `.aida/proxy-venv` with a newer one (`python3.10 -m venv`) first.
+- **The CA** goes into the login keychain, user trust domain:
+  `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db`.
+  `stop` deletes it by its SHA-1 with its trust setting (`delete-certificate
+  -Z <sha1> -t`). macOS asks for the account password at both steps, and
+  `start` waits until it is answered.
+- **The redirector.** Local mode runs `/Applications/Mitmproxy Redirector.app`,
+  whose network extension must be switched on once in *System Settings →
+  General → Login Items & Extensions → Network Extensions*. Until then it is
+  `[activated waiting for user]` (`systemextensionsctl list`) and nothing is
+  intercepted, with no error.
+- **Process names** are the executable's name: `claude`, `codex`, `agy`,
+  `Code Helper (Plugin)` (VS Code's extension host), `Antigravity IDE Helper
+  (Plugin)`.
+- **Rust and Go clients ignore the keychain.** Codex's `codex` and
+  Antigravity's `agy` refused the CA until relaunched by `run`; Claude's
+  `claude` accepted it as it ran. `run` on an app must start a fresh copy:
+  quit it first (⌘Q), since a second launch hands over to the running one.
+
 ## Restoring by hand
 
 `state.json` in the capture directory records what was changed. If everything
-else has gone, `certutil -user -delstore Root mitmproxy` removes the authority,
+else has gone, `certutil -user -delstore Root mitmproxy` (on macOS, `security
+delete-certificate -c mitmproxy -t ~/Library/Keychains/login.keychain-db`) removes the authority,
 and the proxy setting is under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`.

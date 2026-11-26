@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { X509Certificate } from 'node:crypto';
 import { connect as netConnect } from 'node:net';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import {
   createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, statSync, writeFileSync,
@@ -178,17 +180,45 @@ export function mitmArgs({
 /**
  * Trusting the proxy, and untrusting it again.
  *
- * `-user`, so no administrator rights are needed and nothing outside this
- * account is touched. It is still the most invasive thing here: until `stop`
- * removes it, anything this CA signs is trusted by every program that reads the
- * Windows store — which is exactly the point, and exactly why it does not
- * outlive the capture.
+ * For this user only, so no administrator rights are needed and nothing outside
+ * this account is touched. It is still the most invasive thing here: until
+ * `stop` removes it, anything this CA signs is trusted by every program that
+ * reads the user's store — which is exactly the point, and exactly why it does
+ * not outlive the capture.
+ *
+ * - **Windows:** `certutil -user`, the current user's Root store.
+ * - **macOS:** `security`, the login keychain with a user-domain trust setting
+ *   (no `-d`, which would be the admin domain). macOS asks for the account
+ *   password in a dialog for both the add and the removal; that is the OS
+ *   guarding trust settings, not this tool. Removal names the certificate by
+ *   its SHA-1, so it deletes this authority and no other "mitmproxy" one, and
+ *   `-t` takes its trust setting with it.
  */
-export function caInstallCommand(certPath) {
+export const loginKeychain = () => join(homedir(), 'Library', 'Keychains', 'login.keychain-db');
+
+export function caInstallCommand(certPath, { platform = process.platform, keychain = loginKeychain() } = {}) {
+  if (platform === 'darwin') {
+    return { command: 'security', args: ['add-trusted-cert', '-r', 'trustRoot', '-k', keychain, certPath] };
+  }
   return { command: 'certutil', args: ['-user', '-addstore', 'Root', certPath] };
 }
 
-export function caRemoveCommand(subject = CA_SUBJECT) {
+/** SHA-1 of a PEM certificate, as `security -Z` wants it; null when unreadable. */
+export function caFingerprint(pemPath = caPemPath()) {
+  try {
+    return new X509Certificate(readFileSync(pemPath)).fingerprint.replace(/:/g, '');
+  } catch {
+    return null;
+  }
+}
+
+export function caRemoveCommand(subject = CA_SUBJECT, {
+  platform = process.platform, keychain = loginKeychain(), fingerprint = platform === 'darwin' ? caFingerprint() : null,
+} = {}) {
+  if (platform === 'darwin') {
+    const which = fingerprint ? ['-Z', fingerprint] : ['-c', subject];
+    return { command: 'security', args: ['delete-certificate', ...which, '-t', keychain] };
+  }
   return { command: 'certutil', args: ['-user', '-delstore', 'Root', subject] };
 }
 

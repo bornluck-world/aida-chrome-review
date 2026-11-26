@@ -489,6 +489,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D490](#d490) | Send that needs compacting first hands a text-only message to the agent's queue, which compacts it to fit and sends it, so the panel may close or open another conversation; with attachments the panel compacts with the box and Attach locked and never sends into a conversation opened meanwhile, keeping the message for its own; what the queue sends is compacted to fit, a compaction's end wakes the queue, and a compaction under the caller's own hold runs (which also fixes a scheduled prompt's fit, refused by its own hold) | 2026-11-26 |
 | [D491](#d491) | Swap on an `#m2`…`#m9` card exchanges that account's record with `#m1`'s (tokens, address, ticks, effort, limits), so any account can be the one Refetch copies into; asked by a second press, refused while either account runs a turn or has a write to its record on the way; conversations stay with the handle | 2026-11-26 |
 | [D492](#d492) | Refetch on a Mac reads Claude Code's sign-in from the login Keychain (`Claude Code-credentials`, with `security`, read only) where there is no `~/.claude/.credentials.json`, and Claude's address from `~/.claude.json`; the real Keychain is never asked under `node --test` or with a HOME that is not the user's own | 2026-11-26 |
+| [D493](#d493) | Traffic capture runs on macOS: the CA is trusted in the login keychain (user domain) and removed by its SHA-1 with its trust setting; Windows keeps `certutil -user` | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27607,4 +27608,30 @@ on a recheck so was the exit-status half: a killed process has none). The
 other three got assertions: a HOME equal to the working folder when the
 user's own is unknown; hex-looking output that is JSON as it stands; Codex
 never taking `~/.claude.json`'s address. All killed after.
+
+## D493
+
+**Traffic capture on macOS — 2026-11-26**
+
+Asked: capture the Claude Code and Codex VS Code extensions and the
+Antigravity IDE on this Mac, for their headers. `capture.mjs` only knew
+Windows: it trusted and untrusted its CA with `certutil`, which a Mac does
+not have.
+
+- **`caInstallCommand` / `caRemoveCommand`** take the platform. On darwin:
+  `security add-trusted-cert -r trustRoot -k <login keychain>` (user trust
+  domain, never `-d`), and `security delete-certificate -Z <sha1> -t
+  <login keychain>`. The SHA-1 is read from the CA's PEM (`caFingerprint`,
+  Node's `X509Certificate`), so another certificate called "mitmproxy" is
+  left alone; with no readable PEM it removes by name. Windows is unchanged.
+- **What a Mac needs** is in `proxy/README.md`: a Python newer than 3.7 for
+  the venv, the Mitmproxy Redirector network extension switched on once, a
+  password at start and at stop, and `run` (after quitting the app) for
+  `codex` and `agy`, which ignore the keychain.
+- **Not changed:** `stop` leaves the capture's watchdog running until its
+  deadline (it then finds the capture stopped).
+
+**Tests:** `traffic-capture.test.js`: the Windows pair is named as
+`win32`; a new test pins the darwin commands, that `-d` is never used, and
+removal by fingerprint or, without one, by name.
 

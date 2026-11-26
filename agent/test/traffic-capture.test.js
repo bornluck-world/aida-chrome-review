@@ -229,17 +229,32 @@ test('the proxy is trusted for this user only, and by a command that can undo it
    * anything that CA signs is trusted by every program reading the Windows
    * store. So the removal is a first-class command, not a cleanup detail.
    */
-  const add = caInstallCommand('C:/caps/mitm-conf/mitmproxy-ca-cert.cer');
+  const add = caInstallCommand('C:/caps/mitm-conf/mitmproxy-ca-cert.cer', { platform: 'win32' });
   assert.equal(add.command, 'certutil');
   assert.ok(add.args.includes('-user'), 'never the machine store');
   assert.deepEqual(add.args.slice(0, 3), ['-user', '-addstore', 'Root']);
 
-  const remove = caRemoveCommand();
+  const remove = caRemoveCommand(CA_SUBJECT, { platform: 'win32' });
   assert.deepEqual(remove.args, ['-user', '-delstore', 'Root', CA_SUBJECT]);
   assert.equal(add.args.indexOf('-addstore') , remove.args.indexOf('-delstore'),
     'the pair is symmetric, so one cannot drift from the other');
 
   assert.match(caCertPath('C:/caps'), /mitmproxy-ca-cert\.cer$/);
+});
+
+test('on macOS the proxy is trusted in the login keychain, and removed by its own fingerprint', () => {
+  // User trust domain only: `-d` would be the admin domain, for every account.
+  const add = caInstallCommand('/caps/mitmproxy-ca-cert.cer', { platform: 'darwin', keychain: '/k/login.keychain-db' });
+  assert.equal(add.command, 'security');
+  assert.deepEqual(add.args, ['add-trusted-cert', '-r', 'trustRoot', '-k', '/k/login.keychain-db', '/caps/mitmproxy-ca-cert.cer']);
+  assert.ok(!add.args.includes('-d'), 'never the admin trust domain');
+
+  // By SHA-1, so another certificate that happens to be called mitmproxy is left alone.
+  const remove = caRemoveCommand(CA_SUBJECT, { platform: 'darwin', keychain: '/k/login.keychain-db', fingerprint: 'ABCDEF' });
+  assert.deepEqual(remove.args, ['delete-certificate', '-Z', 'ABCDEF', '-t', '/k/login.keychain-db']);
+  // With no readable PEM it still removes something rather than nothing.
+  const byName = caRemoveCommand(CA_SUBJECT, { platform: 'darwin', keychain: '/k/login.keychain-db', fingerprint: null });
+  assert.deepEqual(byName.args, ['delete-certificate', '-c', CA_SUBJECT, '-t', '/k/login.keychain-db']);
 });
 
 test('the system proxy is read before it is written, and put back as a pair', () => {
