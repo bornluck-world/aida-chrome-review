@@ -8257,7 +8257,8 @@ function pinModelPrompt(host, refusal) {
   // Loading is not an instruction: nothing to pin it to (D482).
   if (refusal && !refusal.loading) {
     host.setAttribute('aria-label', refusal.prompt);
-    host.setAttribute('data-balloon-pos', 'down');
+    // Above the row (D486), not over the tabs under it.
+    host.setAttribute('data-balloon-pos', 'up');
     host.setAttribute('data-balloon-visible', '');
   } else {
     host.removeAttribute('aria-label');
@@ -13943,8 +13944,17 @@ let queueView = null;
 let queueOpen = false;
 /** Whether the handled tasks are listed, or folded behind "Show N handled" (D473). */
 let queueShowHandled = false;
-/** Rows shown before the list scrolls (D475). */
-const QUEUE_ROWS = 10;
+/**
+ * The room the list keeps clear above the chat bar (D486): the 4px it opens
+ * above the bar and a gap under the top of the transcript.
+ */
+const QUEUE_GAP = 12;
+/** The rows' balloon (D486): one anchor for every row, made on first use. */
+let queueTipAnchor = null;
+/** The row whose balloon is showing, by its item id, so a redraw keeps it. */
+let queueTipItem = null;
+/** The longest text a row's balloon quotes. */
+const QUEUE_TIP_MAX = 400;
 
 /**
  * Everything the list numbers, in the order it goes (D475): what is being
@@ -14137,9 +14147,19 @@ function queueRow(entry, number, { view, numbers, next }) {
     who = entry.agent ?? 'agent';
     what = entry.task ?? '';
   }
-  const whoCell = cell('queue-who', who);
-  if (entry.title) whoCell.title = entry.title;
-  row.append(cell('queue-num', number), cell('queue-tag', tag), whoCell, cell('queue-what', oneLine(what)), cell('queue-state', queueEntryState(entry, next, view)));
+  const state = queueEntryState(entry, next, view);
+  row.append(cell('queue-num', number), cell('queue-tag', tag), cell('queue-who', who), cell('queue-what', oneLine(what)), cell('queue-state', state));
+  // Its balloon (D486): who, the whole text the row cuts short, and where it is.
+  row.dataset.tip = [entry.title ? `${who} (“${entry.title}”)` : who, queueTipText(what), state].filter(Boolean).join(' · ');
+  const tip = (e) => {
+    const button = e?.target?.closest?.('button');
+    queueTipItem = entry.id;
+    showQueueTip(button ?? row, button ? button.getAttribute('aria-label') : row.dataset.tip);
+  };
+  row.addEventListener('mouseover', tip);
+  row.addEventListener('focusin', tip);
+  row.addEventListener('mouseleave', hideQueueTip);
+  row.addEventListener('focusout', hideQueueTip);
   // Being sent, or handled: nothing to take back or cancel.
   if (entry.now || entry.state === 'handled') return row;
   if (entry.kind === 'prompt') row.append(queueButton('×', entry.steer ? 'Take back this steer' : 'Take back this queued message', () => unqueueMessage(entry.id)));
@@ -14155,13 +14175,70 @@ function queueRow(entry, number, { view, numbers, next }) {
   return row;
 }
 
+/** A row's text for its balloon: on one line, whole up to `QUEUE_TIP_MAX` characters. */
+function queueTipText(text) {
+  const flat = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return flat.length > QUEUE_TIP_MAX ? `${flat.slice(0, QUEUE_TIP_MAX - 1)}…` : flat;
+}
+
+/**
+ * The anchor the rows' balloon is drawn from (D486). balloon.css draws from
+ * the element it is on, and a row's own balloon would be clipped by the rows'
+ * scroller — the top row's, which opens upward, cut off entirely. So one span,
+ * fixed and outside the scroller, is moved over the row (or button) pointed
+ * at and pinned open with its text; balloon.css draws its `up` balloon from it.
+ */
+function queueTip() {
+  if (queueTipAnchor) return queueTipAnchor;
+  const anchor = document.createElement('span');
+  anchor.className = 'queue-tip';
+  anchor.hidden = true;
+  anchor.setAttribute('aria-hidden', 'true');
+  anchor.setAttribute('data-balloon-pos', 'up');
+  anchor.setAttribute('data-balloon-length', 'xlarge');
+  document.body.append(anchor);
+  queueTipAnchor = anchor;
+  return anchor;
+}
+
+function showQueueTip(target, text) {
+  if (!target || !text) return hideQueueTip();
+  const anchor = queueTip();
+  const box = target.getBoundingClientRect?.() ?? { left: 0, top: 0, width: 0 };
+  anchor.style.left = `${box.left}px`;
+  anchor.style.top = `${box.top}px`;
+  anchor.style.width = `${box.width}px`;
+  anchor.setAttribute('aria-label', text);
+  anchor.setAttribute('data-balloon-visible', '');
+  anchor.hidden = false;
+}
+
+function hideQueueTip() {
+  queueTipItem = null;
+  if (!queueTipAnchor) return;
+  queueTipAnchor.hidden = true;
+  queueTipAnchor.removeAttribute('data-balloon-visible');
+}
+
+/**
+ * How tall the list may be (D486): from the chat bar up to the top of the
+ * transcript, less `QUEUE_GAP`. The heading stays; the rows scroll in the rest.
+ */
+function sizeQueueCard(host) {
+  if (!host?.style) return;
+  const bar = host.parentElement?.getBoundingClientRect?.();
+  const top = document.querySelector?.('.log-wrap')?.getBoundingClientRect?.();
+  const room = bar && top ? Math.floor(bar.top - top.top - QUEUE_GAP) : 0;
+  host.style.maxHeight = room > 0 ? `${room}px` : '';
+}
+
 /**
  * The list (D459), opened from Queue in the chat bar (D473): the button is
  * hidden with nothing queued, reads `Queue (n)` and `Close Queue` (D475), and
  * only it opens and closes the list, which also closes when the queue
  * empties. One line (D475), numbered 1, 2, 3… in the order it goes and drawn
- * highest first, so 1 — next — is at the foot, nearest the bar; ten rows,
- * then it scrolls, opened at the foot. The heading: what is in it, or that a
+ * highest first, so 1 — next — is at the foot, nearest the bar; as tall as
+ * the room above the bar, then it scrolls, opened at the foot (D486). The heading: what is in it, or that a
  * restart paused it, with Resume, Refresh and Cancel all. The handled tasks
  * are folded behind "Show N handled", under the line.
  */
@@ -14177,6 +14254,8 @@ function renderQueueCard(view) {
   const entries = queueEntries(view);
   const tasks = Array.isArray(view?.tasks) ? view.tasks : [];
   const handled = tasks.filter((t) => t.state === 'handled');
+  const tipFor = queueTipItem;
+  hideQueueTip();
   if (!entries.length && !handled.length) {
     queueOpen = false;
     queueShowHandled = false;
@@ -14243,12 +14322,18 @@ function renderQueueCard(view) {
     }
   }
   host.append(rows);
-  // Ten rows, then it scrolls (D475), measured from a row as drawn so it
-  // holds at any zoom; opened at its foot, where the next one is.
-  const shown = rows.querySelectorAll?.('.queue-row') ?? [];
-  const tall = shown.length > QUEUE_ROWS ? shown[0]?.offsetHeight : 0;
-  if (rows.style) rows.style.maxHeight = tall ? `${tall * QUEUE_ROWS}px` : '';
+  // As tall as the room above the bar, then it scrolls (D486; was ten rows),
+  // opened at its foot, where the next one is.
+  if (queueOpen) sizeQueueCard(host);
   holdQueuePlace(rows, fromFoot);
+  // A scrolled row moves out from under its balloon.
+  rows.addEventListener('scroll', hideQueueTip);
+  // A redraw replaces the row pointed at: its balloon stays if it is still there.
+  const again = tipFor && queueOpen ? Array.from(rows.children ?? []).find((r) => r.dataset?.item === tipFor) : null;
+  if (again?.matches?.(':hover')) {
+    queueTipItem = tipFor;
+    showQueueTip(again, again.dataset.tip);
+  }
 }
 
 /**
@@ -14263,6 +14348,14 @@ function holdQueuePlace(rows, fromFoot) {
 }
 
 el('queueToggle')?.addEventListener('click', toggleQueue);
+// The room changes with the window and with the composer's height (D486).
+const resizeQueue = () => {
+  if (queueOpen) renderQueueCard(queueView);
+};
+window.addEventListener('resize', resizeQueue);
+if (typeof ResizeObserver === 'function' && document.querySelector('.log-wrap')) {
+  new ResizeObserver(resizeQueue).observe(document.querySelector('.log-wrap'));
+}
 
 /* ---------- Chat: scheduler ---------- */
 

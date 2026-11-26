@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The queue list fits its room; row balloons — 2026-11-26
+
+Settled in [D486](SUMMARIZE.md#d486). The list is as tall as the room above
+the chat bar and scrolls; each row has a balloon above it; "Pick a model
+first" is pinned above the model row.
+
 ### An agent is told not to message the asker — 2026-11-26
 
 Settled in [D485](SUMMARIZE.md#d485). Every agent task now ends by saying its

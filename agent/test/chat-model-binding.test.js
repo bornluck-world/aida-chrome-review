@@ -245,7 +245,7 @@ test('the instruction is pinned to the model row until a model is picked', () =>
   // since another one might. Centring is safe at this width: the bubble is one
   // nowrap line of about 140px in a 345px panel, so it clears both edges of a
   // panel whose `overflow-x` is pinned hidden.
-  assert.equal(host.attrs.get('data-balloon-pos'), 'down');
+  assert.equal(host.attrs.get('data-balloon-pos'), 'up', 'above the row, not over the tabs (D486)');
 
   // Applying a model is the one thing that takes it down, and it takes down
   // every attribute: a stray `data-balloon-visible` left behind would pin an

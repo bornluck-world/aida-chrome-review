@@ -1609,8 +1609,12 @@ the asker while it works ([D485](SUMMARIZE.md#d485)).
     one, or `· paused` after a restart. Click it to open the list over the
     foot of the chat ([D473](SUMMARIZE.md#d473)); it then reads **Close
     Queue**, which closes it. The rows are numbered 1, 2, 3… in the order
-    they go and drawn highest first, so **1, the next, is at the foot**; ten
-    rows show, then it scrolls, opened at the foot. Each row: its number,
+    they go and drawn highest first, so **1, the next, is at the foot**; the
+    list is as tall as the room above the bar, then its rows scroll under the
+    heading, opened at the foot ([D486](SUMMARIZE.md#d486)). Pointing at a
+    row opens a balloon above it with who, the whole text (up to 400
+    characters) and where it is; over × or Cancel, what the button does.
+    Each row: its number,
     `#sq` with the task's `#t` number or `#aq` with the agent's `#a` number,
     what it is, and where it is — sent next, waiting (and its place in the
     agent's line), running (and how far), waiting for approval, answered.

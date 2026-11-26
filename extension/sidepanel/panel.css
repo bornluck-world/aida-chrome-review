@@ -4830,6 +4830,10 @@ html[data-web] header.bar { position: relative; }
 .queue-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .queue-state { color: var(--muted); white-space: nowrap; }
 .queue-handled .queue-what, .queue-handled .queue-who { color: var(--muted); }
+/* The rows' balloon (D486): one anchor, fixed and outside the scrolling rows,
+   so balloon.css draws its `up` balloon unclipped over the row pointed at. */
+.queue-tip[aria-label][data-balloon-pos] { position: fixed; height: 0; pointer-events: none; cursor: default; z-index: 40; }
+.queue-tip[hidden] { display: none; }
 
 /* Manage → Chat: tokens a conversation has spent (D460). */
 .manage-spent { padding-left: 15px; font-size: 10.5px; color: var(--muted); }

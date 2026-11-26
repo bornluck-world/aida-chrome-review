@@ -33,6 +33,8 @@ function node(tag) {
     replaceChildren(...kids) { n.children = [...kids]; },
     remove() {},
     setAttribute(k, v) { n.attrs[k] = v; },
+    getAttribute(k) { return Object.hasOwn(n.attrs, k) ? n.attrs[k] : null; },
+    removeAttribute(k) { delete n.attrs[k]; },
     addEventListener(type, fn) { n.handlers[type] = fn; },
     querySelector(selector) {
       const [first, child] = selector.split(' > ');
@@ -961,14 +963,23 @@ test('the count line reads again when an agent\'s task, summary or countdown beg
 
 /* ---------- the queue (D459, D473, D475) ---------- */
 
-function liftQueue({ view = null, sent = [], open = true, next = null } = {}) {
+function liftQueue({ view = null, sent = [], open = true, next = null, room = null } = {}) {
   const host = node('section');
   host.hidden = true;
+  host.style = {};
   const button = node('button');
   button.hidden = true;
   const opened = [];
   const notices = [];
+  const body = node('body');
+  // The chat bar the card hangs from, and the top of the transcript (D486).
+  if (room) host.parentElement = { getBoundingClientRect: () => ({ top: room.bar }) };
   const scope = { sent, opened, open, next, notices };
+  const page = {
+    createElement: (tag) => { const n = document.createElement(tag); n.style ??= {}; return n; },
+    body,
+    querySelector: (sel) => (sel === '.log-wrap' && room ? { getBoundingClientRect: () => ({ top: room.top }) } : null),
+  };
   const fn = new Function('document', 'el', 'scope', `
     const send = async (type, body) => {
       scope.sent.push({ type, body });
@@ -984,8 +995,16 @@ function liftQueue({ view = null, sent = [], open = true, next = null } = {}) {
     let queueView = null;
     let queueOpen = scope.open;
     let queueShowHandled = false;
-    const QUEUE_ROWS = 10;
+    const QUEUE_GAP = 12;
+    const QUEUE_TIP_MAX = 400;
+    let queueTipAnchor = null;
+    let queueTipItem = null;
     ${source('oneLine')}
+    ${source('queueTipText')}
+    ${source('queueTip')}
+    ${source('showQueueTip')}
+    ${source('hideQueueTip')}
+    ${source('sizeQueueCard')}
     ${source('placeLabel')}
     ${source('taskOrderKey')}
     ${source('readTaskOrder')}
@@ -1004,10 +1023,10 @@ function liftQueue({ view = null, sent = [], open = true, next = null } = {}) {
     ${source('queueRow')}
     ${source('holdQueuePlace')}
     ${source('renderQueueCard')}
-    return { renderQueueCard, queueTaskState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled };
-  `)(document, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);
+    return { renderQueueCard, queueTaskState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled, tipItem: () => queueTipItem };
+  `)(page, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);
   if (view) fn.renderQueueCard(view);
-  return { host, button, opened, sent, notices, scope, ...fn };
+  return { host, button, opened, sent, notices, scope, body, ...fn };
 }
 const texts = (n) => (n.children ?? []).map((k) => (typeof k === 'string' ? k : k.textContent));
 /** The list's rows, top to bottom, as their cells read. */
@@ -1142,36 +1161,130 @@ test('after a restart the list is held: it says so, each row is held, and Resume
   assert.deepEqual(r.notices, ['Could not refresh the queue: down']);
 });
 
-test('ten rows, then the list scrolls under its heading, opened at its foot; fewer are as tall as they are (D475)', () => {
+test('the list is as tall as the room above the bar, then its rows scroll under the heading, opened at its foot (D486; was ten rows)', () => {
   const many = { line: Array.from({ length: 12 }, (_, i) => ({ id: `q-${i}`, kind: 'prompt', text: `m${i}` })), tasks: [] };
-  // A row 20px tall, as drawn, and a box that scrolls.
-  const q = liftQueue({ view: null });
+  // The bar's top at 500, the transcript's at 100: 388px for the card.
+  const q = liftQueue({ view: null, room: { bar: 500, top: 100 } });
   const realCreate = document.createElement;
   document.createElement = (tag) => {
     const n = realCreate(tag);
-    n.style = {};
-    n.offsetHeight = 20;
-    n.scrollHeight = 240;
-    n.clientHeight = 200;
-    n.querySelectorAll = (sel) => n.children.filter((k) => k.className?.startsWith(sel.slice(1)));
+    n.scrollHeight = 600;
+    n.clientHeight = 360;
     return n;
   };
   try {
     q.renderQueueCard(many);
+    assert.equal(q.host.style.maxHeight, '388px', 'from the bar up to the transcript, less the gap');
     const rows = q.host.children.find((c) => c.className === 'queue-rows');
-    assert.equal(rows.style.maxHeight, '200px');
-    assert.equal(rows.scrollTop, 40, 'at its foot, where the next one is');
+    assert.equal(rows.style?.maxHeight, undefined, 'no row count sets the rows\' height');
+    assert.equal(rows.scrollTop, 240, 'at its foot, where the next one is');
     assert.equal(texts(rows.children[0])[0], '12');
-    q.renderQueueCard({ ...many, line: many.line.slice(0, 10) });
-    assert.equal(q.host.children.find((c) => c.className === 'queue-rows').style.maxHeight, '', 'ten fit');
+    q.renderQueueCard({ ...many, line: many.line.slice(0, 2) });
+    assert.equal(q.host.style.maxHeight, '388px', 'a cap, not a height: a short list is as tall as its rows');
+  } finally {
+    document.createElement = realCreate;
+  }
+  // No room measured (or none left): no cap at all, rather than a wrong one.
+  const none = liftQueue({ view: many, room: { bar: 100, top: 100 } });
+  assert.equal(none.host.style.maxHeight, '');
+  const unmeasured = liftQueue({ view: many });
+  assert.equal(unmeasured.host.style.maxHeight, '');
+  // Closed, it is not measured.
+  const shut = liftQueue({ view: many, open: false, room: { bar: 500, top: 100 } });
+  assert.equal(shut.host.style.maxHeight, undefined);
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const card = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
+  assert.doesNotMatch(card, /(^|[^-])height:/, 'no set height on the card');
+  assert.match(card, /display: flex;\s*flex-direction: column;/);
+  assert.match(css, /\.queue-rows \{ overflow-y: auto; min-height: 0; \}/);
+  assert.doesNotMatch(panelJs, /QUEUE_ROWS/);
+  // The values the lifted list was tested with are the panel's own.
+  assert.match(panelJs, /\nconst QUEUE_GAP = 12;\n/);
+  assert.match(panelJs, /\nconst QUEUE_TIP_MAX = 400;\n/);
+  // Measured again when the window or the transcript's box changes.
+  assert.match(panelJs, /const resizeQueue = \(\) => \{\s*if \(queueOpen\) renderQueueCard\(queueView\);\s*\};\s*window\.addEventListener\('resize', resizeQueue\);/);
+  assert.match(panelJs, /new ResizeObserver\(resizeQueue\)\.observe\(document\.querySelector\('\.log-wrap'\)\)/);
+});
+
+test('every row has a balloon above it: who, the whole text, where it is; a button says what it does (D486)', () => {
+  const long = `fix the guards ${'and more '.repeat(60)}`;
+  const q = liftQueue({ view: {
+    line: [{ id: 'q-1', kind: 'prompt', text: 'check\n  the totals' }],
+    tasks: [{ id: 't-1', agent: '#a2', title: 'Builder', childId: 'c-b', task: long, state: 'running', progress: { chars: 1204 } }],
+  } });
+  const rows = q.host.children.find((c) => c.className === 'queue-rows').children;
+  const [task, prompt] = rows;
+  assert.equal(prompt.dataset.tip, 'You · check the totals · sent next');
+  assert.equal(task.dataset.tip.split(' · ')[0], '#a2 (“Builder”)');
+  const quoted = task.dataset.tip.split(' · ')[1];
+  assert.equal(quoted.length, 400, 'the whole text, up to 400 characters');
+  assert.ok(quoted.endsWith('…'));
+  assert.equal(task.dataset.tip.split(' · ').at(-1), 'running · 1,204 chars'.split(' · ').at(-1));
+  assert.ok(!task.children.some((c) => c.title), 'no native title: the balloon says it');
+
+  // Pointed at: one anchor, fixed outside the rows, over the row, pinned open, up.
+  task.getBoundingClientRect = () => ({ left: 10, top: 300, width: 500 });
+  task.handlers.mouseover({ target: { closest: () => null } });
+  const [anchor] = q.body.children;
+  assert.equal(anchor.className, 'queue-tip');
+  assert.deepEqual([anchor.style.left, anchor.style.top, anchor.style.width], ['10px', '300px', '500px']);
+  assert.equal(anchor.attrs['data-balloon-pos'], 'up');
+  assert.equal(anchor.attrs['data-balloon-length'], 'xlarge');
+  assert.equal(anchor.attrs['aria-label'], task.dataset.tip);
+  assert.ok(Object.hasOwn(anchor.attrs, 'data-balloon-visible'));
+  assert.equal(anchor.hidden, false);
+
+  // Over its button: what the button does, from the button.
+  const cancel = task.children.find((c) => c.textContent === 'Cancel');
+  cancel.getBoundingClientRect = () => ({ left: 460, top: 302, width: 40 });
+  task.handlers.mouseover({ target: { closest: (sel) => (sel === 'button' ? cancel : null) } });
+  assert.equal(anchor.attrs['aria-label'], 'Cancel this agent task');
+  assert.equal(anchor.style.left, '460px');
+  assert.equal(q.body.children.length, 1, 'one anchor, reused');
+
+  // Left, or scrolled: hidden.
+  task.handlers.mouseleave();
+  assert.equal(anchor.hidden, true);
+  assert.ok(!Object.hasOwn(anchor.attrs, 'data-balloon-visible'));
+  prompt.handlers.focusin({ target: prompt });
+  assert.equal(anchor.attrs['aria-label'], 'You · check the totals · sent next', 'by keyboard too');
+  prompt.handlers.focusout();
+  assert.equal(anchor.hidden, true);
+  task.handlers.mouseover({ target: {} });
+  q.host.children.find((c) => c.className === 'queue-rows').handlers.scroll();
+  assert.equal(anchor.hidden, true);
+});
+
+test('a redraw keeps the balloon on the row still pointed at, with its new state; drops it otherwise (D486)', () => {
+  const view = (chars) => ({ line: [], tasks: [{ id: 't-1', agent: '#a2', childId: 'c-b', task: 'build it', state: 'running', progress: { chars } }] });
+  const q = liftQueue({ view: view(10) });
+  const realCreate = document.createElement;
+  let hovered = true;
+  document.createElement = (tag) => {
+    const n = realCreate(tag);
+    n.matches = (sel) => sel === ':hover' && hovered;
+    n.getBoundingClientRect = () => ({ left: 0, top: 50, width: 300 });
+    return n;
+  };
+  try {
+    const first = q.host.children.find((c) => c.className === 'queue-rows').children[0];
+    first.handlers.mouseover({ target: {} });
+    q.renderQueueCard(view(20));
+    const anchor = q.body.children[0];
+    assert.equal(anchor.hidden, false);
+    assert.match(anchor.attrs['aria-label'], /running · 20 chars$/);
+    assert.equal(q.tipItem(), 't-1');
+    hovered = false;
+    q.renderQueueCard(view(30));
+    assert.equal(anchor.hidden, true, 'the pointer left while it was redrawn');
+    assert.equal(q.tipItem(), null);
   } finally {
     document.createElement = realCreate;
   }
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
-  const card = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
-  assert.doesNotMatch(card, /(^|[^-])height:/, 'no set height on the card');
-  assert.match(css, /\.queue-rows \{ overflow-y: auto; min-height: 0; \}/);
-  assert.match(panelJs, /const QUEUE_ROWS = 10;/);
+  assert.match(css, /\.queue-tip\[aria-label\]\[data-balloon-pos\] \{ position: fixed; height: 0; pointer-events: none;/);
+  assert.match(css, /\.queue-tip\[hidden\] \{ display: none; \}/);
 });
 
 test('the list sits over the foot of the transcript, from between Selector and Compact, and a switch closes it (D473)', () => {

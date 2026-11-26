@@ -482,6 +482,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
+| [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27184,3 +27185,49 @@ Checked:
 - `ask-agent.test.js`: the framing compared whole.
 - Related tests: `ask-agent`, `agent-queue`, `steer`, `list-agents`,
   `wire-parity` — 115 passing. Not tried live.
+
+## D486
+
+**The queue list fits its room; balloons on its rows; the model prompt above.** 2026-11-26.
+
+Asked: "about 10 row queue list; sometime the height is less than 10 rows, so
+just make the queue part vertical scrollable instead of 10 rows; every rows
+need balloon.css position up; model selection -> Pick a model position also
+up". For the last: "just changing balloon position".
+
+- **Height** (`sizeQueueCard`): ten times the first row's height (D475) went
+  wrong when rows differed in height, and ran off the top over a short
+  transcript. Now the card's `max-height` is the room from the chat bar up to
+  the top of the transcript (`.log-wrap`), less `QUEUE_GAP` (12px: the 4px it
+  opens above the bar and a gap). The heading stays; `.queue-rows` scrolls in
+  the rest. A short list is as tall as its rows. No room measured, or none
+  left: no cap rather than a wrong one. Measured on every redraw while open,
+  and again on a window resize and when `.log-wrap` changes size (the
+  composer growing), by redrawing, which keeps the place from the foot.
+  `QUEUE_ROWS` is gone.
+- **Balloons** (`queueTip`, `showQueueTip`, `hideQueueTip`): each row carries
+  `data-tip`: who (with the agent's conversation title), the text on one
+  line whole up to 400 characters (`queueTipText`), and its state. A
+  balloon.css balloon on the row itself would be clipped by the rows'
+  scroller — the top row's, opening upward, cut off entirely — so one span,
+  `.queue-tip`, fixed and in `body`, is moved over the row (or the button)
+  pointed at or focused, given the text, and pinned open with
+  `data-balloon-pos="up"` and `xlarge` length. Over × or Cancel it says the
+  button's label. It hides on leaving, on blur, and when the rows scroll. A
+  redraw (each progress update) keeps it on the row still under the pointer,
+  with the new state, and drops it otherwise. The who cell's native `title`
+  is gone.
+- **The model prompt** (`pinModelPrompt`): `data-balloon-pos` `down` → `up`.
+  Nothing else changed.
+
+Checked:
+- `agents-ui.test.js`: the cap from the measured room, a short list under it,
+  no cap without room, not measured when closed, the foot kept; the
+  constants; resize and observer wiring; each row's balloon text (title,
+  400-character cut with `…`, state), no native title; the anchor's place,
+  size, `up`, `xlarge`, pinned; a button's label; hidden on leave, blur and
+  scroll; reused; a redraw keeping or dropping it; the CSS.
+- `chat-model-binding.test.js`: pinned `up`.
+- Mutation check: 29 mutants, all killed (two survived first: the constants,
+  which the harness defines; now pinned to the panel's).
+- Related tests: 231 passing. Not tried live.
