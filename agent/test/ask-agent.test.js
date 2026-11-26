@@ -203,7 +203,9 @@ test('a parent asks an attached conversation, which answers in its own conversat
   assert.equal(call.model, 'c-1');
   assert.match(call.system, /^You are B\. Find prices\./);
   assert.deepEqual(call.messages.slice(0, 2), [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
-  assert.match(call.messages.at(-1).content, /^cheapest laptop\?\n\n\(Asked by another of the user's conversations, "Planning"/);
+  assert.equal(call.messages.at(-1).content, 'cheapest laptop?\n\n(Asked by another of the user\'s conversations, "Planning". '
+    + 'Do the task, then end with a short answer for it: the result, not how you got there. '
+    + 'Your answer reaches it when you finish; don\'t message it while you work.)', 'the framing, whole (D485)');
   assert.ok(!call.tools.includes('ask_agent'), 'depth one: the child is never offered ask_agent');
 
   // The answer came back as the tool result.

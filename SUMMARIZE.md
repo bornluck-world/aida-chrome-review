@@ -481,6 +481,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
+| [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27156,3 +27157,30 @@ Checked:
   tab switch; none on `#lmf1`, an empty summary or with the tick off.
 - Mutation check: 23 mutants, all killed.
 - Related tests: 146 passing. Not tried live.
+
+## D485
+
+**An agent's task says not to message the asker while it works.** 2026-11-26.
+
+Seen live: while an agent worked on a queued task, three steers reached its
+parent's queue that the person had not typed: the agent's own progress notes,
+following its task step by step. Nothing in
+AIDA's own code makes a steer except `POST /sessions/:id/queue`, so the agent
+most likely posted them to that route from a shell command, and the row said
+"You". Not yet confirmed on the PC it ran on.
+
+Asked: "One line in the task framing -> \"Your answer reaches it when you
+finish; don't message it while you work.\""
+
+- **The framing** (`delegate.js`): the line every agent task ends with is now
+  `(Asked by another of the user's conversations, "‹title›". Do the task, then
+  end with a short answer for it: the result, not how you got there. Your
+  answer reaches it when you finish; don't message it while you work.)` —
+  waiting and queued tasks alike.
+- Labelling such a row as not yours, and refusing a post that does not come
+  from a panel, were offered and not taken for now.
+
+Checked:
+- `ask-agent.test.js`: the framing compared whole.
+- Related tests: `ask-agent`, `agent-queue`, `steer`, `list-agents`,
+  `wire-parity` — 115 passing. Not tried live.

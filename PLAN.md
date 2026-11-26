@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### An agent is told not to message the asker — 2026-11-26
+
+Settled in [D485](SUMMARIZE.md#d485). Every agent task now ends by saying its
+answer reaches the asker when it finishes, and not to message it while it
+works, after an agent's progress notes reached its parent's queue as steers.
+Labelling such rows, or refusing posts that don't come from a panel, is open.
+
 ### Refine on the summary — 2026-11-26
 
 Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the

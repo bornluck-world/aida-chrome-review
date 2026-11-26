@@ -1524,7 +1524,9 @@ Nothing is cut, however long, and it doesn't say which model each agent uses;
 `ask_agent`'s description does ([D447](SUMMARIZE.md#d447)). The call runs as
 an ordinary turn **in the other conversation**, with its own instruction,
 skills, tools, memory and history. The question is marked "Asked by
-‹conversation›" there, and only the final reply comes back.
+‹conversation›" there, and only the final reply comes back. It also tells the
+agent that its answer reaches the asker when it finishes, and not to message
+the asker while it works ([D485](SUMMARIZE.md#d485)).
 
 - **Compacted when full, or after 10 minutes idle.** When a call ends `done`,
   the agent compacts that conversation itself, as the Chat List's Compact
