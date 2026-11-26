@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a restart and reload, with Antigravity started with `--remote-debugging-port=29222`: Manage → Debug ports → add 29222; it shows AntigravityIDE 1.107.0 and its windows. On another machine over Tailscale, sign in to the web panel and open `http://<this PC>:8787/electron/29222`: the windows are listed; Open DevTools on the main window opens DevTools with Elements and Console working — D503
 - **easy** · After a restart and reload, on a chat with an OpenRouter model (the OpenRouter key, or an API endpoint at openrouter.ai), **Renew** is on; pressed, the conversation's file gets a `routerSessionId`, and the next turn still answers — D501
 - **easy** · After a restart and reload, on a chat with an Antigravity model, press **Renew** (between the name and the arrow): it says Renewed, and the conversation's file has a new `trajectoryId` and the same `promptCacheKey`. On a Codex chat it renews `promptCacheKey` instead; on a Claude or API-endpoint chat it is greyed out and its tooltip says why — D500
 - **easy** · After a reload, the next time a turn is rate limited, the red box says what the provider said after "Rate limited by the provider —" (for Antigravity, whose quota or which model, and often when it clears) — D499

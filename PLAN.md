@@ -89,6 +89,14 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### An app's DevTools over the LAN and Tailscale — 2026-11-27
+
+Settled in [D503](SUMMARIZE.md#d503). `/electron/<port>` lists an app's
+windows and opens its own DevTools through the agent, on the web panel's
+session, for ports added in Manage → Debug ports on this PC. An app that
+does not serve its own DevTools files answers 404 for now; a fallback
+(downloading `chrome-devtools-frontend`) waits until one is needed.
+
 ### Renew on OpenRouter — 2026-11-27
 
 Settled in [D501](SUMMARIZE.md#d501). OpenRouter sends `session_id`; Renew

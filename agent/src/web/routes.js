@@ -14,6 +14,8 @@ import { sendMaybeGzipped } from './gzip.js';
 import { createFileServer, safeRelative } from './files.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
+/** A page of the web panel's own (`login.html`, `unset.html`), for a route elsewhere that answers signed out as the panel does (D503). */
+export const webPage = (name) => join(here, 'public', name);
 const EXTENSION = join(REPOSITORY_ROOT, 'extension');
 
 const SESSION_COOKIE = 'aida_session';

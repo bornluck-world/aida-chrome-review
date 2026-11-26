@@ -1403,6 +1403,7 @@
         <button class="chat-tab" id="manageTabFiles" type="button" aria-selected="false">Files</button>
         <button class="chat-tab" id="manageTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image</button>
+        <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debug ports</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1521,6 +1522,26 @@
         <input type="search" class="manage-search" id="manageImageSearch" placeholder="Search chat, model, name or tag" aria-label="Search pictures" spellcheck="false" autocomplete="off" />
         <p class="task-error" id="manageImageNote" hidden></p>
         <div class="image-list" id="manageImageList"></div>
+      </section>
+
+      <!--
+        Debug ports (D503): apps started with --remote-debugging-port whose
+        DevTools open at /electron/<port>, from this PC or any browser signed
+        in to the web panel over the LAN or Tailscale. Added and removed on
+        this PC only.
+      -->
+      <section class="chat-section" id="manageDebugPanel" hidden>
+        <div class="models-head">
+          <strong>Debug ports <span class="section-count" id="manageDebugCount"></span></strong>
+          <button type="button" class="icon-button manage-refresh" id="manageDebugRefresh" title="Ask each port again">Refresh</button>
+        </div>
+        <span class="models-caption">Apps started with <code>--remote-debugging-port</code>, such as Antigravity or VS Code. Open lists the app's windows, each with its DevTools, at <code>/electron/&lt;port&gt;</code> on this agent: from any browser signed in to the web panel, over the LAN or Tailscale. Whoever opens DevTools can run code in that app, so add only ports you mean to open. Added and removed on this PC.</span>
+        <form class="debug-add" id="manageDebugForm">
+          <input type="number" id="manageDebugPort" min="1" max="65535" placeholder="Port, e.g. 9222" aria-label="Debug port to add" />
+          <button type="submit" class="icon-button" id="manageDebugAdd">Add</button>
+        </form>
+        <p class="task-error" id="manageDebugNote" hidden></p>
+        <div class="section-list" id="manageDebugList"></div>
       </section>
     </section>
 

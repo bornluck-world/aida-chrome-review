@@ -90,6 +90,9 @@ export const MSG = {
   // One picture of a conversation, by its link (D483).
   SESSION_PICTURE: 'aida/sessionPicture',
   SESSION_RENEW: 'aida/sessionRenew',
+  DEBUG_PORTS: 'aida/debugPorts',
+  DEBUG_ADD: 'aida/debugPortAdd',
+  DEBUG_REMOVE: 'aida/debugPortRemove',
   // A chat's Settings (D385): who draws for it, its speech model, and the choices.
   SESSION_MEDIA: 'aida/sessionMedia',
   BOARD_SUMMARY: 'aida/boardSummary',

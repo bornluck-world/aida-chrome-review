@@ -312,6 +312,10 @@ body.panel { min-width: 360px; }
 }
 .session-pick select:focus { outline: none; }
 
+/* Manage → Debug ports (D503): the port box and Add, on one line. */
+.debug-add { display: flex; gap: 6px; margin: 6px 0; }
+.debug-add input { flex: 1; min-width: 0; }
+
 /* Renew (D500): a segment of the same box, between the name and the arrow. */
 .session-pick .session-renew {
   flex: 0 0 auto;

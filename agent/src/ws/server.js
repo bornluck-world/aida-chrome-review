@@ -353,6 +353,8 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
         } catch {
           path = req.url;
         }
+        // An app's DevTools socket (D503), with checks of its own.
+        if (ctx.electron?.upgrade?.(req, socket, head, path)) return undefined;
         if (path !== WS_PATH) {
           socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
           return socket.destroy();

@@ -499,6 +499,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D500](#d500) | **Renew**, between a conversation's name and its arrow, gives it a new upstream id by its model's provider: a new `trajectoryId` on Antigravity and the Antigravity CLI (subs and their `#mN` accounts), a new `promptCacheKey` on Codex and an OpenAI key. Off, saying why, for a provider that sends neither | 2026-11-27 |
 | [D501](#d501) | Renew on an OpenRouter chat (its key, or an API endpoint at `openrouter.ai`) gives it a new `session_id`, kept as `routerSessionId`; until then the conversation's id is sent, as before | 2026-11-27 |
 | [D502](#d502) | Headers updated to the 2026-11-27 Windows captures: Claude Code `2.1.332` (`agent-sdk/0.3.332`, billing `cc_version=2.1.332.caf`, `authUserAgent` `axios/1.15.2`), Antigravity CLI `1.5.18` (`cl=1030252320`, `.gemini/bin/agy.exe` added to Windows `cliPaths`); Codex `0.171.0-alpha.13.2` / `26.1120.50957` and Antigravity IDE `hub/2.35.2` kept | 2026-11-27 |
+| [D503](#d503) | `/electron/<port>`: an app started with `--remote-debugging-port` (Antigravity, VS Code, Chrome) lists its windows with Open DevTools, served by the agent from the app's own DevTools and its socket passed through, so a browser on the LAN or Tailscale signed in to the web panel can debug it. Only ports added in Manage → Debug ports, on this PC | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27994,3 +27995,89 @@ Asked: re-check all four `config.json` `subs` clients (`claude`, `codex`,
   (`providers/claude.js`).
 - **Tests:** updated `antigravity-cli.test.js`, `captured-user-agents.test.js`,
   `extension-version.test.js` and `subs-codex-claude.test.js`.
+
+## D503
+
+**An app's DevTools over the LAN and Tailscale: `/electron/<port>`.** 2026-11-27.
+
+Asked: Electron apps can open a debugging port; can the agent serve it so a
+browser elsewhere can click into it? The purpose: over the LAN and Tailscale.
+Tried against Antigravity IDE 1.107.0 (Electron 39.2.3, Chrome
+142.0.7444.175) on port 29222.
+
+The app's port answers on 127.0.0.1 only, and its DevTools link
+(`devtools://` or Google's hosted copy) cannot be opened from a page on
+another machine. The agent stands in, on the address the web panel is
+already reached at:
+
+- **`/electron`**: the ports added, each with what answers on it.
+- **`/electron/<port>`**: the app's windows from its `/json/list`, grouped
+  (Windows, Frames, Workers, Other), each with **Open DevTools** to
+  `/electron/<port>/devtools/<page>?ws=<this address>/electron/<port>/devtools/page/<id>`
+  — `wss=` behind https; the page (`inspector.html`, `worker_app.html`…) as
+  the app's own link names it.
+- **`/electron/<port>/devtools/…`**: the app's own DevTools files, fetched
+  from its port, so they match its Chromium (Antigravity serves them; one
+  that does not answers 404 for now). `frame-ancestors 'self'`, `nosniff`,
+  kept ten minutes, gzipped.
+- **The socket** `/electron/<port>/devtools/page/<id>`: passed through to
+  `ws://127.0.0.1:<port>/devtools/page/<id>` both ways, text and binary,
+  512 MB a message, either end's close closing the other. No `Origin` is sent
+  upstream, so the app need not be started with `--remote-allow-origins`.
+
+Whoever opens DevTools on an app can run code in it, and in a VS Code-style
+app that reaches its terminal and files. So:
+
+- **Only ports added in Manage → Debug ports** (`electronPorts` in
+  config.json, written by `persistElectronPorts`), never the agent's own.
+  Added and removed **on this PC only** (403 `local_only` from another
+  machine, even signed in); listed from anywhere signed in. A port not added
+  is a 403 page.
+- **Only the web panel's session.** The pages answer signed out with the
+  login page, which reloads them once signed in (`remoteGuard` lets the two
+  page paths through for that, as `/drawboard`); the files answer 401. The
+  socket, which never enters Express, checks for itself: the browser's
+  `Origin` must be this agent's own address, and the session cookie must
+  ride on the handshake (`SameSite=Strict` lets it from the DevTools page
+  served here). A token is no use: the DevTools page cannot send one.
+- **Only 127.0.0.1 upstream**, and only `/json/version`, `/json/list` and
+  `/devtools/<plain path>` on it (`devtoolsFile`: no `..`, no `%`, no query),
+  never a host or a path from the URL; a window's socket, never the browser
+  target's.
+- Logged: `electron_targets_listed`, `electron_devtools_opened` and
+  `_closed` (port, window id, whether from another machine),
+  `electron_port_added` and `_removed`, `electron_socket_refused` with why.
+
+On a plain-http LAN the session cookie and the DevTools traffic are
+readable by anyone on that network; Tailscale encrypts them.
+
+The panel: **Manage → Debug ports** (a sixth tab, after Image), a port box
+and Add, each port with what answers on it (app, Electron, Chrome, windows)
+or why nothing does, **Open** (`/electron/<port>`, relative in the web panel
+so it opens on the address the LAN reached; `127.0.0.1` in the extension)
+and Remove, pressed twice. `ws/server.js` hands an upgrade under
+`/electron/` to `ctx.electron` before refusing any other path.
+
+Checked:
+- `electron-debug.test.js`, against a fake app on a random port: ports,
+  versions and file paths read strictly; Debug ports added and removed on
+  this PC, written to config, probed, refused from another machine signed in
+  and for port 0, junk and the agent's own; the pages signed out (the
+  not-set page, then the login page), signed in (the index, the windows with
+  their links on this address, `wss` behind https, titles escaped, a bad id
+  left out), the files (content, headers, 404 for a missing one, `..`
+  encoded, `/json/list`), a port not added (403), one with nothing on it
+  (502 naming the flag); the socket both ways, text and binary, the app
+  seeing no Origin, refused with no session (401), another origin or none
+  (403), a port not added (403), an unknown window (502), the browser target
+  (404), the chat socket still there, closing one end closing the other; the
+  panel's tab, list, Add, Remove, and its link relative in the web panel.
+- `manage-ui.test.js`: Debug ports is the sixth tab.
+- **Tried live** on a throwaway agent against Antigravity on 29222: the port
+  read as AntigravityIDE 1.107.0, the list page with 5 links (1 window, 2
+  frames, 2 workers), its `inspector.html` and script through the agent, and
+  `Browser.getVersion` answered over the passed-through socket.
+- Full agent suite: 2,904 passing; 4 failing — two scheduler tests pass
+  alone, `sessions.test.js` and `sub-swap.test.js` failed before. With
+  `AIDA_RELAY_ENABLED` set in the shell, three relay and config tests also
+  fail, the same without this change.

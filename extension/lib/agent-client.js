@@ -790,6 +790,19 @@ export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });
 }
 
+/** Manage → Debug ports (D503): the ports `/electron/<port>` opens, each as it answers now. */
+export async function debugPorts() {
+  return request('/debug-ports');
+}
+
+export async function addDebugPort(port) {
+  return request('/debug-ports', { method: 'POST', body: { port } });
+}
+
+export async function removeDebugPort(port) {
+  return request(`/debug-ports/${encodeURIComponent(port)}`, { method: 'DELETE' });
+}
+
 /** A chat's Settings as the agent reads them (D385). */
 export async function sessionMedia(id) {
   return request(`/sessions/${encodeURIComponent(id)}/media`);

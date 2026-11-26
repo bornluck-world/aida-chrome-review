@@ -52,6 +52,8 @@ import { createAgentQueue } from './chat/agent-queue.js';
 import { schedulerRoutes } from './routes/scheduler.js';
 import { createLimitsRefresher } from './subs/refresh.js';
 import { manageRoutes } from './routes/manage.js';
+import { electronPageRoutes, debugPortRoutes } from './routes/electron.js';
+import { createElectronSockets } from './electron/debug.js';
 import { apiRoutes } from './routes/api.js';
 
 export const VERSION = '0.0.1';
@@ -204,6 +206,8 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
    * test therefore has `admit` and `announce` without opening a port.
    */
   ctx.live = createWsServer(ctx, { peerAddress });
+  // `/electron/<port>`'s socket (D503), handed its upgrades by `ctx.live`.
+  ctx.electron = createElectronSockets(ctx, { peerAddress });
   /**
    * Scheduled tasks, sent into their conversations by the agent rather than
    * by a panel. Built here, after the sessions, the providers and the live
@@ -286,6 +290,9 @@ export function createApp(ctx) {
 
   // Public: no token yet by definition.
   app.use(ctx.web.router);
+  // An app's DevTools (D503): opened by navigating, so on the web session,
+  // which it checks itself, as the panel's pages do.
+  app.use(electronPageRoutes(ctx));
   app.use(healthRoutes(ctx));
   app.use(pairRoutes(ctx));
   // The OAuth callback carries no bearer token — it is Google's browser
@@ -328,6 +335,7 @@ export function createApp(ctx) {
   app.use(sessionRoutes(ctx));
   app.use(schedulerRoutes(ctx));
   app.use(manageRoutes(ctx));
+  app.use(debugPortRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
   app.use(boardRoutes(ctx));

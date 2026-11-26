@@ -19120,6 +19120,7 @@ function setManageSection(name) {
     ['files', 'manageTabFiles', 'manageFilesPanel'],
     ['memory', 'manageTabMemory', 'manageMemoryPanel'],
     ['images', 'manageTabImages', 'manageImagesPanel'],
+    ['debug', 'manageTabDebug', 'manageDebugPanel'],
   ]) {
     const selected = id === name;
     if (!el(panel)) continue;
@@ -19131,6 +19132,7 @@ function setManageSection(name) {
   if (name === 'memory') loadManageMemory();
   if (name === 'images') loadManageImages();
   else if (left === 'images') leaveManageImages();
+  if (name === 'debug') loadManageDebug();
 }
 
 function setManageTaskView(view) {
@@ -20101,6 +20103,117 @@ async function openDrawboard(id = null) {
   if (tab) tab.opener = null;
   else notice('The browser did not open a new tab for the drawboard.');
 }
+
+/* ---------- Manage → Debug ports (D503) ---------- */
+
+/** `/electron/<port>` on this agent: relative in the web panel, as the drawboard is. */
+async function electronUrl(port) {
+  const path = `/electron/${port}`;
+  if (document.documentElement.dataset.web === '1') return path;
+  const settings = await getSettings();
+  return `${agentBase({ port: settings.port })}${path}`;
+}
+
+/** One port: what answers on it, Open and Remove. */
+function manageDebugRow(entry) {
+  const row = document.createElement('div');
+  row.className = 'manage-file';
+  row.dataset.port = String(entry.port);
+  row.classList.toggle('is-missing', !entry.ok);
+
+  const name = document.createElement('span');
+  name.className = 'manage-file-name';
+  name.textContent = entry.ok ? `${entry.port} · ${entry.app}` : String(entry.port);
+
+  // Twice to remove, as a file's Delete is.
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'linky manage-delete';
+  del.textContent = 'Remove';
+  del.title = 'Stop opening this port from /electron. The app is left running.';
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    del.textContent = 'Remove';
+    del.classList.remove('is-armed');
+  };
+  del.addEventListener('blur', disarm);
+  del.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = 'Confirm remove';
+      del.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    del.disabled = true;
+    const res = await send(MSG.DEBUG_REMOVE, { port: entry.port });
+    showError(el('manageDebugNote'), res.ok ? '' : `Could not remove ${entry.port}: ${explainReply(res)}`, { toggleHidden: true });
+    if (res.ok) renderManageDebug(res.data.ports);
+    else del.disabled = false;
+  });
+
+  const head = document.createElement('div');
+  head.className = 'manage-file-head';
+  head.append(name, del);
+
+  const meta = document.createElement('div');
+  meta.className = 'manage-file-meta';
+  meta.textContent = entry.ok
+    ? [entry.electron ? `Electron ${entry.electron}` : null, entry.chrome ? `Chrome ${entry.chrome}` : null,
+      Number.isInteger(entry.pages) ? manageCount(entry.pages, 'window') : null].filter(Boolean).join(' · ')
+    : `${entry.detail ?? 'Nothing answers.'} Start the app with --remote-debugging-port=${entry.port}.`;
+
+  const open = document.createElement('button');
+  open.type = 'button';
+  open.className = 'linky manage-file-act';
+  open.textContent = 'Open';
+  open.title = 'The app\u2019s windows, each with its DevTools, in a new tab';
+  open.addEventListener('click', async () => {
+    const tab = window.open(await electronUrl(entry.port), '_blank');
+    if (tab) tab.opener = null;
+    else notice('The browser did not open a new tab.');
+  });
+  const foot = document.createElement('div');
+  foot.className = 'manage-file-foot';
+  foot.append(open);
+
+  row.append(head, meta, foot);
+  return row;
+}
+
+function renderManageDebug(ports) {
+  const list = el('manageDebugList');
+  if (!list) return;
+  list.replaceChildren(...ports.map(manageDebugRow));
+  if (!ports.length) list.textContent = 'No debug ports yet. Start an app with --remote-debugging-port=<port>, then add that port here.';
+  el('manageDebugCount').textContent = ports.length ? String(ports.length) : '';
+}
+
+async function loadManageDebug() {
+  const res = await send(MSG.DEBUG_PORTS);
+  showError(el('manageDebugNote'), res.ok ? '' : `Could not read the debug ports: ${explainReply(res)}`, { toggleHidden: true });
+  if (res.ok) renderManageDebug(res.data.ports ?? []);
+}
+
+el('manageTabDebug')?.addEventListener('click', () => setManageSection('debug'));
+el('manageDebugRefresh')?.addEventListener('click', () => loadManageDebug());
+el('manageDebugForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const box = el('manageDebugPort');
+  const port = Number(box.value);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    showError(el('manageDebugNote'), 'A port is a whole number from 1 to 65535.', { toggleHidden: true });
+    return;
+  }
+  el('manageDebugAdd').disabled = true;
+  const res = await send(MSG.DEBUG_ADD, { port });
+  el('manageDebugAdd').disabled = false;
+  showError(el('manageDebugNote'), res.ok ? '' : `Could not add ${port}: ${explainReply(res)}`, { toggleHidden: true });
+  if (!res.ok) return;
+  box.value = '';
+  renderManageDebug(res.data.ports ?? []);
+});
 
 /* ---------- Manage → Memory (D399) ---------- */
 

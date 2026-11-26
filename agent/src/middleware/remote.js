@@ -39,6 +39,9 @@ function isPublic(req) {
   // The drawboard (D440) is the panel's sibling: signed out, it answers with
   // the same login page, and signed in, its own; its calls stay behind the session.
   if (req.method === 'GET' && req.path === '/drawboard') return true;
+  // An app's DevTools list (D503), likewise: the login page signed out. Its
+  // DevTools files and socket stay behind the session.
+  if (req.method === 'GET' && /^\/electron(\/\d{1,5})?\/?$/.test(req.path)) return true;
   if (req.method === 'POST' && (req.path === '/web/login' || req.path === '/web/logout')) return true;
   // The extension files answer 401 without a session on their own.
   return req.path.startsWith('/ext/');
