@@ -1699,11 +1699,24 @@ function markTurn(wrap, index) {
   wrap.querySelector('.turn-actions')?.classList.add('has-branch');
 }
 
-/** Say something on a button for a moment, then give it its name back. */
+/**
+ * Say something on a button for a moment, then give it its name back.
+ *
+ * Its name is kept from the first flash and the timer restarts (D484): a
+ * second press while it still said "Copied" took "Copied" as its name, and
+ * it said so for good.
+ */
+const flashes = new WeakMap();
 function flash(button, text) {
-  const was = button.textContent;
+  const was = flashes.get(button);
+  if (was) clearTimeout(was.timer);
+  const name = was ? was.name : button.textContent;
   button.textContent = text;
-  setTimeout(() => { button.textContent = was; }, 1_200);
+  const timer = setTimeout(() => {
+    flashes.delete(button);
+    button.textContent = name;
+  }, 1_200);
+  flashes.set(button, { name, timer });
 }
 
 /**

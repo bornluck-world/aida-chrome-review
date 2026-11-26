@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a reload, press a shown file's Copy path twice quickly: it says Copied, then goes back to Copy path about a second later — D484
 - **easy** · After a restart and reload, open the web panel's Network tab and open the conversation with the most screenshots: its `/sessions/…` answer should be well under a megabyte, and a `/pictures/…` request should appear for each picture as you scroll to it. Send a message there that asks about an earlier picture: the model should still see it. Click a picture: it opens full size — D483
 - **easy** · After a reload, open the web panel on a slow link (Network tab → throttling "Slow 4G") onto a long conversation: the page should show as soon as the conversation list is in, with "Loading conversation" over the messages and Send saying Loading…, then the conversation and the model picker fill in — D482
 - **easy** · After a restart, sign in to the web panel, then reload it with the Network tab open: `panel.js` and the other files under `/ext/v-…/` should say "(disk cache)" or "(memory cache)", with only the page and the agent's answers going to 8787. Edit any file in `extension/sidepanel/` and reload: the address's `v-…` should change and the files load fresh — D481

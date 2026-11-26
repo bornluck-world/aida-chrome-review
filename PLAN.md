@@ -89,6 +89,11 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### "Copied" no longer sticks on a button — 2026-11-27
+
+Settled in [D484](SUMMARIZE.md#d484). A second press while a button said
+"Copied" kept that as its name.
+
 ### A conversation's pictures by link — 2026-11-26
 
 Settled in [D483](SUMMARIZE.md#d483). Pictures are sent to a panel as links
