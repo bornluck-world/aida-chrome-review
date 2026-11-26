@@ -501,6 +501,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D502](#d502) | Headers updated to the 2026-11-27 Windows captures: Claude Code `2.1.332` (`agent-sdk/0.3.332`, billing `cc_version=2.1.332.caf`, `authUserAgent` `axios/1.15.2`), Antigravity CLI `1.5.18` (`cl=1030252320`, `.gemini/bin/agy.exe` added to Windows `cliPaths`); Codex `0.171.0-alpha.13.2` / `26.1120.50957` and Antigravity IDE `hub/2.35.2` kept | 2026-11-27 |
 | [D503](#d503) | `/electron/<port>`: an app started with `--remote-debugging-port` (Antigravity, VS Code, Chrome) lists its windows with Open DevTools, served by the agent from the app's own DevTools and its socket passed through, so a browser on the LAN or Tailscale signed in to the web panel can debug it. Only ports added in Manage → Debug ports, on this PC | 2026-11-27 |
 | [D504](#d504) | Manage → Chat List's search finds by title and id only; the models are chosen with **Models**, a tick list of every model the conversations are on with how many each, All and None, cleared with the search on leaving the tab | 2026-11-27 |
+| [D505](#d505) | Manage → **Debugging Ports**: a port alone, or a port with its program (a path, and a port or arguments that must name `--remote-debugging-port`); with a program, **Start** runs it and **Restart** closes every copy of it and runs it again. All of it from this PC or a browser signed in over the LAN or Tailscale. Kept in `.aida/debugging-ports.json`, moved there from `config.json` | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28109,4 +28110,73 @@ Checked:
   the search both hold; None empties the list and says why, All brings all
   back; leaving the tab clears them. The search test now finds by id and
   title, and no longer by model.
+- Not tried live.
+
+## D505
+
+**Debugging Ports: a program to Start and Restart, kept in `.aida`.** 2026-11-27.
+
+Asked: rename to "Debugging Ports"; it targets this PC; two boxes, the path
+and `--remote-debugging-port=<port>`, the string checked for a debugging
+port; Start and Remove, Open kept. Then: a port alone or a port with a path;
+Restart too; adding, removing, Start and Restart allowed from the LAN and
+Tailscale as well; the list kept in `.aida`, not `config.json`.
+
+- **Two boxes** (`parseEntry`, electron/apps.js):
+  - **Path**, optional: the program, a full path to a file that exists
+    (quotes around it are dropped).
+  - **Port or arguments**: a bare port (`29222`, saved as
+    `--remote-debugging-port=29222` when there is a path), or the arguments,
+    which must name `--remote-debugging-port=<port>` — refused otherwise
+    (`no_debugging_port`; Chromium wants the `=`), and refused when they name
+    two different ports. Not the agent's own port, not one already added.
+  - The panel checks the second box for a port before asking the agent.
+- **A port alone**: Open and Remove. **A port with its program**: Start,
+  Restart, Open, Remove.
+- **Start** (`POST /debug-ports/:port/start`): runs the program with its
+  arguments (`launch`): no shell — the arguments are split into words,
+  quotes kept whole, and handed to the program as they are, so `&&` is only
+  an argument — detached, so it outlives the agent, in the program's folder.
+  Then it waits up to 15 s for the port to answer as a debug port, and says
+  which. Refused while the port already answers. When it does not answer,
+  it says why that usually is: a single-instance app already open without
+  the flag only brings its window forward — Restart.
+- **Restart** (`/restart`, pressed twice: "Confirm: close every <name>"):
+  closes every running copy of that program, matched on its exact path
+  (`closeProgram`) — on Windows by PowerShell, found by name and then by
+  path, the path passed in the environment, never in the script; asked to
+  close (`CloseMainWindow`, the window's X), then closed by force after
+  10 s; on Linux (`/proc/<pid>/exe`) and macOS (`ps`) by SIGTERM, then
+  SIGKILL — then starts it as Start does, and says how many it closed, how
+  many by force, and whether the port answered.
+- **From anywhere signed in**: listing, adding, removing, Start and Restart
+  all answer to the token or the web session, from this PC or the LAN and
+  Tailscale (D503 kept adding and removing to this PC). By the user's
+  choice: a session signed in elsewhere can add a program and run it.
+  Logged with `by: local | remote`.
+- **Kept in `.aida/debugging-ports.json`** (`{ v: 1, apps: [{ port, path?,
+  args? }] }`, sorted by port, owner-only, written whole and renamed into
+  place). `config.json`'s `electronPorts` (D503) move there as ports alone
+  on the agent's first start (`moveFromConfig`), and the key is taken out
+  of `config.json`, its other keys as they were.
+- **Renamed** "Debugging Ports": the tab, its heading, the `/electron` page.
+
+Checked:
+- `electron-debug.test.js`: a port alone and a port with its program, from
+  this PC and signed in from another machine, kept in `.aida` and not in
+  `config.json`; eight refusals (empty, no flag, port 0, the agent's own, one
+  taken, a relative path, a missing one, a folder); a port alone has nothing
+  to start (409), an unknown one 404; the two boxes read strictly, the
+  arguments split without a shell; `electronPorts` moved out of
+  `config.json` with its other keys kept; **Start** runs a fake app (Node
+  and a script whose path has a space) that answers on its port, and a
+  second Start is refused; **Restart**, on Windows, closes a copy of
+  `PING.EXE` running from a folder of its own — by force, having no window
+  — and leaves this Node running; the panel's tab, boxes, Start, Restart
+  and its port check.
+- First run under the full suite: Restart timed out — reading every
+  process's path was slower than the 21 s given. Found by name first now,
+  and given 70 s; passes under the full suite.
+- Full agent suite: 2,911 passing; the 2 failing (`sessions.test.js` "none
+  of it reaches a provider", `sub-swap.test.js`) failed before.
 - Not tried live.

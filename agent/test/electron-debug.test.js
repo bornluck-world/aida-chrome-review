@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { startTestAgent } from './helpers.js';
 import { describeVersion, devtoolsFile, normalizePorts, portOf } from '../src/electron/debug.js';
+import { parseEntry, splitArgs } from '../src/electron/apps.js';
 
 /**
  * `/electron/<port>` (D503): an app's DevTools from a browser on the LAN or
@@ -81,45 +85,166 @@ test('ports, versions and file paths are read strictly', () => {
   for (const bad of ['../json/list', 'a/../../x', 'a//b', '/abs', 'a\\b', '%2e%2e/x', '.hidden', 'a/./b', '']) assert.equal(devtoolsFile(bad), null, bad);
 });
 
-test('Manage → Debug ports: added and removed on this PC only, written to config, each probed', async (t) => {
+test('Manage → Debugging Ports (D505): a port alone, or with its program; from this PC or signed in elsewhere; kept in .aida', async (t) => {
   const app = await fakeApp(t);
   const agent = await startTestAgent({}, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
   t.after(() => agent.close());
+  const stored = () => JSON.parse(readFileSync(join(agent.ctx.config.home, 'debugging-ports.json'), 'utf8')).apps;
   assert.deepEqual((await (await agent.fetch('/debug-ports', { headers: bearer(agent) })).json()).ports, []);
 
-  const added = await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ port: app.port }) });
+  const added = await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ args: String(app.port) }) });
   assert.equal(added.status, 200);
   const [row] = (await added.json()).ports;
-  assert.deepEqual({ ...row }, { port: app.port, ok: true, app: 'Antigravity 1.107.0', electron: '39.2.3', chrome: '142.0.7444.175', pages: 2 });
-  assert.deepEqual(JSON.parse(readFileSync(agent.ctx.config.configFile, 'utf8')).electronPorts, [app.port], 'written');
+  assert.deepEqual({ ...row }, { port: app.port, name: null, ok: true, app: 'Antigravity 1.107.0', electron: '39.2.3', chrome: '142.0.7444.175', pages: 2 });
+  assert.deepEqual(stored(), [{ port: app.port }], 'a port alone, in .aida');
+  assert.ok(!existsSync(agent.ctx.config.configFile), 'nothing written to config.json');
 
-  for (const port of [0, 'x', agent.ctx.config.port]) {
-    assert.equal((await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ port }) })).status, 400, String(port));
+  const refusals = [
+    [{ args: '' }, 'invalid_args'],
+    [{ args: '--user-data-dir=x' }, 'no_debugging_port'],
+    [{ args: '0' }, 'invalid_port'],
+    [{ args: String(agent.ctx.config.port) }, 'invalid_port'],
+    [{ args: String(app.port) }, 'port_taken'],
+    [{ path: 'relative.exe', args: '9333' }, 'invalid_path'],
+    [{ path: join(agent.ctx.config.home, 'nothing.exe'), args: '9333' }, 'invalid_path'],
+    [{ path: agent.ctx.config.home, args: '9333' }, 'invalid_path'],
+  ];
+  for (const [body, error] of refusals) {
+    const res = await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify(body) });
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal((await res.json()).error, error, JSON.stringify(body));
   }
 
-  // From another machine, signed in: listed, never changed.
+  // From another machine, signed in: everything, Add and Remove included.
   const REMOTE = { 'x-test-peer': '100.101.102.103' };
   const cookie = await signedIn(agent, REMOTE);
   const panel = await (await agent.fetch('/', { headers: { ...REMOTE, cookie } })).text();
   const csrf = /<meta name="aida-csrf" content="([^"]+)"/.exec(panel)[1];
   const remote = { ...json, ...REMOTE, cookie, 'x-aida-csrf': csrf };
-  assert.equal((await agent.fetch('/debug-ports', { headers: remote })).status, 200);
-  const refused = await agent.fetch('/debug-ports', { method: 'POST', headers: remote, body: JSON.stringify({ port: 9333 }) });
-  assert.equal(refused.status, 403);
-  assert.equal((await refused.json()).error, 'local_only');
-  assert.equal((await agent.fetch(`/debug-ports/${app.port}`, { method: 'DELETE', headers: remote })).status, 403);
+  const withProgram = await agent.fetch('/debug-ports', {
+    method: 'POST', headers: remote, body: JSON.stringify({ path: `"${process.execPath}"`, args: '--inspect=0 --remote-debugging-port=9333' }),
+  });
+  assert.equal(withProgram.status, 200);
+  assert.deepEqual(stored(), [{ port: app.port }, { port: 9333, path: process.execPath, args: '--inspect=0 --remote-debugging-port=9333' }].sort((x, y) => x.port - y.port), 'quotes off the path; sorted by port');
+  const listed = (await withProgram.json()).ports.find((p) => p.port === 9333);
+  assert.equal(listed.name, 'node', 'the program’s name, .exe off');
+  assert.equal(listed.ok, false);
 
+  // A port alone has nothing to start.
+  const nothing = await agent.fetch(`/debug-ports/${app.port}/start`, { method: 'POST', headers: remote, body: '{}' });
+  assert.equal(nothing.status, 409);
+  assert.equal((await nothing.json()).error, 'no_path');
+  assert.equal((await agent.fetch('/debug-ports/9999/start', { method: 'POST', headers: remote, body: '{}' })).status, 404);
+
+  assert.equal((await agent.fetch('/debug-ports/9333', { method: 'DELETE', headers: remote })).status, 200);
   const removed = await agent.fetch(`/debug-ports/${app.port}`, { method: 'DELETE', headers: bearer(agent) });
   assert.deepEqual((await removed.json()).ports, []);
-  assert.deepEqual(JSON.parse(readFileSync(agent.ctx.config.configFile, 'utf8')).electronPorts, []);
+  assert.deepEqual(stored(), []);
 });
 
+test('the two boxes read strictly: a port or arguments naming it once; a full path to a file', () => {
+  assert.deepEqual(parseEntry({ args: ' 29222 ' }), { port: 29222 });
+  assert.deepEqual(parseEntry({ path: process.execPath, args: '29222' }), { port: 29222, path: process.execPath, args: '--remote-debugging-port=29222' });
+  assert.deepEqual(parseEntry({ path: process.execPath, args: '"--remote-debugging-port=9222" --user-data-dir="C:\\a b"' }).port, 9222);
+  assert.equal(parseEntry({ args: '--remote-debugging-port=9222 --remote-debugging-port=9222' }).port, 9222, 'the same port twice is one');
+  const code = (fn) => { try { fn(); return null; } catch (err) { return err.code; } };
+  assert.equal(code(() => parseEntry({ args: '--remote-debugging-port=1 --remote-debugging-port=2' })), 'invalid_args');
+  assert.equal(code(() => parseEntry({ args: '--remote-debugging-port 9222' })), 'no_debugging_port', 'Chromium wants the =');
+  assert.equal(code(() => parseEntry({ args: '--remote-debugging-port=70000' })), 'invalid_port');
+  assert.deepEqual(splitArgs('a "b c" \'d e\' "" f'), ['a', 'b c', 'd e', '', 'f']);
+  assert.deepEqual(splitArgs('--x=1 && calc.exe'), ['--x=1', '&&', 'calc.exe'], 'no shell: these are arguments, nothing more');
+});
+
+test('config.json\'s electronPorts (D503) move into .aida, as ports alone; its other keys stay', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-move-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ shellMode: 'off', electronPorts: [29222, 'x', 29222, 9333], keep: { a: 1 } }));
+  const agent = await startTestAgent({ home });
+  t.after(() => agent.close());
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'debugging-ports.json'), 'utf8')).apps, [{ port: 9333 }, { port: 29222 }]);
+  const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+  assert.equal(config.electronPorts, undefined);
+  assert.deepEqual(config.keep, { a: 1 });
+  assert.equal(config.shellMode, 'off');
+});
+
+test('Start runs the program with its arguments and waits for its port; again is refused while it answers', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.electronStartWaitMs = 10_000;
+  const dir = mkdtempSync(join(tmpdir(), 'aida-start-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = join(dir, 'fake app.mjs');
+  writeFileSync(script, `
+    import { createServer } from 'node:http';
+    const port = Number(process.argv.find((a) => a.startsWith('--remote-debugging-port=')).split('=')[1]);
+    const server = createServer((req, res) => {
+      if (req.url === '/quit') { res.end('bye'); server.close(); process.exit(0); }
+      res.setHeader('content-type', 'application/json');
+      res.end(req.url === '/json/version'
+        ? JSON.stringify({ Browser: 'Chrome/142.0.0.1', 'User-Agent': 'Mozilla/5.0 FakeApp/2.0 Chrome/142.0.0.1 Electron/39.0.0', webSocketDebuggerUrl: 'ws://127.0.0.1:' + port + '/devtools/browser/x' })
+        : '[]');
+    });
+    server.listen(port, '127.0.0.1');
+    setTimeout(() => process.exit(0), 60_000);
+  `);
+  const free = createServer();
+  await new Promise((r) => free.listen(0, '127.0.0.1', r));
+  const port = free.address().port;
+  await new Promise((r) => free.close(r));
+  t.after(() => fetch(`http://127.0.0.1:${port}/quit`).catch(() => {}));
+
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ path: process.execPath, args: `"${script}" --remote-debugging-port=${port}` }) });
+  const started = await agent.fetch(`/debug-ports/${port}/start`, { method: 'POST', headers: bearer(agent), body: '{}' });
+  assert.equal(started.status, 200, await started.clone().text());
+  const body = await started.json();
+  assert.equal(body.said.answered, true);
+  assert.match(body.said.text, new RegExp(`answers on ${port}`));
+  const row = body.ports.find((p) => p.port === port);
+  assert.equal(row.ok, true);
+  assert.equal(row.app, 'FakeApp 2.0');
+
+  const again = await agent.fetch(`/debug-ports/${port}/start`, { method: 'POST', headers: bearer(agent), body: '{}' });
+  assert.equal(again.status, 409);
+  assert.equal((await again.json()).error, 'already_running');
+});
+
+test('Restart closes every copy of that program and only that one, then starts it (Windows)', { skip: process.platform !== 'win32' }, async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  agent.ctx.electronCloseWaitMs = 1_000;
+  agent.ctx.electronStartWaitMs = 500;
+  const dir = mkdtempSync(join(tmpdir(), 'aida-restart-'));
+  // A program of its own, by path: a copy of ping, which waits as long as it is told.
+  const program = join(dir, 'fakeapp.exe');
+  copyFileSync(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'PING.EXE'), program);
+  const running = spawn(program, ['-n', '60', '127.0.0.1'], { stdio: 'ignore', detached: true, windowsHide: true });
+  running.unref();
+  await new Promise((r) => running.once('spawn', r));
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  t.after(async () => {
+    if (alive(running.pid)) process.kill(running.pid);
+    await new Promise((r) => setTimeout(r, 300));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ path: program, args: '-n 1 127.0.0.1 --remote-debugging-port=9444' }) });
+  const res = await agent.fetch('/debug-ports/9444/restart', { method: 'POST', headers: bearer(agent), body: '{}' });
+  assert.equal(res.status, 200, await res.clone().text());
+  const { said } = await res.json();
+  assert.ok(said.closed >= 1, 'the copy running was found');
+  assert.equal(said.forced, said.closed, 'no window to close: closed by force once the wait was over');
+  assert.equal(said.answered, false);
+  assert.match(said.text, /^Closed \d+ fakeapp process(es)?.*started it again, but nothing answers on 9444 yet\.$/);
+  assert.equal(alive(running.pid), false, 'the one running is gone');
+  assert.equal(alive(process.pid), true, 'and this Node, another program, is not');
+});
 test('the pages: the login page signed out, then the windows with their DevTools links; files from the app\'s own port', async (t) => {
   const app = await fakeApp(t);
   const agent = await startTestAgent({ electronPorts: [] }, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
   t.after(() => agent.close());
   const REMOTE = { 'x-test-peer': '100.101.102.103' };
-  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ port: app.port }) });
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ args: String(app.port) }) });
 
   // Signed out, from another machine: the login page for a page, 401 for a file.
   const cookieless = await agent.fetch(`/electron/${app.port}`, { headers: REMOTE });
@@ -172,7 +297,7 @@ test('the pages: the login page signed out, then the windows with their DevTools
   await new Promise((r) => free.listen(0, '127.0.0.1', r));
   const freePort = free.address().port;
   await new Promise((r) => free.close(r));
-  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ port: freePort }) });
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ args: String(freePort) }) });
   const empty = await agent.fetch(`/electron/${freePort}`, { headers: as });
   assert.equal(empty.status, 502);
   assert.match(await empty.text(), new RegExp(`--remote-debugging-port=${freePort}`));
@@ -183,7 +308,7 @@ test('the socket: passed through both ways on the session and this origin; refus
   const agent = await startTestAgent({}, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
   t.after(() => agent.close());
   const REMOTE = { 'x-test-peer': '100.101.102.103' };
-  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ port: app.port }) });
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ args: String(app.port) }) });
   const cookie = await signedIn(agent, REMOTE);
   const url = (id = 'PAGE1', port = app.port) => `${agent.base.replace('http', 'ws')}/electron/${port}/devtools/page/${id}`;
   const origin = agent.base;
@@ -221,15 +346,22 @@ test('wired: the upgrade hook, the public list page, the mounts', () => {
   assert.ok(remote.includes(String.raw`/^\/electron(\/\d{1,5})?\/?$/.test(req.path)`));
 });
 
-test('Manage → Debug ports in the panel: its tab, its list, Add and Remove through the agent, Open to /electron/<port>', () => {
+test('Manage → Debugging Ports in the panel: its tab, two boxes, Start, Restart, Remove through the agent, Open to /electron/<port>', () => {
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="manageTabImages"[^\n]*\n\s+<button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debug ports<\/button>/);
-  for (const id of ['manageDebugPanel', 'manageDebugForm', 'manageDebugPort', 'manageDebugList', 'manageDebugNote', 'manageDebugRefresh']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(html, /id="manageTabImages"[^\n]*\n\s+<button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debugging Ports<\/button>/);
+  for (const id of ['manageDebugPanel', 'manageDebugForm', 'manageDebugPath', 'manageDebugArgs', 'manageDebugList', 'manageDebugNote', 'manageDebugRefresh']) assert.ok(html.includes(`id="${id}"`), id);
 
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panelJs, /\['debug', 'manageTabDebug', 'manageDebugPanel'\],/);
   assert.match(panelJs, /if \(name === 'debug'\) loadManageDebug\(\);/);
-  assert.match(panelJs, /send\(MSG\.DEBUG_ADD, \{ port \}\)/);
+  assert.match(panelJs, /send\(MSG\.DEBUG_ADD, \{ path, args \}\)/);
+  assert.match(panelJs, /start\.addEventListener\('click', \(\) => runDebugApp\(entry, start, MSG\.DEBUG_START, 'Starting…'\)\);/);
+  assert.match(panelJs, /twicePressed\(restart, 'Restart', `Confirm: close every \$\{entry\.name \?\? 'copy'\}`, \(\) => runDebugApp\(entry, restart, MSG\.DEBUG_RESTART, 'Restarting…'\)\);/);
+  const argsAt = panelJs.indexOf('function debugArgsPort(text) {');
+  const debugArgsPort = new Function(`${panelJs.slice(argsAt, panelJs.indexOf('\n}\n', argsAt) + 2)}\nreturn debugArgsPort;`)();
+  assert.equal(debugArgsPort('29222'), 29222);
+  assert.equal(debugArgsPort('--x "--remote-debugging-port=9222" --y'), 9222);
+  assert.equal(debugArgsPort('--user-data-dir=x'), null, 'no port: the panel says so before asking the agent');
   assert.match(panelJs, /send\(MSG\.DEBUG_REMOVE, \{ port: entry\.port \}\)/);
   // Relative in the web panel, so it opens on whatever address the LAN reached.
   const at = panelJs.indexOf('async function electronUrl(port) {');
@@ -241,9 +373,10 @@ test('Manage → Debug ports in the panel: its tab, its list, Add and Remove thr
     assert.equal(web, '/electron/29222');
     assert.equal(ext, 'http://127.0.0.1:8787/electron/29222');
     const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
-    assert.match(messages, /DEBUG_PORTS: 'aida\/debugPorts',\n\s+DEBUG_ADD: 'aida\/debugPortAdd',\n\s+DEBUG_REMOVE: 'aida\/debugPortRemove',/);
+    assert.match(messages, /DEBUG_PORTS: 'aida\/debugPorts',\n\s+DEBUG_ADD: 'aida\/debugPortAdd',\n\s+DEBUG_REMOVE: 'aida\/debugPortRemove',\n\s+DEBUG_START: 'aida\/debugAppStart',\n\s+DEBUG_RESTART: 'aida\/debugAppRestart',/);
     const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
-    assert.match(handlers, /\[MSG\.DEBUG_ADD\]: \(\{ port \}\) => agent\.addDebugPort\(port\),/);
+    assert.match(handlers, /\[MSG\.DEBUG_ADD\]: \(\{ path, args \}\) => agent\.addDebugPort\(\{ path, args \}\),/);
+    assert.match(handlers, /\[MSG\.DEBUG_RESTART\]: \(\{ port \}\) => agent\.restartDebugApp\(port\),/);
     const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
     assert.match(client, /request\(`\/debug-ports\/\$\{encodeURIComponent\(port\)\}`, \{ method: 'DELETE' \}\)/);
   });

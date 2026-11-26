@@ -20180,7 +20180,7 @@ async function openDrawboard(id = null) {
   else notice('The browser did not open a new tab for the drawboard.');
 }
 
-/* ---------- Manage → Debug ports (D503) ---------- */
+/* ---------- Manage → Debugging Ports (D503, D505) ---------- */
 
 /** `/electron/<port>` on this agent: relative in the web panel, as the drawboard is. */
 async function electronUrl(port) {
@@ -20190,7 +20190,45 @@ async function electronUrl(port) {
   return `${agentBase({ port: settings.port })}${path}`;
 }
 
-/** One port: what answers on it, Open and Remove. */
+/** What the last Start or Restart said, by port, until the list is read again. */
+let manageDebugSaid = new Map();
+
+/** A button pressed twice: the first press says what it will do. */
+function twicePressed(button, label, armedLabel, onConfirm) {
+  let armed = false;
+  const disarm = () => {
+    armed = false;
+    button.textContent = label;
+    button.classList.remove('is-armed');
+  };
+  button.addEventListener('blur', disarm);
+  button.addEventListener('click', async () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = armedLabel;
+      button.classList.add('is-armed');
+      return;
+    }
+    disarm();
+    await onConfirm();
+  });
+}
+
+/** Start or Restart, its button saying so while it runs, the answer under the row. */
+async function runDebugApp(entry, button, type, busy) {
+  const was = button.textContent;
+  button.disabled = true;
+  button.textContent = busy;
+  const res = await send(type, { port: entry.port });
+  button.textContent = was;
+  button.disabled = false;
+  showError(el('manageDebugNote'), res.ok ? '' : `Could not ${type === MSG.DEBUG_RESTART ? 'restart' : 'start'} ${entry.port}: ${explainReply(res)}`, { toggleHidden: true });
+  if (!res.ok) return;
+  manageDebugSaid = new Map([[entry.port, res.data.said]]);
+  renderManageDebug(res.data.ports ?? []);
+}
+
+/** One port: what answers on it, its program, Start, Restart, Open and Remove. */
 function manageDebugRow(entry) {
   const row = document.createElement('div');
   row.className = 'manage-file';
@@ -20199,29 +20237,14 @@ function manageDebugRow(entry) {
 
   const name = document.createElement('span');
   name.className = 'manage-file-name';
-  name.textContent = entry.ok ? `${entry.port} · ${entry.app}` : String(entry.port);
+  name.textContent = `${entry.port} · ${entry.ok ? entry.app : (entry.name ?? 'Port only')}`;
 
-  // Twice to remove, as a file's Delete is.
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'linky manage-delete';
   del.textContent = 'Remove';
-  del.title = 'Stop opening this port from /electron. The app is left running.';
-  let armed = false;
-  const disarm = () => {
-    armed = false;
-    del.textContent = 'Remove';
-    del.classList.remove('is-armed');
-  };
-  del.addEventListener('blur', disarm);
-  del.addEventListener('click', async () => {
-    if (!armed) {
-      armed = true;
-      del.textContent = 'Confirm remove';
-      del.classList.add('is-armed');
-      return;
-    }
-    disarm();
+  del.title = 'Take it off this list, so /electron no longer opens it. The app is left running.';
+  twicePressed(del, 'Remove', 'Confirm remove', async () => {
     del.disabled = true;
     const res = await send(MSG.DEBUG_REMOVE, { port: entry.port });
     showError(el('manageDebugNote'), res.ok ? '' : `Could not remove ${entry.port}: ${explainReply(res)}`, { toggleHidden: true });
@@ -20238,23 +20261,50 @@ function manageDebugRow(entry) {
   meta.textContent = entry.ok
     ? [entry.electron ? `Electron ${entry.electron}` : null, entry.chrome ? `Chrome ${entry.chrome}` : null,
       Number.isInteger(entry.pages) ? manageCount(entry.pages, 'window') : null].filter(Boolean).join(' · ')
-    : `${entry.detail ?? 'Nothing answers.'} Start the app with --remote-debugging-port=${entry.port}.`;
+    : `Not running: ${entry.detail ?? 'nothing answers.'}`;
+  row.append(head, meta);
 
-  const open = document.createElement('button');
-  open.type = 'button';
-  open.className = 'linky manage-file-act';
-  open.textContent = 'Open';
-  open.title = 'The app\u2019s windows, each with its DevTools, in a new tab';
+  if (entry.path) {
+    const program = document.createElement('div');
+    program.className = 'debug-program';
+    program.textContent = `${entry.path} ${entry.args ?? ''}`.trim();
+    row.append(program);
+  }
+  const said = manageDebugSaid.get(entry.port);
+  if (said?.text) {
+    const line = document.createElement('div');
+    line.className = `debug-said${said.answered ? ' is-ok' : ''}`;
+    line.textContent = said.text;
+    row.append(line);
+  }
+
+  const act = (label, title) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'linky manage-file-act';
+    b.textContent = label;
+    b.title = title;
+    return b;
+  };
+  const foot = document.createElement('div');
+  foot.className = 'manage-file-foot';
+  if (entry.path) {
+    const start = act('Start', entry.ok ? 'It is already running and answers on this port' : 'Run the program with its arguments, on this PC');
+    start.disabled = entry.ok === true;
+    start.addEventListener('click', () => runDebugApp(entry, start, MSG.DEBUG_START, 'Starting…'));
+    const restart = act('Restart', 'Close every copy of this program, then start it with its arguments. Unsaved work in it may be lost.');
+    twicePressed(restart, 'Restart', `Confirm: close every ${entry.name ?? 'copy'}`, () => runDebugApp(entry, restart, MSG.DEBUG_RESTART, 'Restarting…'));
+    foot.append(start, restart);
+  }
+  const open = act('Open', 'The app\u2019s windows, each with its DevTools, in a new tab');
   open.addEventListener('click', async () => {
     const tab = window.open(await electronUrl(entry.port), '_blank');
     if (tab) tab.opener = null;
     else notice('The browser did not open a new tab.');
   });
-  const foot = document.createElement('div');
-  foot.className = 'manage-file-foot';
   foot.append(open);
 
-  row.append(head, meta, foot);
+  row.append(foot);
   return row;
 }
 
@@ -20262,32 +20312,46 @@ function renderManageDebug(ports) {
   const list = el('manageDebugList');
   if (!list) return;
   list.replaceChildren(...ports.map(manageDebugRow));
-  if (!ports.length) list.textContent = 'No debug ports yet. Start an app with --remote-debugging-port=<port>, then add that port here.';
+  if (!ports.length) list.textContent = 'No debugging ports yet. Add a port, or a program with --remote-debugging-port=<port>.';
   el('manageDebugCount').textContent = ports.length ? String(ports.length) : '';
 }
 
 async function loadManageDebug() {
   const res = await send(MSG.DEBUG_PORTS);
-  showError(el('manageDebugNote'), res.ok ? '' : `Could not read the debug ports: ${explainReply(res)}`, { toggleHidden: true });
+  showError(el('manageDebugNote'), res.ok ? '' : `Could not read the debugging ports: ${explainReply(res)}`, { toggleHidden: true });
+  manageDebugSaid = new Map();
   if (res.ok) renderManageDebug(res.data.ports ?? []);
+}
+
+/** The second box names a port: a bare number, or `--remote-debugging-port=<port>` among the arguments. */
+function debugArgsPort(text) {
+  const value = String(text ?? '').trim();
+  if (/^\d+$/.test(value)) return Number(value);
+  const m = /(?:^|[\s"'])--remote-debugging-port=(\d{1,5})(?=$|[\s"'])/.exec(value);
+  return m ? Number(m[1]) : null;
 }
 
 el('manageTabDebug')?.addEventListener('click', () => setManageSection('debug'));
 el('manageDebugRefresh')?.addEventListener('click', () => loadManageDebug());
 el('manageDebugForm')?.addEventListener('submit', async (event) => {
   event.preventDefault();
-  const box = el('manageDebugPort');
-  const port = Number(box.value);
+  const path = el('manageDebugPath').value.trim();
+  const args = el('manageDebugArgs').value.trim();
+  const port = debugArgsPort(args);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    showError(el('manageDebugNote'), 'A port is a whole number from 1 to 65535.', { toggleHidden: true });
+    showError(el('manageDebugNote'), args
+      ? 'The arguments have no --remote-debugging-port=<port>: without it the app answers on no port.'
+      : 'Put a port, or arguments with --remote-debugging-port=<port>.', { toggleHidden: true });
     return;
   }
   el('manageDebugAdd').disabled = true;
-  const res = await send(MSG.DEBUG_ADD, { port });
+  const res = await send(MSG.DEBUG_ADD, { path, args });
   el('manageDebugAdd').disabled = false;
   showError(el('manageDebugNote'), res.ok ? '' : `Could not add ${port}: ${explainReply(res)}`, { toggleHidden: true });
   if (!res.ok) return;
-  box.value = '';
+  el('manageDebugPath').value = '';
+  el('manageDebugArgs').value = '';
+  manageDebugSaid = new Map();
   renderManageDebug(res.data.ports ?? []);
 });
 

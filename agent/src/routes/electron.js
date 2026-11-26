@@ -1,9 +1,11 @@
 import { Router } from 'express';
 
-import { persistElectronPorts } from '../config.js';
 import {
-  ELECTRON_PREFIX, allowedPorts, devtoolsFile, fetchFile, listTargets, normalizePorts, portAllowed, portOf, probePort,
+  ELECTRON_PREFIX, allowedPorts, devtoolsFile, fetchFile, listTargets, portAllowed, portOf, probePort,
 } from '../electron/debug.js';
+import {
+  CLOSE_WAIT_MS, EntryError, START_WAIT_MS, closeProgram, launch, parseEntry, programName, readApps, waitForPort, writeApps,
+} from '../electron/apps.js';
 import { webPage } from '../web/routes.js';
 import { sendMaybeGzipped } from '../web/gzip.js';
 import { hasPassword } from '../web/password.js';
@@ -101,8 +103,8 @@ export function electronPageRoutes(ctx) {
           <span class="${p.ok ? 'muted' : 'muted bad'}">${p.ok
             ? escape([p.electron ? `Electron ${p.electron}` : null, p.chrome ? `Chrome ${p.chrome}` : null, Number.isInteger(p.pages) ? `${p.pages} window${p.pages === 1 ? '' : 's'}` : null].filter(Boolean).join(' · '))
             : escape(p.detail)}</span></li>`).join('');
-        return page(res, 200, 'Debug ports', `<h1>Debug ports</h1>
-          <p class="sub">Apps started with <code>--remote-debugging-port</code>, added in the AIDA panel on this PC (Manage → Debug ports).</p>
+        return page(res, 200, 'Debugging Ports', `<h1>Debugging Ports</h1>
+          <p class="sub">Apps started with <code>--remote-debugging-port</code>, added in the AIDA panel (Manage → Debugging Ports).</p>
           ${rows ? `<ul>${rows}</ul>` : '<p class="muted">None added yet.</p>'}`);
       }
 
@@ -110,7 +112,7 @@ export function electronPageRoutes(ctx) {
       if (!portAllowed(ctx, port)) {
         if (!asPage) return res.status(403).json({ error: 'port_not_allowed' });
         return page(res, 403, 'Not a debug port', `<h1>Port ${escape(rawPort)} is not added</h1>
-          <p class="sub">Only ports added in the AIDA panel on this PC (Manage → Debug ports) open here. <a href="${ELECTRON_PREFIX}">All debug ports</a></p>`);
+          <p class="sub">Only ports added in the AIDA panel (Manage → Debugging Ports) open here. <a href="${ELECTRON_PREFIX}">All debugging ports</a></p>`);
       }
 
       // `/electron/<port>/devtools/…`: the app's own DevTools, from its port.
@@ -137,7 +139,7 @@ export function electronPageRoutes(ctx) {
       if (!info.ok) {
         return page(res, 502, `Port ${port}`, `<h1>Nothing to open on port ${port}</h1>
           <p class="sub bad">${escape(info.detail)}</p>
-          <p class="sub">Start the app with <code>--remote-debugging-port=${port}</code>, then reload. <a href="${ELECTRON_PREFIX}">All debug ports</a></p>`);
+          <p class="sub">Start the app with <code>--remote-debugging-port=${port}</code>, then reload. <a href="${ELECTRON_PREFIX}">All debugging ports</a></p>`);
       }
       const targets = await listTargets(port);
       const sections = [];
@@ -156,7 +158,7 @@ export function electronPageRoutes(ctx) {
       }
       log.info('electron_targets_listed', { port, targets: targets.length, remote: req.aidaRemote === true });
       return page(res, 200, `${info.app} · port ${port}`, `<h1>${escape(info.app)}</h1>
-        <p class="sub">Port ${port}${info.electron ? ` · Electron ${escape(info.electron)}` : ''}${info.chrome ? ` · Chrome ${escape(info.chrome)}` : ''} · <a href="${ELECTRON_PREFIX}">All debug ports</a></p>
+        <p class="sub">Port ${port}${info.electron ? ` · Electron ${escape(info.electron)}` : ''}${info.chrome ? ` · Chrome ${escape(info.chrome)}` : ''} · <a href="${ELECTRON_PREFIX}">All debugging ports</a></p>
         ${sections.join('') || '<p class="muted">No windows to open.</p>'}`);
     } catch (err) {
       return next(err);
@@ -167,43 +169,124 @@ export function electronPageRoutes(ctx) {
 }
 
 /**
- * Manage → Debug ports (D503), behind the token or the session. Listed from
- * anywhere signed in; added and removed only on this PC, because a port added
- * is a door the LAN can open.
+ * Manage → Debugging Ports (D505), behind the token or the session, from this
+ * PC or anywhere signed in (the LAN, Tailscale): list, add, Start, Restart,
+ * remove. An entry is a port alone, or a port with the program that serves it.
+ *
+ * Start and Restart run a program on this PC. Only one saved here, its path a
+ * file that existed when it was added, never a path from the request that
+ * starts it; and with no shell, so nothing in its arguments runs anything
+ * else. Adding is open to the same sessions, by the user's choice: a session
+ * signed in from the LAN can add a program and start it.
  */
 export function debugPortRoutes(ctx) {
   const router = Router();
-  const list = async () => ({ ports: await Promise.all(allowedPorts(ctx).map(probePort)), agentPort: ctx.config.port });
-  const localOnly = (req, res) => {
-    if (req.aidaRemote !== true) return false;
-    res.status(403).json({ error: 'local_only', detail: 'Debug ports are added and removed on this PC.' });
-    return true;
+  const home = () => ctx.config.home;
+  const startWait = () => ctx.electronStartWaitMs ?? START_WAIT_MS;
+  const closeWait = () => ctx.electronCloseWaitMs ?? CLOSE_WAIT_MS;
+
+  const row = async (app) => ({ ...app, name: programName(app.path), ...(await probePort(app.port)) });
+  const list = async () => ({ ports: await Promise.all(readApps(home()).map(row)), agentPort: ctx.config.port });
+  const find = (req, res) => {
+    const port = portOf(req.params.port);
+    const app = port ? readApps(home()).find((a) => a.port === port) : null;
+    if (!app) res.status(404).json({ error: 'not_found', detail: `Port ${req.params.port} is not added.` });
+    return app;
   };
-  const save = (ports) => {
-    const next = normalizePorts(ports, ctx.config.port);
-    persistElectronPorts({ ports: next, configFile: ctx.config.configFile });
-    ctx.config.electronPorts = next;
-    return next;
+  const noPath = (res, app) => res.status(409).json({
+    error: 'no_path', detail: `Port ${app.port} was added without a program, so there is nothing to start. Remove it and add it with the path.`,
+  });
+  /** Started: then waited for, up to `startWait()`. */
+  const startAndWait = async (app) => {
+    const { pid } = await launch(app);
+    const got = await waitForPort(app.port, probePort, startWait());
+    return { pid, answered: got.ok === true };
   };
+  const by = (req) => (req.aidaRemote === true ? 'remote' : 'local');
 
   router.get('/debug-ports', async (_req, res) => res.json(await list()));
 
   router.post('/debug-ports', async (req, res) => {
-    if (localOnly(req, res)) return undefined;
-    const port = portOf(req.body?.port);
-    if (!port) return res.status(400).json({ error: 'invalid_port', detail: 'A port is a whole number from 1 to 65535.' });
-    if (port === ctx.config.port) return res.status(400).json({ error: 'invalid_port', detail: `${port} is the agent's own port.` });
-    save([...allowedPorts(ctx), port]);
-    log.info('electron_port_added', { port });
+    let entry;
+    try {
+      entry = parseEntry(req.body ?? {}, { ownPort: ctx.config.port, taken: readApps(home()).map((a) => a.port) });
+    } catch (err) {
+      if (err instanceof EntryError) return res.status(400).json({ error: err.code, detail: err.message });
+      throw err;
+    }
+    writeApps(home(), [...readApps(home()), entry]);
+    log.info('electron_port_added', { port: entry.port, program: programName(entry.path), by: by(req) });
     return res.json(await list());
   });
 
+  router.post('/debug-ports/:port/start', async (req, res) => {
+    const app = find(req, res);
+    if (!app) return undefined;
+    if (!app.path) return noPath(res, app);
+    const now = await probePort(app.port);
+    if (now.ok) {
+      return res.status(409).json({ error: 'already_running', detail: `Port ${app.port} already answers (${now.app}). Open it, or Restart.` });
+    }
+    let done;
+    try {
+      done = await startAndWait(app);
+    } catch (err) {
+      log.warn('electron_app_start_failed', { port: app.port, message: err?.message });
+      return res.status(502).json({ error: 'start_failed', detail: `Could not start ${programName(app.path)}: ${err?.message ?? 'unknown error'}` });
+    }
+    log.info('electron_app_started', { port: app.port, program: programName(app.path), answered: done.answered, by: by(req) });
+    return res.json({
+      ...(await list()),
+      said: {
+        port: app.port,
+        answered: done.answered,
+        text: done.answered
+          ? `Started ${programName(app.path)}; it answers on ${app.port}.`
+          : `Started ${programName(app.path)}, but nothing answers on ${app.port}. If it was already open without the flag, it only brought that window forward: Restart closes it and starts it again.`,
+      },
+    });
+  });
+
+  router.post('/debug-ports/:port/restart', async (req, res) => {
+    const app = find(req, res);
+    if (!app) return undefined;
+    if (!app.path) return noPath(res, app);
+    let closed;
+    try {
+      closed = await closeProgram(app.path, { waitMs: closeWait() });
+    } catch (err) {
+      log.warn('electron_app_restart_failed', { port: app.port, message: err?.message });
+      return res.status(502).json({ error: 'close_failed', detail: err?.message ?? 'Could not close it.' });
+    }
+    let done;
+    try {
+      done = await startAndWait(app);
+    } catch (err) {
+      log.warn('electron_app_restart_failed', { port: app.port, closed: closed.found, message: err?.message });
+      return res.status(502).json({ error: 'start_failed', detail: `Closed ${closed.found}, but could not start ${programName(app.path)}: ${err?.message ?? 'unknown error'}` });
+    }
+    log.info('electron_app_restarted', { port: app.port, program: programName(app.path), closed: closed.found, forced: closed.forced, answered: done.answered, by: by(req) });
+    const name = programName(app.path);
+    const closedWords = closed.found
+      ? `Closed ${closed.found} ${name} process${closed.found === 1 ? '' : 'es'}${closed.forced ? ` (${closed.forced} by force)` : ''}`
+      : `${name} was not running`;
+    return res.json({
+      ...(await list()),
+      said: {
+        port: app.port,
+        answered: done.answered,
+        closed: closed.found,
+        forced: closed.forced,
+        text: `${closedWords}; started it again${done.answered ? `, and it answers on ${app.port}.` : `, but nothing answers on ${app.port} yet.`}`,
+      },
+    });
+  });
+
   router.delete('/debug-ports/:port', async (req, res) => {
-    if (localOnly(req, res)) return undefined;
     const port = portOf(req.params.port);
     if (!port) return res.status(400).json({ error: 'invalid_port', detail: 'A port is a whole number from 1 to 65535.' });
-    save(allowedPorts(ctx).filter((p) => p !== port));
-    log.info('electron_port_removed', { port });
+    writeApps(home(), readApps(home()).filter((a) => a.port !== port));
+    log.info('electron_port_removed', { port, by: by(req) });
     return res.json(await list());
   });
 

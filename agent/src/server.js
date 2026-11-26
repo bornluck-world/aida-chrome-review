@@ -54,6 +54,7 @@ import { createLimitsRefresher } from './subs/refresh.js';
 import { manageRoutes } from './routes/manage.js';
 import { electronPageRoutes, debugPortRoutes } from './routes/electron.js';
 import { createElectronSockets } from './electron/debug.js';
+import { moveFromConfig } from './electron/apps.js';
 import { apiRoutes } from './routes/api.js';
 
 export const VERSION = '0.0.1';
@@ -208,6 +209,8 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
   ctx.live = createWsServer(ctx, { peerAddress });
   // `/electron/<port>`'s socket (D503), handed its upgrades by `ctx.live`.
   ctx.electron = createElectronSockets(ctx, { peerAddress });
+  // D503 kept the ports in config.json; they live in .aida now (D505).
+  if (Array.isArray(config.electronPorts)) moveFromConfig({ home: config.home, configFile: config.configFile, ports: config.electronPorts });
   /**
    * Scheduled tasks, sent into their conversations by the agent rather than
    * by a panel. Built here, after the sessions, the providers and the live

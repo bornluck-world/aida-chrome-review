@@ -1403,7 +1403,7 @@
         <button class="chat-tab" id="manageTabFiles" type="button" aria-selected="false">Files</button>
         <button class="chat-tab" id="manageTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image</button>
-        <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debug ports</button>
+        <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debugging Ports</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1538,19 +1538,20 @@
       </section>
 
       <!--
-        Debug ports (D503): apps started with --remote-debugging-port whose
-        DevTools open at /electron/<port>, from this PC or any browser signed
-        in to the web panel over the LAN or Tailscale. Added and removed on
-        this PC only.
+        Debugging Ports (D503, D505): apps on this PC whose DevTools open at
+        /electron/<port>, from here or any browser signed in to the web panel
+        over the LAN or Tailscale. A port alone, or a port with its program,
+        which Start runs and Restart closes and runs again.
       -->
       <section class="chat-section" id="manageDebugPanel" hidden>
         <div class="models-head">
-          <strong>Debug ports <span class="section-count" id="manageDebugCount"></span></strong>
+          <strong>Debugging Ports <span class="section-count" id="manageDebugCount"></span></strong>
           <button type="button" class="icon-button manage-refresh" id="manageDebugRefresh" title="Ask each port again">Refresh</button>
         </div>
-        <span class="models-caption">Apps started with <code>--remote-debugging-port</code>, such as Antigravity or VS Code. Open lists the app's windows, each with its DevTools, at <code>/electron/&lt;port&gt;</code> on this agent: from any browser signed in to the web panel, over the LAN or Tailscale. Whoever opens DevTools can run code in that app, so add only ports you mean to open. Added and removed on this PC.</span>
+        <span class="models-caption">Apps on this PC started with <code>--remote-debugging-port</code>, such as Antigravity or VS Code. Open lists the app's windows, each with its DevTools, at <code>/electron/&lt;port&gt;</code>: from any browser signed in to the web panel, over the LAN or Tailscale. With a path, Start runs the app with its arguments, and Restart closes every copy of it first. Whoever opens DevTools can run code in that app.</span>
         <form class="debug-add" id="manageDebugForm">
-          <input type="number" id="manageDebugPort" min="1" max="65535" placeholder="Port, e.g. 9222" aria-label="Debug port to add" />
+          <input type="text" id="manageDebugPath" placeholder="Path (optional), e.g. C:\Users\you\AppData\Local\Programs\Antigravity\Antigravity.exe" aria-label="The app's program, optional" spellcheck="false" autocomplete="off" />
+          <input type="text" id="manageDebugArgs" placeholder="Port, or arguments: --remote-debugging-port=29222 …" aria-label="Port, or arguments with --remote-debugging-port" spellcheck="false" autocomplete="off" />
           <button type="submit" class="icon-button" id="manageDebugAdd">Add</button>
         </form>
         <p class="task-error" id="manageDebugNote" hidden></p>

@@ -312,9 +312,13 @@ body.panel { min-width: 360px; }
 }
 .session-pick select:focus { outline: none; }
 
-/* Manage → Debug ports (D503): the port box and Add, on one line. */
-.debug-add { display: flex; gap: 6px; margin: 6px 0; }
-.debug-add input { flex: 1; min-width: 0; }
+/* Manage → Debugging Ports (D505): the path, the port or arguments, and Add. */
+.debug-add { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 6px 0; }
+.debug-add #manageDebugPath { grid-column: 1 / -1; }
+.debug-add input { min-width: 0; font-size: 11.5px; padding: 5px 8px; }
+.debug-said { font-size: 11px; color: var(--muted); }
+.debug-said.is-ok { color: var(--ok, var(--accent)); }
+.debug-program { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
 
 /* Renew (D500): a segment of the same box, between the name and the arrow. */
 .session-pick .session-renew {

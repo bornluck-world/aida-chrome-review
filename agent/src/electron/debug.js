@@ -3,6 +3,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { isLoopback } from '../middleware/remote.js';
 import { isSameOrigin } from '../middleware/origin.js';
 import { log } from '../logger.js';
+import { readApps } from './apps.js';
 
 /**
  * An app's DevTools over the LAN and Tailscale (D503).
@@ -19,7 +20,7 @@ import { log } from '../logger.js';
  *
  * Whoever opens DevTools on an app can run code in its windows, and in a
  * VS Code-style app that reaches its terminal and files. So: only the ports
- * listed in Manage → Debug ports (`electronPorts`), only behind the web
+ * listed in Manage → Debugging Ports (D505), only behind the web
  * panel's login, only 127.0.0.1 upstream, and only `/json/version`,
  * `/json/list` and `/devtools/*` on it — never a host or a path from the URL.
  */
@@ -52,8 +53,9 @@ export function normalizePorts(list, ownPort = null) {
   return [...out].sort((a, b) => a - b);
 }
 
+/** The ports added in Manage → Debugging Ports (`.aida/debugging-ports.json`, D505). */
 export function allowedPorts(ctx) {
-  return normalizePorts(ctx.config.electronPorts, ctx.config.port);
+  return normalizePorts(readApps(ctx.config.home).map((a) => a.port), ctx.config.port);
 }
 
 export function portAllowed(ctx, port) {

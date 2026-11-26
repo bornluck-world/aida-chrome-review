@@ -24,9 +24,6 @@ const DEFAULTS = {
   host: '127.0.0.1',
   // §4 / D4 — execution is off until the user opts in.
   shellMode: 'off',
-  // The debug ports `/electron/<port>` may reach (D503), added on this PC in
-  // Manage → Debug ports. None until one is added.
-  electronPorts: [],
   // §12.4 — external callers get their own mode, clamped so it can never be
   // more permissive than the local one.
   mcpShellMode: 'off',
@@ -338,16 +335,6 @@ export function persistShellMode({ field, mode, configFile = configPath() }) {
   const current = readJson(configFile) ?? {};
   writeFileSync(configFile, `${JSON.stringify({ ...current, [field]: mode }, null, 2)}\n`, 'utf8');
   return mode;
-}
-
-/**
- * Write the debug ports `/electron/<port>` may reach (D503). Same care as the
- * others: the file is re-read, so hand-edits and unrelated keys survive.
- */
-export function persistElectronPorts({ ports, configFile = configPath() }) {
-  const current = readJson(configFile) ?? {};
-  writeFileSync(configFile, `${JSON.stringify({ ...current, electronPorts: ports }, null, 2)}\n`, 'utf8');
-  return ports;
 }
 
 /**

@@ -89,6 +89,12 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### Debugging Ports: Start and Restart, kept in .aida — 2026-11-27
+
+Settled in [D505](SUMMARIZE.md#d505). A port alone or with its program;
+Start, Restart (closing every copy first), Open, Remove, from anywhere
+signed in; the list in `.aida/debugging-ports.json`.
+
 ### Chat List: search by title and id, models by ticks — 2026-11-27
 
 Settled in [D504](SUMMARIZE.md#d504).

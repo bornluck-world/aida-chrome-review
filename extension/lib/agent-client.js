@@ -790,13 +790,24 @@ export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });
 }
 
-/** Manage → Debug ports (D503): the ports `/electron/<port>` opens, each as it answers now. */
+/** Manage → Debugging Ports (D503, D505): the ports `/electron/<port>` opens, each as it answers now. */
 export async function debugPorts() {
   return request('/debug-ports');
 }
 
-export async function addDebugPort(port) {
-  return request('/debug-ports', { method: 'POST', body: { port } });
+/** A port alone, or a port with its program (D505): `{ path, args }`, `args` a port or arguments naming it. */
+export async function addDebugPort({ path = '', args = '' } = {}) {
+  return request('/debug-ports', { method: 'POST', body: { path, args } });
+}
+
+/** Run its program with its arguments, and wait for the port (D505). */
+export async function startDebugApp(port) {
+  return request(`/debug-ports/${encodeURIComponent(port)}/start`, { method: 'POST', body: {} });
+}
+
+/** Close every copy of its program, then start it (D505). */
+export async function restartDebugApp(port) {
+  return request(`/debug-ports/${encodeURIComponent(port)}/restart`, { method: 'POST', body: {} });
 }
 
 export async function removeDebugPort(port) {

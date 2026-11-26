@@ -93,6 +93,8 @@ export const MSG = {
   DEBUG_PORTS: 'aida/debugPorts',
   DEBUG_ADD: 'aida/debugPortAdd',
   DEBUG_REMOVE: 'aida/debugPortRemove',
+  DEBUG_START: 'aida/debugAppStart',
+  DEBUG_RESTART: 'aida/debugAppRestart',
   // A chat's Settings (D385): who draws for it, its speech model, and the choices.
   SESSION_MEDIA: 'aida/sessionMedia',
   BOARD_SUMMARY: 'aida/boardSummary',
