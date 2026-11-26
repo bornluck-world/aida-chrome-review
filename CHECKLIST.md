@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a reload, the next time a turn is rate limited, the red box says what the provider said after "Rate limited by the provider —" (for Antigravity, whose quota or which model, and often when it clears) — D486
 - **easy** · After a restart and reload, open the conversation whose "Ready for the model" cards said moved or deleted and press Refresh or Show preview on them: each picture shows. Copy path gives its full path — D485
 - **easy** · After a reload, press a shown file's Copy path twice quickly: it says Copied, then goes back to Copy path about a second later — D484
 - **easy** · After a restart and reload, open the web panel's Network tab and open the conversation with the most screenshots: its `/sessions/…` answer should be well under a megabyte, and a `/pictures/…` request should appear for each picture as you scroll to it. Send a message there that asks about an earlier picture: the model should still see it. Click a picture: it opens full size — D483

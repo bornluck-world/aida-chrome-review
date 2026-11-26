@@ -482,6 +482,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
 | [D484](#d484) | A button that says "Copied" for a moment gives its name back even when pressed again while it said so; it used to say "Copied" for good | 2026-11-27 |
 | [D485](#d485) | A picture the model readied by its file name ("Ready for the model") no longer says it was moved or deleted: its card keeps the full path it was found at, and one kept by its name alone is read there | 2026-11-27 |
+| [D486](#d486) | A rate limit's error says what the provider said (whose quota, which model, when it clears) after "Rate limited by the provider —", instead of always "try again shortly" | 2026-11-27 |
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
@@ -27857,4 +27858,27 @@ Checked:
 - Full agent suite: 2,893 passing, 4 failing; the two scheduler ones pass
   alone, and `sessions.test.js` ("none of it reaches a provider") and
   `sub-swap.test.js` fail the same without this change.
+- Not tried live.
+
+## D486
+
+**A rate limit says the provider's own words.** 2026-11-27.
+
+Asked: "why, even when I switch model, is it still rate limited?" The
+conversation had moved to `antigravity-cli` · `gemini-3.8-flash-high` (its
+saved model said so), so the switch had applied and the turn went to the new
+model; Google refused that too. Whether a 429 is the account's quota, shared
+by its models, or one model's capacity is in Google's message, and the
+provider keeps it on the error (`Antigravity: …`). The panel's `explain`
+replaced every `rate_limited` with "Rate limited by the provider — try again
+shortly.", so the one fact that answered the question was never shown.
+
+- `explain` (panel.js): a `rate_limited` error with a message says "Rate
+  limited by the provider — " and the message. With none, or one that only
+  says "Rate limited.", the fixed line as before.
+
+Checked:
+- `rate-limit-words.test.js`: `explain` run on a 429 with Google's words, with
+  none, and with a bare echo; another code unchanged.
+- `chat-ui.test.js` passes.
 - Not tried live.

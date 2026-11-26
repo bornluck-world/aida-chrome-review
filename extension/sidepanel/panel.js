@@ -4755,7 +4755,12 @@ function explain(event) {
     no_provider_configured: 'No AI provider is configured. Set ANTHROPIC_API_KEY and restart the agent.',
     missing_api_key: 'The provider has no API key. Set ANTHROPIC_API_KEY and restart the agent.',
     unauthorized: 'The provider rejected the API key.',
-    rate_limited: 'Rate limited by the provider — try again shortly.',
+    // With the provider's own words (D486): whether it is this account's
+    // quota or the model's capacity, and when it clears, is in them; the
+    // fixed line alone could not say why another model was refused too.
+    rate_limited: event.message && !/^Rate limited\.?$/i.test(event.message)
+      ? `Rate limited by the provider — ${event.message}`
+      : 'Rate limited by the provider — try again shortly.',
     refusal: event.message ?? 'The model declined this request.',
     connection_failed: 'Could not reach the provider.',
     // A 200 with a page in it rather than a stream — a Cloudflare challenge,

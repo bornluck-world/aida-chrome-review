@@ -89,6 +89,11 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### A rate limit says the provider's own words — 2026-11-27
+
+Settled in [D486](SUMMARIZE.md#d486). The fixed "try again shortly" hid
+whether it was the account's quota or the model's.
+
 ### "Ready for the model" pictures no longer say moved or deleted — 2026-11-27
 
 Settled in [D485](SUMMARIZE.md#d485). A picture readied by its file name was
