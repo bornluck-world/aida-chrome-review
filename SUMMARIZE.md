@@ -488,6 +488,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D489](#d489) | The panel's Compact is saved by the agent: it saves its lines first, then the agent compacts the stored conversation with the model the panel names and writes the record and #smf1 itself, so a panel closed or cut off loses nothing; a compaction in parts is saved after each part, so an agent stopped partway keeps the finished ones; the 70% compaction waits up to 10 s for a turn the agent is still closing | 2026-11-26 |
 | [D490](#d490) | Send that needs compacting first hands a text-only message to the agent's queue, which compacts it to fit and sends it, so the panel may close or open another conversation; with attachments the panel compacts with the box and Attach locked and never sends into a conversation opened meanwhile, keeping the message for its own; what the queue sends is compacted to fit, a compaction's end wakes the queue, and a compaction under the caller's own hold runs (which also fixes a scheduled prompt's fit, refused by its own hold) | 2026-11-26 |
 | [D491](#d491) | Swap on an `#m2`…`#m9` card exchanges that account's record with `#m1`'s (tokens, address, ticks, effort, limits), so any account can be the one Refetch copies into; asked by a second press, refused while either account runs a turn or has a write to its record on the way; conversations stay with the handle | 2026-11-26 |
+| [D492](#d492) | Refetch on a Mac reads Claude Code's sign-in from the login Keychain (`Claude Code-credentials`, with `security`, read only) where there is no `~/.claude/.credentials.json`, and Claude's address from `~/.claude.json`; the real Keychain is never asked under `node --test` or with a HOME that is not the user's own | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27532,4 +27533,78 @@ holds.
 note on any card (now asserted: only `#m1`'s takes it), and the other was a
 filter in `loadSubs` that the lookup by type already made, so it was taken
 out.
+
+## D492
+
+**Refetch reads Claude Code's sign-in from the Mac Keychain — 2026-11-26**
+
+Asked: "now refetch need to work in mac too", after "in mac dont have json
+in anywhere?". Checked by key names only: on this Mac there is no
+`~/.claude/.credentials.json`; `~/.claude.json` has `oauthAccount` with
+`emailAddress` and no token; the tokens are in the login Keychain, as a
+generic password `Claude Code-credentials` (its being there was checked by
+exit code, without `-w`). So Claude's Refetch was greyed out on every Mac.
+
+**Store** (`subs/store.js`).
+- **`cliSource(id)`** says where a type's CLI sign-in is read: Claude on a
+  Mac → the Keychain (label "Claude Code’s Keychain entry"), unless the
+  Keychain has no entry and the file is there; everything else → its file as
+  before. `cliCredentialLabel`, `cliCredentialFound` and `cliCredentials`
+  read through it. An account past the first still has none (D344, D491).
+- **Reading.** `/usr/bin/security find-generic-password -s "Claude
+  Code-credentials" -w`, by `execFileSync` (no shell), 5 s timeout. The
+  output is parsed in memory (hex is decoded, as `security` prints a secret
+  stored as bytes) and never logged or put in an error. Exit 44 is no entry
+  ("No Claude Code’s Keychain entry to copy from: sign in to Claude Code on
+  this Mac first."); 128, or "user interaction is not allowed", "canceled",
+  "denied", is `keychain_denied` (403: "…Press Refetch again and choose Always
+  Allow."); a timeout or signal, another exit, and output that isn't JSON are
+  `keychain_failed` (500).
+- **Found** is asked without `-w`, so the card can grey Refetch out without
+  reading the secret, and is believed for 10 s, as `/subs` asks on every read.
+- **The address** comes from `~/.claude.json`'s `oauthAccount.emailAddress`
+  when the sign-in states none, before asking Anthropic (the route's order is
+  unchanged). So the account check no longer fails only because the CLI's
+  token has run out, and no call is made. Only that field is read; for Claude,
+  from the file as well as the Keychain.
+- **`autoDiscoverSub`** takes what `cliCredentials` read, rather than
+  reading the file again, so a first record can come from the Keychain.
+- **Never the real Keychain in a test.** `keychainAllowed` (pure, tested
+  with what it is told) answers no off a Mac, under `node --test`
+  (`NODE_TEST_CONTEXT`), with `AIDA_KEYCHAIN=off`, and when HOME is not the
+  account's own home (`userInfo().homedir`, compared resolved), which every
+  test that reaches a CLI's sign-in sets. Tests stand in with `setKeychain`.
+
+The first mutation run of this change had only the `NODE_TEST_CONTEXT`
+guard. Its first mutant removed it, so for that one pass the Claude Refetch
+tests may have read the real entry. Their network was mocked and their
+records were in throwaway folders that were removed, and nothing was left
+on disk; macOS may have asked to allow it. The run was stopped. That is why
+there are two independent guards now, and the mutation runs set
+`AIDA_KEYCHAIN=off` as well, so under any one mutant at least two still hold.
+Stopping that run also left its next mutant in the source; it was found by
+the failing tests and put back before anything was committed.
+
+**Route.** `keychain_denied` → 403. The comment names the Keychain and
+`~/.claude.json`.
+
+**Panel.** A greyed-out Refetch reads "<where> is not on this machine", so
+the Keychain entry reads as well as a file.
+
+**Tests:** `cli-keychain.test.js` (11): the label and "found" on a Mac, asked
+without `-w`, the 10 s belief; the file when the Keychain has none; nothing
+asked off a Mac or under the test runner; `keychainAllowed`'s cases; a copy
+from the Keychain with `-w` only then; hex; a first record taking the address
+from `~/.claude.json`, and that file missing, broken or naming no address;
+each failure's code and wording with no secret in any; the route: the
+address known without a call to Anthropic, a mismatch, a copy that names
+fields not values, 403, 500 and 404. `subs-ui` takes the tooltip's new
+wording.
+
+29 mutants: 25 killed at once. Of the four left, one was the timeout's
+`ETIMEDOUT` check, which its signal already makes, so it was taken out (and
+on a recheck so was the exit-status half: a killed process has none). The
+other three got assertions: a HOME equal to the working folder when the
+user's own is unknown; hex-looking output that is JSON as it stands; Codex
+never taking `~/.claude.json`'s address. All killed after.
 

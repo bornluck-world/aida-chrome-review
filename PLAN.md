@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Refetch on a Mac reads the Keychain — 2026-11-26
+
+Settled in [D492](SUMMARIZE.md#d492). Claude Code keeps its Mac sign-in in
+the login Keychain, so Claude's Refetch reads it there (read only), and the
+address from `~/.claude.json`. Not tried against the real Keychain yet.
+
 ### Swap an account with #m1 — 2026-11-26
 
 Settled in [D491](SUMMARIZE.md#d491). An `#m2`…`#m9` card has Swap where

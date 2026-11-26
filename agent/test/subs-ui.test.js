@@ -684,7 +684,7 @@ test('with no CLI file on this machine, Refetch is greyed out and says why', () 
 
   const missing = refetchOf(subCard({ ...base, cliFileFound: false }));
   assert.equal(missing.disabled, true);
-  assert.equal(missing.title, 'No ~/.codex/auth.json on this machine');
+  assert.equal(missing.title, '~/.codex/auth.json is not on this machine');
 
   const there = refetchOf(subCard({ ...base, cliFileFound: true }));
   assert.notEqual(there.disabled, true);

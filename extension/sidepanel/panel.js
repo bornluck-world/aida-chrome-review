@@ -20779,7 +20779,8 @@ function subCard(sub, { saved = false, first = null } = {}) {
     status.append(refresh);
 
     // Refetch: the one way tokens come in from the CLI's own file now — the
-    // saved file is the only source otherwise. Then the Refresh above, so the
+    // saved file is the only source otherwise. On a Mac, Claude Code's is its
+    // Keychain entry, and `cliFile` names that instead (D492). Then the Refresh above, so the
     // card and the agent both read what was copied.
     if (sub.cliFile) {
       const refetch = document.createElement('button');
@@ -20791,7 +20792,7 @@ function subCard(sub, { saved = false, first = null } = {}) {
       // there to read. `false` only, so an agent that does not say keeps it.
       if (sub.cliFileFound === false) {
         refetch.disabled = true;
-        refetch.title = `No ${sub.cliFile} on this machine`;
+        refetch.title = `${sub.cliFile} is not on this machine`;
       }
       refetch.addEventListener('click', async () => {
         refetch.disabled = true;

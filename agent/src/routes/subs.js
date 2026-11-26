@@ -328,15 +328,15 @@ export function subsRoutes(ctx) {
 
   /**
    * Refetch: copy the tokens from the subscription's CLI credential file
-   * (`~/.codex/auth.json`, `~/.claude/.credentials.json`) into its
-   * `.aida/subs/<id>.json`, then drop the cached token so the next request
+   * (`~/.codex/auth.json`, `~/.claude/.credentials.json`, or on a Mac Claude
+   * Code's Keychain entry, D492) into its `.aida/subs/<id>.json`, then drop the cached token so the next request
    * uses them. The only time that file is copied from; answers which fields
    * changed, by name, never a value.
    *
    * Only onto the account the card already is (`importCliCredentials`). The
-   * file's address is read from its tokens, or — Claude's file states none —
-   * asked of the provider with the file's own access token while it is still
-   * good. An address that is already another account here is refused as well:
+   * file's address is read from its tokens, or — Claude's states none — from
+   * `~/.claude.json`, or else asked of the provider with the file's own access
+   * token while it is still good. An address that is already another account here is refused as well:
    * two records of one sign-in refresh it in turn and sign each other out.
    */
   router.post('/subs/:id/refetch', async (req, res) => {
@@ -362,6 +362,7 @@ export function subsRoutes(ctx) {
       res.json({ ...result, ...subStatus(req.params.id, { home }) });
     } catch (err) {
       const status = err?.code === 'not_supported' ? 400
+        : err?.code === 'keychain_denied' ? 403
         : err?.code === 'no_cli_credentials' ? 404
           : ['account_mismatch', 'account_unknown', 'account_duplicate'].includes(err?.code) ? 409
             : 500;

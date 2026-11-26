@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { homedir, userInfo } from 'node:os';
+import { execFileSync } from 'node:child_process';
 
 import { aidaHome } from '../config.js';
 
@@ -35,62 +36,57 @@ function extractCodexEmail(tokens = {}) {
   return tokens.email || null;
 }
 
-function autoDiscoverSub(id, home) {
-  const userHome = homedir();
+/**
+ * A first record made from what a CLI holds, `raw` as `cliCredentials` read it
+ * — from the file, or on a Mac from Claude Code's Keychain entry (D492).
+ */
+function autoDiscoverSub(id, home, raw) {
   try {
     if (id === 'codex') {
-      const p = join(userHome, '.codex', 'auth.json');
-      if (existsSync(p)) {
-        const raw = JSON.parse(readFileSync(p, 'utf8'));
-        const tokens = raw.tokens || {};
-        const refreshToken = tokens.refresh_token || tokens.access_token || raw.OPENAI_API_KEY;
-        if (refreshToken) {
-          const email = extractCodexEmail(tokens);
-          const rec = {
-            refreshToken,
-            accessToken: tokens.access_token || refreshToken,
-            accountId: tokens.account_id || null,
-            email,
-            connectedAt: Date.now(),
-            // No model list and no ticks (D314). A hand-written list here was
-            // a snapshot of one day's catalog, saved into the file as if the
-            // backend had said it: it ticked models long retired, and a
-            // Refresh that read the file showed it for ever. The first read
-            // of the models now asks the backend, and ticks the defaults.
-          };
-          write(id, rec, home);
-          return rec;
-        }
+      const tokens = raw.tokens || {};
+      const refreshToken = tokens.refresh_token || tokens.access_token || raw.OPENAI_API_KEY;
+      if (refreshToken) {
+        const email = extractCodexEmail(tokens);
+        const rec = {
+          refreshToken,
+          accessToken: tokens.access_token || refreshToken,
+          accountId: tokens.account_id || null,
+          email,
+          connectedAt: Date.now(),
+          // No model list and no ticks (D314). A hand-written list here was
+          // a snapshot of one day's catalog, saved into the file as if the
+          // backend had said it: it ticked models long retired, and a
+          // Refresh that read the file showed it for ever. The first read
+          // of the models now asks the backend, and ticks the defaults.
+        };
+        write(id, rec, home);
+        return rec;
       }
     }
     if (id === 'claude') {
-      const p = join(userHome, '.claude', '.credentials.json');
-      if (existsSync(p)) {
-        const raw = JSON.parse(readFileSync(p, 'utf8'));
-        const oauth = raw.claudeAiOauth || {};
-        const refreshToken = oauth.refreshToken || oauth.accessToken;
-        if (refreshToken) {
-          // `null`, never a literal. The CLI's credential file carries no
-          // email at all, so a hardcoded default is not a fallback — it is the
-          // only value this ever produces, on every machine and every account.
-          // Worse, it *looks* like a real address, which satisfies the
-          // `includes('@')` guard the three backfill sites use to decide
-          // whether to fetch the real one — so the seed permanently disabled
-          // its own repair. Unknown has to read as unknown for that to work
-          // ([D184](../../../SUMMARIZE.md#d184)).
-          const email = oauth.email || raw.email || null;
-          const rec = {
-            refreshToken,
-            accessToken: oauth.accessToken || refreshToken,
-            subscriptionType: oauth.subscriptionType || 'pro',
-            email,
-            connectedAt: Date.now(),
-            // No model list and no ticks, for the reason the Codex record
-            // above gives (D314).
-          };
-          write(id, rec, home);
-          return rec;
-        }
+      const oauth = raw.claudeAiOauth || {};
+      const refreshToken = oauth.refreshToken || oauth.accessToken;
+      if (refreshToken) {
+        // `null`, never a literal. The CLI's credential file carries no
+        // email at all, so a hardcoded default is not a fallback — it is the
+        // only value this ever produces, on every machine and every account.
+        // Worse, it *looks* like a real address, which satisfies the
+        // `includes('@')` guard the three backfill sites use to decide
+        // whether to fetch the real one — so the seed permanently disabled
+        // its own repair. Unknown has to read as unknown for that to work
+        // ([D184](../../../SUMMARIZE.md#d184)).
+        const email = oauth.email || raw.email || null;
+        const rec = {
+          refreshToken,
+          accessToken: oauth.accessToken || refreshToken,
+          subscriptionType: oauth.subscriptionType || 'pro',
+          email,
+          connectedAt: Date.now(),
+          // No model list and no ticks, for the reason the Codex record
+          // above gives (D314).
+        };
+        write(id, rec, home);
+        return rec;
       }
     }
   } catch {}
@@ -115,14 +111,136 @@ const CLI_FILES = {
   claude: ['.claude', '.credentials.json'],
 };
 
-/** Where a subscription's CLI keeps its sign-in, as `~/…` for a label; `null` when it has none. */
-export function cliCredentialLabel(id) {
-  return CLI_FILES[id] ? `~/${CLI_FILES[id].join('/')}` : null;
+/*
+ * Claude Code on a Mac keeps its sign-in in the login Keychain (D492), as a
+ * generic password named `Claude Code-credentials`, holding the JSON the
+ * file holds elsewhere; there is no `~/.claude/.credentials.json`. It is read
+ * with Apple's `security`, run without a shell, and only ever read: nothing
+ * here writes or removes it. What it prints is parsed in memory, and never
+ * logged or put in an answer or an error.
+ *
+ * Only for the user whose home this is: never under `node --test` (which
+ * sets NODE_TEST_CONTEXT for each file it runs), never with a HOME that is
+ * not the account's own (every test that reaches a CLI's sign-in points HOME
+ * at a throwaway folder), and never with AIDA_KEYCHAIN=off. Either of the
+ * first two keeps a test off the real Keychain alone; a test stands in for it
+ * with `setKeychain`, so none asks it anything, not even whether the entry is
+ * there.
+ */
+const KEYCHAIN_SERVICE = 'Claude Code-credentials';
+const KEYCHAIN_LABEL = 'Claude Code’s Keychain entry';
+const KEYCHAIN_TIMEOUT_MS = 5_000;
+/** How long "is the entry there" is believed: the Subs list asks on every read. */
+const KEYCHAIN_SEEN_MS = 10_000;
+
+/** Whether the real Keychain may be asked, from what it is told (pure, so it is tested without one). */
+export function keychainAllowed({ platform, env, home, userHome }) {
+  if (platform !== 'darwin') return false;
+  if (env.NODE_TEST_CONTEXT || env.AIDA_KEYCHAIN === 'off') return false;
+  return Boolean(home) && Boolean(userHome) && resolve(home) === resolve(userHome);
 }
 
-/** Whether that file is on this machine, so the panel can say so before Refetch is pressed. */
+function ownHome() {
+  try { return userInfo().homedir; } catch { return null; }
+}
+
+const keychainDefault = {
+  usable: () => keychainAllowed({ platform: process.platform, env: process.env, home: homedir(), userHome: ownHome() }),
+  run: (args) => execFileSync('/usr/bin/security', args, {
+    encoding: 'utf8', timeout: KEYCHAIN_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 20,
+  }),
+  now: () => Date.now(),
+};
+let keychain = keychainDefault;
+let keychainSeen = null;
+
+/** For tests: `{ usable, run, now }` in place of the real Keychain; nothing puts it back. */
+export function setKeychain(impl = null) {
+  keychain = impl ? { ...keychainDefault, ...impl } : keychainDefault;
+  keychainSeen = null;
+}
+
+/** Whether the entry is there, asked without `-w`, so its secret is not read. Asked only where `usable`. */
+function keychainHas() {
+  const now = keychain.now();
+  if (keychainSeen && now - keychainSeen.at < KEYCHAIN_SEEN_MS) return keychainSeen.has;
+  let has = false;
+  try {
+    keychain.run(['find-generic-password', '-s', KEYCHAIN_SERVICE]);
+    has = true;
+  } catch { /* 44: no such entry; anything else, not usable either */ }
+  keychainSeen = { at: now, has };
+  return has;
+}
+
+/** The entry's JSON; `null` when there is none. Throws `keychain_denied` or `keychain_failed`. */
+function keychainRead() {
+  let out;
+  try {
+    out = keychain.run(['find-generic-password', '-s', KEYCHAIN_SERVICE, '-w']);
+  } catch (err) {
+    if (err?.status === 44) return null;
+    // A timeout is a kill, and so has a signal where an exit has a status.
+    if (err?.signal) {
+      throw coded('keychain_failed', `Reading ${KEYCHAIN_LABEL} took too long: macOS may be waiting for you to allow it.`);
+    }
+    if (err?.status === 128 || /user interaction is not allowed|canceled|denied/i.test(String(err?.stderr ?? ''))) {
+      throw coded('keychain_denied', `macOS did not allow reading ${KEYCHAIN_LABEL}. Press Refetch again and choose Always Allow.`);
+    }
+    throw coded('keychain_failed', `${KEYCHAIN_LABEL} could not be read (security exited ${err?.status ?? 'abnormally'}).`);
+  }
+  let text = String(out ?? '').trim();
+  // A secret stored as bytes is printed as hex.
+  if (/^(?:[0-9a-f]{2})+$/i.test(text)) {
+    const decoded = Buffer.from(text, 'hex').toString('utf8');
+    if (decoded.trimStart().startsWith('{')) text = decoded;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw coded('keychain_failed', `${KEYCHAIN_LABEL} is not a sign-in AIDA can read.`);
+  }
+}
+
+/**
+ * Where a subscription's CLI keeps its sign-in, the way it is read: Claude
+ * Code's Keychain entry on a Mac, unless only the file is there; the file
+ * otherwise. `null` for a subscription with none, and for an account past the
+ * first, which copies from no CLI (D344, D491).
+ */
+function cliSource(id) {
+  if (!CLI_FILES[id]) return null;
+  const file = { kind: 'file', label: `~/${CLI_FILES[id].join('/')}`, path: join(homedir(), ...CLI_FILES[id]) };
+  if (id !== 'claude' || !keychain.usable()) return file;
+  if (!keychainHas() && existsSync(file.path)) return file;
+  return { kind: 'keychain', label: KEYCHAIN_LABEL };
+}
+
+/** Where a subscription's CLI keeps its sign-in, as a label (`~/…`, or the Keychain entry); `null` when it has none. */
+export function cliCredentialLabel(id) {
+  return cliSource(id)?.label ?? null;
+}
+
+/** Whether it is on this machine, so the panel can say so before Refetch is pressed. */
 export function cliCredentialFound(id) {
-  return CLI_FILES[id] ? existsSync(join(homedir(), ...CLI_FILES[id])) : false;
+  const source = cliSource(id);
+  if (!source) return false;
+  return source.kind === 'keychain' ? keychainHas() : existsSync(source.path);
+}
+
+/**
+ * The address Claude Code says it is signed in as, from `~/.claude.json`'s
+ * `oauthAccount.emailAddress` (D492): its credentials state none, and this is
+ * known without a call, even once their token has run out. Only that field.
+ */
+function claudeProfileEmail() {
+  try {
+    const profile = JSON.parse(readFileSync(join(homedir(), '.claude.json'), 'utf8'));
+    const email = profile?.oauthAccount?.emailAddress;
+    return isEmail(email) ? email : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The fields of `raw` the CLI's file states differently, as a patch. */
@@ -145,6 +263,8 @@ function cliPatch(id, cred, raw) {
   return Object.fromEntries(Object.entries(want).filter(([k, v]) => v && v !== raw[k]));
 }
 
+const isEmail = (v) => typeof v === 'string' && v.includes('@');
+
 function coded(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -156,23 +276,28 @@ function coded(code, message) {
  * `no_cli_credentials`, as Refetch reports them.
  */
 export function cliCredentials(id) {
-  const label = cliCredentialLabel(id);
-  if (!label) throw coded('not_supported', `${id} has no CLI credential file to copy from.`);
-  const p = join(homedir(), ...CLI_FILES[id]);
-  if (!existsSync(p)) throw coded('no_cli_credentials', `No ${label} to copy from.`);
+  const source = cliSource(id);
+  if (!source) throw coded('not_supported', `${id} has no CLI credential file to copy from.`);
+  const { label } = source;
   let cred;
-  try {
-    cred = JSON.parse(readFileSync(p, 'utf8'));
-  } catch {
-    throw coded('no_cli_credentials', `${label} could not be read.`);
+  if (source.kind === 'keychain') {
+    cred = keychainRead();
+    if (!cred) throw coded('no_cli_credentials', `No ${label} to copy from: sign in to Claude Code on this Mac first.`);
+  } else {
+    if (!existsSync(source.path)) throw coded('no_cli_credentials', `No ${label} to copy from.`);
+    try {
+      cred = JSON.parse(readFileSync(source.path, 'utf8'));
+    } catch {
+      throw coded('no_cli_credentials', `${label} could not be read.`);
+    }
   }
   const offered = cliPatch(id, cred, {});
   if (!offered.accessToken && !offered.refreshToken) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
-  return { label, cred, email: offered.email ?? null, accessToken: offered.accessToken ?? null, expiresAt: offered.expiresAt ?? null };
+  const email = offered.email ?? (id === 'claude' ? claudeProfileEmail() : null);
+  return { label, cred, email, accessToken: offered.accessToken ?? null, expiresAt: offered.expiresAt ?? null };
 }
 
 const sameEmail = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
-const isEmail = (v) => typeof v === 'string' && v.includes('@');
 
 /**
  * Copy a subscription's tokens from its CLI's credential file into
@@ -198,7 +323,7 @@ export function importCliCredentials(id, { home = aidaHome(), email } = {}) {
   try { stored = JSON.parse(readFileSync(file(id, home), 'utf8')); } catch { /* none yet */ }
   if (!stored || (typeof stored.refreshToken !== 'string' && typeof stored.accessToken !== 'string')) {
     clearSubDisconnected(id, { home });
-    const made = autoDiscoverSub(id, home);
+    const made = autoDiscoverSub(id, home, cred);
     if (!made) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
     if (theirs && made.email !== theirs) write(id, { ...made, email: theirs }, home);
     return { from: label, created: true, changed: ['accessToken', 'refreshToken'] };

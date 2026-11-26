@@ -2582,12 +2582,25 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
   - that account is already another `#mN`.
 
   To switch accounts, sign out on the card first. Codex's address is read from
-  the file's tokens. Claude's file has none, so AIDA asks Anthropic, using the
-  file's own token while it's still valid. A card that names no account takes
-  the CLI's address.
-- **No CLI on this machine.** Refetch is greyed out, with "No
-  ~/.codex/auth.json on this machine" as its tooltip. Connect doesn't need the
-  CLI.
+  the file's tokens. Claude's sign-in has none, so AIDA reads the address
+  Claude Code keeps in `~/.claude.json` (`oauthAccount.emailAddress`, and
+  nothing else from that file). Without one, it asks Anthropic, using the
+  sign-in's own token while it's still valid. A card that names no account
+  takes the CLI's address.
+- **Claude on a Mac.** Claude Code keeps its sign-in in the login Keychain,
+  not in `~/.claude/.credentials.json`, so on a Mac Refetch reads the
+  Keychain entry `Claude Code-credentials` with Apple's `security` tool. It
+  only reads it; nothing is written to the Keychain. The first time, macOS may
+  ask whether to allow it: choose **Always Allow**, or Refetch asks again each
+  time. If you press Deny, the card says "macOS did not allow reading Claude
+  Code’s Keychain entry". With no Keychain entry but a credentials file, the
+  file is read. Codex keeps `~/.codex/auth.json` on a Mac too. Set
+  `AIDA_KEYCHAIN=off` to keep AIDA away from the Keychain. A Claude Code run
+  with its own `CLAUDE_CONFIG_DIR` keeps its entry under another name, which
+  isn't read.
+- **No CLI on this machine.** Refetch is greyed out, with
+  "~/.codex/auth.json is not on this machine" (or "Claude Code’s Keychain
+  entry is not on this machine") as its tooltip. Connect doesn't need the CLI.
 - **Add account** asks OpenAI for its login form, so another account can be
   entered.
 
