@@ -11508,26 +11508,30 @@ async function chooseSession(select) {
 
 /**
  * Renew (D500), between the name and the arrow: a new upstream id for this
- * conversation, by its model's provider — Antigravity's trajectory id, or
- * Codex's and an OpenAI key's prompt cache key. The agent decides which from
- * the provider's type; this map is only for the button's state and words, and
- * a test holds it equal to the agent's.
+ * conversation, by its model's provider — Antigravity's trajectory id,
+ * Codex's and an OpenAI key's prompt cache key, OpenRouter's session id
+ * (D501, its key or an endpoint at its address). The agent decides which;
+ * this map is only for the button's state and words, and a test holds it
+ * equal to the agent's.
  */
 const RENEWED_BY_TYPE = {
   antigravity: 'trajectoryId',
   'antigravity-cli': 'trajectoryId',
   codex: 'promptCacheKey',
   'codex-key': 'promptCacheKey',
+  'openrouter-key': 'routerSessionId',
 };
 const RENEW_WORDS = {
   trajectoryId: 'Give this conversation a new trajectory id: Antigravity takes the next turn as the start of a new trajectory.',
   promptCacheKey: 'Give this conversation a new prompt cache key: the next turn starts a new cache, so it pays full price for its input once.',
+  routerSessionId: 'Give this conversation a new OpenRouter session id: the next turn may go to another upstream, starting a new cache there.',
 };
 let renewing = false;
 
 function renewField() {
-  const type = providerCache.find((p) => p.name === selectedProvider)?.type;
-  return Object.hasOwn(RENEWED_BY_TYPE, type ?? '') ? RENEWED_BY_TYPE[type] : null;
+  const item = providerCache.find((p) => p.name === selectedProvider);
+  if (Object.hasOwn(RENEWED_BY_TYPE, item?.type ?? '')) return RENEWED_BY_TYPE[item.type];
+  return item?.openRouter === true ? 'routerSessionId' : null;
 }
 
 function syncRenew() {
@@ -11537,7 +11541,7 @@ function syncRenew() {
   button.disabled = renewing || !session || !field;
   button.title = !session ? ''
     : !selectedProvider ? 'Pick a model first: Renew gives a new id to the one its provider sends.'
-      : !field ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id) and Codex or an OpenAI key (a new prompt cache key).`
+      : !field ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id), Codex or an OpenAI key (a new prompt cache key), and OpenRouter (a new session id).`
         : RENEW_WORDS[field];
 }
 

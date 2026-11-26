@@ -73,19 +73,29 @@ export function isUuid(value, version) {
 /**
  * Renew (D500): which of a conversation's ids a provider of this type sends,
  * so which one Renew draws again. Antigravity's subscriptions send
- * `labels.trajectory_id`; Codex and an OpenAI key send `prompt_cache_key`. A
- * Google key, Claude, an API endpoint, OpenRouter and a local model send
- * neither, so there is nothing to renew for them.
+ * `labels.trajectory_id`; Codex and an OpenAI key send `prompt_cache_key`;
+ * OpenRouter sends `session_id` (D501), the conversation's id until Renew
+ * gives it one of its own (`routerSessionId`). A Google key, Claude, a local
+ * model and any other API endpoint send none, so there is nothing to renew.
  */
 export const RENEWED_BY_TYPE = Object.freeze({
   antigravity: 'trajectoryId',
   'antigravity-cli': 'trajectoryId',
   codex: 'promptCacheKey',
   'codex-key': 'promptCacheKey',
+  'openrouter-key': 'routerSessionId',
 });
 
 export function renewableKey(type) {
   return Object.hasOwn(RENEWED_BY_TYPE, type) ? RENEWED_BY_TYPE[type] : null;
+}
+
+/**
+ * The id Renew draws for this provider: by its type, and for an API endpoint
+ * that is OpenRouter (its address, D274), OpenRouter's `session_id` (D501).
+ */
+export function renewableFor(provider) {
+  return renewableKey(provider?.type) ?? (provider?.isOpenRouter === true ? 'routerSessionId' : null);
 }
 
 /**
@@ -95,7 +105,7 @@ export function renewableKey(type) {
  */
 export function freshKey(field, now = Date.now()) {
   const bytes = randomBytes(16);
-  if (field === 'trajectoryId') return stamp(bytes, 4);
+  if (field === 'trajectoryId' || field === 'routerSessionId') return stamp(bytes, 4);
   if (field !== 'promptCacheKey') return null;
   let ms = BigInt(Math.floor(now)) & 0xffffffffffffn;
   for (let i = 5; i >= 0; i -= 1) {

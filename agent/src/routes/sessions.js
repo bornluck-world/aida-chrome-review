@@ -18,7 +18,7 @@ import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
-import { renewableKey } from '../sessions/keys.js';
+import { renewableFor } from '../sessions/keys.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -724,8 +724,8 @@ export function sessionRoutes(ctx) {
   /**
    * Renew (D500): a new upstream id for this conversation, chosen by the type
    * of the provider named — `trajectoryId` for Antigravity, `promptCacheKey`
-   * for Codex and an OpenAI key. One whose provider sends neither is refused,
-   * saying so.
+   * for Codex and an OpenAI key, `routerSessionId` for OpenRouter (D501). One
+   * whose provider sends none is refused, saying so.
    */
   router.post('/sessions/:id/renew', async (req, res) => {
     if (!isSessionId(req.params.id)) {
@@ -735,13 +735,13 @@ export function sessionRoutes(ctx) {
     if (typeof name !== 'string' || !name || name.length > ID_LIMIT) {
       return res.status(400).json({ error: 'invalid_request', detail: 'provider must name the chat’s provider' });
     }
-    let type = null;
+    let provider = null;
     try {
-      type = ctx.providers?.resolve?.(name)?.type ?? null;
+      provider = ctx.providers?.resolve?.(name) ?? null;
     } catch {
       return res.status(400).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
     }
-    const field = renewableKey(type);
+    const field = renewableFor(provider);
     if (!field) {
       return res.status(409).json({ error: 'not_renewable', detail: `${name} sends no conversation id, so there is nothing to renew.` });
     }

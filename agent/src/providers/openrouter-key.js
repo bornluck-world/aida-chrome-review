@@ -154,6 +154,8 @@ export function createOpenRouterKeyProvider({ name, config = {} } = {}) {
   const self = {
     name,
     type: OPENROUTER_KEY_TYPE,
+    // Its chat is OpenRouter, which sends `session_id` (D274, D501).
+    isOpenRouter: true,
     generateImage,
     imageParamsOf,
     // How many pictures one request may ask for (D437): the model's own `n`, else one.

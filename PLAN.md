@@ -89,6 +89,11 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### Renew on OpenRouter — 2026-11-27
+
+Settled in [D501](SUMMARIZE.md#d501). OpenRouter sends `session_id`; Renew
+gives a conversation one of its own.
+
 ### Renew a conversation's trajectory id or cache key — 2026-11-27
 
 Settled in [D500](SUMMARIZE.md#d500). Renew, between the name and the arrow,

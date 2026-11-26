@@ -321,6 +321,8 @@ export function createRegistry(config) {
           // it still reports a model — and gets offered as a choice that can
           // only answer `not_connected`.
           ...(typeof p.connected === 'boolean' ? { connected: p.connected } : {}),
+          // OpenRouter, by its key or an endpoint's address: what Renew renews (D501).
+          ...(p.isOpenRouter === true ? { openRouter: true } : {}),
           // Whether a key is set and where it came from. Never the key.
           ...(p.type === 'openai-compat' || p.type === 'anthropic'
             ? { key: keySource(p.name, p.type) }

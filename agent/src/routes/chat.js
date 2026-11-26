@@ -1514,6 +1514,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         promptCacheKey: session?.promptCacheKey ?? null,
         // Antigravity's `labels.trajectory_id`, likewise (D284).
         trajectoryId: session?.trajectoryId ?? null,
+        // OpenRouter's `session_id`, once Renew has given it one (D501).
+        routerSessionId: session?.routerSessionId ?? null,
         // For adapters whose runtime calls the tool itself rather than
         // handing back a `tool_use` event to be looped on. Anthropic ignores
         // this and keeps its own loop below; the local adapter closes over it

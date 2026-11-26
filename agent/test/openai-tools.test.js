@@ -1075,6 +1075,17 @@ test('OpenRouter prompt caching: the conversation id as session_id in the body, 
     assert.equal(reqs[0].headers['x-session-id'], undefined);
   });
 
+  // Renewed (D501): the id Renew gave the conversation, in its place.
+  assert.equal(orProvider.isOpenRouter, true);
+  await withFetchReq([() => sse([delta({ content: 'hello' }), delta({}, 'stop')])], async (reqs) => {
+    await drain(orProvider.stream({
+      messages: [{ role: 'user', content: 'test message' }],
+      sessionId: 'c-muvnqsn5-9x30',
+      routerSessionId: '0b8f6d1e-2c3a-4f5b-9d6e-7a8b9c0d1e2f',
+    }));
+    assert.equal(reqs[0].body.session_id, '0b8f6d1e-2c3a-4f5b-9d6e-7a8b9c0d1e2f');
+  });
+
   // When sessionId is missing, session_id and cache_control are omitted
   await withFetchReq([() => sse([delta({ content: 'hello' }), delta({}, 'stop')])], async (reqs) => {
     await drain(orProvider.stream({

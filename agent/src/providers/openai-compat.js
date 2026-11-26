@@ -685,7 +685,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * used — so the label and the wire agreed with each other and neither
    * agreed with the picker.
    */
-  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null }) {
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null, routerSessionId = null }) {
     // Sending the tools and running them are separate decisions — the same
     // split as codex.js. A caller with no executor owns its tools itself.
     const sendTools = Boolean(tools?.length);
@@ -768,8 +768,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           // conversation's id as `session_id` keeps its rounds and turns on
           // one upstream, where the prefix just cached is, and the top-level
           // breakpoint caches up to the last block.
+          // The conversation's id, or the one Renew gave it (D501).
           ...(isOpenRouter && validSessionId ? {
-            session_id: validSessionId,
+            session_id: (typeof routerSessionId === 'string' && routerSessionId) || validSessionId,
             cache_control: { type: 'ephemeral' },
           } : {}),
         },
@@ -940,6 +941,9 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     name,
     count(text) { return estimateTokens(text); },
     type: 'openai-compat',
+    // Whether this is OpenRouter (D274), which sends `session_id`: what Renew
+    // renews for it (D501).
+    isOpenRouter,
     // A getter, not a snapshot: `setModel` changes what this provider talks
     // to, and a plain property would have frozen the value taken at startup —
     // leaving `/providers` reporting the old model forever after a switch.

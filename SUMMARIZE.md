@@ -497,6 +497,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D495](#d495) | Pressing the Live mark has the agent look in `.aida/subs/` again: an `#m2`…`#m9` record copied in by hand is built as a provider, so the model picker offers it with its ticks without a restart, and one whose file is gone is forgotten (`POST /providers/rescan`) | 2026-11-26 |
 | [D496](#d496) | Add account always lists all four subscriptions with their accounts and the `#mN` it adds next (`next` on `/subs`), greyed with why when `#m1` is signed out or nine are taken; every account has an Enabled box (`disabled: true` in its record, `PUT /subs/:id/enabled`), and a disabled one is not offered in any picker while a chat already on it still sends | 2026-11-26 |
 | [D500](#d500) | **Renew**, between a conversation's name and its arrow, gives it a new upstream id by its model's provider: a new `trajectoryId` on Antigravity and the Antigravity CLI (subs and their `#mN` accounts), a new `promptCacheKey` on Codex and an OpenAI key. Off, saying why, for a provider that sends neither | 2026-11-27 |
+| [D501](#d501) | Renew on an OpenRouter chat (its key, or an API endpoint at `openrouter.ai`) gives it a new `session_id`, kept as `routerSessionId`; until then the conversation's id is sent, as before | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27933,4 +27934,37 @@ Checked:
 - Full agent suite: 2,897 passing; 4 failing: the two scheduler ones pass
   alone, and `sessions.test.js` ("none of it reaches a provider") and
   `sub-swap.test.js` failed the same before this change.
+- Not tried live.
+
+## D501
+
+**Renew on OpenRouter.** 2026-11-27.
+
+Asked: "how about OpenRouter?" D500 said OpenRouter sends no conversation id,
+which was wrong: since D274 it sends `session_id`, the conversation's own id,
+which keeps a conversation's turns on one upstream where its prefix is
+cached. Being the id itself, it could never change.
+
+- **Stored once renewed** (`routerSessionId`, a UUIDv4 from `freshKey`): sent
+  as `session_id` in its place (`openai-compat.js`, passed by the turn from
+  the record). A conversation never renewed has none and sends its id, so
+  nothing changes for one until Renew is pressed, and none loses its cache.
+- **Which providers**: the OpenRouter key (`openrouter-key`, Model → Keys) by
+  its type, and an API endpoint that is OpenRouter — `vendor: 'openrouter'`,
+  an `openrouter.ai` address, or named `openrouter` (D274) — by
+  `isOpenRouter`, which the adapter now reports and `/providers` lists as
+  `openRouter: true`. `renewableFor(provider)` decides; the panel's button
+  reads the same two things.
+- The tooltip: the next turn may go to another upstream, starting a new cache
+  there.
+
+Checked:
+- `session-renew.test.js`: `routerSessionId` for the key's type and for an
+  endpoint that is OpenRouter, none for another endpoint; the route renews it
+  for both, a new value each time, the other ids kept, none before Renew; the
+  panel's check, the turn's parameter, the list's flag, the key's.
+- `openai-tools.test.js`: the adapter says it is OpenRouter and sends the
+  renewed id as `session_id` in place of the conversation's.
+- Full agent suite: 2,900 passing; the 2 failing (`sessions.test.js` "none
+  of it reaches a provider", `sub-swap.test.js`) failed before.
 - Not tried live.

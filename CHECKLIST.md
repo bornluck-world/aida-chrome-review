@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · After a restart and reload, on a chat with an OpenRouter model (the OpenRouter key, or an API endpoint at openrouter.ai), **Renew** is on; pressed, the conversation's file gets a `routerSessionId`, and the next turn still answers — D501
 - **easy** · After a restart and reload, on a chat with an Antigravity model, press **Renew** (between the name and the arrow): it says Renewed, and the conversation's file has a new `trajectoryId` and the same `promptCacheKey`. On a Codex chat it renews `promptCacheKey` instead; on a Claude or API-endpoint chat it is greyed out and its tooltip says why — D500
 - **easy** · After a reload, the next time a turn is rate limited, the red box says what the provider said after "Rate limited by the provider —" (for Antigravity, whose quota or which model, and often when it clears) — D499
 - **easy** · After a restart and reload, open the conversation whose "Ready for the model" cards said moved or deleted and press Refresh or Show preview on them: each picture shows. Copy path gives its full path — D498

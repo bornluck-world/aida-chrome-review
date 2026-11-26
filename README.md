@@ -1483,8 +1483,9 @@ every turn, long-term first:
 - **Renew**, between the conversation's name and its arrow, gives it a new
   id upstream: a new trajectory on Antigravity, a new prompt cache key on
   Codex or an OpenAI key (the next turn then pays full price for its input
-  once). Greyed out for a model whose provider sends neither
-  ([D500](SUMMARIZE.md#d500)).
+  once), a new session id on OpenRouter, by its key or an API endpoint at
+  openrouter.ai ([D501](SUMMARIZE.md#d501)). Greyed out for a model whose
+  provider sends none ([D500](SUMMARIZE.md#d500)).
 
 ### Chat Settings
 
