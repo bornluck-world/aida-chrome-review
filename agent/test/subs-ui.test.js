@@ -528,7 +528,7 @@ test('Add account asks for the next #mN, opens its sign-in, and waits on that ac
   assert.deepEqual(seen.sent, [{ type: 'aida/subAddAccount', body: { id: 'claude' } }]);
   assert.deepEqual(seen.tabs, ['https://claude.ai/oauth?x']);
   assert.deepEqual(seen.polled, ['claude-2'], 'the new account, not the type');
-  assert.equal(button.textContent, 'Waiting for sign-in…');
+  assert.equal(button.textContent, 'Waiting for #m2 sign-in…', 'which account it is waiting for (D496)');
 });
 
 test('a refused Add account puts its own label back, and says why', async () => {
@@ -560,7 +560,7 @@ function cardDom() {
     setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(type, fn) { this.handlers[type] = fn; },
   });
-  return { createElement: make };
+  return { createElement: make, createTextNode: (text) => ({ tag: '#text', textContent: text, children: [] }) };
 }
 
 function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads: [], providers: 0, errors: [] } } = {}) {
@@ -571,9 +571,9 @@ function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads
   const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
     'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote',
-    `let subSwapNote = null;\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
+    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
       + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
-  )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch' }, new Map(), () => false, () => {}, async () => {},
+  )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch', SUB_SET_ENABLED: 'aida/subSetEnabled', SUBS: 'aida/subs', SUB_RELOAD: 'aida/subReload' }, new Map(), () => false, () => {}, async () => {},
     (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
     async () => {}, (host, text) => { seen.errors.push(text); host.textContent = text; }, (r) => r.detail ?? r.error ?? '', () => '');
   return Object.assign(lifted.subCard, { lifted, seen });
@@ -581,6 +581,75 @@ function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads
 
 const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
 const titleOf = (card) => flatten(card).find((n) => n.className === 'sub-title').textContent;
+
+const nodeOf = (card, className) => flatten(card).find((n) => n.className === className);
+
+test('a signed-in card has Enabled in its header; switched off it is grey and says why (D496)', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', accounts: 2, cliFile: null, email: 'two@example.com' };
+
+  const on = subCard({ ...base, id: 'codex-2', handle: '#m2' });
+  const toggle = nodeOf(on, 'sub-enabled');
+  assert.ok(toggle, 'in the header');
+  assert.equal(toggle.children[0].type, 'checkbox');
+  assert.equal(toggle.children[0].checked, true, 'no flag reads enabled');
+  assert.equal(toggle.children[1].textContent, 'Enabled');
+  assert.equal(nodeOf(on, 'sub-state').textContent, 'Connected · two@example.com');
+  assert.equal(nodeOf(on, 'sub-dot').dataset.tone, 'ok');
+  let stopped = 0;
+  toggle.handlers.click({ stopPropagation() { stopped += 1; } });
+  assert.equal(stopped, 1, 'pressing it does not fold the card');
+
+  const off = subCard({ ...base, id: 'codex-2', handle: '#m2', enabled: false });
+  assert.equal(nodeOf(off, 'sub-enabled').children[0].checked, false);
+  assert.equal(nodeOf(off, 'sub-state').textContent, 'Disabled · not offered in Chat · two@example.com');
+  assert.equal(nodeOf(off, 'sub-state').dataset.tone, 'muted');
+  assert.equal(nodeOf(off, 'sub-dot').dataset.tone, 'muted');
+  assert.equal(nodeOf(off, 'sub-dot').title, 'Signed in, disabled');
+
+  const out = subCard({ ...base, id: 'codex', handle: '#m1', connected: false, email: null });
+  assert.equal(nodeOf(out, 'sub-enabled'), undefined, 'nothing to switch on a signed-out card');
+  assert.equal(nodeOf(out, 'sub-state').textContent, 'Not connected');
+});
+
+test('switching Enabled saves it, redraws the line and the pickers; a refusal puts the box back (D496)', async () => {
+  const card = liftCard();
+  const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', id: 'codex', handle: '#m1', accounts: 1, cliFile: null, email: 'one@example.com' };
+  const drawn = card(base);
+  const box = nodeOf(drawn, 'sub-enabled').children[0];
+  box.checked = false;
+  await box.handlers.change();
+  assert.deepEqual(card.seen.sent, [{ type: 'aida/subSetEnabled', payload: { id: 'codex', enabled: false } }]);
+  assert.equal(box.disabled, false);
+  assert.equal(nodeOf(drawn, 'sub-state').textContent, 'Disabled · not offered in Chat · one@example.com');
+  assert.equal(card.seen.providers, 1, 'the model pickers are read again');
+
+  const refused = liftCard({ reply: async () => ({ ok: false, error: 'not_connected', detail: 'OpenAI Codex #m1 is not signed in.' }) });
+  const shown = refused({ ...base, enabled: false });
+  const back = nodeOf(shown, 'sub-enabled').children[0];
+  back.checked = true;
+  await back.handlers.change();
+  assert.equal(back.checked, false, 'as it was');
+  assert.deepEqual(refused.seen.errors, ['Could not enable OpenAI Codex: OpenAI Codex #m1 is not signed in.']);
+  assert.equal(refused.seen.providers, 0);
+  assert.equal(nodeOf(shown, 'sub-state').textContent, 'Disabled · not offered in Chat · one@example.com');
+
+  // Carried to the route as a PUT, through the worker.
+  const read = (f) => readFileSync(new URL(`../../extension/lib/${f}`, import.meta.url), 'utf8');
+  assert.match(read('agent-client.js'), /export async function subSetEnabled\(id, enabled\) \{\n {2}return request\(`\/subs\/\$\{encodeURIComponent\(id\)\}\/enabled`, \{ method: 'PUT', body: \{ enabled \} \}\);/);
+  assert.match(read('messages.js'), /SUB_SET_ENABLED: 'aida\/subSetEnabled',/);
+  assert.match(read('worker-handlers.js'), /\[MSG\.SUB_SET_ENABLED\]: \(\{ id, enabled \}\) => agent\.subSetEnabled\(id, enabled\),/);
+});
+
+test('Refresh redraws the state line from what /subs says now, switched off included (D496)', async () => {
+  const fresh = { id: 'codex-2', type: 'codex', handle: '#m2', built: true, connected: true, enabled: false, email: 'new@example.com' };
+  const card = liftCard({ reply: async (type) => (type === 'aida/subs' ? { ok: true, data: { subs: [fresh] } } : { ok: false, error: 'stub' }) });
+  const drawn = card({ ...fresh, label: 'OpenAI Codex', accounts: 2, cliFile: null, enabled: true, email: 'old@example.com' });
+  assert.equal(nodeOf(drawn, 'sub-state').textContent, 'Connected · old@example.com');
+  await nodeOf(drawn, 'secondary sub-btn sub-refresh').handlers.click();
+  assert.equal(nodeOf(drawn, 'sub-state').textContent, 'Disabled · not offered in Chat · new@example.com');
+  assert.equal(nodeOf(drawn, 'sub-dot').dataset.tone, 'muted');
+});
 
 test('each account is its own card: #m2 has no Refetch and leaves on Sign out', () => {
   const subCard = liftCard();
@@ -739,7 +808,7 @@ function liftAddAccount({ subs = [], polling = false } = {}) {
   const connects = [];
   const api = new Function(
     'document', 'el', 'window', 'connectSub', 'subsPoll', 'subsShown',
-    `const SUB_MAX_ACCOUNTS = 9;\n${slice('subsToAdd')}\n${slice('renderSubsAdd')}\n${slice('setSubsAddMenu')}\n${slice('addSubAccount')}\n`
+    `const SUB_MAX_ACCOUNTS = 9;\n${slice('subsToAdd')}\n${slice('subAddBlocked')}\n${slice('subAddCaption')}\n${slice('renderSubsAdd')}\n${slice('setSubsAddMenu')}\n${slice('addSubAccount')}\n`
     + 'return { subsToAdd, renderSubsAdd, setSubsAddMenu, addSubAccount };',
   )({ createElement: make }, (id) => nodes[id] ?? null, { innerWidth: 360 },
     (...args) => connects.push(args), polling ? {} : null, subs);
@@ -748,12 +817,17 @@ function liftAddAccount({ subs = [], polling = false } = {}) {
 
 const signedIn = (id, label, accounts = 1, extra = {}) => ({ id, type: id, label, built: true, connected: true, accounts, ...extra });
 
-test('Add account in the head lists only signed-in subscriptions, with their counts, a full one greyed', () => {
+test('Add account lists all four subscriptions, their accounts and the #mN it adds; greyed ones say why (D496)', () => {
+  const codexes = Array.from({ length: 8 }, (_, i) => ({ ...signedIn('codex', 'OpenAI Codex', 9), id: `codex-${i + 2}`, handle: `#m${i + 2}` }));
   const subs = [
-    signedIn('claude', 'Anthropic Claude', 2),
-    { ...signedIn('claude', 'Anthropic Claude', 2), id: 'claude-2' },
-    signedIn('codex', 'OpenAI Codex', 9),
-    { ...signedIn('antigravity', 'Google Antigravity IDE'), connected: false },
+    signedIn('claude', 'Anthropic Claude', 2, { handle: '#m1', next: { id: 'claude-3', handle: '#m3' } }),
+    { ...signedIn('claude', 'Anthropic Claude', 2), id: 'claude-2', handle: '#m2' },
+    signedIn('codex', 'OpenAI Codex', 9, { handle: '#m1', next: null }),
+    ...codexes,
+    // #m1 signed out with #m2 still there: listed, greyed, and counted as one.
+    { ...signedIn('antigravity', 'Google Antigravity IDE', 2, { handle: '#m1', next: { id: 'antigravity-3', handle: '#m3' } }), connected: false },
+    { ...signedIn('antigravity', 'Google Antigravity IDE', 2), id: 'antigravity-2', handle: '#m2' },
+    signedIn('antigravity-cli', 'Google Antigravity CLI', 1, { handle: '#m1', next: { id: 'antigravity-cli-2', handle: '#m2' } }),
     { id: 'gemini', label: 'Gemini', built: false, connected: false },
   ];
   const { setSubsAddMenu, renderSubsAdd, button, menu } = liftAddAccount({ subs });
@@ -765,9 +839,11 @@ test('Add account in the head lists only signed-in subscriptions, with their cou
   assert.equal(menu.hidden, false);
   assert.equal(button.attrs['aria-expanded'], 'true');
   assert.deepEqual(menu.children.map((i) => [i.textContent, i.children[0].textContent, i.disabled]), [
-    ['Anthropic Claude', '2 of 9 accounts', false],
-    ['OpenAI Codex', '9 of 9 accounts · full', true],
-  ], 'the first account of each signed-in one; #m2, signed-out and unbuilt ones are not choices');
+    ['Anthropic Claude', '#m1 · #m2 — Adds #m3 — 2 of 9 accounts', false],
+    ['OpenAI Codex', '#m1 · #m2 · #m3 · #m4 · #m5 · #m6 · #m7 · #m8 · #m9 — full — 9 of 9 accounts', true],
+    ['Google Antigravity IDE', '#m2 — Sign in to #m1 on its card first — 1 of 9 accounts', true],
+    ['Google Antigravity CLI', '#m1 — Adds #m2 — 1 of 9 accounts', false],
+  ], 'one line per subscription, from its first account; #m2 cards and unbuilt ones are not lines');
   assert.equal(menu.style.top, '40px');
   assert.equal(menu.style.right, '20px', 'under the button, right edges together');
 
@@ -776,8 +852,18 @@ test('Add account in the head lists only signed-in subscriptions, with their cou
   assert.equal(button.attrs['aria-expanded'], 'false');
 });
 
+test('a subscription with nothing signed in is listed with its reason and no accounts (D496)', () => {
+  const { setSubsAddMenu, menu } = liftAddAccount({
+    subs: [{ ...signedIn('claude', 'Anthropic Claude', 1, { handle: '#m1', next: { id: 'claude-2', handle: '#m2' } }), connected: false }],
+  });
+  setSubsAddMenu(true);
+  assert.deepEqual(menu.children.map((i) => [i.children[0].textContent, i.disabled]), [
+    ['Sign in to #m1 on its card first — 0 of 9 accounts', true],
+  ]);
+});
+
 test('picking one starts its add sign-in on the head button, with errors going into its opened card', () => {
-  const { setSubsAddMenu, button, menu, list, make, connects } = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex')] });
+  const { setSubsAddMenu, button, menu, list, make, connects } = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex', 1, { handle: '#m1', next: { id: 'codex-2', handle: '#m2' } })] });
   const card = make('details');
   card.dataset.sub = 'codex';
   const note = make('div');
@@ -796,11 +882,14 @@ test('picking one starts its add sign-in on the head button, with errors going i
   assert.deepEqual([id, onButton, errorTarget, opts], ['codex', button, note, { add: true }]);
 });
 
-test('with nothing signed in the head button is off and says why; mid sign-in it is left alone', () => {
+test('with nothing signed in the head button still opens, to say why; mid sign-in it is left alone', () => {
   const none = liftAddAccount({ subs: [{ ...signedIn('codex', 'OpenAI Codex'), connected: false }] });
   none.renderSubsAdd();
-  assert.equal(none.button.disabled, true);
-  assert.match(none.button.attrs['aria-label'], /Sign in to a subscription first/);
+  assert.equal(none.button.disabled, false, 'the menu is where the reason is (D496)');
+  assert.match(none.button.attrs['aria-label'], /#m2 and up/);
+  const empty = liftAddAccount({ subs: [] });
+  empty.renderSubsAdd();
+  assert.equal(empty.button.disabled, true, 'before Subs has loaded there is nothing to list');
 
   const busy = liftAddAccount({ subs: [signedIn('codex', 'OpenAI Codex')], polling: true });
   const cancel = busy.make('button');

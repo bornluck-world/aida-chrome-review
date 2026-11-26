@@ -161,6 +161,8 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
     providerCache: providers,
     chatChoices: (list) => list.flatMap((p) => p.models.map((m) => ({ provider: p.name, model: m, label: `${p.name} · ${m}` }))),
     choiceKey: (c) => `${c.provider}::${c.model}`,
+    // Its own cases are in sub-enabled.test.js (D496).
+    unofferedNote: () => ' — unavailable',
     SUB_TYPES: new Set(['codex', 'claude', 'antigravity']),
     displayChoiceLabel: (key) => key.replace('::', ' · ').replace(/ · $/, ''),
     Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },

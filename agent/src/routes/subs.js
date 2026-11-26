@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub, swapSubs } from '../subs/store.js';
+import { subStatus, deleteSub, setSubEnabled, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub, swapSubs } from '../subs/store.js';
 import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
@@ -531,6 +531,26 @@ export function subsRoutes(ctx) {
       fallback: sub.defaultEffort,
     });
     res.json({ effort: saved });
+  });
+
+  /**
+   * Enable or disable an account (D496): a disabled one is not offered in the
+   * model pickers. Kept in its record, so an account must have one; nothing
+   * else about it changes — ticks, quota, sign-in.
+   */
+  router.put('/subs/:id/enabled', (req, res) => {
+    const id = req.params.id;
+    const sub = ctx.subs.get(id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
+    if (typeof req.body?.enabled !== 'boolean') {
+      return res.status(400).json({ error: 'invalid_request', detail: 'enabled must be a boolean' });
+    }
+    const enabled = setSubEnabled(id, req.body.enabled, { home: ctx.config.home });
+    if (enabled === null) {
+      return res.status(409).json({ error: 'not_connected', detail: `${sub.label} ${accountHandle(id)} is not signed in.` });
+    }
+    log.info('sub_enabled', { id, enabled });
+    res.json({ enabled });
   });
 
   /**

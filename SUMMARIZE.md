@@ -492,6 +492,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D493](#d493) | Traffic capture runs on macOS: the CA is trusted in the login keychain (user domain) and removed by its SHA-1 with its trust setting; Windows keeps `certutil -user` | 2026-11-26 |
 | [D494](#d494) | Headers updated to the 2026-11-26 macOS captures: Claude Code `2.1.330` (billing `.047`), Codex `0.171.0-alpha.13.2` / `26.1120.50957`, Antigravity IDE `hub/2.35.2` `cl=1030252320`; Codex on a Mac names the macOS version, not the Darwin kernel's | 2026-11-26 |
 | [D495](#d495) | Pressing the Live mark has the agent look in `.aida/subs/` again: an `#m2`…`#m9` record copied in by hand is built as a provider, so the model picker offers it with its ticks without a restart, and one whose file is gone is forgotten (`POST /providers/rescan`) | 2026-11-26 |
+| [D496](#d496) | Add account always lists all four subscriptions with their accounts and the `#mN` it adds next (`next` on `/subs`), greyed with why when `#m1` is signed out or nine are taken; every account has an Enabled box (`disabled: true` in its record, `PUT /subs/:id/enabled`), and a disabled one is not offered in any picker while a chat already on it still sends | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27729,3 +27730,71 @@ killed after one survivor (the client's `POST`) got an assertion.
 
 **Not tried live yet.** The agent restart that loads this also picks up the
 records already copied.
+
+## D496
+
+**Add account from #m2 for all four, and Enabled on every account — 2026-11-26**
+
+Asked:
+- Add account should always show the four subscriptions and `#m2`…`#mN`.
+  Accounts are numbered in order, not picked. `#m1` is signed in only with
+  Connect.
+- Every account can be enabled or disabled, and a disabled one isn't shown
+  in model selection.
+
+**Add account.** The menu used to list only subscriptions whose `#m1` was
+signed in. Now:
+- **All four are listed,** from their first-account entries
+  (`subsToAdd`).
+- **Each caption** shows the signed-in handles, `Adds #mN`, and a count
+  taken from the signed-in cards (`subAddCaption`). A signed-out `#m1`
+  beside a `#m2` reads 1 of 9.
+- **`subAddBlocked`** greys a line with "Sign in to #m1 on its card first" or
+  "full".
+- **The button** is enabled once anything is listed.
+- **While it waits,** the button reads `Waiting for #mN sign-in…`.
+- **The number** comes from the agent: each `#m1` entry in `GET /subs`
+  carries `next: { id, handle }` from the same `nextAccount` the route
+  uses, or `null` when full. It's the lowest free number, as before.
+
+**Enabled.**
+- **Storage:** `disabled: true` in the account's own record (`subEnabled`,
+  `setSubEnabled`), removed rather than written as false when switched on.
+  Every earlier record reads enabled. `saveSub` merges, so signing in again
+  keeps it; Swap moves it with the account, and so does copying the file.
+- **Route:** `PUT /subs/:id/enabled { enabled }`. A non-boolean is 400, an
+  account with no record is 409 `not_connected`, and an unknown subscription
+  is 404.
+- **Lists:** `GET /subs` and `GET /providers` carry `enabled` for each
+  account; nothing else has it.
+- **The card:** an Enabled checkbox in the header of every signed-in card,
+  outside `.sub-actions`, so the web panel has it too. It redraws the state
+  line on its own and reads the providers again; a refusal puts the box
+  back. `drawSubState` draws the state line and dot for the first paint,
+  the switch and Refresh alike. Disabled is grey, "Disabled · not offered
+  in Chat · address".
+- **Offered vs. can answer:** a disabled account stays built.
+  - `chatChoices` leaves it out, and so do Chat, Continue with, the agent
+    and task pickers, Manage, and the Settings fallback.
+  - `chatChoices(…, { disabled: true })` is what can answer, and
+    `boundIsAvailable` uses it, so a conversation already on the account
+    still sends.
+  - `unofferedNote` says "— disabled" for such a binding and "— unavailable"
+    for anything really gone. The five sites that wrote "— unavailable"
+    themselves now ask it.
+
+**Tests:**
+- new `sub-enabled.test.js` (5): the flag and its record, re-sign-in, Swap,
+  `next` (none, after `#m2`/`#m3`, a gap, full, not on `#m2`), the route both
+  ways and on `#m1`, `/providers`, and the refusals;
+- `chat-model-binding` (2): offered vs. can answer, the note, and no
+  "— unavailable" literal left outside `unofferedNote`;
+- `subs-ui`: the four-line menu with captions and reasons, nothing signed
+  in, the checkbox drawn, switched, refused and wired, and Refresh
+  redrawing the line;
+- stubs in `agents-ui`, `scheduler-ui` and `manage-ui`.
+
+1596 pass in the related files. Mutation: 34 mutants, all killed after one
+survivor (Refresh's redraw) got a test.
+
+**Not tried live yet.**

@@ -87,6 +87,8 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     sessionList: list,
     providerCache: providers,
     chatChoices: () => choices,
+    // Its own cases are in sub-enabled.test.js (D496).
+    unofferedNote: () => ' — unavailable',
     MSG: { CHAT_DRAFT_INSTRUCTION: 'draft', SESSION_PATCH: 'patch' },
     send: async (type, body) => {
       sent.push({ type, body });
@@ -99,7 +101,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     steps,
   };
   const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
-    let { session, sessionList, providerCache, chatChoices, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
+    let { session, sessionList, providerCache, chatChoices, unofferedNote, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
     // The preview asked again after a tick (D469).
     const afterTick = () => {};
     ${line(/^let maxAgents = .*$/m)}

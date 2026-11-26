@@ -12037,10 +12037,14 @@ function vendorModel(vendor, id) {
  * two cases. A column that is always a restatement of its neighbour is not a
  * column.
  */
-function chatChoices(providers) {
+function chatChoices(providers, { disabled = false } = {}) {
   const choices = [];
   for (const item of providers) {
     if (item.ok === false) continue;
+    // An account switched off on its card (D496) is not offered — but it can
+    // still answer, so a conversation already on it is not refused: what can
+    // answer asks with `disabled: true`.
+    if (item.enabled === false && !disabled) continue;
     // A subscription that is not signed in offers nothing, even though it still
     // reports a model: the provider falls back to a hard-coded id when nothing
     // is ticked, so without this a signed-out Claude appeared in the list as a
@@ -12118,7 +12122,16 @@ function boundChoiceKey() {
  */
 function boundIsAvailable(providers) {
   const key = boundChoiceKey();
-  return Boolean(key) && chatChoices(providers).some((c) => choiceKey(c) === key);
+  return Boolean(key) && chatChoices(providers, { disabled: true }).some((c) => choiceKey(c) === key);
+}
+
+/**
+ * What a binding that is not on offer is called beside its name: a disabled
+ * account's model (D496) is still there and still answers, switched off only
+ * for picking; anything else is gone.
+ */
+function unofferedNote(key, providers = providerCache ?? []) {
+  return chatChoices(providers, { disabled: true }).some((c) => choiceKey(c) === key) ? ' — disabled' : ' — unavailable';
 }
 
 function renderChatModels(providers) {
@@ -12140,7 +12153,7 @@ function renderChatModels(providers) {
     // Bound to something that is not on offer. Shown, named, and selected, so
     // the bar says which model this conversation wants rather than appearing to
     // rest on a different one.
-    const gone = new Option(`${displayChoiceLabel(current)} — unavailable`, current);
+    const gone = new Option(`${displayChoiceLabel(current)}${unofferedNote(current, providers)}`, current);
     gone.selected = true;
     select.append(gone);
   }
@@ -13332,7 +13345,7 @@ function agentModelSelect(row) {
   const choices = chatChoices(providerCache);
   const current = row.provider ? `${row.provider}::${row.model ?? ''}` : '';
   if (current && !choices.some((c) => choiceKey(c) === current)) {
-    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+    select.append(new Option(`${displayChoiceLabel(current)}${unofferedNote(current)}`, current));
   }
   for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
   select.value = current;
@@ -13403,7 +13416,7 @@ function agentLine(row, listed) {
   if (row.provider) {
     const key = `${row.provider}::${row.model ?? ''}`;
     const offered = chatChoices(providerCache).some((c) => choiceKey(c) === key);
-    model = `answers with ${modelTitle(row.provider, row.model)}${offered ? '' : ' — unavailable'}`;
+    model = `answers with ${modelTitle(row.provider, row.model)}${offered ? '' : unofferedNote(key)}`;
   } else {
     model = listed.provider ? `its own model: ${modelTitle(listed.provider, listed.model)}` : 'no model chosen yet';
   }
@@ -14785,7 +14798,7 @@ function taskModelSelect(task) {
   const choices = chatChoices(providerCache);
   const current = taskModelKey(task);
   if (current && !choices.some((c) => choiceKey(c) === current)) {
-    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+    select.append(new Option(`${displayChoiceLabel(current)}${unofferedNote(current)}`, current));
   }
   for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
   select.value = current;
@@ -18576,7 +18589,7 @@ function manageModelPick(item) {
   const current = item.provider ? `${item.provider}::${item.model ?? ''}` : '';
   if (!current) select.append(new Option('No model chosen', ''));
   else if (!choices.some((c) => choiceKey(c) === current)) {
-    select.append(new Option(`${displayChoiceLabel(current)} — unavailable`, current));
+    select.append(new Option(`${displayChoiceLabel(current)}${unofferedNote(current)}`, current));
   }
   for (const choice of choices) select.append(new Option(choice.label, choiceKey(choice)));
   select.value = current;
@@ -20619,6 +20632,31 @@ function saveSubModels(id, models) {
   }, 400);
 }
 
+/** A card's name as its title draws it: with its handle once a type has two (D344). */
+function subName(sub) {
+  return sub.accounts > 1 && sub.handle ? `${sub.label} ${sub.handle}` : sub.label;
+}
+
+/**
+ * A built card's state line and dot. Disabled (D496) is grey with the reason,
+ * because a green "Connected" on an account the pickers leave out reads as
+ * the picker being wrong.
+ */
+function drawSubState(sub, state, dot) {
+  const isEmail = typeof sub.email === 'string' && sub.email.includes('@');
+  const off = sub.connected && sub.enabled === false;
+  if (off) {
+    state.textContent = `Disabled · not offered in Chat${isEmail ? ` · ${sub.email}` : ''}`;
+  } else if (sub.connected) {
+    state.textContent = isEmail ? `Connected · ${sub.email}` : 'Connected';
+  } else {
+    state.textContent = 'Not connected';
+  }
+  state.dataset.tone = sub.connected && !off ? 'ok' : 'muted';
+  dot.dataset.tone = sub.built && sub.connected && !off ? 'ok' : 'muted';
+  dot.title = !sub.built || !sub.connected ? 'Not signed in' : (off ? 'Signed in, disabled' : 'Signed in');
+}
+
 /** One subscription's collapsible: connect/sign-out, and its models + quota. */
 function subCard(sub, { saved = false, first = null } = {}) {
   const card = document.createElement('details');
@@ -20649,25 +20687,20 @@ function subCard(sub, { saved = false, first = null } = {}) {
   // there to draw.
   const dot = document.createElement('span');
   dot.className = 'sub-dot';
-  dot.dataset.tone = sub.built && sub.connected ? 'ok' : 'muted';
-  dot.title = sub.built && sub.connected ? 'Signed in' : 'Not signed in';
+  dot.dataset.tone = 'muted';
+  dot.title = 'Not signed in';
   const title = document.createElement('span');
   title.className = 'sub-title';
   // `#m1`, `#m2` once there are two of a type (D344), as the picker says them.
-  title.textContent = sub.accounts > 1 && sub.handle ? `${sub.label} ${sub.handle}` : sub.label;
+  title.textContent = subName(sub);
 
   const state = document.createElement('span');
   state.className = 'sub-state';
   if (!sub.built) {
     state.textContent = 'Not built yet';
     state.dataset.tone = 'muted';
-  } else if (sub.connected) {
-    const isEmail = typeof sub.email === 'string' && sub.email.includes('@');
-    state.textContent = isEmail ? `Connected · ${sub.email}` : 'Connected';
-    state.dataset.tone = 'ok';
   } else {
-    state.textContent = 'Not connected';
-    state.dataset.tone = 'muted';
+    drawSubState(sub, state, dot);
   }
 
   // The dot trails the name rather than leading it: it is a note *about* the
@@ -20731,6 +20764,34 @@ function subCard(sub, { saved = false, first = null } = {}) {
     });
     actions.append(connect);
   }
+  // Enabled (D496): whether this account is offered in the model pickers.
+  // Outside `.sub-actions`, which the web panel hides with the sign-ins — this
+  // is not one. A checkbox in a label is interactive content, so pressing it
+  // does not fold the card; the click is only kept from reaching the card.
+  if (sub.connected) {
+    const toggle = document.createElement('label');
+    toggle.className = 'sub-enabled';
+    toggle.title = 'Offer this account’s models in Chat, Agents and the Scheduler';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = sub.enabled !== false;
+    toggle.append(box, document.createTextNode('Enabled'));
+    toggle.addEventListener('click', (e) => e.stopPropagation());
+    box.addEventListener('change', async () => {
+      const enabled = box.checked;
+      box.disabled = true;
+      const res = await send(MSG.SUB_SET_ENABLED, { id: sub.id, enabled });
+      box.disabled = false;
+      if (!res.ok) {
+        box.checked = !enabled;
+        showError(detail, `Could not ${enabled ? 'enable' : 'disable'} ${subName(sub)}: ${explainReply(res)}`);
+        return;
+      }
+      drawSubState({ ...sub, enabled }, state, dot);
+      loadProviders();
+    });
+    summary.append(toggle);
+  }
   // The action sits in the header and the state in the body — swapped, so the
   // one control a subscription has is reachable without opening the card, and
   // the account it is signed in as has room to be read where it is not
@@ -20778,11 +20839,7 @@ function subCard(sub, { saved = false, first = null } = {}) {
           }
           if (freshSub) {
             connected = freshSub.connected;
-            const isEmail = typeof freshSub.email === 'string' && freshSub.email.includes('@');
-            state.textContent = isEmail ? `Connected · ${freshSub.email}` : (freshSub.connected ? 'Connected' : 'Not connected');
-            state.dataset.tone = freshSub.connected ? 'ok' : 'muted';
-            dot.dataset.tone = freshSub.built && freshSub.connected ? 'ok' : 'muted';
-            dot.title = freshSub.built && freshSub.connected ? 'Signed in' : 'Not signed in';
+            drawSubState(freshSub, state, dot);
           }
         }
         // 2. Re-read the models from the saved file, and the quota. The pending
@@ -20955,7 +21012,7 @@ async function connectSub(id, button, errorTarget = null, { add = false } = {}) 
   }
   if (res.data?.authUrl) {
     chrome.tabs.create({ url: res.data.authUrl });
-    button.textContent = 'Waiting for sign-in…';
+    button.textContent = add && res.data?.handle ? `Waiting for ${res.data.handle} sign-in…` : 'Waiting for sign-in…';
     // The wait is up to three minutes, on something that happens in a different
     // tab and may never happen at all — a consent screen closed, an account
     // picker walked away from. Without this the card says "Waiting for sign-in…"
@@ -21098,9 +21155,35 @@ const SUB_MAX_ACCOUNTS = 9;
 /** The subscriptions last drawn, for the menu. */
 let subsShown = [];
 
-/** The ones an account can be added to: built, and the first account signed in. */
+/**
+ * Every subscription's first account, signed in or not (D496): the menu lists
+ * all of them and greys the ones that cannot take another, with why. `#m1` is
+ * only ever signed in with Connect on its own card; Add account starts at `#m2`.
+ */
 function subsToAdd(subs) {
-  return (subs ?? []).filter((s) => s.built && s.connected && (!s.type || s.id === s.type));
+  return (subs ?? []).filter((s) => s.built && (!s.type || s.id === s.type));
+}
+
+/** Why a subscription cannot take another account now, or null when it can. */
+function subAddBlocked(sub) {
+  if (!sub.connected) return 'Sign in to #m1 on its card first';
+  if (!sub.next) return 'full';
+  return null;
+}
+
+/** The menu line's caption: the accounts it has, and the one picking it adds. */
+function subAddCaption(sub, subs) {
+  // Counted from the signed-in cards, so a signed-out `#m1` beside a `#m2`
+  // reads 1 of 9, not 2.
+  const handles = (subs ?? [])
+    .filter((s) => (s.type ?? s.id) === sub.id && s.connected && s.handle)
+    .map((s) => s.handle);
+  const blocked = subAddBlocked(sub);
+  return [
+    handles.length ? handles.join(' · ') : null,
+    blocked ?? `Adds ${sub.next.handle}`,
+    `${handles.length} of ${SUB_MAX_ACCOUNTS} accounts`,
+  ].filter(Boolean).join(' — ');
 }
 
 /**
@@ -21115,9 +21198,7 @@ function renderSubsAdd() {
   button.textContent = 'Add account';
   const ready = subsToAdd(subsShown).length > 0;
   button.disabled = !ready;
-  button.setAttribute('aria-label', ready
-    ? 'Sign another account into a subscription'
-    : 'Sign in to a subscription first; then more accounts can be added to it');
+  button.setAttribute('aria-label', 'Sign another account, #m2 and up, into a subscription');
 }
 
 function setSubsAddMenu(open) {
@@ -21126,17 +21207,15 @@ function setSubsAddMenu(open) {
   if (!menu || !button) return;
   if (open) {
     menu.replaceChildren(...subsToAdd(subsShown).map((sub) => {
-      const count = Number.isInteger(sub.accounts) ? sub.accounts : 1;
-      const full = count >= SUB_MAX_ACCOUNTS;
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'attach-option';
       item.setAttribute('role', 'menuitem');
       item.textContent = sub.label;
       const caption = document.createElement('span');
-      caption.textContent = `${count} of ${SUB_MAX_ACCOUNTS} accounts${full ? ' · full' : ''}`;
+      caption.textContent = subAddCaption(sub, subsShown);
       item.append(caption);
-      item.disabled = full;
+      item.disabled = subAddBlocked(sub) !== null;
       item.addEventListener('click', (event) => {
         event.stopPropagation();
         setSubsAddMenu(false);

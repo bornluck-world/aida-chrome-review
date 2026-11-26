@@ -144,6 +144,8 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     providerCache: providers,
     SUB_TYPES: new Set(['claude', 'codex', 'antigravity']),
     chatChoices: (list) => list.flatMap((p) => p.models.map((m) => ({ provider: p.name, model: m, label: `${p.name} · ${m}` }))),
+    // Its own cases are in chat-model-binding.test.js (D496).
+    unofferedNote: () => ' — unavailable',
     choiceKey: (c) => `${c.provider}::${c.model}`,
     displayChoiceLabel: (key) => key.replace('::', ' · '),
     Option: function Option(text, value) { return Object.assign(document.createElement('option'), { textContent: text, value }); },

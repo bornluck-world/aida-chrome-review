@@ -2615,10 +2615,15 @@ CLI can each be signed into
 with up to nine accounts. Each account is shown as `#m1`, `#m2` and so on,
 numbered within its subscription.
 
-- **Adding one.** Press **Add account** in the Subscriptions header and pick
-  the subscription. The menu lists the ones whose first account is signed in,
-  with how many accounts each has (a full one, at nine, is greyed). Like
-  Connect and Sign out, it is not shown in the web panel. Sign in with the other account in the page that
+- **Adding one.** `#m1` is signed in with **Connect** on its own card. For
+  `#m2` and up, press **Add account** in the Subscriptions header and pick
+  the subscription. The menu always lists all four, each with the accounts it
+  has and the one it adds next, for example `#m1 · #m2 — Adds #m3 — 2 of 9
+  accounts`. The next is the lowest free number, so a removed `#m2` is
+  filled first. A subscription whose `#m1` isn't signed in is greyed with
+  "Sign in to #m1 on its card first", and one with nine is greyed as full
+  ([D496](SUMMARIZE.md#d496)). Like Connect and Sign out, it is not shown in
+  the web panel. Sign in with the other account in the page that
   opens. If your browser is already signed in to the first account, switch
   accounts on that page or open the link in a private window. Google shows its
   account chooser for you.
@@ -2636,6 +2641,14 @@ numbered within its subscription.
 - **In the picker.** Once a subscription has two accounts, its models are
   listed once per account: `subs · claude #m1 · …` and `subs · claude #m2 · …`.
   A conversation, agent or scheduled task keeps the account it was set to.
+- **Enabled.** Every signed-in card, `#m1` included, has an **Enabled** box in
+  its header. Untick it and that account's models are not offered in Chat,
+  Agents, the Scheduler or Manage, and the card reads "Disabled · not offered
+  in Chat". Nothing else changes: ticks, quota, Refresh and Swap work as
+  before. A conversation, agent or task already set to it keeps running on
+  it, and its picker shows the model as "— disabled". The choice is kept in
+  the account's own file, so it goes with the account when the file is copied
+  or swapped ([D496](SUMMARIZE.md#d496)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

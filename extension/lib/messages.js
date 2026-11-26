@@ -25,6 +25,7 @@ export const MSG = {
   SUB_RELOAD: 'aida/subReload',
   SUB_SET_MODELS: 'aida/subSetModels',
   SUB_SET_EFFORT: 'aida/subSetEffort',
+  SUB_SET_ENABLED: 'aida/subSetEnabled',
   SUB_SET_EXPANDED: 'aida/subSetExpanded',
   TEST_PROVIDER: 'aida/testProvider',
   // Local model weights. Starts the transfer; progress is read back through

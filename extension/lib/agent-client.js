@@ -306,6 +306,11 @@ export async function subSetEffort(id, effort) {
  * agent's subscriptions, and the panel is opened against it from more than one
  * window.
  */
+/** Offer an account in the model pickers or not (D496). */
+export async function subSetEnabled(id, enabled) {
+  return request(`/subs/${encodeURIComponent(id)}/enabled`, { method: 'PUT', body: { enabled } });
+}
+
 export async function subSetExpanded(id, expanded) {
   return request(`/subs/${encodeURIComponent(id)}/expanded`, { method: 'PUT', body: { expanded } });
 }

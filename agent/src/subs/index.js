@@ -1,6 +1,6 @@
-import { subStatus, subEffort, cliCredentialLabel, cliCredentialFound } from './store.js';
+import { subStatus, subEffort, subEnabled, cliCredentialLabel, cliCredentialFound } from './store.js';
 import { subsExpanded } from '../panel-state.js';
-import { accountType, accountHandle, extraAccounts, isExtraAccount } from './accounts.js';
+import { accountType, accountHandle, extraAccounts, isExtraAccount, nextAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
 import { auth as antigravityCliAuth, api as antigravityCliApi } from './antigravity/cli.js';
@@ -110,6 +110,11 @@ export function createSubs(config = {}) {
         return ids.map((id) => account(d, id, ids.length));
       });
 
+      function nextOf(type) {
+        const id = nextAccount(type, opts);
+        return id ? { id, handle: accountHandle(id) } : null;
+      }
+
       function account(d, id, accounts) {
         // `null`, not `false`. Absent means nobody has folded this card either
         // way, and the panel's own rule — a connected card opens — is what
@@ -127,6 +132,13 @@ export function createSubs(config = {}) {
           built: true,
           connected: status.connected,
           email: status.email,
+          // Offered in the model pickers (D496); an account without a record
+          // has nothing to switch off, and reads enabled.
+          enabled: subEnabled(id, opts),
+          // On the first account only: the one Add account would sign in next,
+          // from the same `nextAccount` the route uses, so the menu and the
+          // sign-in agree on the number (D496). Null when all nine are taken.
+          ...(id === d.id ? { next: nextOf(d.id) } : {}),
           effort,
           expanded,
           // The rungs this subscription actually has, so a surface draws the

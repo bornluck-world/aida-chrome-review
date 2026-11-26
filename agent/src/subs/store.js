@@ -511,6 +511,25 @@ export function subLimits(id, model = null, { home = aidaHome() } = {}) {
   return entry && typeof entry === 'object' ? entry : null;
 }
 
+/**
+ * Whether an account is offered in the model pickers (D496). Kept in the
+ * account's own record as `disabled: true`, so it goes with the account when
+ * the file is copied to another PC or swapped (D491); a record without it,
+ * which is every record written before, is enabled.
+ */
+export function subEnabled(id, { home = aidaHome() } = {}) {
+  return readSub(id, { home })?.disabled !== true;
+}
+
+/** Enable or disable an account; null when it has no record to keep it in. */
+export function setSubEnabled(id, enabled, { home = aidaHome() } = {}) {
+  const stored = readSub(id, { home });
+  if (!stored) return null;
+  const { disabled, ...kept } = stored;
+  write(id, enabled ? kept : { ...kept, disabled: true }, home);
+  return Boolean(enabled);
+}
+
 export function subStatus(id, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return { connected: false, email: null };

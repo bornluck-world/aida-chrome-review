@@ -60,6 +60,7 @@ function liftPicker({
       slice('chatChoices'),
       slice('boundChoiceKey'),
       slice('boundIsAvailable'),
+      slice('unofferedNote'),
       slice('displayChoiceLabel'),
       slice('providerShown'),
       slice('sendRefusal'),
@@ -67,7 +68,7 @@ function liftPicker({
       slice('pinModelPrompt'),
       slice('focusChatEntry'),
       'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
-        + ' boundChoiceKey, boundIsAvailable, chatChoices };',
+        + ' boundChoiceKey, boundIsAvailable, chatChoices, unofferedNote };',
     ].join('\n'),
   )(providerCache, selectedProvider, selectedModel, el, compactingHere, opened ? { id: sessionId } : null, () => locked, providersRead);
 }
@@ -141,6 +142,42 @@ async function withStore(fn) {
     rmSync(home, { recursive: true, force: true });
   }
 }
+
+test('a disabled account is not offered, but a conversation already on it still sends (D496)', () => {
+  const two = { name: 'claude-2', type: 'claude', handle: '#m2', ok: true, connected: true, enabled: false, models: [{ id: 'claude-opus-5-5' }] };
+  const one = { name: 'claude', type: 'claude', handle: '#m1', ok: true, connected: true, enabled: true, models: [{ id: 'claude-opus-5-5' }] };
+  const providers = [one, two, CATALOGUE[1]];
+  const p = liftPicker({ providerCache: providers, selectedProvider: 'claude-2', selectedModel: 'claude-opus-5-5' });
+
+  const offered = p.chatChoices(providers).map((c) => `${c.provider}::${c.model}`);
+  assert.deepEqual(offered, ['claude::claude-opus-5-5', 'lfm::lfm2.5-230m'], 'not in any picker');
+  // The other account's label still carries its handle: two are signed in.
+  assert.match(p.chatChoices(providers)[0].label, /claude #m1/);
+  assert.deepEqual(p.chatChoices(providers, { disabled: true }).map((c) => c.provider), ['claude', 'claude-2', 'lfm']);
+
+  // Switched off for picking only: the bound conversation is not refused.
+  assert.equal(p.boundIsAvailable(providers), true);
+  assert.equal(p.whyCannotSend(), null);
+  // And a picker showing it says which of the two it is.
+  assert.equal(p.unofferedNote('claude-2::claude-opus-5-5', providers), ' — disabled');
+  assert.equal(p.unofferedNote('claude-2::claude-haiku-5-5', providers), ' — unavailable', 'a model it does not have is gone');
+  assert.equal(p.unofferedNote('codex::gpt-6-luna', providers), ' — unavailable');
+
+  // Enabled again, or never switched (no flag at all): offered.
+  const back = [one, { ...two, enabled: true }];
+  assert.ok(p.chatChoices(back).some((c) => c.provider === 'claude-2'));
+  const unflagged = [{ ...two, enabled: undefined }];
+  assert.ok(p.chatChoices(unflagged).some((c) => c.provider === 'claude-2'));
+});
+
+test('every picker that shows a binding not on offer asks unofferedNote which it is (D496)', () => {
+  const note = slice('unofferedNote');
+  const rest = panelJs.replace(note, '');
+  // Chat, an agent row and its line, a task, a Manage row: none writes the
+  // word itself, or a disabled account's chat would read as gone.
+  assert.doesNotMatch(rest, /— unavailable/);
+  assert.equal((rest.match(/unofferedNote\(/g) ?? []).length, 5);
+});
 
 test('a conversation stores its own model, and two of them differ', async () => {
   await withStore(async (store) => {

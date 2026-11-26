@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Add account from #m2, and Enabled on every account — 2026-11-26
+
+Settled in [D496](SUMMARIZE.md#d496). Add account lists all four
+subscriptions with the `#mN` each adds next. Every account has an Enabled box,
+and a disabled one isn't offered in any picker, while a chat already on it
+still sends. Not tried live yet.
+
 ### The Live mark picks up copied account records — 2026-11-26
 
 Settled in [D495](SUMMARIZE.md#d495). Pressing the Live mark has the agent
