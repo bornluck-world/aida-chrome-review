@@ -197,8 +197,13 @@ test('the panel takes the lock from the agent and will not send under it', () =>
 
   // And the panel sends the conversation with the compaction, or the agent
   // has nothing to lock.
-  assert.match(panelJs, /sessionId,\n\s+provider,/);
+  assert.match(panelJs, /askCompaction\(\{ sessionId, id, provider,/);
+  assert.match(panelJs, /send\(MSG\.SESSION_COMPACT, \{ id: sessionId, compactId: id, provider,/, 'the stored conversation, compacted and saved on the agent (D489)');
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(client, /export async function compactSession\(id, compactId, \{ provider, model \} = \{\}\)/);
+  assert.match(client, /body: \{ id: compactId, \.\.\.\(provider \? \{ provider \} : \{\}\), \.\.\.\(provider && model \? \{ model \} : \{\}\) \}/);
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.match(handlers, /\[MSG\.SESSION_COMPACT\]: \(\{ id, compactId, provider, model \}\) => agent\.compactSession\(id, compactId, \{ provider, model \}\)/);
   assert.match(client, /export async function compactChat\(\{[^}]*\bsessionId\b/);
   assert.match(client, /body: \{ provider, model, messages, summary, id, sessionId, \.\.\.\(keepParts === true \? \{ keepParts: true \} : \{\}\) \}/);
 });

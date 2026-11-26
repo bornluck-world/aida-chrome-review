@@ -485,6 +485,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
 | [D487](#d487) | `tell_parent`: a conversation working on another's task sends it a note (5 a task, 1,000 characters), shown in the asker's queue as `#msg` from `#a2`, never You; a running turn takes it at its next round, an idle one is not woken and gets it with the task's answer; the task framing points to it | 2026-11-26 |
 | [D488](#d488) | Memory line lengths: short-term lines after the summary at most 10,000 characters, whoever writes them; long-term lines and the summary, #smf1, have no limit; #smf1 is changed only by Compact and Refine, so it has no Edit and the agent refuses an edit of it | 2026-11-26 |
+| [D489](#d489) | The panel's Compact is saved by the agent: it saves its lines first, then the agent compacts the stored conversation with the model the panel names and writes the record and #smf1 itself, so a panel closed or cut off loses nothing; a compaction in parts is saved after each part, so an agent stopped partway keeps the finished ones; the 70% compaction waits up to 10 s for a turn the agent is still closing | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27348,3 +27349,67 @@ limit, #smfN (N ≥ 2) at most 10,000 each, and long-term none either. And
   the store and Refine; a 20,000-character summary copied to long-term; the
   summary's edit refused while #smf2's goes through; no Edit on #smf1 in
   either list; the tools' wording. 24 mutants, all killed.
+
+## D489
+
+**A compaction survives the panel closing, and the agent stopping partway** — 2026-11-26
+
+The person saw compactions fail in the background when they disconnected or
+closed the panel, or the agent went down.
+
+**Why.** The panel's Compact (the button, the 70% one, the one before Send,
+D467) sent its lines to `/chat/compact`, was answered with the summary, and
+wrote the record and #smf1 itself. A panel closed or cut off before the answer
+came lost the summary, with the model's work paid for. Compactions the agent
+starts (Chat List, D353; an agent's after its task, D365/D458) already saved
+themselves. And a compaction in parts saved nothing until its end, so an
+agent stopped partway lost the parts it had finished.
+
+**Now.**
+- **The panel's Compact goes to `/sessions/:id/compact`**, as the Chat
+  List's does. It first saves its own lines (`settleTranscript`: the save
+  waiting on its 600 ms timer is sent at once, `transcriptWaiting` beside the
+  timer, and saves already sent are waited for up to 5 s); a save that fails
+  stops it ("Could not compact: This conversation could not be saved first,
+  …"). Then the agent compacts the stored conversation, which is what the
+  panel would have sent (wire parity), with the `provider` and `model` the
+  panel shows for it, and writes the record and #smf1. The panel applies the
+  record it is answered with, once (a sync on `session_changed` may have
+  brought it first), and writes neither the summary nor the record itself.
+  The panel's `coversUpTo` and `partlyAfter` are gone: the agent alone works
+  out what a partway record covers.
+- **The route** takes `provider` (a name) and `model` (only with a
+  provider); a provider with no model writes with the provider's own. A
+  compaction stopped or failed partway with parts kept is answered 200 with
+  `{ compaction, replaced, at, incomplete: { error, detail } }` (it was the
+  error status, without the record); finished, `{ compaction, replaced, at }`.
+  The Chat List says a partway one as "Compacted the first N messages in “T”
+  before it was stopped" or ": <why>".
+- **Saved part by part.** `compactTranscript` takes `onPart`, called after
+  each finished part while more are to come; `compactStoredSession` writes
+  the record and #smf1 there, and rewrites the same record (one id) as each
+  next part finishes. An agent stopped partway leaves a record like a Stop's,
+  `parts`/`of` (D472), and the next Compact carries on (D468). Only the part
+  being written is lost.
+- **A turn still closing.** The 70% compaction starts as a turn ends; a
+  `turn_running` refusal is asked again every 500 ms for up to 10 s, and Stop
+  ends the wait (`compactStopsAsked`).
+- **The line dropping** says: "Lost touch with the agent while compacting.
+  What it finishes is saved there and shows here once it is back; if the
+  agent itself stopped, the parts it finished are kept, and Compact carries
+  on from them."
+- **The notes** say the summary is "under Memory as #smf1, where Refine
+  rewrites it" (D488 took its Edit).
+- The lock was already in memory only, so a restart frees it (compact-lock).
+- `/chat/compact` stays for callers that send their own transcript.
+
+**Tests:** compact-per-conversation (rewritten: the request, the record
+applied to the conversation it started in, not twice, the save first and a
+failed one, the closing turn waited out and Stop, the dropped line, a partway
+record, an answer with no record, `saveTranscript`'s waiting target),
+compact-split (the record saved before the next part is asked; partway
+answered 200), session-compact (the named model, saved with nobody reading
+the answer, the stamp, the route's checks), manage-ui (partway said),
+compact-lock, chat-ui, compaction, wire-parity updated. Saves already sent
+waited for, and a record without `covers` not applied, added after the
+mutation run found them untested; 34 mutants, all killed.

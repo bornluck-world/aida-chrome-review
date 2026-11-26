@@ -787,10 +787,14 @@ export async function patchSession(id, fields) {
 /**
  * Compact a stored conversation on the agent (D353): it builds the transcript
  * from the record and saves the summary itself. `compactId` names it, so
- * `stopCompact` can end it.
+ * `stopCompact` can end it. `provider` and `model`, the panel's Compact's
+ * (D489): the model it shows for the conversation; left out, the stored one.
  */
-export async function compactSession(id, compactId) {
-  return request(`/sessions/${encodeURIComponent(id)}/compact`, { method: 'POST', body: { id: compactId } });
+export async function compactSession(id, compactId, { provider, model } = {}) {
+  return request(`/sessions/${encodeURIComponent(id)}/compact`, {
+    method: 'POST',
+    body: { id: compactId, ...(provider ? { provider } : {}), ...(provider && model ? { model } : {}) },
+  });
 }
 
 /**

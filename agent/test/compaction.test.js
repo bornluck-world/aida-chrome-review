@@ -152,11 +152,11 @@ test('compacting no longer empties the transcript', () => {
   const from = panelJs.indexOf('async function compactChat');
   const body = panelJs.slice(from, panelJs.indexOf('\nlet autoCompacted', from));
   assert.ok(!/messages\.length = 0/.test(body), 'the archive must survive a compaction');
-  assert.match(body, /covers: covered\.map\(\(m\) => m\.id\)/, 'the group says which lines it stands for');
-  assert.match(body, /previous: previous\?\.id \?\? null/, 'and which summary it was built on');
+  // The record is the agent's (D489), which says what it stands for and what it was built on; added once.
+  assert.match(body, /if \(!target\.compactions\.some\(\(g\) => g\.id === group\.id\)\) target\.compactions\.push\(group\);/);
   // Superseded rather than appended: the summariser can see the previous
   // summary now, so stacking them would send the same facts twice.
-  assert.match(body, /conversationSummary = summary;/);
+  assert.match(body, /conversationSummary = group\.summary;/);
   assert.ok(!/conversationSummary \? `\$\{conversationSummary\}/.test(body));
 });
 
@@ -573,21 +573,10 @@ for (const size of [12021, 410000]) {
   });
 }
 
-test('a refused compaction memory write produces a notice, including transport failures', async () => {
-  // The write names the conversation the compaction started in, not the one
-  // on screen when it finished (D256).
-  const from = panelJs.indexOf('  send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: summary })');
-  const end = panelJs.indexOf('\n  saveTranscript(target);', from);
-  assert.ok(from > 0 && end > from);
-  const source = `return ${panelJs.slice(from, end).trim()}`;
-  const write = new Function('session', 'sessionId', 'summary', 'send', 'MSG', 'notice', 'explainReply', source);
-  for (const send of [async () => ({ ok: false, error: 'disk full' }), async () => { throw Error('bridge disconnected'); }]) {
-    const notices = [];
-    await write({ id: 'c-test-1' }, 'c-test-1', 'notes', send, { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
-    assert.equal(notices.length, 1);
-    assert.match(notices[0], /Could not save this conversation's memory: (disk full|bridge disconnected)/);
-  }
-  const notices = [];
-  await write({ id: 'c-test-1' }, 'c-test-1', 'notes', async () => ({ ok: true, data: {} }), { SESSION_PATCH: 'patch' }, text => notices.push(text), r => r.error);
-  assert.deepEqual(notices, []);
+test('the panel writes neither the summary nor the record after a compaction: the agent saved both (D489)', () => {
+  const from = panelJs.indexOf('async function compactChat');
+  const body = panelJs.slice(from, panelJs.indexOf('\nlet autoCompacted', from));
+  assert.ok(!body.includes('SESSION_PATCH'), 'no shortMemory write of its own');
+  assert.ok(!body.includes('saveTranscript('), 'nor a save of the record');
+  assert.ok(!body.includes('CHAT_COMPACT,'), 'nor the transcript sent up to be summarised');
 });

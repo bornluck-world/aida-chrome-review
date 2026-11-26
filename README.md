@@ -598,6 +598,14 @@ next Send) carries on from there instead of starting over
 finish, `part of 1 more message`: that message is read again, whole, next time
 ([D472](SUMMARIZE.md#d472)).
 
+**Closing the panel doesn't lose a compaction.** The agent writes the summary
+and saves it itself, whichever Compact started it (the button, the automatic
+one at 70%, the one before Send), so closing the panel or losing the
+connection while it runs costs nothing: the conversation has its summary when
+you open it again. A compaction in parts is saved after each part, so if the
+agent itself is stopped partway, the finished parts are kept and the next
+Compact carries on ([D489](SUMMARIZE.md#d489)).
+
 **The rung is held until you Apply.** Once a conversation has sent a message,
 its messages keep the reasoning effort they started with until you Apply,
 compact or pick another model, because another rung would miss the cache. You

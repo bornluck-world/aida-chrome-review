@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A compaction survives the panel closing — 2026-11-26
+
+Settled in [D489](SUMMARIZE.md#d489). The panel's Compact is compacted and
+saved by the agent, so closing the panel or losing the connection loses
+nothing; in parts, each finished part is saved, so an agent stopped partway
+keeps them.
+
 ### Memory line lengths; #smf1 by Compact and Refine — 2026-11-26
 
 Settled in [D488](SUMMARIZE.md#d488). Short-term lines after the summary are

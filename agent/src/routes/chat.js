@@ -1836,8 +1836,12 @@ export function followTurn(ctx, turnId, stream) {
  * the work of `/chat/compact`, shared with `/sessions/:id/compact` (D353),
  * which builds the transcript from the record instead of being sent it.
  * Answers `{ summary, replaced, model }`, or `{ status, error, detail }`.
+ *
+ * `onPart` (not over HTTP): called after each finished part while more are
+ * to come, with what a stop there would keep, so the stored conversation's
+ * compaction saves as it goes (D489).
  */
-async function compactTranscript(ctx, body) {
+async function compactTranscript(ctx, body, { onPart = null } = {}) {
   let provider;
   try {
     provider = ctx.providers.resolve(body.provider);
@@ -1992,6 +1996,14 @@ async function compactTranscript(ctx, body) {
       covered = wholeLines(part, covered);
       reached = reachedLine(part, reached);
       parts.shift();
+      // Saved before the next part is asked (D489): an agent stopped there keeps these.
+      if (onPart && parts.length && covered > 0) {
+        try {
+          await onPart({ summary: written, parts: done, covered, reached, of: done + parts.length, model, provider: provider.name });
+        } catch (err) {
+          log.warn('compact_part_save_failed', { message: err.message });
+        }
+      }
     }
     if (!answer) answer = { summary: written, parts: done };
   } finally {
@@ -2033,8 +2045,15 @@ async function compactTranscript(ctx, body) {
  * follows an agent's task (D365).
  *
  * `provider` and `model` name the model to write the summary with; left out,
- * the conversation's own. Answers `{ ok: true, compaction, replaced }`, or
- * `{ ok: false, status, error, detail }`; it never throws.
+ * the conversation's own. Answers `{ ok: true, compaction, replaced, at }`, or
+ * `{ ok: false, status, error, detail }`, with `compaction` too when parts
+ * were kept; it never throws.
+ *
+ * **Saved here, part by part** (D489). The panel's Compact comes here too, so
+ * a panel closed or cut off while the summary is written loses nothing. In
+ * parts, the record and the summary are written after each finished part and
+ * the one record is rewritten as the next finishes: an agent stopped partway
+ * leaves what a Stop would have (D468), and the next compaction carries on.
  */
 export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null } = {}) {
   const refuse = (status, error, detail) => ({ ok: false, status, error, detail });
@@ -2056,6 +2075,53 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
   const named = provider ? model : session.model;
 
+  /*
+   * The record, one for this compaction: added at its first save, rewritten
+   * in place at each later one (D489), so a compaction in parts that
+   * finishes ends as the single record it always was.
+   */
+  const groupId = `k-${randomUUID()}`;
+  const save = async (written, overlap) => {
+    // Read again: a rename or a setting may have landed while it was written.
+    const now = ctx.sessions.get(sessionId);
+    if (!now) return null;
+    const compactions = (Array.isArray(now.compactions) ? now.compactions : []).filter((g) => g.id !== groupId);
+    const previous = compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
+    const group = {
+      id: groupId,
+      at: Date.now(),
+      covers: written.covers,
+      previous: previous?.id ?? null,
+      summary: written.summary,
+      provider: written.provider,
+      ...(written.model ? { model: written.model } : {}),
+      // How many requests it took, when one was not enough (D434); stopped
+      // partway, how many parts were done of how many (D472).
+      ...(written.parts > 1 || Number.isInteger(written.of) ? { parts: written.parts } : {}),
+      ...(Number.isInteger(written.of) ? { of: written.of } : {}),
+      // The live messages its summary already holds part of (D472).
+      ...(overlap.length ? { partly: overlap } : {}),
+    };
+    // The held ticks go into effect with it: a compaction resets the cache anyway (D471).
+    const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary, ...(pendingPatch(now) ?? {}) });
+    await ctx.sessions.flush(sessionId);
+    ctx.live?.announce?.(sessionId, saved.at, null);
+    // Short-term memory's first line is the summary (D399).
+    ctx.live?.announceActivity?.(sessionId, 'memory');
+    return { group, at: saved.at };
+  };
+  // What finished parts stand for (D468), and the live lines they hold part of (D472).
+  const keptOf = (partial) => {
+    const covers = coversUpTo(tail, ends, partial.covered);
+    return { covers, overlap: covers.length ? partlyAfter(tail, owners, partial.reached, covers) : [] };
+  };
+  const onPart = async (partial) => {
+    const { covers, overlap } = keptOf(partial);
+    if (!covers.length) return;
+    const put = await save({ ...partial, covers }, overlap);
+    if (put) log.info('session_compact_part_saved', { id: sessionId, parts: partial.parts, of: partial.of, covers: covers.length });
+  };
+
   const done = await compactTranscript(ctx, {
     provider: writer,
     ...(named ? { model: named } : {}),
@@ -2063,47 +2129,22 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
     id,
     sessionId,
-  });
+  }, { onPart });
   // Stopped or failed partway (D468): the parts done are kept for the messages
   // they finished, and it is still answered as the failure it is, saying so.
-  const partly = done.error && done.partial ? coversUpTo(tail, ends, done.partial.covered) : [];
+  const kept = done.error && done.partial ? keptOf(done.partial) : { covers: [], overlap: [] };
+  const partly = kept.covers;
   if (done.error && partly.length === 0) return refuse(done.status, done.error, done.detail);
   const written = partly.length ? { ...done.partial, covers: partly } : { ...done, covers: tail.map((m) => m.id) };
-  // The live messages its summary already has part of (D472).
-  const overlap = partly.length ? partlyAfter(tail, owners, done.partial.reached, partly) : [];
-
-  // Read again: a rename or a setting may have landed while it was written.
-  const now = ctx.sessions.get(sessionId);
-  if (!now) return refuse(404, 'unknown_session', 'The conversation was deleted while it was compacted.');
-  const compactions = Array.isArray(now.compactions) ? now.compactions : [];
-  const previous = compactions.filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
-  const group = {
-    id: `k-${randomUUID()}`,
-    at: Date.now(),
-    covers: written.covers,
-    previous: previous?.id ?? null,
-    summary: written.summary,
-    provider: written.provider,
-    ...(written.model ? { model: written.model } : {}),
-    // How many requests it took, when one was not enough (D434); stopped
-    // partway, how many parts were done of how many (D472).
-    ...(written.parts > 1 || Number.isInteger(written.of) ? { parts: written.parts } : {}),
-    ...(Number.isInteger(written.of) ? { of: written.of } : {}),
-    // The live messages its summary already holds part of (D472).
-    ...(overlap.length ? { partly: overlap } : {}),
-  };
-  // The held ticks go into effect with it: a compaction resets the cache anyway (D471).
-  const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary, ...(pendingPatch(now) ?? {}) });
-  await ctx.sessions.flush(sessionId);
-  ctx.live?.announce?.(sessionId, saved.at, null);
-  // Short-term memory's first line is the summary (D399).
-  ctx.live?.announceActivity?.(sessionId, 'memory');
+  const put = await save(written, kept.overlap);
+  if (!put) return refuse(404, 'unknown_session', 'The conversation was deleted while it was compacted.');
+  const { group, at } = put;
   log.info('session_compacted', { id: sessionId, covers: group.covers.length, ...(partly.length ? { partly: true } : {}) });
   if (partly.length) {
-    const kept = `The first ${partly.length} message${partly.length === 1 ? '' : 's'} (${written.parts} of ${written.of} parts) were compacted and kept; compacting again carries on from there.`;
-    return { ...refuse(done.status, done.error, `${done.detail ?? ''} ${kept}`.trim()), compaction: group, replaced: group.covers.length };
+    const note = `The first ${partly.length} message${partly.length === 1 ? '' : 's'} (${written.parts} of ${written.of} parts) were compacted and kept; compacting again carries on from there.`;
+    return { ...refuse(done.status, done.error, `${done.detail ?? ''} ${note}`.trim()), compaction: group, replaced: group.covers.length, at };
   }
-  return { ok: true, compaction: group, replaced: group.covers.length };
+  return { ok: true, compaction: group, replaced: group.covers.length, at };
 }
 
 export function chatRoutes(ctx) {
@@ -2346,9 +2387,26 @@ export function chatRoutes(ctx) {
    */
   router.post('/sessions/:id/compact', async (req, res) => {
     const id = typeof req.body?.id === 'string' && req.body.id ? req.body.id : null;
-    const done = await compactStoredSession(ctx, req.params.id, { id });
+    /*
+     * The model to write it with (D489): the panel's Compact names the
+     * conversation's, as it shows it, as `/chat/compact` was sent; left out,
+     * the stored conversation's own.
+     */
+    const { provider, model } = req.body ?? {};
+    if (provider !== undefined && (typeof provider !== 'string' || !provider)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'provider must be a provider name' });
+    }
+    if (model !== undefined && (typeof model !== 'string' || !model || provider === undefined)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'model must be a model name, with its provider' });
+    }
+    const done = await compactStoredSession(ctx, req.params.id, { id, ...(provider ? { provider, model: model ?? null } : {}) });
+    // Stopped or failed partway (D468) with parts kept: answered with the
+    // record they made, and why the rest was not done.
+    if (!done.ok && done.compaction) {
+      return res.json({ compaction: done.compaction, replaced: done.replaced, at: done.at, incomplete: { error: done.error, detail: done.detail } });
+    }
     if (!done.ok) return res.status(done.status).json({ error: done.error, detail: done.detail });
-    res.json({ compaction: done.compaction, replaced: done.replaced });
+    res.json({ compaction: done.compaction, replaced: done.replaced, at: done.at });
   });
 
   /**

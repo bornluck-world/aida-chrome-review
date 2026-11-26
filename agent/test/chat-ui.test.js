@@ -2209,7 +2209,8 @@ test('one click means compact or stop, decided by what is running', () => {
   const compactBody = panelJs.slice(compactFrom, panelJs.indexOf('\n}\n', compactFrom));
   assert.match(compactBody, /const id = newId\('c'\)/);
   assert.match(compactBody, /compactingHere\.set\(sessionId, id\)/);
-  assert.match(compactBody, /MSG\.CHAT_COMPACT,[\s\S]*?\n\s*id,/, 'the request carries it');
+  assert.match(compactBody, /askCompaction\(\{ sessionId, id, provider, model: selectedModel \?\? undefined \}\)/, 'the request carries it');
+  assert.match(panelJs, /send\(MSG\.SESSION_COMPACT, \{ id: sessionId, compactId: id, provider, \.\.\.\(model \? \{ model \} : \{\}\) \}\)/, 'as the compaction\'s name (D489)');
   assert.match(compactBody, /compactingHere\.delete\(sessionId\)/, 'and it is cleared however the request ends');
 });
 
@@ -2223,7 +2224,7 @@ test('a stopped compaction is not reported back as a failure', () => {
   // about the prose rather than about the code.
   assert.match(
     body,
-    /if \(res\.error !== 'compact_stopped'[\s\S]{0,200}?notice\(`Could not compact/,
+    /if \(res\.error !== 'compact_stopped'[\s\S]{0,200}?notice\(res\.error !== 'agent_unreachable' \? `Could not compact/,
     'the notice is inside the guard, not beside it',
   );
 });

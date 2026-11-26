@@ -198,3 +198,44 @@ test("the summary is written with the conversation's model, and the record names
   }).then((r) => r.json());
   assert.equal(unnamed.model, 'sum-1');
 });
+
+test('the panel\'s Compact (D489): the model it names writes the summary, the agent saves it, and nobody need be waiting', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const { provider, seen, release } = summariser({ hold: true });
+  withProvider(agent, provider);
+  const s = conversation(agent, { model: 'sum-1' });
+
+  // Asked as the panel asks, and nobody reads the answer: a panel closed meanwhile.
+  agent.fetch(`/sessions/${s.id}/compact`, { method: 'POST', headers: auth(agent), body: JSON.stringify({ id: 'c-panel', provider: 'sum', model: 'sum-2' }) }).catch(() => {});
+  for (let i = 0; i < 200 && seen.length < 1; i += 1) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(seen[0].model, 'sum-2', 'the model the panel shows, not the stored one');
+  release();
+  for (let i = 0; i < 200 && !(agent.ctx.sessions.get(s.id).compactions ?? []).length; i += 1) await new Promise((r) => setTimeout(r, 10));
+  const record = agent.ctx.sessions.get(s.id);
+  assert.equal(record.compactions.length, 1, 'saved by the agent');
+  assert.deepEqual([record.compactions[0].model, record.compactions[0].summary, record.shortMemory], ['sum-2', 'summary 1', 'summary 1']);
+
+  // Answered with the record and its stamp.
+  agent.ctx.sessions.update(s.id, { messages: [...record.messages, { id: 'm-4', role: 'user', content: 'and hotels' }] });
+  const again = summariser();
+  withProvider(agent, again.provider);
+  const res = await compact(agent, s.id, { id: 'c-two', provider: 'sum' });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.compaction.id, agent.ctx.sessions.get(s.id).compactions[1].id);
+  assert.equal(res.body.at, agent.ctx.sessions.get(s.id).at);
+  assert.equal(res.body.compaction.model, 'sum-1', 'a provider with no model: the provider\'s own');
+
+  for (const [body, detail] of [
+    [{ provider: '' }, 'provider must be a provider name'],
+    [{ provider: 7 }, 'provider must be a provider name'],
+    [{ model: 'sum-2' }, 'model must be a model name, with its provider'],
+    [{ provider: 'sum', model: '' }, 'model must be a model name, with its provider'],
+  ]) {
+    const bad = await compact(agent, s.id, body);
+    assert.deepEqual([bad.status, bad.body.detail], [400, detail], JSON.stringify(body));
+  }
+  agent.ctx.sessions.update(s.id, { messages: [...agent.ctx.sessions.get(s.id).messages, { id: 'm-5', role: 'user', content: 'and cars' }] });
+  const unknown = await compact(agent, s.id, { provider: 'nope' });
+  assert.deepEqual([unknown.status, unknown.body.error], [400, 'unknown_provider']);
+});

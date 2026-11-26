@@ -286,9 +286,9 @@ test("a reply whose record rides on the next line still owns its own line, and t
   assert.deepEqual(turnOwners, ['m-1', 'm-2', 'm-2', 'm-2', 'm-3']);
 });
 
-test('a compaction stopped partway names the live lines its summary holds part of, the same in the panel (D472)', () => {
-  const from = panelJsText.indexOf('function partlyAfter(');
-  const panelPartly = new Function(`${panelJsText.slice(from, panelJsText.indexOf('\n}\n', from) + 2)}\nreturn partlyAfter;`)();
+test('a compaction stopped partway names the live lines its summary holds part of (D472); the agent alone works it out (D489)', () => {
+  assert.equal(panelJsText.includes('function partlyAfter('), false, 'the panel no longer writes the record');
+  assert.equal(panelJsText.includes('function coversUpTo('), false);
   const session = conversations['runs and an empty reply'];
   const tail = session.messages;
   const ends = [];
@@ -306,9 +306,6 @@ test('a compaction stopped partway names the live lines its summary holds part o
   assert.deepEqual(partlyAfter(tail, null, 1, []), []);
   // Only live lines: one no longer in the tail is not named.
   assert.deepEqual(partlyAfter(tail, ['m-1', 'm-gone', 'm-2'], 2, []), ['m-1', 'm-2']);
-  for (const args of [[tail, owners, 1, covers], [tail, owners, 2, ['m-1']], [tail, owners, 3, ['m-1', 'm-2']], [tail, owners, 9, []], [tail, ['m-1', 'm-gone', 'm-2'], 2, []]]) {
-    assert.deepEqual(panelPartly(tail.map((m) => ({ ...m })), ...args.slice(1)), partlyAfter(...args));
-  }
 });
 
 test('a record rides with the line after its reply, so that line is where the reply ends (D468)', () => {

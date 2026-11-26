@@ -1667,37 +1667,6 @@ function forWire(list, { thinking = false, binding = wireBinding(), ends = null,
 }
 
 /**
- * The messages of `tail` a compaction of its first `covered` lines stands for
- * (D468): up to the one the last of them ends with, asides between included.
- * `coversUpTo` in wire.js.
- */
-function coversUpTo(tail, ends, covered) {
-  for (let i = Math.min(covered, ends?.length ?? 0) - 1; i >= 0; i -= 1) {
-    if (!ends[i]) continue;
-    const at = tail.findIndex((m) => m.id === ends[i]);
-    if (at >= 0) return tail.slice(0, at + 1);
-  }
-  return [];
-}
-
-/**
- * The live messages a compaction stopped partway already holds part of
- * (D472): ids on a line its parts reached that `covers` leaves live, in order.
- * `partlyAfter` in wire.js.
- */
-function partlyAfter(tail, owners, reached, covers) {
-  if (!Array.isArray(owners) || !Number.isInteger(reached) || reached < 0) return [];
-  const done = new Set(covers);
-  const live = new Set((tail ?? []).map((m) => m.id));
-  const out = [];
-  for (let i = 0; i <= Math.min(reached, owners.length - 1); i += 1) {
-    const id = owners[i];
-    if (id && live.has(id) && !done.has(id) && !out.includes(id)) out.push(id);
-  }
-  return out;
-}
-
-/**
  * The last question asked, as it is stored (D234).
  *
  * Sent with a turn so the agent can write it down itself. Three fields and no
@@ -7867,7 +7836,7 @@ async function compactChat({ auto = null, fit = null } = {}) {
   // The live portion is what there is to compact. After a compaction the
   // archive is still full and this is empty, which is the difference between
   // "nothing has been said" and "nothing has been said *since*".
-  const { summary: previous, tail } = liveView();
+  const { tail } = liveView();
   // Nothing of the chat since (D394): a scheduled ping's or command's lines
   // alone are nothing to summarise.
   if (!provider || forWire(tail).length === 0 || !session?.id) return false;
@@ -7914,39 +7883,23 @@ async function compactChat({ auto = null, fit = null } = {}) {
   button.title = 'Stop compacting';
   const ticking = setInterval(tick, 1_000);
 
-  // Which message each line sent ends with: stopped or failed partway, the
-  // parts done are kept for the messages they finished (D468).
-  const ends = [];
-  // And whose words each line carries, for the ones it holds only part of (D472).
-  const owners = [];
-  const res = await send(MSG.CHAT_COMPACT, {
-    // Which conversation this is about: the agent locks it while the summary
-    // is written, on every device (D236).
-    sessionId,
-    provider,
-    // On this conversation's model, not on whatever the shared provider points
-    // at: a compaction is a model call made on its behalf.
-    model: selectedModel ?? undefined,
-    // Named, so Stop ends *this* compaction rather than whichever is running.
-    id,
-    // With the reasoning, which is the one reader it is worth the tokens for.
-    // A turn's own working does not go back to the model on every later turn —
-    // it already spent it — but a summariser deciding what a turn was *for*
-    // has nothing else to read it from.
-    messages: forWire(tail, { thinking: true, ends, owners }),
-    // A part that fails, or Stop, keeps the parts done (D468): answered with
-    // their summary and how many of these lines it stands for.
-    keepParts: true,
-    // The working copy rather than the record: what is under Memory is what
-    // this conversation is currently running on, and an edit made there is a
-    // correction the next summary has to inherit. The record keeps what the
-    // model originally wrote, so the two are both available and neither is
-    // guessed at.
-    ...(conversationSummary ? { summary: conversationSummary } : {}),
-  });
+  /*
+   * Saved by the agent (D489).
+   *
+   * The panel used to send its lines up, be answered with the summary and
+   * write the record itself, so a panel closed or cut off while the summary
+   * was written lost it, the model's work and all. Now the agent compacts the
+   * stored conversation and saves the record and the summary, #smf1, itself,
+   * part by part; this panel saves its own lines first, so what is stored is
+   * what is on screen, then applies the record it is answered with.
+   */
+  const res = await settleTranscript()
+    ? await askCompaction({ sessionId, id, provider, model: selectedModel ?? undefined })
+    : { ok: false, error: 'not_saved', detail: 'This conversation could not be saved first, so the agent would not have its latest lines.' };
   clearInterval(ticking);
   compactingHere.delete(sessionId);
   compactParts.delete(sessionId);
+  compactStopsAsked.delete(id);
   if (onScreen()) {
     button.textContent = 'Compact';
     button.title = '';
@@ -7963,80 +7916,41 @@ async function compactChat({ auto = null, fit = null } = {}) {
     // already knows. Saying "Could not compact" would report their own decision
     // back to them as an error.
     if (res.error !== 'compact_stopped' && res.data?.error !== 'compact_stopped') {
-      notice(`Could not compact: ${explainReply(res)}`);
+      notice(res.error !== 'agent_unreachable' ? `Could not compact: ${explainReply(res)}` : COMPACT_LOST_AGENT);
     }
     syncChatBar();
     return false;
   }
 
-  const { summary } = res.data;
-  // Stopped or failed partway (D468): only the messages its finished parts
-  // stand for are covered; the rest stays as it was, for the next compaction.
-  const incomplete = res.data.incomplete ?? null;
-  const covered = incomplete ? coversUpTo(tail, ends, res.data.covered) : tail;
-  if (incomplete && covered.length === 0) {
-    if (incomplete.error !== 'compact_stopped') notice(`Could not compact: ${incomplete.detail ?? incomplete.error}`);
+  const group = res.data?.compaction;
+  if (!group?.id || !Array.isArray(group.covers)) {
+    notice('Could not compact: the agent answered without the record it saved.');
     syncChatBar();
     return false;
   }
-  /*
-   * The record, and it is written before anything acts on it.
-   *
-   * `covers` is the archive's own ids, so this group can still say what it
-   * stands for after those lines have scrolled a thousand messages up — or been
-   * trimmed off the front of a 2,000-message archive entirely, which is exactly
-   * when a summary is the only thing left of them.
-   */
-  const group = {
-    id: newId('k'),
-    at: Date.now(),
-    covers: covered.map((m) => m.id),
-    // Null is the first compaction of this conversation, and it is not the same
-    // as absent: a chain that cannot say where it begins cannot be walked.
-    previous: previous?.id ?? null,
-    summary,
-    provider,
-    ...(res.data.model ? { model: res.data.model } : {}),
-    // How many parts it was written in, and of how many when it stopped
-    // partway, as the agent's own compaction saves them (D434, D472).
-    ...(Number.isInteger(res.data.parts) && (res.data.parts > 1 || incomplete) ? { parts: res.data.parts } : {}),
-    ...(incomplete && Number.isInteger(res.data.of) ? { of: res.data.of } : {}),
-  };
-  // The live messages its summary already holds part of (D472).
-  const overlap = incomplete ? partlyAfter(tail, owners, res.data.reached, group.covers) : [];
-  if (overlap.length) group.partly = overlap;
+  // Stopped or failed partway (D468): the record stands for the messages its
+  // finished parts covered; the rest stays as it was, for the next compaction.
+  const incomplete = res.data.incomplete ?? null;
   // The arrays on screen when this is still the conversation shown — a sync
-  // may have replaced them since it started — and the ones it started with
-  // when it is not.
+  // may have replaced them since it started, and brought this record with
+  // it — and the ones it started with when it is not.
   const target = onScreen() ? { session, messages, compactions } : own;
-  target.compactions.push(group);
+  if (!target.compactions.some((g) => g.id === group.id)) target.compactions.push(group);
   /*
-   * Superseded, not appended.
-   *
-   * This used to concatenate, because the summariser could not see the previous
-   * summary and keeping both was the only way not to lose the first. It can see
-   * it now — it goes up with the transcript — so the new summary stands for the
-   * whole conversation to date, and stacking them would send the same facts
-   * twice in slightly different words.
+   * Superseded, not appended: the new summary stands for the whole
+   * conversation to date. It *is* this session's short-term memory, which the
+   * agent saved with the record.
    */
-  if (onScreen()) conversationSummary = summary;
-  // The summary *is* this session's short-term memory — the same text, kept in
-  // the one place rather than in two that drift. Saved before the transcript,
-  // so a panel closed between the two keeps the summary, which is the right way
-  // round.
-  send(MSG.SESSION_PATCH, { id: sessionId, shortMemory: summary }).then((r) => {
-    if (r.ok) {
-      if (session?.id === sessionId) session = { ...session, ...r.data };
-    } else {
-      notice(`Could not save this conversation's memory: ${explainReply(r)}`);
-    }
-  }).catch((err) => notice(`Could not save this conversation's memory: ${err.message}`));
-  saveTranscript(target);
+  if (onScreen()) {
+    conversationSummary = group.summary;
+    session = { ...session, shortMemory: group.summary };
+  }
   const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
+  const overlap = Array.isArray(group.partly) ? group.partly : [];
   // What a compaction stopped or failed partway says (D468): what was kept,
   // why the rest was not done, and that the next one carries on from there.
   const partly = incomplete
-    ? `Compacted the first ${many} (${res.data.parts} of ${res.data.of ?? '?'} parts) and kept them; ${incomplete.error === 'compact_stopped'
+    ? `Compacted the first ${many} (${group.parts ?? '?'} of ${group.of ?? '?'} parts) and kept them; ${incomplete.error === 'compact_stopped'
       ? 'it was stopped before the rest'
       : `the rest could not be done: ${incomplete.detail ?? incomplete.error}`}. Compacting again carries on from there.${overlap.length
       ? ` The start of ${overlap.length === 1 ? '1 more message is' : `${overlap.length} more messages are`} in the summary too, and is read again then.`
@@ -8060,19 +7974,66 @@ async function compactChat({ auto = null, fit = null } = {}) {
   // Two facts the reader needs: how many lines the summary now stands for, and
   // where it is. Plus, when nobody pressed the button, that the panel did this
   // and what made it.
-  const inParts = Number.isInteger(res.data.parts) && res.data.parts > 1 ? ` in ${res.data.parts} parts` : '';
+  const inParts = Number.isInteger(group.parts) && group.parts > 1 ? ` in ${group.parts} parts` : '';
+  const kept = 'The summary is under Memory as #smf1, where Refine rewrites it; the messages themselves are kept.';
   turn('note', partly
-    ? `${partly} The summary is under Memory, where you can edit it; the messages themselves are kept.`
+    ? `${partly} ${kept}`
     : fit
-    ? `Compacted ${many}${inParts} to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window before sending. The summary is under Memory, where you can edit it; the messages themselves are kept.`
+    ? `Compacted ${many}${inParts} to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window before sending. ${kept}`
     : auto
-      ? `Context reached ${Math.round(auto * 100)}% — compacted ${many}${inParts} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`
-      : `Compacted ${many}${inParts} into a summary. It is under Memory, where you can edit it; the messages themselves are kept.`);
+      ? `Context reached ${Math.round(auto * 100)}% — compacted ${many}${inParts} into a summary. ${kept}`
+      : `Compacted ${many}${inParts} into a summary. ${kept}`);
   renderContextUsage(null);
   if (overviewOpen()) refreshSentBody();
   syncChatBar();
   // Partway is not done: a Send waiting on it still does not go (D467).
   return !incomplete;
+}
+
+/** Said when the line to the agent drops while it compacts (D489). */
+const COMPACT_LOST_AGENT = 'Lost touch with the agent while compacting. What it finishes is saved there and shows here once it is back; '
+  + 'if the agent itself stopped, the parts it finished are kept, and Compact carries on from them.';
+/** How long the panel's Compact waits for a turn the agent is still closing, and how often it asks (D489). */
+const COMPACT_TURN_WAIT_MS = 10_000;
+const COMPACT_TURN_POLL_MS = 500;
+
+/**
+ * Ask the agent to compact the stored conversation (D489), with the model
+ * this panel shows for it. The 70% compaction starts as a turn ends, and the
+ * agent may not have closed that turn yet: a "turn running" is asked again
+ * for up to `COMPACT_TURN_WAIT_MS`, unless Stop is pressed meanwhile.
+ */
+async function askCompaction({ sessionId, id, provider, model }) {
+  const ask = () => send(MSG.SESSION_COMPACT, { id: sessionId, compactId: id, provider, ...(model ? { model } : {}) });
+  let res = await ask();
+  for (let waited = 0; !res.ok && res.error === 'turn_running' && waited < COMPACT_TURN_WAIT_MS; waited += COMPACT_TURN_POLL_MS) {
+    await new Promise((resolve) => setTimeout(resolve, COMPACT_TURN_POLL_MS));
+    if (compactStopsAsked.has(id)) return { ok: false, error: 'compact_stopped' };
+    res = await ask();
+  }
+  return res;
+}
+
+/** How long a compaction waits for this panel's saves already sent (D489). */
+const SAVE_SETTLE_MS = 5_000;
+
+/**
+ * This panel's lines saved now rather than in a moment, and the saves under
+ * way answered (D489): true when the agent has what this panel has.
+ */
+async function settleTranscript() {
+  let ok = true;
+  if (transcriptTimer) {
+    clearTimeout(transcriptTimer);
+    transcriptTimer = null;
+    const target = transcriptWaiting;
+    transcriptWaiting = null;
+    if (target) ok = await flushTranscript(target);
+  }
+  for (let waited = 0; savesInFlight > 0 && waited < SAVE_SETTLE_MS; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return ok !== false && savesInFlight === 0;
 }
 
 /**
@@ -8168,6 +8129,8 @@ const conversationLocked = (id = session?.id) => Boolean(id) && compactingElsewh
  */
 /** Which part a compaction in parts is on, by conversation (D467), from the socket. */
 const compactParts = new Map();
+/** Compactions this panel was asked to stop, by id (D489). */
+const compactStopsAsked = new Set();
 
 function noteCompacting(id, on, progress = null) {
   if (!id) return;
@@ -8371,6 +8334,8 @@ el('chatCompact')?.addEventListener('click', () => {
 async function stopCompacting({ sessionId = null } = {}) {
   const id = ownCompaction();
   if (!id && !sessionId) return;
+  // Heard by a Compact still waiting out a closing turn (D489).
+  if (id) compactStopsAsked.add(id);
   const button = el('chatCompact');
   button.textContent = 'Stopping…';
   button.disabled = true;
@@ -8400,6 +8365,8 @@ let sessionList = [];
 /** A rename is being typed: set by a keystroke in the name box, cleared when it loses focus. */
 let renamingSession = false;
 let transcriptTimer = null;
+/** What the timer above will save (D489). */
+let transcriptWaiting = null;
 
 /** Sessions are the panel's own furniture: never let one failure blank the tab. */
 async function loadSessions({ prefer = null, listed = null, beforeOpen = null } = {}) {
@@ -10450,8 +10417,11 @@ function saveTranscript(own = null) {
   const target = own ?? { session, messages, compactions };
   if (!target.session) return;
   if (transcriptTimer) clearTimeout(transcriptTimer);
+  // Kept beside the timer, so a compaction can save it at once (D489).
+  transcriptWaiting = target;
   transcriptTimer = setTimeout(() => {
     transcriptTimer = null;
+    transcriptWaiting = null;
     flushTranscript(target);
   }, 600);
 }
@@ -10484,7 +10454,7 @@ async function flushTranscript(target) {
      * believe is being written down and is not.
      */
     showError(el('notice'), `This conversation is not being saved: ${explainReply(res)}`, { toggleHidden: true });
-    return;
+    return false;
   }
   // The agent may have named the conversation from its first line, so the
   // picker is re-rendered from what came back rather than from what was sent.
@@ -10498,6 +10468,7 @@ async function flushTranscript(target) {
     row.messageCount = chatCount(target.messages);
   }
   renderSessionPicker();
+  return true;
 }
 
 /* ---------- Chat: the same conversation on two devices (D216) ---------- */
@@ -18636,7 +18607,11 @@ async function compactFromManage(item) {
   showError(el('manageChatNote'), res.ok || stopped ? '' : `Could not compact “${name}”: ${explainReply(res)}`, { toggleHidden: true });
   if (res.ok) {
     const many = res.data?.replaced ?? 0;
-    notice(`Compacted ${many} message${many === 1 ? '' : 's'} in “${name}”. The summary is under its Memory tab.`);
+    // Stopped or failed partway with parts kept (D489): answered with what was kept and why.
+    const partway = res.data?.incomplete;
+    notice(partway
+      ? `Compacted the first ${many} message${many === 1 ? '' : 's'} in “${name}”${partway.error === 'compact_stopped' ? ' before it was stopped' : `: ${partway.detail ?? partway.error}`}`
+      : `Compacted ${many} message${many === 1 ? '' : 's'} in “${name}”. The summary is under its Memory tab.`);
   }
 }
 

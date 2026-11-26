@@ -727,6 +727,29 @@ test('a refused Compact is said above the list; a stopped one is not; Stop ends 
   await stopped.chats()[0].querySelector('.manage-compact').handlers.click();
   assert.equal(stopped.ids.manageChatNote.textContent, '', 'a stop is a decision, not a failure');
 
+  // Parts kept, partway (D489): answered with the record, and said as what it is.
+  for (const [incomplete, said] of [
+    [{ error: 'backend_error', detail: 'Part 2 of 3: overloaded' }, 'Compacted the first 3 messages in “A”: Part 2 of 3: overloaded'],
+    [{ error: 'backend_error' }, 'Compacted the first 3 messages in “A”: backend_error'],
+    [{ error: 'compact_stopped', detail: 'stopped' }, 'Compacted the first 3 messages in “A” before it was stopped'],
+  ]) {
+    const partway = tab({
+      data: { sessions: [chat({ id: 'c-a', title: 'A' })], tasks: [] },
+      replies: { sessionCompact: { ok: true, data: { replaced: 3, compaction: { id: 'k-1' }, incomplete } } },
+    });
+    await partway.api.loadManage();
+    await partway.chats()[0].querySelector('.manage-compact').handlers.click();
+    assert.deepEqual(partway.context.notices, [said]);
+    assert.equal(partway.ids.manageChatNote.textContent, '');
+  }
+  const one = tab({
+    data: { sessions: [chat({ id: 'c-a', title: 'A' })], tasks: [] },
+    replies: { sessionCompact: { ok: true, data: { replaced: 1, incomplete: { error: 'compact_stopped' } } } },
+  });
+  await one.api.loadManage();
+  await one.chats()[0].querySelector('.manage-compact').handlers.click();
+  assert.deepEqual(one.context.notices, ['Compacted the first 1 message in “A” before it was stopped']);
+
   const running = tab({ data: { sessions: [chat({ id: 'c-a', compacting: true })], tasks: [] } });
   await running.api.loadManage();
   await running.chats()[0].querySelector('.manage-compact').handlers.click();

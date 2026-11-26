@@ -242,9 +242,12 @@ test('D468: a part that fails, or a stop partway, keeps the parts done, and the 
   withProvider(agent, provider);
   const s = conversation(agent, 8, 3_000);
   const res = await compact(agent, s.id);
-  // Still the failure it is, saying what was kept.
-  assert.equal(res.status, 502);
-  assert.match(res.body.detail, /^Part 2 of 4: sum-1: sum-1: HTTP 500 overloaded The first 4 messages \(1 of 4 parts\) were compacted and kept; compacting again carries on from there\.$/);
+  // Answered with the record it kept (D489), and why the rest was not done, saying what was kept.
+  assert.equal(res.status, 200);
+  assert.equal(res.body.incomplete.error, 'backend_error');
+  assert.equal(res.body.compaction.id, agent.ctx.sessions.get(s.id).compactions[0].id);
+  assert.deepEqual([res.body.compaction.parts, res.body.compaction.of, res.body.replaced], [1, 4, 4]);
+  assert.match(res.body.incomplete.detail, /^Part 2 of 4: sum-1: sum-1: HTTP 500 overloaded The first 4 messages \(1 of 4 parts\) were compacted and kept; compacting again carries on from there\.$/);
   assert.equal(seen.length, 2, 'no further part asked');
   // The first part's summary, for the first part's messages only.
   const first = askedIn(seen[0].text);
@@ -273,9 +276,13 @@ test('D468: a part that fails, or a stop partway, keeps the parts done, and the 
   const s2 = conversation(agent, 8, 3_000);
   const running = compact(agent, s2.id, { id: 'c-split' });
   for (let i = 0; i < 200 && held.seen.length < 2; i += 1) await new Promise((r) => setTimeout(r, 10));
+  // Saved before the second part is asked (D489): an agent stopped here keeps it.
+  const midway = agent.ctx.sessions.get(s2.id);
+  assert.deepEqual(midway.compactions.map((g) => [g.covers, g.parts, g.of]), [[askedIn(held.seen[0].text), 1, 4]]);
+  assert.equal(midway.shortMemory, 'summary 1');
   await agent.fetch('/chat/compact/stop', { method: 'POST', headers: auth(agent), body: JSON.stringify({ sessionId: s2.id }) });
   const stopped = await running;
-  assert.equal(stopped.body.error, 'compact_stopped');
+  assert.equal(stopped.body.incomplete.error, 'compact_stopped');
   assert.equal(held.seen.length, 2);
   const record3 = agent.ctx.sessions.get(s2.id);
   assert.deepEqual(record3.compactions.map((g) => g.covers), [askedIn(held.seen[0].text)]);
@@ -365,9 +372,9 @@ test('D468: /chat/compact answers the parts done to a caller that keeps them, an
 
 test('D468: the panel keeps the parts done for the lines they finished, and a Send waiting on it still does not go', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends, owners \}\),\n(?:.*\n){2}\s+keepParts: true,/);
-  assert.match(panelJs, /const covered = incomplete \? coversUpTo\(tail, ends, res\.data\.covered\) : tail;/);
-  assert.match(panelJs, /covers: covered\.map\(\(m\) => m\.id\),/);
+  // The agent keeps them and answers with the record (D489); the panel says so.
+  assert.match(panelJs, /const incomplete = res\.data\.incomplete \?\? null;/);
+  assert.match(panelJs, /Compacted the first \$\{many\} \(\$\{group\.parts \?\? '\?'\} of \$\{group\.of \?\? '\?'\} parts\) and kept them;/);
   assert.match(panelJs, /Compacting again carries on from there\./);
   assert.match(panelJs, /return !incomplete;\n\}/);
   const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
@@ -394,11 +401,9 @@ test('D468: the pieces say which message each part finished', () => {
   assert.equal(reachedLine(undefined), -1);
 });
 
-test('D472: the panel saves the parts and the lines it holds part of, as the agent does', () => {
+test('D472: the panel says which lines the record holds part of, from the record the agent saved (D489)', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  assert.match(panelJs, /\.\.\.\(Number\.isInteger\(res\.data\.parts\) && \(res\.data\.parts > 1 \|\| incomplete\) \? \{ parts: res\.data\.parts \} : \{\}\),/);
-  assert.match(panelJs, /\.\.\.\(incomplete && Number\.isInteger\(res\.data\.of\) \? \{ of: res\.data\.of \} : \{\}\),/);
-  assert.match(panelJs, /const overlap = incomplete \? partlyAfter\(tail, owners, res\.data\.reached, group\.covers\) : \[\];\n\s+if \(overlap\.length\) group\.partly = overlap;/);
+  assert.match(panelJs, /const overlap = Array\.isArray\(group\.partly\) \? group\.partly : \[\];/);
   assert.match(panelJs, /The start of \$\{overlap\.length === 1 \? '1 more message is'/);
 });
 
