@@ -18543,9 +18543,72 @@ function manageMatches(query, fields) {
   return words.every((w) => text.includes(w));
 }
 
-/** What a conversation is found by: its title, provider, model and id. */
+/**
+ * What a conversation is found by: its title and id (D504). Its model is
+ * chosen in the Models ticks instead, where every one is listed to pick from.
+ */
 function manageChatFields(item) {
-  return [item.title || 'Untitled conversation', item.provider, item.provider ? providerShown(item.provider) : null, item.model, item.id];
+  return [item.title || 'Untitled conversation', item.id];
+}
+
+/**
+ * Chat List's Models filter (D504): the models unticked, by `manageModelKey`.
+ * Empty shows every model. Cleared with the search on leaving the tab.
+ */
+let manageHiddenModels = new Set();
+
+/** A conversation's model as the filter keys it: provider and model, or '' for none. */
+function manageModelKey(item) {
+  return item?.provider ? `${item.provider}\n${item.model ?? ''}` : '';
+}
+
+function manageModelLabel(key) {
+  if (!key) return 'No model';
+  const [provider, model] = key.split('\n');
+  return model ? `${providerShown(provider)} · ${model}` : providerShown(provider);
+}
+
+/** The ticks: every model the conversations are on, with how many, ticked unless hidden. */
+function renderManageModels(sessions) {
+  const list = el('manageChatModelList');
+  if (!list) return;
+  const counts = new Map();
+  for (const s of sessions) {
+    const key = manageModelKey(s);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const keys = [...counts.keys()].sort((a, b) => manageModelLabel(a).localeCompare(manageModelLabel(b)));
+  list.replaceChildren(...keys.map((key) => {
+    const row = document.createElement('label');
+    row.className = 'manage-model-tick';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !manageHiddenModels.has(key);
+    box.addEventListener('change', () => setManageModelsShown([key], box.checked));
+    const name = document.createElement('span');
+    name.textContent = manageModelLabel(key);
+    const count = document.createElement('span');
+    count.className = 'section-count';
+    count.textContent = String(counts.get(key));
+    row.append(box, name, count);
+    return row;
+  }));
+  if (!keys.length) list.textContent = 'No conversations yet.';
+  const hidden = keys.filter((k) => manageHiddenModels.has(k)).length;
+  const label = el('manageChatModelsLabel');
+  if (label) label.textContent = hidden ? `Models · ${keys.length - hidden} of ${keys.length}` : 'Models';
+  el('manageChatModels')?.classList.toggle('is-filtered', hidden > 0);
+}
+
+/** Tick or untick models, then draw the list again. */
+function setManageModelsShown(keys, shown) {
+  const next = new Set(manageHiddenModels);
+  for (const key of keys) {
+    if (shown) next.delete(key);
+    else next.add(key);
+  }
+  manageHiddenModels = next;
+  renderManage();
 }
 
 /** What a task is found by: `#tN`, what it does, its conversation, its kind and schedule. */
@@ -19017,18 +19080,25 @@ function renderManage() {
   const sessions = manageData.sessions ?? [];
   const tasks = manageData.tasks ?? [];
   const chats = el('manageChatList');
-  const found = manageChatOrder(sessions).filter((s) => manageMatches(manageSearch.chats, manageChatFields(s)));
+  const found = manageChatOrder(sessions)
+    .filter((s) => !manageHiddenModels.has(manageModelKey(s)) && manageMatches(manageSearch.chats, manageChatFields(s)));
+  const filtered = Boolean(manageSearch.chats.trim()) || sessions.some((s) => manageHiddenModels.has(manageModelKey(s)));
+  renderManageModels(sessions);
   if (chats && heldModelCell()) manageRedrawWaiting = true;
   else if (chats) {
     manageRedrawWaiting = false;
     if (chats.classList.contains('has-error')) showError(chats, '');
     chats.replaceChildren(...found.map(manageChatRow));
     if (!sessions.length) chats.textContent = 'No conversations yet.';
-    else if (!found.length) chats.textContent = `No conversation matches “${manageSearch.chats.trim()}”.`;
+    else if (!found.length) {
+      chats.textContent = manageSearch.chats.trim()
+        ? `No conversation matches “${manageSearch.chats.trim()}”${filtered && manageHiddenModels.size ? ' on the models ticked' : ''}.`
+        : 'No conversation on the models ticked.';
+    }
     tickIdleCountdowns();
   }
   const running = sessions.filter((s) => s.running === true).length;
-  if (el('manageChatCount')) el('manageChatCount').textContent = `${manageShown(found.length, sessions.length, manageSearch.chats)}${running ? ` · ${running} running` : ''}`;
+  if (el('manageChatCount')) el('manageChatCount').textContent = `${manageShown(found.length, sessions.length, filtered ? 'filtered' : '')}${running ? ` · ${running} running` : ''}`;
 
   const queue = manageTaskView === 'queue';
   const numbers = manageTaskNumbers(tasks);
@@ -19102,7 +19172,13 @@ function clearManageSearch(list) {
   const box = el(MANAGE_SEARCH_BOXES[list]);
   const typed = Boolean(manageSearch[list]) || Boolean(box?.value);
   if (box) box.value = '';
-  if (!typed) return;
+  // Chat List's Models ticks go with its search (D504).
+  const ticked = list === 'chats' && manageHiddenModels.size > 0;
+  if (list === 'chats') {
+    manageHiddenModels = new Set();
+    el('manageChatModels')?.removeAttribute?.('open');
+  }
+  if (!typed && !ticked) return;
   manageSearch = { ...manageSearch, [list]: '' };
   if (list === 'memory') renderManageMemory();
   else if (list === 'files') renderManageFiles();
@@ -20396,6 +20472,8 @@ async function refreshManageList(button, load) {
 for (const [id, load] of [['manageChatRefresh', () => loadManage()], ['manageTaskRefresh', () => loadManage()], ['manageFileRefresh', () => loadManageFileView()], ['manageMemoryRefresh', () => loadManageMemory()], ['manageImageRefresh', () => loadManageImages()]]) {
   el(id)?.addEventListener('click', (e) => refreshManageList(e.currentTarget, load));
 }
+el('manageChatModelsAll')?.addEventListener('click', () => setManageModelsShown([...manageHiddenModels], true));
+el('manageChatModelsNone')?.addEventListener('click', () => setManageModelsShown((manageData.sessions ?? []).map(manageModelKey), false));
 for (const [id, list] of [['manageChatSearch', 'chats'], ['manageTaskSearch', 'tasks'], ['manageFileSearch', 'files'], ['manageMemorySearch', 'memory'], ['manageImageSearch', 'images']]) {
   el(id)?.addEventListener('input', (e) => {
     manageSearch = { ...manageSearch, [list]: e.target.value };

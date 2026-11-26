@@ -52,7 +52,7 @@ function makeDocument() {
 
 const LIFTED = [
   'countdownClock', 'compactDueOf', 'idleCountdownText', 'idleCountdownSpan', 'tickIdleCountdowns',
-  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageSpentLine', 'manageChatRow', 'manageTaskRow',
+  'firedLabel', 'taskOrderKey', 'readTaskOrder', 'orderedTasks', 'manageMatches', 'manageChatFields', 'manageModelKey', 'manageModelLabel', 'renderManageModels', 'setManageModelsShown', 'manageTaskFields', 'manageShown', 'manageTaskNumbers', 'lastChatAt', 'manageChatOrder', 'manageQueue', 'manageByChat', 'manageGrouped', 'manageGroupHead', 'manageCount', 'manageChip', 'manageCompactTitle', 'manageSpentLine', 'manageChatRow', 'manageTaskRow',
   'modelTitle', 'providerShown', 'chosenText', 'hoverTitle', 'heldModelCell', 'holdWhileUsed',
   'effortOptionsFor', 'cacheHourOffered', 'manageModelPick', 'saveManageModel', 'compactFromManage',
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
@@ -90,7 +90,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     'manageFileList', 'manageFileCount', 'manageFileNote',
     'manageFileTitle', 'manageFileCaption', 'manageFilesUploads', 'manageFilesDownloads', 'manageFileSearch',
     'manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageChatsPanel', 'manageTasksPanel', 'manageFilesPanel',
-    'manageChatSearch', 'manageTaskSearch',
+    'manageChatSearch', 'manageTaskSearch', 'manageChatModels', 'manageChatModelsLabel', 'manageChatModelList',
   ]) ids[id] = document.createElement('div');
   ids.sessionDeleteConfirm.hidden = true;
   const sent = [];
@@ -160,6 +160,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
     let manageTimer = null;
     const MANAGE_POLL_MS = 30000;
     let manageSearch = { chats: '', tasks: '', files: '' };
+    let manageHiddenModels = new Set();
     let manageSection = 'chats';
     let manageFiles = { files: [], totalBytes: 0 };
     let manageFileView = 'uploads';
@@ -187,6 +188,7 @@ function tab({ data = { sessions: [], tasks: [] }, uploads = { files: [], totalB
       get files() { return manageFiles; },
       get fileView() { return manageFileView; },
       get search() { return manageSearch; },
+      get hiddenModels() { return manageHiddenModels; },
       get sessionList() { return sessionList; },
       get deleteTarget() { return deleteTarget; },
     })`;
@@ -409,6 +411,60 @@ test('#tN follows the order dragged in the Scheduler tab, as that tab numbers it
   assert.deepEqual(t.tasks().map((r) => [r.dataset.task, number(r)]), [['t-1', '#t2'], ['t-2', '#t3'], ['t-3', '#t1']], 'the same numbers in Queue');
 });
 
+test('Chat List’s Models ticks (D504): every model with its count; unticked hides it, with the search; All, None; cleared on leaving the tab', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', title: 'Release notes', provider: 'claude', model: 'opus' }),
+        chat({ id: 'c-b', title: 'Billing bug', provider: 'claude', model: 'opus' }),
+        chat({ id: 'c-c', title: 'Billing plan', provider: 'api', model: 'plain' }),
+        chat({ id: 'c-d', title: 'Empty', provider: null, model: null }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const ticks = () => t.ids.manageChatModelList.children.map((row) => [row.children[1].textContent, row.children[0].checked, row.children[2].textContent]);
+  assert.deepEqual(ticks().map(([, on, n]) => [on, n]).sort(), [[true, '1'], [true, '1'], [true, '2']], 'every model ticked, with its count');
+  assert.ok(ticks().some(([name]) => name === 'No model'));
+  assert.equal(t.ids.manageChatModelsLabel.textContent, 'Models');
+  assert.equal(t.ids.manageChatCount.textContent, '4');
+
+  // Untick claude · opus: its two go, the count says so, the label too.
+  const opus = t.ids.manageChatModelList.children.find((row) => row.children[2].textContent === '2');
+  opus.children[0].checked = false;
+  opus.children[0].handlers.change();
+  assert.deepEqual(t.chats().map((r) => r.dataset.session).sort(), ['c-c', 'c-d']);
+  assert.equal(t.ids.manageChatCount.textContent, '2 of 4');
+  assert.equal(t.ids.manageChatModelsLabel.textContent, 'Models · 2 of 3');
+  assert.ok(t.ids.manageChatModels.classList.contains('is-filtered'));
+
+  // With the search: both must hold.
+  t.api.search = { chats: 'billing', tasks: '' };
+  t.api.renderManage();
+  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-c']);
+  t.api.search = { chats: 'release', tasks: '' };
+  t.api.renderManage();
+  assert.match(t.ids.manageChatList.textContent, /No conversation matches “release” on the models ticked\./);
+
+  // None, then All.
+  t.api.search = { chats: '', tasks: '' };
+  t.api.setManageModelsShown(['claude\nopus', 'api\nplain', ''], false);
+  assert.equal(t.chats().length, 0);
+  assert.equal(t.ids.manageChatList.textContent, 'No conversation on the models ticked.');
+  t.api.setManageModelsShown([...t.api.hiddenModels], true);
+  assert.equal(t.chats().length, 4);
+
+  // Leaving the tab clears the ticks, as it clears the search.
+  t.api.setManageModelsShown(['api\nplain'], false);
+  assert.equal(t.chats().length, 3);
+  t.api.clearManageSearch('chats');
+  assert.equal(t.api.hiddenModels.size, 0);
+  assert.equal(t.chats().length, 4);
+  assert.match(panelHtml, /id="manageChatSearch" placeholder="Search title or id"/);
+  assert.match(panelJs, /el\('manageChatModelsNone'\)\?\.addEventListener\('click', \(\) => setManageModelsShown\(\(manageData\.sessions \?\? \[\]\)\.map\(manageModelKey\), false\)\);/);
+});
+
 test('both lists are searchable: every word typed, any case, any order; the count says how many of all', async () => {
   const t = tab({
     data: {
@@ -424,10 +480,13 @@ test('both lists are searchable: every word typed, any case, any order; the coun
     },
   });
   await t.api.loadManage();
-  t.api.search = { chats: 'OPUS billing', tasks: '' };
+  t.api.search = { chats: 'C-B billing', tasks: '' };
   t.api.renderManage();
-  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-b'], 'model and title, words in any order');
+  assert.deepEqual(t.chats().map((r) => r.dataset.session), ['c-b'], 'id and title, words in any order');
   assert.equal(t.ids.manageChatCount.textContent, '1 of 2');
+  t.api.search = { chats: 'opus', tasks: '' };
+  t.api.renderManage();
+  assert.equal(t.chats().length, 0, 'not by model: that is the Models ticks (D504)');
   t.api.search = { chats: 'nothing like it', tasks: 'robocopy' };
   t.api.renderManage();
   assert.equal(t.chats().length, 0);

@@ -89,6 +89,10 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### Chat List: search by title and id, models by ticks — 2026-11-27
+
+Settled in [D504](SUMMARIZE.md#d504).
+
 ### An app's DevTools over the LAN and Tailscale — 2026-11-27
 
 Settled in [D503](SUMMARIZE.md#d503). `/electron/<port>` lists an app's

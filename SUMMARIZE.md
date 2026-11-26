@@ -500,6 +500,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D501](#d501) | Renew on an OpenRouter chat (its key, or an API endpoint at `openrouter.ai`) gives it a new `session_id`, kept as `routerSessionId`; until then the conversation's id is sent, as before | 2026-11-27 |
 | [D502](#d502) | Headers updated to the 2026-11-27 Windows captures: Claude Code `2.1.332` (`agent-sdk/0.3.332`, billing `cc_version=2.1.332.caf`, `authUserAgent` `axios/1.15.2`), Antigravity CLI `1.5.18` (`cl=1030252320`, `.gemini/bin/agy.exe` added to Windows `cliPaths`); Codex `0.171.0-alpha.13.2` / `26.1120.50957` and Antigravity IDE `hub/2.35.2` kept | 2026-11-27 |
 | [D503](#d503) | `/electron/<port>`: an app started with `--remote-debugging-port` (Antigravity, VS Code, Chrome) lists its windows with Open DevTools, served by the agent from the app's own DevTools and its socket passed through, so a browser on the LAN or Tailscale signed in to the web panel can debug it. Only ports added in Manage → Debug ports, on this PC | 2026-11-27 |
+| [D504](#d504) | Manage → Chat List's search finds by title and id only; the models are chosen with **Models**, a tick list of every model the conversations are on with how many each, All and None, cleared with the search on leaving the tab | 2026-11-27 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28081,3 +28082,31 @@ Checked:
   alone, `sessions.test.js` and `sub-swap.test.js` failed before. With
   `AIDA_RELAY_ENABLED` set in the shell, three relay and config tests also
   fail, the same without this change.
+
+## D504
+
+**Chat List: search by title and id, models by ticks.** 2026-11-27.
+
+Asked: search by title and id is enough; the model is a filter with ticks.
+
+- **Search** (`manageChatFields`): the title and the id. It matched the
+  provider and the model too, so a word like "opus" pulled in every
+  conversation on it.
+- **Models**, beside the search (`<details id="manageChatModels">`): every
+  model the conversations are on, as "provider · model" or "No model", each
+  ticked, with how many conversations; **All** and **None** at the top.
+  Unticking hides that model's conversations (`manageHiddenModels`, keyed by
+  provider and model). Search and ticks both hold. The count reads "N of M"
+  while either narrows the list, the button "Models · 2 of 3" and in the
+  accent colour while any is unticked, and an empty list says which stopped
+  it.
+- **Cleared on leaving the tab**, with the search (`clearManageSearch`,
+  D412), the menu closed.
+
+Checked:
+- `manage-ui.test.js`: the ticks list each model with its count, ticked;
+  unticking hides its conversations, the count and the label say so; with
+  the search both hold; None empties the list and says why, All brings all
+  back; leaving the tab clears them. The search test now finds by id and
+  title, and no longer by model.
+- Not tried live.

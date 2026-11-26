@@ -1412,7 +1412,20 @@
           <button type="button" class="icon-button manage-refresh" id="manageChatRefresh" title="Read the conversations again">Refresh</button>
         </div>
         <span class="models-caption">Running first, then the most recent chat. A chip opens the conversation on that tab. A model, effort or cache change is saved at once. Compact summarises a conversation without opening it.</span>
-        <input type="search" class="manage-search" id="manageChatSearch" placeholder="Search title, model or id" aria-label="Search conversations" spellcheck="false" autocomplete="off" />
+        <!-- Search finds by title and id; the models are ticked in Models (D504). -->
+        <div class="manage-search-row">
+          <input type="search" class="manage-search" id="manageChatSearch" placeholder="Search title or id" aria-label="Search conversations by title or id" spellcheck="false" autocomplete="off" />
+          <details class="manage-models" id="manageChatModels">
+            <summary id="manageChatModelsLabel" title="Show only the conversations on the models ticked">Models</summary>
+            <div class="manage-models-menu">
+              <div class="manage-models-all">
+                <button type="button" class="linky" id="manageChatModelsAll">All</button>
+                <button type="button" class="linky" id="manageChatModelsNone">None</button>
+              </div>
+              <div class="manage-models-list" id="manageChatModelList"></div>
+            </div>
+          </details>
+        </div>
         <p class="task-error" id="manageChatNote" hidden></p>
         <div class="section-list" id="manageChatList"></div>
       </section>
