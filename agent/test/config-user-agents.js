@@ -35,9 +35,12 @@ export function clientPattern(id) {
   return new RegExp(`^${escape(clientOf(configUserAgent(id)))}/\\d`);
 }
 
-/** A whole header of that client: `^codex_vscode/1.2.3 (…)`, whatever follows. */
+/**
+ * A whole header of that client: `^codex_vscode/1.2.3 (…)`, whatever follows.
+ * The version may carry a pre-release, as Codex's does (`0.171.0-alpha.13.2`).
+ */
 export function wellFormedPattern(id) {
-  return new RegExp(`^${escape(clientOf(configUserAgent(id)))}/\\d+\\.\\d+\\.\\d+ \\(.+\\)`);
+  return new RegExp(`^${escape(clientOf(configUserAgent(id)))}/\\d+\\.\\d+\\.\\d+(?:-[\\w.]+)? \\(.+\\)`);
 }
 
 /**

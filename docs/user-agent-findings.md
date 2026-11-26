@@ -1,5 +1,151 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## Latest capture: 2026-11-26 — macOS: Claude Code 2.1.330, Codex 0.171.0-alpha.13.2, Antigravity `hub/2.35.2`
+
+The first captures on a Mac (Darwin x86_64, macOS 15.7.9, VS Code 1.148.0), run under the plan below. The versions were then applied to `config.json`, the compiled floors and the tests (D494; see *What was applied* at the end). The stored records were not touched: Refresh writes them.
+
+### How it was captured
+- **Tool:** `proxy/capture.mjs` with mitmproxy 11.0.2 on Python 3.10.9 (`.aida/proxy-venv`). This Mac's default `python3` is 3.7.9, which can only install mitmproxy 5.3.0, so the venv was rebuilt with `python3.10`.
+- **CA on macOS:** `capture.mjs` gained a darwin branch. It trusts the CA in the login keychain, user domain (`security add-trusted-cert -r trustRoot -k login.keychain-db`), and removes it by SHA-1 with its trust setting (`security delete-certificate -Z <sha1> -t`). macOS asks for the account password at both steps.
+- **Redirector:** local mode needs the "Mitmproxy Redirector" network extension. It sat in `[activated waiting for user]` and intercepted nothing until it was switched on in *System Settings → General → Login Items & Extensions*.
+- **Captures,** all `--redact`, so no `flows.mitm`:
+  1. `capture-20261126-113301`: `--app claude --app codex --app "Code Helper (Plugin)"`, Anthropic and OpenAI hosts. One "hi" in Claude Code.
+  2. `capture-20261126-113902`: `--app codex --app "Code Helper (Plugin)" --app agy --app "Antigravity IDE Helper (Plugin)"`, `chatgpt|openai|cloudcode-pa` hosts. VS Code and the Antigravity IDE were quit, `agy` and `codex` killed, and both apps relaunched with `capture.mjs run --detach`. One "hi" in Codex and one in an Antigravity chat. It was stopped automatically 15 s after both had been seen.
+- **Who trusted the keychain CA:** the running `claude` did. The running `codex` and the IDE's `agy` server did not: `chatgpt.com`, `chat.openai.com` and `daily-cloudcode-pa.googleapis.com` were passed through until those two were restarted with `SSL_CERT_FILE` and `NODE_EXTRA_CA_CERTS` from `capture.mjs run`.
+- **Cleanup:** each capture stopped, 0 mitmproxy certificates left in the login keychain, no `mitmdump` left. `stop` does not end the capture's watchdog process; those were killed by hand. Both apps were then quit and reopened normally.
+- **Files kept**, in `aida-temp-script/conversation-c-mwxdmawj-iflk/`: `capture-20261126-113301/capture.log` (Claude) and `capture-20261126-113902/capture.log` (Codex and Antigravity). Credential headers are masked, but the bodies hold the prompts and replies. Do not commit them.
+
+### Claude Code 2.1.330 (`claude` program, `api.anthropic.com`)
+| Request | `User-Agent` |
+| --- | --- |
+| `POST /v1/messages` (×2, both 200) | `claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)` |
+| `POST /api/event_logging/v2/batch` | `claude-code/2.1.330` |
+
+- **Billing line:** the first text block of `system` on both `/v1/messages` requests: `x-anthropic-billing-header: cc_version=2.1.330.047; cc_entrypoint=claude-vscode;`. The suffix changed from `.81d` (2.1.323) to `.047`, so it does not follow from the version.
+  - **The rest of the line is per request:** `cch=…; cc_prev_req=…; cc_prompt_id=…; cc_turn_origin=…; cc_prompt_index=…; cc_turn_index=…;`. The values were not read. The first four were seen on 2026-09-24, and `cc_prompt_index` and `cc_turn_index` are new. Like the others, they name one request, so only the prefix up to `cc_entrypoint` belongs in the config.
+- **The extension auto-updated to 2.1.332 within the hour.** The deriver reads the installed version, so a machine with the extension says `2.1.332`. The config and the compiled floor hold the captured `2.1.330`.
+- **No platform in the header,** so the Mac string is the Windows string.
+- **The SDK version follows the extension:** `0.3.330`.
+- **`anthropic-beta`,** 20 entries: `claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, context-management-2025-06-27, prompt-caching-scope-2026-01-05, per-turn-control-2026-07-01, mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, advisor-tool-2026-03-01, thinking-token-count-2026-05-13, advanced-tool-use-2025-11-20, mid-conversation-system-clear-at-2026-08-21, effort-2025-11-24, dangerous-tool-use-2026-09-03, thinking-binding-controls-2026-08-01, thinking-display-updates-2026-08-18, afk-mode-2026-01-31, extended-cache-ttl-2025-04-11, cache-diagnosis-2026-04-07, message-threads-2026-08-12`. Also `anthropic-version: 2023-06-01` and `x-app: cli`.
+- **Cache:** `ttl: "1h"` on the breakpoints. The second call read 36,442 tokens and wrote 1,947 (`ephemeral_1h_input_tokens`). Model `claude-opus-5-5`.
+- **Not seen:** `/api/oauth/profile`, `/api/oauth/usage` and `bootstrap`. The session was already signed in. `authUserAgent` (`axios/1.15.2`) is not reconfirmed.
+
+### Codex: extension 26.1120.50957, bundled `codex` 0.171.0-alpha.13.2 (`chatgpt.com`)
+| Request | `User-Agent` |
+| --- | --- |
+| `GET /backend-api/codex/models?client_version=0.171.0` | `codex_vscode/0.171.0-alpha.13.2 (Mac OS 15.7.9; x86_64) unknown (VS Code; 26.1120.50957)` (1 of 2) |
+| `GET /backend-api/codex/responses` (the turn; model `gpt-6-luna`) | `codex_vscode/0.171.0-alpha.13.2 (Mac OS 15.7.9; x86_64) Apple_Terminal/455.1 (VS Code; 26.1120.50957)` |
+| `codex/models` (other), `analytics-events`, `wham/accounts/check` | the same `Apple_Terminal/455.1` form |
+| `ps/plugins/installed` | the same, without ` (VS Code; …)` |
+| `ps/mcp` | `codex-mcp-client/0.171.0-alpha.13.2` |
+| `wham/usage`, `wham/accounts/check`, `accounts/check` (the webview) | VS Code's Electron browser string, `… Code/1.148.0 Chrome/150.0.7871.250 Electron/43.8.10 …` |
+
+- **The OS segment on Mac is `Mac OS 15.7.9; x86_64`,** where Windows sends `Windows 10.0.19045; x86_64`.
+- **AIDA's deriver got the Mac number wrong.** It used `os.release()`, the Darwin kernel's `24.6.0`, where the client sends the macOS version `15.7.9` (read from `SystemVersion.plist`). It was fixed with the header update (D494).
+- **`Apple_Terminal/455.1` is an artifact of this capture.** It is the terminal segment, filled from the environment because VS Code was relaunched from a shell. The one request from before the relaunch, and every Windows capture, has `unknown` there. A normally opened VS Code sends `unknown`; that is the value to use.
+- **`originator: codex_vscode`** on 29 requests. `version: 0.171.0-alpha.13.2` on 3.
+- **`/codex/responses` was a `GET`** again, as on 2026-09-11 and 2026-09-24, so probably a WebSocket.
+- **Compared with `config.json`:** `0.169.0-alpha.11.1` → `0.171.0-alpha.13.2`, `26.1111.21308` → `26.1120.50957`, and the platform segment as above.
+
+### Antigravity IDE 2.8.0 (`agy` server and plugin host, `daily-cloudcode-pa.googleapis.com`)
+Every call carried one header:
+
+`antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=amd64; cl=1030252320)`
+
+This covered `streamGenerateContent` (×2), `loadCodeAssist` (×3), `fetchUserInfo` (×2), `fetchAvailableModels`, `listExperiments`, `retrieveUserQuotaSummary` and `cascadeNuxes`.
+- **Still `hub`,** and the IDE's own version (`ideVersion` 2.8.0) is again not the number sent.
+- **`hub` and `cl` both moved:** `2.31.2` → `2.35.2` and `1020628950` → `1030252320`. Neither is in a file read so far, so this still comes only from the wire.
+- **`os_type=darwin`, `arch=amd64`** on this Intel Mac. Whether Apple silicon sends `arm64` is unknown.
+- **No `host_path`** on any call this time, `cascadeNuxes` included. On 2026-11-14 that call carried `host_path=vscode/0.0.1`.
+- **No `x-goog-api-client`,** as on 2026-11-14.
+- **Model-list body:** `"project": "aicode-consumers"`, as AIDA sends since D406.
+
+### Not captured
+- **`agy` CLI 1.5.18** (`antigravity-cli`). The one `agy -p` turn ran before the redirector was enabled, and the next one was passed through. Its header, `cli/1.5.18`, and its `cl=` are still unknown.
+
+### Against `config.json` before the update
+| Sub | `config.json` before | Captured on this Mac |
+| --- | --- | --- |
+| `claude.userAgent` | `claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)` | `claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)` |
+| `claude.billingHeader` | `… cc_version=2.1.323.81d; cc_entrypoint=claude-vscode;` | `… cc_version=2.1.330.047; cc_entrypoint=claude-vscode;` |
+| `codex.userAgent` | `codex_vscode/0.169.0-alpha.11.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1111.21308)` | `codex_vscode/0.171.0-alpha.13.2 (Mac OS 15.7.9; x86_64) unknown (VS Code; 26.1120.50957)` |
+| `antigravity.userAgent` | `antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)` | `antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=amd64; cl=1030252320)` |
+| `antigravity-cli.userAgent` | `antigravity/cli/1.5.8 (…; os_type=windows; …)` | not captured |
+
+`config.json` is shared with Windows machines. Pasting the Mac strings there would make a Windows machine claim `darwin` and `Mac OS` (D183). The versions (`2.1.330`, `.047`, `0.171.0-alpha.13.2`, `26.1120.50957`, `hub/2.35.2`, `cl=1030252320`) are platform-free. The platform words belong to the derivers.
+
+### What was applied (D494)
+- **`config.json`,** with the captured versions and the platform words it already had (Windows), as the tests require (`configUserAgent('antigravity')` equals the `win32` derivation):
+  - `claude.userAgent`: `claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)`
+  - `claude.billingHeader`: `x-anthropic-billing-header: cc_version=2.1.330.047; cc_entrypoint=claude-vscode;`
+  - `codex.userAgent`: `codex_vscode/0.171.0-alpha.13.2 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1120.50957)`
+  - `antigravity.userAgent`: `antigravity/hub/2.35.2 (aidev_client; os_type=windows; arch=amd64; cl=1030252320)`
+  - `antigravity-cli` and `claude.authUserAgent`: unchanged, as neither was captured.
+- **Compiled floors:**
+  - `HUB_VERSION` `2.35.2` and `HUB_BUILD` `1030252320` (`antigravity/constants.js`).
+  - `FALLBACK` Claude `2.1.330` and Codex `0.171.0-alpha.13.2`, and the Claude fallback header (`extension-version.js`).
+  - `CLAUDE_BILLING_HEADER` `.047` (`providers/claude.js`).
+- **The Codex deriver on a Mac** now reads the macOS version from `/System/Library/CoreServices/SystemVersion.plist` (`osVersion`), so this Mac derives `(Mac OS 15.7.9; x86_64)`, as captured. Windows and Linux keep `os.release()`.
+- **What a machine sends:** the stored record if it has one; otherwise `config.json`; Refresh re-derives the record with this machine's platform. On this Mac the IDE derives `os_type=darwin; arch=amd64`, and Codex derives `Mac OS 15.7.9`.
+- **Still to do** (plan step 5): restart the agent, press Refresh on each sub, and make one live call each. Then capture `agy` 1.5.18 for `antigravity-cli`.
+
+---
+
+## Plan: refresh the headers from the installed clients — 2026-11-26 (steps 1–4 and 6 done for Claude, Codex and the IDE; step 5 and the `agy` CLI open)
+
+Goal: make the `User-Agent` AIDA sends match the Claude Code and Codex VS Code extensions and the Antigravity IDE and `agy`, as installed now. This part is a plan only. Nothing below has been run or changed, and the "Installed now" numbers are read from this Mac's files, not from the wire.
+
+### Where it stands
+
+`config.subs` (the fallback in `user-agent.js`'s order: stored record, then config, then installed client, then compiled floor) against what is installed on this Mac (Darwin x86_64, macOS 15.7.9, VS Code 1.148.0):
+
+| Sub | `config.json` now | Installed now | Gap |
+| --- | --- | --- | --- |
+| `claude` | `claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)`, billing `cc_version=2.1.323.81d` | extension `anthropic.claude-code` 2.1.330 | 7 patch versions behind; SDK version assumed to track the extension (`0.3.330`), not read yet |
+| `codex` | `codex_vscode/0.169.0-alpha.11.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1111.21308)` | extension `openai.chatgpt` 26.1120.50957, bundled `codex` 0.171.0-alpha.13.2 | client, extension and OS segments all differ |
+| `antigravity` (IDE) | `antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)` | `Antigravity IDE.app` `ideVersion` 2.8.0 | the `hub` name and `2.31.2` came from the wire (2026-11-14); `2.8.0` is not the number sent |
+| `antigravity-cli` | `antigravity/cli/1.5.8 (…; os_type=windows; arch=amd64; auth_method=consumer)` | `~/.gemini/bin/agy` 1.5.18 | version behind; `cl=` unknown for 1.5.18, so none is sent |
+
+Two things in the config are Windows-only: `os_type=windows` and `Windows 10.0.19045`. They were captured on Windows, and the doc says Mac and Linux formats are unverified.
+
+### Rules that shape the plan
+
+- **A header is only trusted from the wire.** The IDE's own version (`2.8.0`) is not what it sends (`hub/2.31.2`), and `agy`'s `cl=` build is in no file we can read. So a version read from disk is a guess until a capture agrees.
+- **A stored record outranks `config.json`.** Editing config alone changes nothing for an account that already has `.aida/subs/<id>.json`. Sign-in or Refresh re-derives the record from the installed client. A running agent needs a restart to load source changes.
+- **Capture first, change second.** `CAPTURE` is `node <repo>/proxy/capture.mjs`. Always `--redact`, scoped to the app and to the vendor host, then `stop`, and confirm the CA is out of the trust store.
+
+### Steps
+
+1. **Baseline (read-only, no capture).**
+   - Record the installed versions above, and how each is read: `package.json` for the two extensions, `codex-package.json` for the bundled Codex, `agy.version.json` / `agy --version`, `product.json` for the IDE.
+   - Read `agent/src/subs/extension-version.js` and `agent/test/captured-user-agents.test.js` to see which of them are derived and which are pinned by a test.
+2. **Capture each client on this Mac.** One capture per client, so each log answers one question.
+   - Claude Code: `CAPTURE start --app Code.exe`-style process name for the Mac's VS Code helpers, `--hosts "anthropic\.com" --redact --for 10m`. Send one message. Read only the `User-Agent` of `POST /v1/messages`, `GET /api/oauth/usage`, `/api/claude_cli/bootstrap`, plus the `system[0]` billing line.
+   - Codex: same shape with `--hosts "chatgpt\.com"`. Read the `User-Agent` of `/backend-api/codex/models`. Open question: whether the OS segment on Mac reads `Mac OS 15.7.9; x86_64` or something else — this is exactly what the capture is for.
+   - Antigravity IDE: `--hosts 'cloudcode-pa\.googleapis\.com'`, quit nothing, open a chat. Read `fetchAvailableModels`, `loadCodeAssist` and `streamGenerateContent` headers: client name, version, `cl=`, `os_type`, `arch`, and whether `host_path` or `x-goog-api-client` is back.
+   - `agy` CLI 1.5.18: `agy -p "Reply with the single word: ok"` under the same capture. Read the version, `cl=` and `auth_method`.
+   - Process names on macOS differ from the Windows `.exe` names used in earlier captures; list them with `ps` before the first `start`, and say if `--app` cannot be matched.
+3. **Compare** each captured header with the config value and the derived value. Make a table like the 2026-11-14 one. Note any client whose header does not follow the installed version (the IDE case).
+4. **Apply, only what the wire showed.**
+   - `config.json` `subs.*.userAgent` (and `claude.billingHeader`, `claude.authUserAgent`) get the captured strings. Keep `os_type`, `arch` and the OS segment as captured on the Mac, and say so, since the config used by a Windows machine would then claim the wrong platform. If one config must serve both, leave the platform words to the derivers and set only the version parts.
+   - If a deriver is wrong on Mac (platform word, VS Code version, `cl=` table in `antigravity/cli.js` / `constants.js`), change that code and add the captured string to `captured-user-agents.test.js`.
+   - Do not touch `.aida/subs/*.json` by hand; use Refresh.
+5. **Verify.**
+   - Run `captured-user-agents.test.js` and `sub-user-agent.test.js`.
+   - Restart the agent, press Refresh on each of the four subs, and read the stored record for the new string.
+   - Live check, one cheap call each, printing only status and counts: Claude `POST /v1/messages`, Codex `/models`, Antigravity IDE and CLI `fetchAvailableModels`. A 403 here is the header, not the token (D183).
+6. **Document.** Add a dated "Latest capture" section above this one with the real captured strings, the platform each came from, what the live calls returned, and where capture files were deleted.
+
+### Risks and open points
+
+- **No `claude`, `codex` or `agy` on PATH here.** The extensions' bundled binaries and `~/.gemini/bin/agy` are the only copies, so versions are read from files, not from `--version`, except `agy`.
+- **The Antigravity header is the one most likely to move without a visible version change**, as on 2026-11-14 (`ide` → `hub`). Compare names first and numbers second.
+- **A model list can change with the header.** On 2026-11-14 the client name decided whether Gemini 4 appeared. After step 4, compare the model count for each Antigravity sub with what it listed before.
+- **Mac evidence is new.** Every captured string in this document is from Windows. Until step 2 is done, nothing about the Mac's `os_type`, `arch` or OS segment is known.
+- **Credentials.** Captures are `--redact`, so no `flows.mitm`. Quote one header at a time, never a file.
+
+---
+
 ## Latest capture: 2026-11-14 — Antigravity IDE 2.6.0 says it is `hub`
 
 Two redacted captures on Windows (`proxy/capture.mjs start --app agy.exe --app "Antigravity IDE.exe" --hosts 'cloudcode-pa\.googleapis\.com' --redact`):

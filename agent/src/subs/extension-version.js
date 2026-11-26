@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 // is also the `client_version` the models list is asked with, and the backend
 // picks its catalog by it: an old floor here is an old catalog on every
 // machine without the extension installed (D316).
-const FALLBACK = { codex: '0.160.0', claude: '2.1.323' };
+const FALLBACK = { codex: '0.171.0-alpha.13.2', claude: '2.1.330' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);
@@ -113,6 +113,22 @@ export function vscodeVersion({ env = process.env, platform = process.platform, 
 }
 
 /**
+ * The OS version Codex names: on a Mac the macOS version (`15.7.9`), not the
+ * Darwin kernel's that `os.release()` gives (`24.6.0`) — captured 2026-11-26
+ * (D494). Elsewhere `os.release()`, which is what Windows was captured with.
+ */
+export function osVersion({ platform = process.platform, read = readFileSync } = {}) {
+  if (platform === 'darwin') {
+    try {
+      const plist = read('/System/Library/CoreServices/SystemVersion.plist', 'utf8');
+      const found = /<key>ProductVersion<\/key>\s*<string>(\d+(?:\.\d+){0,2})<\/string>/.exec(plist);
+      if (found) return found[1];
+    } catch {}
+  }
+  return release();
+}
+
+/**
  * The Codex client's identity, as the bundled CLI writes it.
  *
  * The segment after the platform is the terminal the CLI thinks it runs in.
@@ -122,7 +138,7 @@ export function vscodeVersion({ env = process.env, platform = process.platform, 
  * test does (D275).
  */
 export function codexUserAgent(version = extensionVersion('codex'), {
-  platform = process.platform, arch = process.arch, osRelease = release(),
+  platform = process.platform, arch = process.arch, osRelease = osVersion({ platform }),
   editorVersion = null, extensionPackageVersion = extensionInstalls('codex')[0]?.version,
   includeExtension = true,
 } = {}) {
@@ -142,7 +158,7 @@ export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
     const stated = config.subs?.claude?.[field];
     if (typeof stated === 'string' && /^[\x20-\x7E]+$/.test(stated.trim())) return stated.trim();
     return auth ? 'axios/1.15.2'
-      : 'claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)';
+      : 'claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)';
   }
   const version = installs[0].version;
   // The profile request goes out through the bundle's axios, whose own default

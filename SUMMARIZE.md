@@ -490,6 +490,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D491](#d491) | Swap on an `#m2`…`#m9` card exchanges that account's record with `#m1`'s (tokens, address, ticks, effort, limits), so any account can be the one Refetch copies into; asked by a second press, refused while either account runs a turn or has a write to its record on the way; conversations stay with the handle | 2026-11-26 |
 | [D492](#d492) | Refetch on a Mac reads Claude Code's sign-in from the login Keychain (`Claude Code-credentials`, with `security`, read only) where there is no `~/.claude/.credentials.json`, and Claude's address from `~/.claude.json`; the real Keychain is never asked under `node --test` or with a HOME that is not the user's own | 2026-11-26 |
 | [D493](#d493) | Traffic capture runs on macOS: the CA is trusted in the login keychain (user domain) and removed by its SHA-1 with its trust setting; Windows keeps `certutil -user` | 2026-11-26 |
+| [D494](#d494) | Headers updated to the 2026-11-26 macOS captures: Claude Code `2.1.330` (billing `.047`), Codex `0.171.0-alpha.13.2` / `26.1120.50957`, Antigravity IDE `hub/2.35.2` `cl=1030252320`; Codex on a Mac names the macOS version, not the Darwin kernel's | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27634,4 +27635,44 @@ not have.
 **Tests:** `traffic-capture.test.js`: the Windows pair is named as
 `win32`; a new test pins the darwin commands, that `-d` is never used, and
 removal by fingerprint or, without one, by name.
+
+## D494
+
+**Headers from the 2026-11-26 macOS captures — 2026-11-26**
+
+Asked: update the headers from the Claude Code and Codex VS Code
+extensions and the Antigravity IDE as installed now. Captured on this Mac
+with `capture.mjs` (D493), redacted, one "hi" each
+(`docs/user-agent-findings.md`, *Latest capture: 2026-11-26*).
+
+| | Captured | Was |
+| --- | --- | --- |
+| Claude Code | `claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)`, billing `cc_version=2.1.330.047` | `2.1.323`, `.81d` |
+| Codex | `codex_vscode/0.171.0-alpha.13.2 (Mac OS 15.7.9; x86_64) unknown (VS Code; 26.1120.50957)` | `0.169.0-alpha.11.1`, `26.1111.21308` |
+| Antigravity IDE 2.8.0 | `antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=amd64; cl=1030252320)` on every call, no `host_path`, no `x-goog-api-client` | `hub/2.31.2`, `cl=1020628950` |
+
+- **`config.json`** takes the versions and keeps its Windows platform
+  words, so `configUserAgent('antigravity')` still equals the `win32`
+  derivation and a Windows machine without a record claims Windows, as
+  before. `antigravity-cli` and `claude.authUserAgent` were not captured
+  and are unchanged.
+- **Floors:** `HUB_VERSION` / `HUB_BUILD`; `FALLBACK` Claude `2.1.330` and
+  Codex `0.171.0-alpha.13.2` (the newest captured client, as the comment
+  asks, so the models list is asked as a current client, D316); the Claude
+  fallback header; `CLAUDE_BILLING_HEADER`.
+- **`osVersion`** (`extension-version.js`): on darwin the
+  `ProductVersion` of `SystemVersion.plist`; elsewhere `os.release()`.
+  Codex was derived as `Mac OS 24.6.0` (the Darwin kernel's version), and the
+  client sends `Mac OS 15.7.9`.
+- **Not done:** no Refresh or live call yet. A stored record outranks all of
+  this until Refresh re-derives it.
+
+**Tests:** `captured-user-agents.test.js` pins the Mac captures (the IDE on
+darwin/x64, Codex with `15.7.9`, `osVersion` from a plist, without one and
+off a Mac, and the Claude fallback). The pinned versions in `subs`,
+`subs-codex-claude`, `extension-version` and `sub-user-agent` follow.
+`wellFormedPattern` accepts a pre-release version, which Codex's floor now
+has. 208 pass in those files. The full suite has 4 failures (`auth`,
+`config`, `relay`, `sessions`) that fail the same way with this change
+stashed.
 

@@ -106,10 +106,12 @@ export function goArch(arch = process.arch) {
 
 /**
  * The client the IDE says it is, as captured from Antigravity IDE 2.6.0 on
- * 2026-11-14 (D406, docs/user-agent-findings.md).
+ * 2026-11-14 (D406) and IDE 2.8.0 on 2026-11-26 (D494,
+ * docs/user-agent-findings.md).
  *
- * The IDE sends `antigravity/hub/2.31.2 (aidev_client; os_type=…; arch=…;
- * cl=1020628950)` on every backend call, the model list included, and the
+ * The IDE sends `antigravity/hub/2.35.2 (aidev_client; os_type=…; arch=…;
+ * cl=1030252320)` on every backend call (2.6.0 sent `hub/2.31.2`,
+ * `cl=1020628950`), the model list included, and the
  * backend picks the models by that client name: as `hub` the list has the
  * Gemini 4 models and the Orchestrator, as `ide/<version>` it does not,
  * whatever the version. So this is the IDE's identity, stated here as
@@ -120,8 +122,8 @@ export function goArch(arch = process.arch) {
  * Before 2.6 the header was `antigravity/ide/<the IDE's version>`, read from
  * the install with a 2.5.5 floor; that went with D406.
  */
-export const HUB_VERSION = '2.31.2';
-export const HUB_BUILD = 1020628950;
+export const HUB_VERSION = '2.35.2';
+export const HUB_BUILD = 1030252320;
 
 /**
  * The header. The platform half is worked out per machine; the rest is the

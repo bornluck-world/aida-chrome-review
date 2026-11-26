@@ -281,16 +281,16 @@ test('the two quota responses fold into one shape the panel draws', () => {
  * test that reads `process.platform` proves only the one row the CI box sits on.
  */
 
-const HUB = `antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)`;
+const HUB = `antigravity/hub/2.35.2 (aidev_client; os_type=windows; arch=amd64; cl=1030252320)`;
 
 test('the User-Agent names the running platform, not the one it was written on', () => {
   const ua = (platform, arch) => userAgent({ platform, arch });
-  assert.equal(ua('win32', 'x64'), ag('2.31.2', 'windows', 'amd64'), 'win32 is Node\u2019s word; the wire says windows');
-  assert.equal(ua('win32', 'arm64'), ag('2.31.2', 'windows', 'arm64'));
-  assert.equal(ua('darwin', 'x64'), ag('2.31.2', 'darwin', 'amd64'), 'x64 is Node\u2019s word; the wire says amd64');
-  assert.equal(ua('darwin', 'arm64'), ag('2.31.2', 'darwin', 'arm64'), 'the one row the old table got right');
-  assert.equal(ua('linux', 'x64'), ag('2.31.2', 'linux', 'amd64'));
-  assert.equal(ua('linux', 'arm64'), ag('2.31.2', 'linux', 'arm64'));
+  assert.equal(ua('win32', 'x64'), ag('2.35.2', 'windows', 'amd64'), 'win32 is Node\u2019s word; the wire says windows');
+  assert.equal(ua('win32', 'arm64'), ag('2.35.2', 'windows', 'arm64'));
+  assert.equal(ua('darwin', 'x64'), ag('2.35.2', 'darwin', 'amd64'), 'x64 is Node\u2019s word; the wire says amd64');
+  assert.equal(ua('darwin', 'arm64'), ag('2.35.2', 'darwin', 'arm64'), 'the one row the old table got right');
+  assert.equal(ua('linux', 'x64'), ag('2.35.2', 'linux', 'amd64'));
+  assert.equal(ua('linux', 'arm64'), ag('2.35.2', 'linux', 'arm64'));
 });
 
 test('an unknown platform or architecture claims a build Antigravity actually ships', () => {
@@ -307,13 +307,13 @@ test('an unknown platform or architecture claims a build Antigravity actually sh
   assert.equal(goPlatform('linux'), 'linux');
 });
 
-test('the IDE says it is hub/2.31.2 with its build, as IDE 2.6 was captured saying, and nothing installed changes that (D406)', () => {
+test('the IDE says it is hub/2.35.2 with its build, as IDE 2.8 was captured saying, and nothing installed changes that (D406, D494)', () => {
   // As `hub` the backend lists the Gemini 4 models and the Orchestrator; as
   // `ide/<version>` it does not, whatever the version (measured 2026-11-14).
   assert.equal(userAgent({ platform: 'win32', arch: 'x64' }), HUB);
   assert.equal(configUserAgent('antigravity'), HUB, 'config.json states the same capture');
-  assert.equal(HUB_VERSION, '2.31.2');
-  assert.equal(HUB_BUILD, 1020628950);
+  assert.equal(HUB_VERSION, '2.35.2');
+  assert.equal(HUB_BUILD, 1030252320);
   // The old pin of which install to read is gone with the reading.
   assert.equal(userAgent({ platform: 'win32', arch: 'x64', ideVersion: '1.104.0' }), HUB);
   assert.doesNotMatch(userAgent({ platform: 'linux', arch: 'arm64' }), /antigravity\/ide\/|host_path/);
@@ -344,7 +344,7 @@ test('the model list is asked as IDE 2.6 asks it: hub, the project in the body, 
     assert.deepEqual(models, ['gemini-4-argon-medium']);
     assert.ok(seen[0].url.endsWith('/v1internal:fetchAvailableModels'));
     assert.deepEqual(seen[0].body, { project: 'aicode-consumers' });
-    assert.match(seen[0].headers['user-agent'], /^antigravity\/hub\/2\.31\.2 \(aidev_client; os_type=\w+; arch=\w+; cl=1020628950\)$/);
+    assert.match(seen[0].headers['user-agent'], /^antigravity\/hub\/2\.35\.2 \(aidev_client; os_type=\w+; arch=\w+; cl=1030252320\)$/);
     assert.equal('x-goog-api-client' in seen[0].headers, false);
   } finally {
     rmSync(home, { recursive: true, force: true });

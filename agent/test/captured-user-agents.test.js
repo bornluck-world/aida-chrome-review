@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codexUserAgent, vscodeVersion, claudeUserAgent } from '../src/subs/extension-version.js';
+import { codexUserAgent, vscodeVersion, claudeUserAgent, osVersion } from '../src/subs/extension-version.js';
 import { fetchModels as fetchCodexModels } from '../src/subs/codex/api.js';
 import { userAgent } from '../src/subs/antigravity/constants.js';
 test('Codex matches captured Windows response identity and model base identity', () => {
@@ -12,8 +12,31 @@ test('Codex matches captured Windows response identity and model base identity',
  assert.equal(codexUserAgent('0.153.4',{...opts,includeExtension:false}),'codex_vscode/0.153.4 (Windows 10.0.19045; x86_64) vscode/1.136.2');
  assert.equal(vscodeVersion({paths:[]}),null);
 });
-test('Antigravity matches the captured IDE 2.6 client identity: hub, not ide (D406)', () => {
- assert.equal(userAgent({platform:'win32',arch:'x64'}),'antigravity/hub/2.31.2 (aidev_client; os_type=windows; arch=amd64; cl=1020628950)');
+test('Antigravity matches the captured IDE 2.8 client identity: hub, not ide (D406, D494)', () => {
+ assert.equal(userAgent({platform:'win32',arch:'x64'}),'antigravity/hub/2.35.2 (aidev_client; os_type=windows; arch=amd64; cl=1030252320)');
+});
+
+/* ---------- D494: the 2026-11-26 captures, on macOS 15.7.9 (Intel) ---------- */
+
+test('Antigravity IDE 2.8 on an Intel Mac says darwin/amd64', () => {
+  assert.equal(userAgent({ platform: 'darwin', arch: 'x64' }),
+    'antigravity/hub/2.35.2 (aidev_client; os_type=darwin; arch=amd64; cl=1030252320)');
+});
+
+test('Codex on a Mac names the macOS version, not the Darwin kernel', () => {
+  const opts = { platform: 'darwin', arch: 'x64', osRelease: '15.7.9', extensionPackageVersion: '26.1120.50957' };
+  assert.equal(codexUserAgent('0.171.0-alpha.13.2', opts),
+    'codex_vscode/0.171.0-alpha.13.2 (Mac OS 15.7.9; x86_64) unknown (VS Code; 26.1120.50957)');
+  const plist = '<dict>\n\t<key>ProductName</key>\n\t<string>macOS</string>\n\t<key>ProductVersion</key>\n\t<string>15.7.9</string>\n</dict>';
+  assert.equal(osVersion({ platform: 'darwin', read: () => plist }), '15.7.9');
+  // Without the plist it says what it has, rather than nothing.
+  assert.match(osVersion({ platform: 'darwin', read: () => { throw new Error('ENOENT'); } }), /^\d/);
+  // Windows never reads it: os.release() is what Windows was captured with.
+  assert.equal(osVersion({ platform: 'win32', read: () => { throw new Error('read'); } }).length > 0, true);
+});
+
+test('Claude Code 2.1.330 with no extension installed falls back to the captured header', () => {
+  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.330 (external, claude-vscode, agent-sdk/0.3.330)');
 });
 
 /* ---------- D275: the 2026-10-06 captures ---------- */
