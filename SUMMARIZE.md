@@ -484,6 +484,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
 | [D487](#d487) | `tell_parent`: a conversation working on another's task sends it a note (5 a task, 1,000 characters), shown in the asker's queue as `#msg` from `#a2`, never You; a running turn takes it at its next round, an idle one is not woken and gets it with the task's answer; the task framing points to it | 2026-11-26 |
+| [D488](#d488) | Memory line lengths: short-term lines after the summary at most 10,000 characters, whoever writes them; long-term lines and the summary, #smf1, have no limit; #smf1 is changed only by Compact and Refine, so it has no Edit and the agent refuses an edit of it | 2026-11-26 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -27308,3 +27309,42 @@ Checked:
   scheduled fire was found this way and fixed: notes now move up to their
   answer).
 - Related tests: 381 passing. Not tried live.
+
+## D488
+
+**Memory line lengths, and who writes #smf1** — 2026-11-26
+
+The person asked for no character limit on memory, then settled it: #smf1 no
+limit, #smfN (N ≥ 2) at most 10,000 each, and long-term none either. And
+#smf1 is changed only by Compact and Refine.
+
+- **Lengths.** One number, `SHORT_LINE_MAX = 10_000` (sessions/memory.js),
+  for a short-term line after the summary, whoever writes it: D400's 8,000
+  for the person and 2,000 for the model are gone. Long-term lines, #lmf1
+  included, and the summary have no limit; the 200,000 on the summary and
+  Refine's "as long as the person may write, or as it is" (D484) are gone too.
+  Over the limit: "A short-term memory line is at most 10,000 characters; this
+  is N." The request body was already unlimited.
+- **On load** a line is kept whole; it used to be cut to 8,000 without a word.
+- **Copy to long-term** on #smf1 takes a summary of any length, since
+  long-term has no limit; so does Make long-term.
+- **The tools** say the limits: `add_memory`'s text "A short-term line is at
+  most 10000 characters; a long-term one has no limit", `update_memory`'s
+  "A short-term line after #smf1 is at most 10000 characters; the rest have no
+  limit", and `add_memory` ends "so keep lines to what is needed": every
+  ticked line is sent whole with each turn, which is the reason to keep them
+  short, not a cap.
+- **#smf1: Compact and Refine only.** The panel draws no Edit on it, in the
+  Memory tab or Manage → Memory; Refine and Copy to long-term stay.
+  `PATCH /sessions/:id/memory/summary` with text answers 409 `first_line`,
+  "#smf1 is the summary Compact writes; ask the model to rewrite it with
+  Refine." Refine writes through the store, as the agent's own Compact does.
+  `PATCH /sessions/:id` with `shortMemory` stays: the panel's Compact saves
+  its summary there and Branch copies it into the new conversation.
+- **Tests** (memory-fragments, memory-ui, refine-summary): 10,000 taken and
+  10,001 refused, adding and changing, from the person and the model; 50,000
+  and 60,000 long-term lines, #lmf1 too; a 20,000-character line read from
+  disk kept whole; a 300,000-character summary through Compact's PATCH,
+  the store and Refine; a 20,000-character summary copied to long-term; the
+  summary's edit refused while #smf2's goes through; no Edit on #smf1 in
+  either list; the tools' wording. 24 mutants, all killed.

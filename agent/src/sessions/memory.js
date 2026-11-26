@@ -28,12 +28,12 @@ import { randomBytes } from 'node:crypto';
  */
 
 /**
- * The longest one line may be: 8,000 characters for a line the person writes
- * or copies (a compaction summary is often 3,000–6,000), 2,000 for one the
- * model writes (D400).
+ * The longest a short-term line after the summary may be, whoever writes it
+ * (D488): 10,000 characters. Long-term lines and the summary have no length
+ * limit; each is sent whole with every turn it is ticked on, so its cost is
+ * the reason to keep it short, not a cap.
  */
-export const FRAGMENT_MAX = 8_000;
-export const MODEL_FRAGMENT_MAX = 2_000;
+export const SHORT_LINE_MAX = 10_000;
 /** Long-term's first line. */
 export const CORE_ID = 'core';
 /** Short-term's first line: the conversation's `shortMemory`. */
@@ -89,7 +89,8 @@ function kept(raw, { long }) {
   return {
     id: raw.id,
     ...(isNumber(raw.n) ? { n: raw.n } : {}),
-    text: raw.text.slice(0, FRAGMENT_MAX),
+    // Kept whole (D488): a cut here would drop text without a word.
+    text: raw.text,
     at: stamp(raw.at),
     by: by(raw.by),
     ...(long
@@ -183,11 +184,14 @@ export function memoryText(session, long) {
   return { long: listText(lists.long), short: listText(lists.short) };
 }
 
-/** A fragment's text, checked: `{ text }` or `{ error }` in words a model or a person can read. */
-export function fragmentText(value, max = FRAGMENT_MAX) {
+/**
+ * A fragment's text, checked: `{ text }` or `{ error }` in words a model or a
+ * person can read. Only a short-term line has a `max` (D488).
+ */
+export function fragmentText(value, max = Infinity) {
   if (typeof value !== 'string' || !value.trim()) return { error: 'The text is empty.' };
   const text = value.trim();
-  if (text.length > max) return { error: `A memory line is at most ${max.toLocaleString('en-US')} characters; this is ${text.length.toLocaleString('en-US')}.` };
+  if (text.length > max) return { error: `A short-term memory line is at most ${max.toLocaleString('en-US')} characters; this is ${text.length.toLocaleString('en-US')}.` };
   return { text };
 }
 

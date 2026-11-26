@@ -16198,7 +16198,8 @@ function memoryChars(lists) {
  *
  * `opts`: `scope` (`long`|`short`); `onTick(f, on)` draws a tick, which a
  * first line has disabled; `onSave(f, text)` and `onDelete(f)` draw Edit and
- * Delete, never Delete on a first line; `onToLong(f)` draws Make long-term on
+ * Delete, never Delete on a first line and never Edit on the summary (D488:
+ * Compact and Refine write it); `onToLong(f)` draws Make long-term on
  * a line (unless `moveLines` is false) and Copy to long-term on a summary
  * (D400); `onReorder(ids)` draws a grip on every line but the first;
  * `onRefine(f)` draws Refine on every line but the first (D403, the chat's
@@ -16294,7 +16295,7 @@ function memoryRow(f, opts = {}) {
       ? `Ask the model to rewrite the summary, ${f.label}: put it in your message, then say how`
       : `Ask the model to rewrite ${f.label}: put it in your message, then say how`, () => opts.onRefine(f)));
   }
-  if (opts.onSave) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, f, opts)));
+  if (opts.onSave && !summary) acts.append(act('Edit', 'Change this line', () => editMemoryRow(row, f, opts)));
   if (opts.onToLong && f.first && opts.scope === 'short' && said) {
     acts.append(act('Copy to long-term', 'Add a copy of the summary to long-term memory, sent to every conversation; it stays here too', () => opts.onToLong(f)));
   }

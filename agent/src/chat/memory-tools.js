@@ -1,4 +1,4 @@
-import { FRAGMENT_MAX, MODEL_FRAGMENT_MAX, SUMMARY_ID, memoryLabel, parseLabel } from '../sessions/memory.js';
+import { SHORT_LINE_MAX, SUMMARY_ID, memoryLabel, parseLabel } from '../sessions/memory.js';
 
 /**
  * Memory the model keeps itself (D399): `list_memory`, `add_memory`,
@@ -75,11 +75,11 @@ export function memoryTools(ctx, session) {
       description:
         'Remember something: a fact, a preference, a decision, something to keep doing. Add it when the user asks '
         + `you to remember, or when it will matter later. One short line per thing. ${SCOPE_WORDS} `
-        + 'It is sent with every message from the next one on.',
+        + 'It is sent with every message from the next one on, so keep lines to what is needed.',
       input_schema: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: `What to remember, at most ${MODEL_FRAGMENT_MAX} characters.` },
+          text: { type: 'string', description: `What to remember. A short-term line is at most ${SHORT_LINE_MAX} characters; a long-term one has no limit.` },
           scope: { type: 'string', enum: ['short', 'long'], description: 'short (this conversation, the default) or long (every conversation).' },
         },
         required: ['text'],
@@ -96,7 +96,7 @@ export function memoryTools(ctx, session) {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'The line to rewrite, e.g. #smf3.' },
-          text: { type: 'string', description: 'Its new text.' },
+          text: { type: 'string', description: `Its new text. A short-term line after ${SUMMARY_LABEL} is at most ${SHORT_LINE_MAX} characters; the rest have no limit.` },
         },
         required: ['id', 'text'],
       },
@@ -175,8 +175,8 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {}, as
         return done({ status: 'refused', detail: `At most ${MEMORY_ADDS_PER_TURN} memory lines in one turn.` }, 'Not remembered');
       }
       const result = scope === 'long'
-        ? ctx.sessions.addLong({ text: input?.text, by: 'model', from: sessionId, max: MODEL_FRAGMENT_MAX })
-        : ctx.sessions.addShort(sessionId, { text: input?.text, by: 'model', max: MODEL_FRAGMENT_MAX });
+        ? ctx.sessions.addLong({ text: input?.text, by: 'model', from: sessionId })
+        : ctx.sessions.addShort(sessionId, { text: input?.text, by: 'model' });
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not remembered');
       added += 1;
       await flushed(scope);
@@ -206,8 +206,8 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {}, as
         return done({ status: 'refused', detail }, 'Not changed');
       }
       const result = scope === 'long'
-        ? ctx.sessions.updateLong(fragment.id, { text: input?.text, max: MODEL_FRAGMENT_MAX })
-        : ctx.sessions.updateShort(sessionId, fragment.id, { text: input?.text, max: MODEL_FRAGMENT_MAX });
+        ? ctx.sessions.updateLong(fragment.id, { text: input?.text })
+        : ctx.sessions.updateShort(sessionId, fragment.id, { text: input?.text });
       if (result.error) return done({ status: 'refused', detail: result.error }, 'Not changed');
       await flushed(scope);
       changed();
@@ -215,12 +215,10 @@ export function createMemoryCalls(ctx, { sessionId, call, refresh = () => {}, as
     });
   }
 
-  /** The summary rewritten, asked for (D484): as long as the person may write, or as it already is. */
+  /** The summary rewritten, asked for (D484): any length, as Compact's is (D488). */
   async function refineSummary(done, fragment, raw) {
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text) return done({ status: 'refused', detail: 'The summary cannot be empty.' }, 'Not changed');
-    const max = Math.max(FRAGMENT_MAX, String(fragment.text ?? '').length);
-    if (text.length > max) return done({ status: 'refused', detail: `The summary may be at most ${max} characters.` }, 'Not changed');
     const result = ctx.sessions.updateShort(sessionId, SUMMARY_ID, { text });
     if (result.error) return done({ status: 'refused', detail: result.error }, 'Not changed');
     await flushed('short');

@@ -5,7 +5,7 @@ import { canMakeImages, pictureParams, pictureRoute, pictureStatus } from '../ch
 import { packOffered } from '../chat/pack.js';
 import { readyOffered } from '../chat/ready.js';
 import { isStamp } from '../sessions/stamp.js';
-import { memoryLabel } from '../sessions/memory.js';
+import { SUMMARY_ID, memoryLabel } from '../sessions/memory.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { allToolNames, cacheRunOf } from './chat.js';
@@ -104,6 +104,9 @@ function invalidPatch(body) {
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
     return 'useLongMemory must be a boolean';
   }
+  // The summary, #smf1: the panel's Compact saves it here, and Branch copies
+  // it into the new conversation. Nothing else writes it (D488): the Memory
+  // tab's edit of it is refused below, so Compact and Refine are the ways.
   if (body.shortMemory !== undefined) {
     if (typeof body.shortMemory !== 'string') return 'shortMemory must be a string';
   }
@@ -1144,6 +1147,10 @@ export function sessionRoutes(ctx) {
     const id = chatId(req, res);
     if (!id) return undefined;
     const { fid } = req.params;
+    // #smf1 is the summary (D488): Compact writes it, and the model rewrites it on Refine.
+    if (fid === SUMMARY_ID && req.body?.text !== undefined) {
+      return answer(res, { error: `${memoryLabel('short', 1)} is the summary Compact writes; ask the model to rewrite it with Refine.`, code: 'first_line' });
+    }
     const result = ctx.sessions.updateShort(id, fid, { text: req.body?.text, on: req.body?.on });
     if (!result.error) {
       await ctx.sessions.flush(id);

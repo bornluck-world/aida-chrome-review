@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
 import { createSessionStore } from '../src/sessions/store.js';
-import { readLong, listText, parseLabel, memoryLabel, FRAGMENT_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
+import { readLong, listText, parseLabel, memoryLabel, SHORT_LINE_MAX, CORE_ID, SUMMARY_ID } from '../src/sessions/memory.js';
 import { houseTools, createHouseCalls } from '../src/chat/house-tools.js';
 import {
   LIST_MEMORY_TOOL, ADD_MEMORY_TOOL, UPDATE_MEMORY_TOOL, REMOVE_MEMORY_TOOL, TOGGLE_MEMORY_TOOL, MEMORY_ADDS_PER_TURN,
@@ -39,12 +39,12 @@ test('memory.json: the text from before becomes the first line; version 2 is rea
       { id: 'f-aaaaaaaaaaaa', text: 'twice' },
       { id: '../evil', text: 'bad id' },
       { id: 'f-bbbbbbbbbbbb', text: 42 },
-      { id: 'f-cccccccccccc', text: 'x'.repeat(FRAGMENT_MAX + 50), by: 'someone' },
+      { id: 'f-cccccccccccc', text: 'x'.repeat(20_000), by: 'someone' },
     ],
   });
   assert.deepEqual(read.map((f) => f.id), [CORE_ID, 'f-aaaaaaaaaaaa', 'f-cccccccccccc'], 'bad ids, bad text and repeats dropped');
   assert.deepEqual(read[1], { id: 'f-aaaaaaaaaaaa', n: 2, text: 'one', at: 7, by: 'model', from: 'c-x' }, 'a line from before D403 is numbered in order');
-  assert.equal(read[2].text.length, FRAGMENT_MAX);
+  assert.equal(read[2].text.length, 20_000, 'kept whole, not cut (D488)');
   assert.equal(read[2].by, 'you');
 });
 
@@ -68,7 +68,9 @@ test('long-term: add, change and remove, never the first line; saved as version 
   assert.equal(tea.text, 'likes tea');
   assert.equal(tea.by, 'you');
   assert.equal(store.addLong({ text: '   ' }).code, 'invalid');
-  assert.equal(store.addLong({ text: 'x'.repeat(FRAGMENT_MAX + 1) }).code, 'invalid');
+  const big = store.addLong({ text: 'x'.repeat(50_000) }).fragment;
+  assert.equal(big.text.length, 50_000, 'no length limit (D488)');
+  store.removeLong(big.id);
 
   assert.equal(store.updateLong(tea.id, { text: 'likes green tea' }).fragment.text, 'likes green tea');
   assert.equal(store.updateLong('f-000000000000', { text: 'x' }).code, 'missing');
@@ -130,6 +132,8 @@ test('short-term: lines added ticked on, ticked off, changed and removed; the su
 
   assert.equal(store.updateShort(chat.id, SUMMARY_ID, { on: false }).code, 'first_line');
   assert.equal(store.updateShort(chat.id, SUMMARY_ID, { text: 'edited summary' }).fragment.text, 'edited summary');
+  assert.equal(store.updateShort(chat.id, SUMMARY_ID, { text: 's'.repeat(300_000) }).fragment.text.length, 300_000, 'the summary has no length limit (D488)');
+  store.updateShort(chat.id, SUMMARY_ID, { text: 'edited summary' });
   assert.equal(store.get(chat.id).shortMemory, 'edited summary', 'the summary is the session\'s shortMemory');
   assert.equal(store.removeShort(chat.id, SUMMARY_ID).code, 'first_line');
   assert.equal(store.removeShort(chat.id, a.id).fragment.id, a.id);
@@ -147,7 +151,8 @@ test('a short-term line made long-term moves to the shared list, on everywhere, 
   const line = store.addShort(chat.id, { text: 'the user is in Lisbon', by: 'model' }).fragment;
   assert.deepEqual([store.shortToLong(chat.id, SUMMARY_ID).code, store.shortToLong(chat.id, SUMMARY_ID).error], ['invalid', 'The summary is empty; Compact writes it.'], 'no summary yet');
   // A summary longer than a model's line, as compaction summaries are (D400).
-  const summary = `We planned the trip. ${'Details. '.repeat(400)}`.trim();
+  const summary = `We planned the trip. ${'Details. '.repeat(2_500)}`.trim();
+  assert.ok(summary.length > 20_000, 'past any short-term line: long-term takes it whole (D488)');
   store.update(chat.id, { shortMemory: summary });
   const copied = store.shortToLong(chat.id, SUMMARY_ID).fragment;
   assert.deepEqual([copied.text, copied.by, copied.from], [summary, 'you', chat.id]);
@@ -273,17 +278,37 @@ test('numbers (D403): #lmfN and #smfN, first lines 1, kept through edits and reo
   assert.deepEqual(again.memoryLists(chat.id).short.map((f) => f.n), [1, 8, 7, 9, 10], 'and written down as they were read');
 });
 
-test('a line the person writes may be 8,000 characters; one the model writes, 2,000 (D400)', async (t) => {
+test('length (D488): a short-term line after the summary is at most 10,000, whoever writes it; long-term has no limit', async (t) => {
   const store = createSessionStore({ home: await withHome(t) });
   const chat = store.create();
-  assert.ok(store.addLong({ text: 'x'.repeat(8_000) }).fragment);
-  assert.equal(store.addLong({ text: 'x'.repeat(8_001) }).code, 'invalid');
-  const { run } = toolKit(t, store, chat);
-  assert.match((await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_001) })).detail, /at most 2,000 characters/);
-  assert.match((await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_001), scope: 'long' })).detail, /at most 2,000 characters/, 'long-term too');
-  const line = await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(2_000) });
-  assert.equal(line.status, 'added');
-  assert.match((await run(UPDATE_MEMORY_TOOL, { id: line.id, text: 'z'.repeat(2_001) })).detail, /at most 2,000/);
+  assert.equal(SHORT_LINE_MAX, 10_000);
+  const mine = store.addShort(chat.id, { text: 'x'.repeat(10_000) }).fragment;
+  assert.equal(mine.text.length, 10_000);
+  const over = store.addShort(chat.id, { text: 'x'.repeat(10_001) });
+  assert.deepEqual([over.code, over.error], ['invalid', 'A short-term memory line is at most 10,000 characters; this is 10,001.']);
+  assert.equal(store.updateShort(chat.id, mine.id, { text: 'w'.repeat(10_001) }).code, 'invalid', 'nor changed past it');
+  assert.equal(store.updateShort(chat.id, mine.id, { text: 'w'.repeat(10_000) }).fragment.text.length, 10_000);
+  const long = store.addLong({ text: 'x'.repeat(50_000) }).fragment;
+  assert.equal(store.updateLong(long.id, { text: 'v'.repeat(60_000) }).fragment.text.length, 60_000);
+  assert.equal(store.updateLong(CORE_ID, { text: 'c'.repeat(50_000) }).fragment.text.length, 50_000, '#lmf1 too');
+
+  const { ctx, run } = toolKit(t, store, chat);
+  const told = houseTools(ctx, store.get(chat.id), { provider: { supportsTools: true } });
+  const add = told.find((x) => x.name === ADD_MEMORY_TOOL);
+  assert.match(add.description, /from the next one on, so keep lines to what is needed\.$/);
+  assert.equal(add.input_schema.properties.text.description, 'What to remember. A short-term line is at most 10000 characters; a long-term one has no limit.');
+  assert.equal(told.find((x) => x.name === UPDATE_MEMORY_TOOL).input_schema.properties.text.description,
+    'Its new text. A short-term line after #smf1 is at most 10000 characters; the rest have no limit.');
+  assert.match((await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(10_001) })).detail, /at most 10,000 characters; this is 10,001/);
+  const line = await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(10_000) });
+  assert.equal(line.status, 'added', 'the model writes as long a line as the person');
+  assert.match((await run(UPDATE_MEMORY_TOOL, { id: line.id, text: 'z'.repeat(10_001) })).detail, /at most 10,000/);
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: line.id, text: 'z'.repeat(10_000) })).status, 'updated');
+  const shared = await run(ADD_MEMORY_TOOL, { text: 'y'.repeat(50_000), scope: 'long' });
+  assert.equal(shared.status, 'added', 'long-term from the model: no limit');
+  assert.equal(store.longList().at(-1).text.length, 50_000, 'kept whole');
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: shared.id, text: 'u'.repeat(60_000) })).status, 'updated');
+  assert.equal(store.longList().at(-1).text.length, 60_000);
 });
 
 /* ---------- the routes ---------- */
@@ -336,6 +361,16 @@ test('routes: a chat\'s lists, its short-term lines, its long-term ticks, and Ma
   assert.deepEqual(activity.at(-1), [chat.id, 'memory']);
   assert.equal((await call(`/sessions/${chat.id}/memory/${line.id}`, { method: 'PATCH', body: { on: false } })).body.fragment.on, false);
   assert.equal((await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}`, { method: 'PATCH', body: { on: false } })).status, 409);
+  // #smf1 is Compact's and Refine's (D488): not edited here; the other lines are.
+  assert.equal((await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}`, { method: 'PATCH', body: { on: false } })).body.detail, 'The first line of short-term memory is always sent.', 'its tick: the store\'s own reason');
+  const edit = await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}`, { method: 'PATCH', body: { text: 'by hand' } });
+  assert.deepEqual([edit.status, edit.body.error, edit.body.detail], [409, 'first_line', '#smf1 is the summary Compact writes; ask the model to rewrite it with Refine.']);
+  assert.equal(agent.ctx.sessions.get(chat.id).shortMemory, 'planned Lisbon');
+  assert.equal((await call(`/sessions/${chat.id}/memory/${line.id}`, { method: 'PATCH', body: { text: 'flight on Friday' } })).body.fragment.text, 'flight on Friday');
+  // Compact's save: any length.
+  assert.equal((await call(`/sessions/${chat.id}`, { method: 'PATCH', body: { shortMemory: 'p'.repeat(300_000) } })).status, 200);
+  assert.equal(agent.ctx.sessions.get(chat.id).shortMemory.length, 300_000);
+  agent.ctx.sessions.update(chat.id, { shortMemory: 'planned Lisbon' });
   assert.equal((await call(`/sessions/${chat.id}/memory/${SUMMARY_ID}`, { method: 'DELETE' })).status, 409);
   assert.equal((await call('/sessions/c-nothere-0000/memory')).status, 404);
 
@@ -478,7 +513,7 @@ test('list, update and remove: either list, by its #lmfN or #smfN; the first lin
   assert.deepEqual(store.memoryLists(chat.id).short.map((f) => f.id), [SUMMARY_ID]);
 });
 
-test('update_memory on #smf1 (D484): only when this turn names it; the whole summary, up to 8,000 or its length; #lmf1 never', async (t) => {
+test('update_memory on #smf1 (D484): only when this turn names it; the whole summary, any length (D488); #lmf1 never', async (t) => {
   const store = createSessionStore({ home: await withHome(t) });
   const chat = store.create();
   store.setLongMemory('the person wrote this');
@@ -500,12 +535,12 @@ test('update_memory on #smf1 (D484): only when this turn names it; the whole sum
   assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: '   ' })).detail, /cannot be empty/);
   assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1' })).status, 'refused', 'no text');
 
-  // As long as the person may write a line, or as the summary already is.
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x'.repeat(FRAGMENT_MAX) })).status, 'updated');
-  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x'.repeat(FRAGMENT_MAX + 1) })).detail, /at most 8000 characters/);
-  store.update(chat.id, { shortMemory: 'y'.repeat(9_000) });
-  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(9_000) })).status, 'updated', 'a long summary is not cut');
-  assert.match((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(9_001) })).detail, /at most 9000 characters/);
+  // Any length (D488): past a short-term line's 10,000, and longer than it was.
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'x'.repeat(SHORT_LINE_MAX + 1) })).status, 'updated');
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(9_000) })).status, 'updated');
+  assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'z'.repeat(300_000) })).status, 'updated');
+  assert.equal(store.get(chat.id).shortMemory.length, 300_000);
+  store.update(chat.id, { shortMemory: 'z'.repeat(9_000) });
 
   said = 'make it shorter';
   assert.equal((await run(UPDATE_MEMORY_TOOL, { id: '#smf1', text: 'not asked' })).status, 'refused');

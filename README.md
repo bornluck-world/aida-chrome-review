@@ -1415,9 +1415,14 @@ every turn, long-term first:
   **Compact** writes, always sent; the other lines have ticks. Stored in the
   conversation's file.
 - **Edit** changes a line in place, with **Save** and **Cancel** where its
-  buttons were; **Delete** takes two presses. A first line can be edited but
-  never unticked or deleted. **Add** under each list adds a line, ticked. A
-  line you write may be 8,000 characters; one the model writes, 2,000.
+  buttons were; **Delete** takes two presses. A first line is never unticked
+  or deleted. The summary, #smf1, has no Edit: **Compact** writes it, and
+  **Refine** asks the model to rewrite it. **Add** under each list adds a
+  line, ticked.
+- **Length** ([D488](SUMMARIZE.md#d488)): a short-term line after the summary
+  may be 10,000 characters, whoever writes it. Long-term lines and the summary
+  have no limit. Every ticked line is sent whole with each turn, so a long one
+  costs its length in input tokens every time.
 - **Drag** a line by its grip (⋮⋮), or move it with the arrow keys, to change
   the order it is sent in; a first line stays on top
   ([D400](SUMMARIZE.md#d400)).

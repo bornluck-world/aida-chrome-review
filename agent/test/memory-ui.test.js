@@ -177,7 +177,7 @@ test('the Memory tab: two lists, each line named; a first line ticked and fixed,
   assert.ok(off.className.includes('is-off'));
   const [summary, flight] = h.ids.memoryShortList.children;
   assert.match(summary.textContent, /Empty until Compact writes the summary here\.#smf1Summary · always sent/);
-  assert.deepEqual(buttons(summary), ['Edit'], 'an empty summary has nothing to copy');
+  assert.deepEqual(buttons(summary), [], 'an empty summary has nothing to copy, and no Edit: Compact writes it (D488)');
   assert.deepEqual(buttons(flight), ['Refine', 'Edit', 'Delete'], 'moving a line is Manage\'s; here only the summary is copied');
   assert.equal(name(flight), '#smf2');
   assert.equal(h.ids.memoryCount.textContent, `${('the user is Sam' + 'likes tea' + 'flight on Friday').length} chars in every turn`, 'ticked lines only');
@@ -296,7 +296,7 @@ test('Refine on the summary, once written (D484): #smf1 quoted at the top of the
   assert.deepEqual(h.sections, ['conversation']);
   h.session = { ...h.session, autoMemory: false };
   h.drawMemory();
-  assert.deepEqual(buttons(h.ids.memoryShortList.children[0]), ['Edit', 'Copy to long-term']);
+  assert.deepEqual(buttons(h.ids.memoryShortList.children[0]), ['Copy to long-term']);
 });
 
 test('the summary, once written, has Copy to long-term in the Memory tab; the copy is asked of the agent (D400)', async () => {
@@ -304,7 +304,7 @@ test('the summary, once written, has Copy to long-term in the Memory tab; the co
   const h = lift({ replies: { [MSG.SESSION_MEMORY]: { ok: true, data: lists } } });
   await h.renderMemory();
   const summary = h.ids.memoryShortList.children[0];
-  assert.deepEqual(buttons(summary), ['Refine', 'Edit', 'Copy to long-term'], 'Refine too, once written (D484)');
+  assert.deepEqual(buttons(summary), ['Refine', 'Copy to long-term'], 'Refine too, once written (D484); never Edit (D488)');
   await button(summary, 'Copy to long-term').handlers.click();
   assert.deepEqual(h.sent.find(([k]) => k === MSG.SESSION_MEMORY_TO_LONG), [MSG.SESSION_MEMORY_TO_LONG, { id: 's1', fid: 'summary' }]);
   assert.equal(h.sent.at(-1)[0], MSG.SESSION_MEMORY, 'read again');
@@ -400,7 +400,7 @@ test('Manage → Memory, short-term: by chat (newest chat first, its summary fir
   assert.deepEqual(byChat.map((n) => n.className.split(' ')[0]), ['manage-group', 'memory-row', 'manage-group', 'memory-row', 'memory-row']);
   assert.equal(byChat[0].dataset.session, 'c-b', 'the chat talked in last comes first');
   assert.equal(byChat[1].dataset.id, 'f-dddddddddddd', 'an empty summary is left out');
-  assert.deepEqual(buttons(byChat[3]), ['Edit', 'Copy to long-term'], 'the summary: copied, never moved or deleted (D400)');
+  assert.deepEqual(buttons(byChat[3]), ['Copy to long-term'], 'the summary: copied, never moved, deleted (D400) or edited (D488)');
   assert.deepEqual(buttons(byChat[4]), ['Edit', 'Make long-term', 'Delete']);
   assert.ok(grip(byChat[4]) && !grip(byChat[3]), 'By chat drags a chat\'s lines');
   assert.equal(byChat[4].dataset.group, 'c-a', 'among its own chat\'s only');

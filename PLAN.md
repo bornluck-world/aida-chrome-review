@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Memory line lengths; #smf1 by Compact and Refine — 2026-11-26
+
+Settled in [D488](SUMMARIZE.md#d488). Short-term lines after the summary are
+at most 10,000 characters each, whoever writes them; long-term lines and the
+summary have no limit. #smf1 has no Edit: Compact writes it and Refine
+rewrites it.
+
 ### tell_parent — 2026-11-26
 
 Settled in [D487](SUMMARIZE.md#d487). An agent working on a task may send

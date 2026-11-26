@@ -7,7 +7,7 @@ import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, isUuid } from './keys.js';
 import {
-  CORE_ID, SUMMARY_ID, FRAGMENT_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
+  CORE_ID, SUMMARY_ID, SHORT_LINE_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
 
 /**
@@ -845,10 +845,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
     /**
      * Add a long-term line. `{ fragment }`, or `{ error, code }` with code
-     * `invalid`. It is on in every chat that has not ticked it off. No cap on how many (D402).
+     * `invalid`. It is on in every chat that has not ticked it off. No cap on
+     * how many (D402), nor on how long (D488).
      */
-    addLong({ text, by = 'you', from = null, max = FRAGMENT_MAX } = {}) {
-      const checked = fragmentText(text, max);
+    addLong({ text, by = 'you', from = null } = {}) {
+      const checked = fragmentText(text);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       const n = nextNumber(longList.slice(1), longNext);
       longNext = n + 1;
@@ -863,10 +864,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * person; the model's tool refuses it before it gets this far. Codes:
      * `missing`, `invalid`.
      */
-    updateLong(id, { text, max = FRAGMENT_MAX } = {}) {
+    updateLong(id, { text } = {}) {
       const at = longList.findIndex((f) => f.id === id);
       if (at < 0) return { error: `No long-term memory line ${id}.`, code: 'missing' };
-      const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text, max);
+      const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       longList[at] = { ...longList[at], text: checked.text, at: Date.now() };
       persistMemory();
@@ -897,11 +898,14 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return session ? memoryLists(session, longList) : null;
     },
 
-    /** Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`. No cap on how many (D402). */
-    addShort(id, { text, by = 'you', on = true, max = FRAGMENT_MAX } = {}) {
+    /**
+     * Add a short-term line to a chat, ticked on. Codes: `missing`, `invalid`.
+     * No cap on how many (D402); each at most `SHORT_LINE_MAX` (D488).
+     */
+    addShort(id, { text, by = 'you', on = true } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
-      const checked = fragmentText(text, max);
+      const checked = fragmentText(text, SHORT_LINE_MAX);
       if (checked.error) return { error: checked.error, code: 'invalid' };
       const list = readShort(session);
       const metaBefore = metaOf(session);
@@ -916,9 +920,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
     /**
      * Change a short-term line: its text, its tick, or both. `summary` takes
-     * text only — it is always sent. Codes: `missing`, `invalid`, `first_line`.
+     * text only — it is always sent, and has no length limit (D488); the
+     * route refuses the person's edit of it, so Compact and Refine are what
+     * write it. Codes: `missing`, `invalid`, `first_line`.
      */
-    updateShort(id, fid, { text, on, max = FRAGMENT_MAX } = {}) {
+    updateShort(id, fid, { text, on } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
       if (text === undefined && on === undefined) return { error: 'Nothing to change.', code: 'invalid' };
@@ -928,7 +934,6 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         if (on === false) return { error: 'The first line of short-term memory is always sent.', code: 'first_line' };
         if (text !== undefined) {
           if (typeof text !== 'string') return { error: 'The text must be text.', code: 'invalid' };
-          if (text.length > 200_000) return { error: 'The summary is too long.', code: 'invalid' };
           session.shortMemory = text;
         }
         touchMeta(session, metaBefore);
@@ -939,7 +944,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (at < 0) return { error: `No short-term memory line ${fid} in this conversation.`, code: 'missing' };
       const next = { ...list[at] };
       if (text !== undefined) {
-        const checked = fragmentText(text, max);
+        const checked = fragmentText(text, SHORT_LINE_MAX);
         if (checked.error) return { error: checked.error, code: 'invalid' };
         next.text = checked.text;
         next.at = Date.now();
