@@ -144,7 +144,7 @@ export async function readyImages({ input, home, provider = null, workdir = null
   const files = sent.map((f) => ({
     // The name it is known by: an upload's own, not the name it was stored under.
     // The card's path is where it was found when it was asked for by a bare
-    // name (D485): a name alone was read against the agent's folder later.
+    // name (D498): a name alone was read against the agent's folder later.
     path: isAbsolute(f.path) ? f.path : f.real, real: f.real, name: nameOf(f.real, f.origin, home), kind: 'image', mediaType: f.mediaType, bytes: f.bytes.length, at: f.at,
     ...(f.dims ? { width: f.dims.width, height: f.dims.height } : {}),
     seen: true,

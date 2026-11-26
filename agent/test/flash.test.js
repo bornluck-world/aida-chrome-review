@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 /**
  * A button's flash ("Copied") gives its name back even when pressed again
- * mid-flash (D484): the second press used to take "Copied" as its name.
+ * mid-flash (D497): the second press used to take "Copied" as its name.
  */
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');

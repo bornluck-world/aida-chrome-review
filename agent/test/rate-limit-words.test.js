@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 /**
- * A rate limit says the provider's own words (D486), so it shows whether it
+ * A rate limit says the provider's own words (D499), so it shows whether it
  * is the account's quota or the model's capacity, and when it clears.
  */
 

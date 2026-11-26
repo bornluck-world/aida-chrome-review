@@ -480,9 +480,9 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D481](#d481) | The web panel's files are addressed under the extension's version (`/ext/v-<hash>/…`) and kept by the browser for a year under it; an edit to any served file gives a new version, so a reload never runs old code. The page itself is still sent each time | 2026-11-26 |
 | [D482](#d482) | Opening Chat asks for the live turns, the conversation list and the providers at once, and the boot cover lifts once the list is drawn; the conversation's own cover says it is on its way, and Send says Loading… (pinned to nothing) until the conversation and the providers are in | 2026-11-26 |
 | [D483](#d483) | A conversation is sent to a panel with each picture as a link, fetched when it scrolls into view; whatever the panel sends back (a save, a turn, a compaction) has the links filled from the stored conversation, so the model and the file see the pictures. The biggest conversation opens as 0.59 MB gzipped instead of 27.5 MB | 2026-11-26 |
-| [D484](#d484) | A button that says "Copied" for a moment gives its name back even when pressed again while it said so; it used to say "Copied" for good | 2026-11-27 |
-| [D485](#d485) | A picture the model readied by its file name ("Ready for the model") no longer says it was moved or deleted: its card keeps the full path it was found at, and one kept by its name alone is read there | 2026-11-27 |
-| [D486](#d486) | A rate limit's error says what the provider said (whose quota, which model, when it clears) after "Rate limited by the provider —", instead of always "try again shortly" | 2026-11-27 |
+| [D497](#d497) | A button that says "Copied" for a moment gives its name back even when pressed again while it said so; it used to say "Copied" for good | 2026-11-27 |
+| [D498](#d498) | A picture the model readied by its file name ("Ready for the model") no longer says it was moved or deleted: its card keeps the full path it was found at, and one kept by its name alone is read there | 2026-11-27 |
+| [D499](#d499) | A rate limit's error says what the provider said (whose quota, which model, when it clears) after "Rate limited by the provider —", instead of always "try again shortly" | 2026-11-27 |
 | [D484](#d484) | Refine on the summary, `#smf1`, in a chat's Memory tab once Compact has written it: `update_memory` may rewrite the summary in a turn whose message (or a steer taken in it) names `#smf1`, up to 8,000 characters or the summary's length; `#lmf1` stays the person's | 2026-11-26 |
 | [D485](#d485) | An agent's task now also says "Your answer reaches it when you finish; don't message it while you work.", after an agent posted its progress into the parent's queue as steers | 2026-11-26 |
 | [D486](#d486) | The queue list is as tall as the room between the chat bar and the top of the transcript, its rows scrolling under the heading (was ten rows); every row has a balloon above it with who, the whole text and its state, drawn from one fixed anchor so the scroller cannot clip it; "Pick a model first" is pinned above the model row, not below | 2026-11-26 |
@@ -27802,7 +27802,7 @@ survivor (Refresh's redraw) got a test.
 
 **Not tried live yet.**
 
-## D484
+## D497
 
 **"Copied" no longer sticks on a button.** 2026-11-27.
 
@@ -27822,7 +27822,7 @@ Checked:
 - `shown-files-ui.test.js`, `chat-ui.test.js` pass.
 - Not tried live.
 
-## D485
+## D498
 
 **"Ready for the model" pictures said they were moved or deleted.** 2026-11-27.
 
@@ -27860,7 +27860,7 @@ Checked:
   `sub-swap.test.js` fail the same without this change.
 - Not tried live.
 
-## D486
+## D499
 
 **A rate limit says the provider's own words.** 2026-11-27.
 

@@ -279,7 +279,7 @@ test('the Tools tab says whether ready_images is offered, and why not; the card\
   assert.match(panelJs, /seen\.title = 'Sent to the model with this tool call, for that turn only\./);
 });
 
-test('a picture readied by a bare name keeps its full path on its card, and one kept by its name alone still loads (D485)', async (t) => {
+test('a picture readied by a bare name keeps its full path on its card, and one kept by its name alone still loads (D498)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
@@ -289,7 +289,7 @@ test('a picture readied by a bare name keeps its full path on its card, and one 
   assert.equal(r.shown.files[0].path, full, 'where it was found, not the name asked');
   assert.equal(r.images[0].path, 'chart.png', 'the model is answered by the name it asked');
 
-  // As kept before D485: the name alone as the path, the real path beside it.
+  // As kept before D498: the name alone as the path, the real path beside it.
   const old = { ...r.shown.files[0], path: 'chart.png' };
   const chat = agent.ctx.sessions.create({ title: 'x' });
   agent.ctx.sessions.update(chat.id, {

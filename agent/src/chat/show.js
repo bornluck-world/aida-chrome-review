@@ -315,7 +315,7 @@ export async function reachShown(record, home) {
   let real;
   let info;
   // `ready_images` takes a bare file name, found in the chat's working
-  // folder, and kept that name as the path until D485: read against the
+  // folder, and kept that name as the path until D498: read against the
   // agent's own folder, it was never there. Such a record is checked at the
   // real path it was found at.
   const where = isAbsolute(record.path) ? record.path : record.real;

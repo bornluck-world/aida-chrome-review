@@ -91,17 +91,17 @@ stays the person's.
 
 ### A rate limit says the provider's own words — 2026-11-27
 
-Settled in [D486](SUMMARIZE.md#d486). The fixed "try again shortly" hid
+Settled in [D499](SUMMARIZE.md#d499). The fixed "try again shortly" hid
 whether it was the account's quota or the model's.
 
 ### "Ready for the model" pictures no longer say moved or deleted — 2026-11-27
 
-Settled in [D485](SUMMARIZE.md#d485). A picture readied by its file name was
+Settled in [D498](SUMMARIZE.md#d498). A picture readied by its file name was
 looked for again against the agent's own folder.
 
 ### "Copied" no longer sticks on a button — 2026-11-27
 
-Settled in [D484](SUMMARIZE.md#d484). A second press while a button said
+Settled in [D497](SUMMARIZE.md#d497). A second press while a button said
 "Copied" kept that as its name.
 
 ### A conversation's pictures by link — 2026-11-26

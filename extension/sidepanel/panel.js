@@ -1702,7 +1702,7 @@ function markTurn(wrap, index) {
 /**
  * Say something on a button for a moment, then give it its name back.
  *
- * Its name is kept from the first flash and the timer restarts (D484): a
+ * Its name is kept from the first flash and the timer restarts (D497): a
  * second press while it still said "Copied" took "Copied" as its name, and
  * it said so for good.
  */
@@ -4755,7 +4755,7 @@ function explain(event) {
     no_provider_configured: 'No AI provider is configured. Set ANTHROPIC_API_KEY and restart the agent.',
     missing_api_key: 'The provider has no API key. Set ANTHROPIC_API_KEY and restart the agent.',
     unauthorized: 'The provider rejected the API key.',
-    // With the provider's own words (D486): whether it is this account's
+    // With the provider's own words (D499): whether it is this account's
     // quota or the model's capacity, and when it clears, is in them; the
     // fixed line alone could not say why another model was refused too.
     rate_limited: event.message && !/^Rate limited\.?$/i.test(event.message)
@@ -6514,7 +6514,7 @@ function shownCard(file, id, { covered = false } = {}) {
   const head = document.createElement('div');
   head.className = 'shown-head';
   // A picture readied by a bare file name kept that name as its path until
-  // D485; where it was found is its full path.
+  // D498; where it was found is its full path.
   const fullPath = /^([A-Za-z]:[\\/]|[\\/])/.test(file.path) || typeof file.real !== 'string' ? file.path : file.real;
   const name = document.createElement('strong');
   name.className = 'shown-name';
