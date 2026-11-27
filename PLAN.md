@@ -89,6 +89,12 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### The viewer: Inactive restores the window through Windows — 2026-11-28
+
+Settled in [D509](SUMMARIZE.md#d509). Electron would not restore its own
+window; the agent finds it by the debug port's process and the page's
+title, and restores it.
+
 ### The viewer: a typed size, Default for the size, Active / Inactive — 2026-11-28
 
 Settled in [D508](SUMMARIZE.md#d508). Console gone; width × height

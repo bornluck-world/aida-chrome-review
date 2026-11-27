@@ -8,6 +8,7 @@ import {
 import {
   CLOSE_WAIT_MS, EntryError, START_WAIT_MS, closeProgram, launch, parseEntry, programName, readApps, waitForPort, writeApps,
 } from '../electron/apps.js';
+import { restoreWindow } from '../electron/windows.js';
 import { webPage } from '../web/routes.js';
 import { sendMaybeGzipped } from '../web/gzip.js';
 import { hasPassword } from '../web/password.js';
@@ -100,9 +101,10 @@ const VIEWER_STYLE = `
 `;
 
 /** The viewer: the app's windows as tabs above its DevTools, which starts closed. */
-function viewerPage(res, { port, id, app, page: frontPage, pages }) {
-  // `<` escaped: a title saying `</script>` stays inside the JSON.
-  const boot = JSON.stringify({ port, id, app, page: frontPage, pages }).replace(/</g, '\\u003c');
+function viewerPage(res, { port, id, app, page: frontPage, pages, csrf }) {
+  // `<` escaped: a title saying `</script>` stays inside the JSON. The CSRF
+  // token for its one state-changing call, Restore (D509), as the panel has it.
+  const boot = JSON.stringify({ port, id, app, page: frontPage, pages, csrf }).replace(/</g, '\\u003c');
   res.status(200);
   res.setHeader('Cache-Control', 'no-store');
   res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8" />
@@ -174,6 +176,37 @@ export function electronPageRoutes(ctx) {
     }
     return false;
   };
+
+  /**
+   * `POST /electron/<port>/restore/<id>` (D509): that window restored and
+   * brought forward by Windows, for the viewer's Inactive when the app
+   * itself would not. The session and its CSRF token, as any state-changing
+   * call; the title is the app's own for that window, never the request's.
+   */
+  router.post(`${ELECTRON_PREFIX}/:port/restore/:id`, async (req, res, next) => {
+    try {
+      const auth = ctx.web?.authenticate?.(req);
+      if (auth?.rejected) return res.status(403).json({ error: auth.rejected });
+      if (!auth?.ok) return res.status(401).json({ error: 'sign_in_required' });
+      const port = portOf(req.params.port);
+      if (!portAllowed(ctx, port)) return res.status(403).json({ error: 'port_not_allowed' });
+      if (!/^[A-Za-z0-9._-]{1,128}$/.test(req.params.id)) return res.status(404).json({ error: 'not_found' });
+      let targets;
+      try {
+        targets = await listTargets(port);
+      } catch {
+        return res.status(502).json({ error: 'upstream_unreachable', detail: `Nothing answers on port ${port}.` });
+      }
+      const target = targets.find((t) => t.id === req.params.id && t.type === 'page');
+      if (!target) return res.status(404).json({ error: 'not_found', detail: 'That window is not open.' });
+      const done = await (ctx.restoreWindow ?? restoreWindow)({ port, title: target.title });
+      log.info('electron_window_restored', { port, ok: done.ok, error: done.error, wasMinimized: done.wasMinimized, remote: req.aidaRemote === true });
+      if (!done.ok) return res.status(done.error === 'not_supported' ? 501 : 409).json({ error: done.error, detail: done.detail });
+      return res.json({ restored: true, wasMinimized: done.wasMinimized === true });
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   router.use(ELECTRON_PREFIX, async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).json({ error: 'not_found' });
@@ -253,7 +286,7 @@ export function electronPageRoutes(ctx) {
             <p class="sub">It may have been closed or reloaded. <a href="${ELECTRON_PREFIX}/${port}">${escape(info.app)}'s windows</a></p>`);
         }
         log.info('electron_viewer_opened', { port, remote: req.aidaRemote === true });
-        return viewerPage(res, { port, id: here.id, app: info.app, page: here.page, pages });
+        return viewerPage(res, { port, id: here.id, app: info.app, page: here.page, pages, csrf: ctx.web.sessionFor(req)?.csrf ?? null });
       }
 
       const sections = [];

@@ -505,6 +505,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D506](#d506) | `/electron/<port>/inspect/<id>`: an app's window opens in a viewer — the app's windows as tabs (titles cut at 10 characters, the full title and address in a balloon.css balloon), the live page filling the rest, and a **DevTools** button that brings DevTools in beside it; open, **Console**, **1280×720** and **⟲ Default** | 2026-11-28 |
 | [D507](#d507) | A tab clicked in the viewer brings that window to the front in the app too (`Page.bringToFront`) | 2026-11-28 |
 | [D508](#d508) | The viewer's bar: no Console button; the size typed in two boxes, prefilled 1280×720 and applied only on **Apply**; **⟲ Default** gives the window its own size back; **Active / Inactive** says whether the window can be seen and brings it back when minimized | 2026-11-28 |
+| [D509](#d509) | Inactive brings a minimized Electron window back: when the app's own calls leave it hidden, the agent restores it through Windows (`POST /electron/<port>/restore/<id>`) | 2026-11-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28342,3 +28343,55 @@ Checked:
 - Full agent suite: 2,912 passing; `sessions.test.js` and `sub-swap.test.js`
   failed before; `scheduler-command.test.js` timed out under the full suite
   and passes alone (7 of 7), as before.
+
+## D509
+
+**Inactive restores the window through Windows.** 2026-11-28.
+
+Reported: on AntigravityIDE 1.107.0, Inactive (D508) said "did not bring the
+window back. Restore it on the PC." As D508 feared: an Electron app answers
+neither `Browser.getWindowForTarget` nor `Browser.setWindowBounds`, and
+`Page.bringToFront` does not restore a minimized window.
+
+- **The agent restores it** (electron/windows.js, `restoreWindow`), being on
+  the same PC:
+  - the process listening on the debug port, from `netstat -ano`
+    (`pidFromNetstat`): the app's main process, which owns its windows;
+  - its visible top-level windows, by PowerShell and user32
+    (`EnumWindows`; title; minimized or not);
+  - the one to restore (`pickWindow`): its title the page's, else the one
+    containing it (an app may add its name), else the only window, else the
+    only minimized one — never a guess between two;
+  - `ShowWindowAsync(SW_RESTORE)` when minimized, then
+    `SetForegroundWindow`, `SwitchToThisWindow` when Windows refuses that.
+  - The pid and the window handle reach PowerShell in the environment,
+    never in the script.
+  - Windows only: elsewhere 501 `not_supported`.
+- **`POST /electron/<port>/restore/<id>`**: the web session and its CSRF
+  token (`x-aida-csrf`, put in the viewer's page the way the panel's has
+  it), from this PC or signed in elsewhere; a port added; the id a window
+  (`type: page`) of that app. The title is the app's own from its list,
+  never the request's. 409 with the reason when no window fits or Windows
+  leaves it minimized.
+- **The viewer** asks the agent only when the app's own calls left the
+  window hidden; still hidden after that, its note says why
+  ("None of its 2 windows is titled …").
+- A window covered rather than minimized is brought to the front the same
+  way.
+
+Checked:
+- `electron-debug.test.js`: signed out 401; no CSRF token 403, from this PC
+  and from another machine; none of those reaching Windows; with it, the
+  app's title passed, 200; a worker, a window gone, a port not added; 501
+  and 409 with the reason. `pidFromNetstat` (a listener, not a
+  connection; IPv6); `pickWindow` (exact, containing, the only minimized,
+  never between two, the only one); not Windows → `not_supported`; nothing
+  put into the script; the viewer asking only after its own calls.
+- Live: a minimized Notepad found by its pid and restored (`minimized:
+  false` after), then closed. Then a windowed Chrome on a spare port with
+  its own throwaway profile, minimized: through a test agent, `POST
+  …/restore/<id>` answered 200 `wasMinimized: true` in 1.1 s and the page
+  went from hidden to visible.
+- Not tried against Antigravity: it was not running.
+- Full agent suite: 2,914 passing; the 2 failing (`sessions.test.js`,
+  `sub-swap.test.js`) failed before.

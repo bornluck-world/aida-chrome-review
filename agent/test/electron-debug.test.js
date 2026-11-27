@@ -10,6 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { startTestAgent } from './helpers.js';
 import { describeVersion, devtoolsFile, normalizePorts, portOf } from '../src/electron/debug.js';
 import { parseEntry, splitArgs } from '../src/electron/apps.js';
+import { pickWindow, pidFromNetstat, restoreWindow } from '../src/electron/windows.js';
 
 /**
  * `/electron/<port>` (D503): an app's DevTools from a browser on the LAN or
@@ -330,7 +331,8 @@ test('the viewer (D506): a window\'s page with the app\'s windows as tabs; signe
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'", 'the viewer itself is never framed');
   const html = await res.text();
-  const boot = JSON.parse(/<script type="application\/json" id="boot">([\s\S]*?)<\/script>/.exec(html)[1]);
+  const { csrf, ...boot } = JSON.parse(/<script type="application\/json" id="boot">([\s\S]*?)<\/script>/.exec(html)[1]);
+  assert.match(csrf, /^[A-Za-z0-9_-]{20,}$/, 'D509: the session\'s CSRF token, for Restore');
   assert.deepEqual(boot, {
     port: app.port, id: 'PAGE1', app: 'Antigravity 1.107.0', page: 'inspector.html',
     pages: [{ id: 'PAGE1', title: '<b>Main</b> window', url: 'vscode-file://workbench.html' }],
@@ -356,6 +358,74 @@ test('the viewer (D506): a window\'s page with the app\'s windows as tabs; signe
   assert.equal((await agent.fetch(`/electron/${app.port}/inspect/WORK1`, { headers: as })).status, 404);
   assert.equal((await agent.fetch(`/electron/${app.port}/inspect/a%2Fb`, { headers: as })).status, 404);
   assert.equal((await agent.fetch(`/electron/9/inspect/PAGE1`, { headers: as })).status, 403, 'a port not added');
+
+  // D509: Restore, by Windows through the agent: the session and its CSRF token; the app's own title.
+  const asked = [];
+  let answer = { ok: true, wasMinimized: true };
+  agent.ctx.restoreWindow = async (what) => { asked.push(what); return answer; };
+  const restore = (path, headers) => agent.fetch(path, { method: 'POST', headers });
+  const here = `/electron/${app.port}/restore/PAGE1`;
+  assert.equal((await restore(here, REMOTE)).status, 401, 'signed out');
+  assert.equal((await restore(here, { ...REMOTE, cookie })).status, 403, 'from another machine without the CSRF token');
+  assert.equal((await restore(here, { cookie })).status, 403, 'from this PC without it too');
+  assert.equal((await restore(here, {})).status, 401, 'from this PC with no session');
+  assert.deepEqual(asked, [], 'none of those reached Windows');
+  const ok = await restore(here, { ...REMOTE, cookie, 'x-aida-csrf': csrf });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(await ok.json(), { restored: true, wasMinimized: true });
+  assert.deepEqual(asked, [{ port: app.port, title: '<b>Main</b> window' }], 'the title is the app\'s, never the request\'s');
+  const withToken = { cookie, 'x-aida-csrf': csrf };
+  assert.equal((await restore(`/electron/${app.port}/restore/WORK1`, withToken)).status, 404, 'a worker has no window');
+  assert.equal((await restore(`/electron/${app.port}/restore/NOPE`, withToken)).status, 404);
+  assert.equal((await restore('/electron/9/restore/PAGE1', withToken)).status, 403, 'a port not added');
+  answer = { ok: false, error: 'not_supported', detail: 'Windows only.' };
+  assert.equal((await restore(here, withToken)).status, 501);
+  answer = { ok: false, error: 'no_window', detail: 'None of its 2 windows is titled "x".' };
+  const none = await restore(here, withToken);
+  assert.equal(none.status, 409);
+  assert.deepEqual(await none.json(), { error: 'no_window', detail: 'None of its 2 windows is titled "x".' });
+});
+
+test('Restore (D509): the port\'s process from netstat; the window by its title; Windows only', async () => {
+  const netstat = [
+    'Active Connections',
+    '  Proto  Local Address          Foreign Address        State           PID',
+    '  TCP    0.0.0.0:135            0.0.0.0:0              LISTENING       1100',
+    '  TCP    127.0.0.1:29222        0.0.0.0:0              LISTENING       4242',
+    '  TCP    127.0.0.1:29222        127.0.0.1:50000        ESTABLISHED     4242',
+    '  TCP    127.0.0.1:50000        127.0.0.1:29222        ESTABLISHED     9999',
+    '  TCP    [::1]:8787             [::]:0                 LISTENING       7000',
+  ].join('\r\n');
+  assert.equal(pidFromNetstat(netstat, 29222), 4242);
+  assert.equal(pidFromNetstat(netstat, 8787), 7000);
+  assert.equal(pidFromNetstat(netstat, 50000), null, 'a connection is not a listener');
+  assert.equal(pidFromNetstat(netstat, 2922), null);
+
+  const wins = [
+    { handle: '1', title: 'main.ts - project - Antigravity', minimized: true },
+    { handle: '2', title: 'notes.md - other - Antigravity', minimized: false },
+    { handle: '3', title: '', minimized: true },
+  ];
+  assert.equal(pickWindow(wins, 'notes.md - other - Antigravity').handle, '2', 'the exact title');
+  assert.equal(pickWindow(wins, 'main.ts - project').handle, '1', 'or the one containing it');
+  assert.equal(pickWindow(wins, 'Launchpad').handle, '1', 'else the only minimized one');
+  assert.equal(pickWindow(wins.map((w) => ({ ...w, minimized: true })), 'Launchpad'), null, 'never a guess between two');
+  assert.equal(pickWindow([{ handle: '7', title: 'Only', minimized: false }], 'Other').handle, '7', 'the only one');
+
+  assert.deepEqual(await restoreWindow({ port: 29222, title: 'x' }, { platform: 'linux' }),
+    { ok: false, error: 'not_supported', detail: 'Restoring a window from here works on Windows only.' });
+  const run = (cmd, _args, _opts, cb) => (cmd === 'netstat.exe' ? cb(null, netstat) : cb(new Error('not here')));
+  assert.equal((await restoreWindow({ port: 1, title: 'x' }, { platform: 'win32', run })).error, 'no_process');
+
+  const src = readFileSync(new URL('../src/electron/windows.js', import.meta.url), 'utf8');
+  assert.match(src, /\$pidWanted = \[uint32\]\$env:AIDA_WINDOW_PID/, 'the pid in the environment, not the script');
+  assert.match(src, /\$h = \[IntPtr\]\[int64\]\$env:AIDA_WINDOW_HANDLE/);
+  assert.ok(!/\$\{(port|title|pid)/.test(src.slice(src.indexOf('const SCRIPT'), src.indexOf('function powershell'))), 'nothing put into the script');
+
+  // The viewer asks only when the app's own calls left the window hidden.
+  const viewer = readFileSync(new URL('../src/electron/viewer/viewer.js', import.meta.url), 'utf8');
+  assert.match(viewer, /await bringBack\(\);\n\s+await pause\(800\);\n\s+await checkShown\(\);\n\s+if \(shown !== 'hidden'\) return;\n\s+const why = await restoreByAgent\(current\);/);
+  assert.match(viewer, /method: 'POST', headers: \{ 'x-aida-csrf': BOOT\.csrf \?\? '' \}/);
 });
 
 test('the viewer\'s script: tabs cut at 10 characters; DevTools\' side kept past the edge while closed; its settings read where it keeps them', () => {

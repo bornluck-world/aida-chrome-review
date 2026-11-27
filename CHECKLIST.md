@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · Minimize Antigravity, then press **○ Inactive** in the viewer: the window comes back on the PC and the button reads **● Active**. With two Antigravity windows minimized, the one restored is the tab's — D509
 - **easy** · In the viewer on Antigravity: the boxes read 1280 × 720 and nothing changes until **Apply**; type 1600 × 900 and Apply, the page is laid out at that size; **⟲ Default** gives it its own size back. Minimize Antigravity: within 3 s the button reads **○ Inactive** with a card over the page; press it and the window comes back (if it does not, note whether the agent's note appears) — D508
 - **easy** · In the viewer on Antigravity with two windows open, click the other window's tab: besides the viewer switching, that window comes to the front on the PC (or flashes in the taskbar if another program is in front) — D507
 - **easy** · After a restart, open `/electron/29222` with Antigravity running and click **Open** on a window: the page fills the view under a bar of its windows as tabs, each at most 10 characters; hovering one shows the full title and address in a balloon. **DevTools** brings DevTools in beside it, its tabs readable along its top; **Console** shows and hides the console; **1280×720** makes the page 1280×720 (`innerWidth` says so); **⟲ Default** puts it all back. Try it from a browser over Tailscale too — D506

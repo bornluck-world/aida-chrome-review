@@ -253,13 +253,41 @@
     await link.call('Page.bringToFront');
   }
 
+  /**
+   * Restored by the agent through Windows (D509), when the app would not:
+   * an Electron app answers neither `Browser.*` call, and bringing it to the
+   * front does not restore it. Resolves the agent's word for why not, or ''.
+   */
+  async function restoreByAgent(id) {
+    try {
+      const res = await fetch(`/electron/${port}/restore/${encodeURIComponent(id)}`, {
+        method: 'POST', headers: { 'x-aida-csrf': BOOT.csrf ?? '' }, cache: 'no-store',
+      });
+      if (res.ok) return '';
+      const body = await res.json().catch(() => ({}));
+      return body.detail ?? body.error ?? `HTTP ${res.status}`;
+    } catch {
+      return 'the agent did not answer';
+    }
+  }
+
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
   buttons.shown.addEventListener('click', async () => {
-    const was = shown;
-    await bringBack();
-    await new Promise((r) => setTimeout(r, 800));
-    await checkShown();
-    if (was === 'hidden' && shown === 'hidden') {
-      showNote(`${BOOT.app} did not bring the window back. Restore it on the PC.`, { brief: true });
+    buttons.shown.disabled = true;
+    try {
+      await bringBack();
+      await pause(800);
+      await checkShown();
+      if (shown !== 'hidden') return;
+      const why = await restoreByAgent(current);
+      await pause(800);
+      await checkShown();
+      if (shown === 'hidden') {
+        showNote(`The window did not come back${why ? ` (${why})` : ''}. Restore it on the PC.`, { brief: true });
+      }
+    } finally {
+      buttons.shown.disabled = false;
     }
   });
 
