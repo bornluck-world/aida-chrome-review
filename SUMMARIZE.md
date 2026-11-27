@@ -504,6 +504,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D505](#d505) | Manage → **Debugging Ports**: a port alone, or a port with its program (a path, and a port or arguments that must name `--remote-debugging-port`); with a program, **Start** runs it and **Restart** closes every copy of it and runs it again. All of it from this PC or a browser signed in over the LAN or Tailscale. Kept in `.aida/debugging-ports.json`, moved there from `config.json` | 2026-11-27 |
 | [D506](#d506) | `/electron/<port>/inspect/<id>`: an app's window opens in a viewer — the app's windows as tabs (titles cut at 10 characters, the full title and address in a balloon.css balloon), the live page filling the rest, and a **DevTools** button that brings DevTools in beside it; open, **Console**, **1280×720** and **⟲ Default** | 2026-11-28 |
 | [D507](#d507) | A tab clicked in the viewer brings that window to the front in the app too (`Page.bringToFront`) | 2026-11-28 |
+| [D508](#d508) | The viewer's bar: no Console button; the size typed in two boxes, prefilled 1280×720 and applied only on **Apply**; **⟲ Default** gives the window its own size back; **Active / Inactive** says whether the window can be seen and brings it back when minimized | 2026-11-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28285,3 +28286,59 @@ Checked:
   Bravo hidden, and back again; afterwards only the DevTools frame's
   connection was left open.
 - Not tried against Antigravity: it was not running.
+
+## D508
+
+**The viewer's bar: a typed size, Default for the size, Active / Inactive.** 2026-11-28.
+
+Asked: remove Console; 1280×720 as the default, width and height typed;
+DevTools' toggle as it is; Default for the size back to its first state;
+a button saying whether the window is minimized. Then: the boxes only
+prefilled, nothing changed until Apply.
+
+- **One connection of the viewer's own** to the window shown
+  (`connect`, viewer.js), through the same socket route as DevTools'. Every
+  call answers `{ result }` or `{ error }` and gives up after 5 s. It moves
+  with the tab; closing it (another tab, the viewer closed) gives that
+  window its own size back.
+- **Console removed**; Esc inside DevTools still shows the console.
+- **Width × height**: two boxes, prefilled 1280 × 720 (or the size last
+  typed in this browser); 200–7680 by 200–4320, whole pixels, refused with
+  a red outline and a note otherwise. **Apply** (or Enter) sends
+  `Emulation.setDeviceMetricsOverride` and shows pressed while the page is
+  at the size in the boxes. Opening the viewer applies nothing. A size
+  applied follows the user to another tab.
+- **⟲ Default**: the boxes back to 1280 × 720 and, if a size was applied,
+  `clearDeviceMetricsOverride` — the window's own size. Greyed out when
+  there is nothing to undo. It no longer touches DevTools.
+- **Active / Inactive**: every 3 s, the window's `document.visibilityState`
+  (`Runtime.evaluate`). Hidden — minimized, or on Windows fully covered —
+  shows **○ Inactive** and a card over the page saying there is no live
+  picture. Pressing it (`bringBack`): `Browser.getWindowForTarget`, and only
+  when that says `minimized`, `Browser.setWindowBounds` to `normal` (a
+  maximized window stays maximized); then `Page.bringToFront`. Still
+  hidden after: a note to restore it on the PC.
+- A tab clicked (D507) goes through the same `bringBack`.
+- All of it shown whether DevTools is open or not; DevTools toggles as
+  before.
+
+Checked:
+- `electron-debug.test.js`: the bar's boxes and buttons, Console and the
+  old 1280×720 gone; the size read strictly (`sizeOf`: 1920 yes; 199, 7681,
+  12.5, 1e3, -5, empty, letters no); nothing applied on start; the
+  override and clear calls; Active / Inactive from `visibilityState`;
+  restored only when minimized; every call's 5 s end.
+- Live, a throwaway headless Chrome 158, its "app" in a 1000×700 window,
+  through a test agent: opened with the boxes at 1280 × 720, Apply not
+  pressed, Default greyed, the app at its own 982×604; 1600 × 900 applied
+  made it 1600×900; 99 refused with the note, the size kept; Default gave
+  back 982×604; the window minimized showed Inactive and the card within
+  3 s; pressing it restored the window (`normal`, visible) and showed
+  Active.
+- Not tried against Antigravity: it was not running. Whether an Electron
+  app answers `Browser.getWindowForTarget` is not known; if it does not,
+  only `Page.bringToFront` is sent, and the note says when that was not
+  enough.
+- Full agent suite: 2,912 passing; `sessions.test.js` and `sub-swap.test.js`
+  failed before; `scheduler-command.test.js` timed out under the full suite
+  and passes alone (7 of 7), as before.

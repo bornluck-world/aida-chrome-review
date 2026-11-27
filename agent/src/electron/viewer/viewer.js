@@ -1,5 +1,5 @@
 /*
- * The viewer at /electron/<port>/inspect/<id> (D506), run in the browser.
+ * The viewer at /electron/<port>/inspect/<id> (D506, D508), run in the browser.
  *
  * The app's own DevTools fills the page below a bar of the app's windows as
  * tabs. Idle, only its screencast shows: the frame is made wider than the
@@ -10,8 +10,11 @@
  * DevTools served this way keeps its settings in localStorage, and the
  * frame shares this page's address, so this page reads and writes them:
  *   - `screencast-enabled`: kept on, or there is nothing to see idle;
- *   - `inspector-view.screencast-split-view-state`: how wide DevTools' side is;
- *   - `inspector.drawer-split-view-state`: whether the console shows.
+ *   - `inspector-view.screencast-split-view-state`: how wide DevTools' side is.
+ *
+ * Besides DevTools' own, the page keeps one connection of its own to the
+ * window shown (D508): the size typed in the boxes, whether the window can
+ * be seen (Active / Inactive), and bringing it to the front.
  */
 (() => {
   'use strict';
@@ -21,10 +24,11 @@
   const MINE = 'aida-electron-view';
   const SCREENCAST = 'screencast-enabled';
   const SPLIT = 'inspector-view.screencast-split-view-state';
-  const DRAWER = 'inspector.drawer-split-view-state';
   const DEFAULT_SIDE = 300; // DevTools' own, until the divider is dragged
-  const VIEWPORT = { width: 1280, height: 720 };
+  const SIZE = { width: 1280, height: 720 }; // the boxes' starting values
+  const LIMITS = { width: [200, 7680], height: [200, 4320] };
   const POLL_MS = 3_000;
+  const CALL_MS = 5_000;
   const LABEL_MAX = 10;
   const URL_MAX = 120;
 
@@ -32,23 +36,39 @@
   const frame = $('frame');
   const stage = $('stage');
   const note = $('note');
+  const away = $('away');
   const tabsEl = $('tabs');
   const balloon = $('balloon');
-  const buttons = { devtools: $('devtools'), console: $('console'), viewport: $('viewport'), reset: $('reset') };
+  const boxes = { width: $('width'), height: $('height') };
+  const buttons = { devtools: $('devtools'), apply: $('apply'), reset: $('reset'), shown: $('shown') };
 
   /* ---------- storage: every read and write may fail (private windows) ---------- */
   const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* the view still works, unremembered */ } };
-  const forget = (key) => { try { localStorage.removeItem(key); } catch { /* nothing kept */ } };
   const readJson = (key) => { try { return JSON.parse(read(key) ?? 'null'); } catch { return null; } };
 
-  const DEFAULTS = { devtools: false, viewport: false };
-  let view = { ...DEFAULTS, ...(readJson(MINE) ?? {}) };
+  /** Remembered per browser: DevTools open, and the size last typed. Never applied by itself. */
+  const kept = readJson(MINE) ?? {};
+  const view = {
+    devtools: kept.devtools === true,
+    width: sizeOf(kept.width, 'width') ?? SIZE.width,
+    height: sizeOf(kept.height, 'height') ?? SIZE.height,
+  };
   const remember = () => write(MINE, JSON.stringify(view));
 
   let current = BOOT.id;
   let pages = BOOT.pages;
-  let ready = false;
+  /** The size the window is laid out at by this page, or null: its own. */
+  let applied = null;
+  /** 'visible' | 'hidden' | null (not known yet). */
+  let shown = null;
+
+  /** A whole number of pixels within its limits, or null. */
+  function sizeOf(value, which) {
+    const n = typeof value === 'number' ? value : (/^\s*\d{1,5}\s*$/.test(String(value ?? '')) ? Number(value) : NaN);
+    const [lo, hi] = LIMITS[which];
+    return Number.isInteger(n) && n >= lo && n <= hi ? n : null;
+  }
 
   /* ---------- the frame ---------- */
   const socketUrl = (id) => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/electron/${port}/devtools/page/${id}`;
@@ -73,7 +93,6 @@
   }
 
   function load(id) {
-    ready = false;
     showNote('Connecting…');
     prepare();
     layout();
@@ -82,84 +101,183 @@
 
   // Belt and braces with `overflow: clip`: nothing scrolls the stage.
   stage.addEventListener('scroll', () => { stage.scrollLeft = 0; stage.scrollTop = 0; });
-
-  frame.addEventListener('load', () => {
-    ready = true;
-    hideNote();
-    sync();
-  });
+  frame.addEventListener('load', () => { hideNote(); sync(); });
 
   /** Closed: DevTools' side past the right edge. Open: the page's own width. */
   function layout() {
     frame.style.width = view.devtools ? '100%' : `calc(100% + ${sideWidth()}px)`;
   }
 
-  /* ---------- the console: DevTools' Esc ---------- */
-  function consoleShown() {
-    const state = readJson(DRAWER);
-    return [state?.horizontal?.showMode, state?.vertical?.showMode].some((mode) => mode && mode !== 'OnlyMain');
-  }
+  /* ---------- the page's own connection to the window shown ---------- */
+  let ctl = null;
 
-  function pressEscape() {
-    const doc = frame.contentDocument;
-    const win = frame.contentWindow;
-    if (!ready || !doc?.body || !win) return false;
-    const init = { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true };
-    doc.body.dispatchEvent(new win.KeyboardEvent('keydown', init));
-    doc.body.dispatchEvent(new win.KeyboardEvent('keyup', init));
-    return true;
-  }
-
-  /* ---------- 1280×720: a second DevTools connection of this page's own ---------- */
-  let sizer = null;
-
-  function sizeOn(id) {
-    sizeOff();
+  /**
+   * One connection to window `id`, through the same socket route as
+   * DevTools'. `call` answers `{ result }` or `{ error }`, never throws, and
+   * gives up after 5 s. Closing it gives the window its own size back:
+   * DevTools drops what a connection set once it ends.
+   */
+  function connect(id) {
+    if (ctl) ctl.close();
     const ws = new WebSocket(socketUrl(id));
-    sizer = ws;
-    ws.addEventListener('open', () => {
-      ws.send(JSON.stringify({
-        id: 1,
-        method: 'Emulation.setDeviceMetricsOverride',
-        params: { ...VIEWPORT, deviceScaleFactor: 0, mobile: false },
-      }));
+    const waiting = new Map();
+    let seq = 0;
+    const opened = new Promise((resolve) => {
+      ws.addEventListener('open', () => resolve(true), { once: true });
+      ws.addEventListener('close', () => resolve(false), { once: true });
     });
+    const me = {
+      id,
+      async call(method, params = {}) {
+        if (!(await opened) || ws.readyState !== WebSocket.OPEN) return { error: { message: 'not connected' } };
+        return new Promise((resolve) => {
+          const n = ++seq;
+          const timer = setTimeout(() => { waiting.delete(n); resolve({ error: { message: 'no answer' } }); }, CALL_MS);
+          waiting.set(n, (reply) => { clearTimeout(timer); resolve(reply); });
+          ws.send(JSON.stringify({ id: n, method, params }));
+        });
+      },
+      close() {
+        if (ctl === me) ctl = null;
+        try { ws.close(1000); } catch { /* closed */ }
+      },
+    };
     ws.addEventListener('message', (event) => {
       let reply;
       try { reply = JSON.parse(event.data); } catch { return; }
-      if (reply.id === 1 && reply.error) lost(`1280×720 was refused: ${reply.error.message ?? 'unknown error'}`);
+      const answer = waiting.get(reply.id);
+      if (answer) { waiting.delete(reply.id); answer(reply); }
     });
-    ws.addEventListener('close', () => { if (sizer === ws) lost('1280×720 stopped: the window closed or the connection dropped.'); });
+    ws.addEventListener('close', () => {
+      for (const answer of waiting.values()) answer({ error: { message: 'closed' } });
+      waiting.clear();
+      if (ctl !== me) return;
+      ctl = null;
+      if (applied) {
+        applied = null;
+        showNote('The size stopped: the window closed or the connection dropped.', { brief: true });
+      }
+      shown = null;
+      sync();
+    });
+    ctl = me;
+    return me;
   }
 
-  /** The size the window gives back once this connection ends; said first anyway. */
-  function sizeOff() {
-    const ws = sizer;
-    sizer = null;
-    if (!ws) return;
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ id: 2, method: 'Emulation.clearDeviceMetricsOverride' }));
-      ws.close(1000);
-    } else {
-      ws.close();
+  /** The connection to the window shown, made again if it dropped and the window is still there. */
+  function control() {
+    if (ctl?.id === current) return ctl;
+    if (!pages.some((p) => p.id === current)) return null;
+    return connect(current);
+  }
+
+  /* ---------- the size: typed, applied on Apply, back to the window's own on Default ---------- */
+  function typed() {
+    const width = sizeOf(boxes.width.value, 'width');
+    const height = sizeOf(boxes.height.value, 'height');
+    boxes.width.setAttribute('aria-invalid', String(width === null));
+    boxes.height.setAttribute('aria-invalid', String(height === null));
+    return width && height ? { width, height } : null;
+  }
+
+  async function applySize(size, link = control()) {
+    if (!link) return false;
+    const reply = await link.call('Emulation.setDeviceMetricsOverride', { ...size, deviceScaleFactor: 0, mobile: false });
+    if (reply.error) {
+      showNote(`The size was refused: ${reply.error.message ?? 'unknown error'}`, { brief: true });
+      return false;
     }
+    applied = { ...size };
+    return true;
   }
 
-  function lost(text) {
-    sizeOff();
-    view.viewport = false;
+  async function apply() {
+    const size = typed();
+    if (!size) {
+      showNote(`Width is ${LIMITS.width[0]}–${LIMITS.width[1]}, height ${LIMITS.height[0]}–${LIMITS.height[1]}, whole pixels.`, { brief: true });
+      sync();
+      return;
+    }
+    view.width = size.width;
+    view.height = size.height;
     remember();
-    showNote(text, { brief: true });
+    await applySize(size);
     sync();
   }
 
+  buttons.apply.addEventListener('click', apply);
+  for (const box of Object.values(boxes)) {
+    box.addEventListener('keydown', (event) => { if (event.key === 'Enter') apply(); });
+    box.addEventListener('input', () => { typed(); sync(); });
+  }
+
+  buttons.reset.addEventListener('click', async () => {
+    boxes.width.value = String(SIZE.width);
+    boxes.height.value = String(SIZE.height);
+    view.width = SIZE.width;
+    view.height = SIZE.height;
+    remember();
+    typed();
+    if (applied) {
+      applied = null;
+      await ctl?.call('Emulation.clearDeviceMetricsOverride');
+    }
+    sync();
+  });
+
+  /* ---------- Active / Inactive: whether the window can be seen ---------- */
+  async function checkShown() {
+    if (document.hidden) return;
+    const link = control();
+    if (!link) return;
+    const reply = await link.call('Runtime.evaluate', { expression: 'document.visibilityState', returnByValue: true });
+    if (link !== ctl) return;
+    const state = reply.result?.result?.value;
+    shown = state === 'visible' || state === 'hidden' ? state : null;
+    sync();
+  }
+
+  /**
+   * Bring the window back: restored when the app says it is minimized
+   * (`Browser.setWindowBounds`, which Chrome answers and an Electron app may
+   * not), then brought to the front (`Page.bringToFront`). A maximized
+   * window is left maximized.
+   */
+  async function bringBack(link = control()) {
+    if (!link) return;
+    const where = await link.call('Browser.getWindowForTarget');
+    const windowId = where.result?.windowId;
+    if (windowId !== undefined && where.result?.bounds?.windowState === 'minimized') {
+      await link.call('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+    }
+    await link.call('Page.bringToFront');
+  }
+
+  buttons.shown.addEventListener('click', async () => {
+    const was = shown;
+    await bringBack();
+    await new Promise((r) => setTimeout(r, 800));
+    await checkShown();
+    if (was === 'hidden' && shown === 'hidden') {
+      showNote(`${BOOT.app} did not bring the window back. Restore it on the PC.`, { brief: true });
+    }
+  });
+
   /* ---------- the bar ---------- */
   function sync() {
-    document.body.classList.toggle('devtools-open', view.devtools);
     buttons.devtools.setAttribute('aria-pressed', String(view.devtools));
-    buttons.viewport.setAttribute('aria-pressed', String(view.viewport));
-    buttons.console.setAttribute('aria-pressed', String(consoleShown()));
-    buttons.console.disabled = !ready;
+    const size = typed();
+    const live = Boolean(applied && size && applied.width === size.width && applied.height === size.height);
+    buttons.apply.setAttribute('aria-pressed', String(live));
+    buttons.apply.title = live ? `The page is laid out at ${applied.width}×${applied.height}` : 'Lay the page out at this size';
+    const atStart = !applied && size?.width === SIZE.width && size?.height === SIZE.height;
+    buttons.reset.disabled = atStart;
+    buttons.shown.dataset.state = shown ?? 'unknown';
+    buttons.shown.querySelector('.label').textContent = shown === 'visible' ? 'Active' : shown === 'hidden' ? 'Inactive' : 'Checking';
+    buttons.shown.title = shown === 'hidden'
+      ? 'The window is minimized or covered: press to bring it back'
+      : 'Whether the window can be seen on the PC; press to bring it to the front';
+    away.hidden = shown !== 'hidden';
   }
 
   function showNote(text, { brief = false } = {}) {
@@ -179,34 +297,9 @@
     sync();
   });
 
-  buttons.console.addEventListener('click', () => {
-    if (pressEscape()) setTimeout(sync, 150);
-  });
-
-  buttons.viewport.addEventListener('click', () => {
-    view.viewport = !view.viewport;
-    remember();
-    if (view.viewport) sizeOn(current);
-    else sizeOff();
-    sync();
-  });
-
-  buttons.reset.addEventListener('click', () => {
-    if (consoleShown()) pressEscape();
-    sizeOff();
-    view = { ...DEFAULTS };
-    forget(MINE);
-    if (read(SCREENCAST) === 'false') load(current);
-    layout();
-    setTimeout(sync, 150);
-    sync();
-  });
-
-  // DevTools saving a setting in the frame tells this page: the divider
-  // dragged, Esc pressed inside it.
+  // DevTools saving its divider in the frame tells this page.
   window.addEventListener('storage', (event) => {
     if (event.key === SPLIT && !view.devtools) layout();
-    if (event.key === DRAWER) sync();
   });
 
   /* ---------- the tabs: the app's windows ---------- */
@@ -244,36 +337,32 @@
     document.title = `${titleOf(here ?? {}) || 'Untitled'} · ${BOOT.app}`;
   }
 
+  /**
+   * Another window: the frame, the address, and the page's own connection
+   * move to it. A size applied to the last window is applied to this one;
+   * the last one, its connection closed, has its own size back.
+   */
   function switchTo(id) {
     if (id === current) return;
     current = id;
     history.replaceState(null, '', `/electron/${port}/inspect/${encodeURIComponent(id)}`);
     renderTabs();
     load(id);
-    if (view.viewport) sizeOn(id);
+    shown = null;
+    const carry = applied;
+    applied = null;
+    const link = connect(id);
+    if (carry) applySize(carry, link).then(sync);
+    sync();
+    checkShown();
   }
 
-  /**
-   * The window brought to the front in the app as well (D507): DevTools'
-   * `Page.bringToFront`, on a short connection of its own, closed once it
-   * answers or after 5 s. Windows may only flash it in the taskbar when the
-   * app is not the one in front: that is Windows' rule, not the app's.
-   */
-  function bringToFront(id) {
-    let ws;
-    try { ws = new WebSocket(socketUrl(id)); } catch { return; }
-    const done = () => { clearTimeout(timer); try { ws.close(1000); } catch { /* closed */ } };
-    const timer = setTimeout(done, 5_000);
-    ws.addEventListener('open', () => ws.send(JSON.stringify({ id: 1, method: 'Page.bringToFront' })));
-    ws.addEventListener('message', done);
-    ws.addEventListener('error', done);
-  }
-
+  // A tab clicked, the one shown too, brings its window to the front (D507).
   tabsEl.addEventListener('click', (event) => {
     const tab = event.target.closest('.tab');
     if (!tab) return;
-    bringToFront(tab.dataset.id);
     switchTo(tab.dataset.id);
+    bringBack().then(() => setTimeout(checkShown, 800));
   });
 
   async function poll() {
@@ -288,6 +377,7 @@
       if (JSON.stringify(pages) !== before) renderTabs();
       if (!pages.some((p) => p.id === current)) showNote('This window is closed. Pick another tab.');
     } catch { /* the next try */ }
+    checkShown();
   }
 
   /* ---------- the balloon: one, outside the scrolling tabs, so never cut off ---------- */
@@ -310,12 +400,15 @@
   }
   tabsEl.addEventListener('scroll', hideBalloon, { passive: true });
 
-  /* ---------- start ---------- */
+  /* ---------- start: the boxes filled, nothing applied ---------- */
+  boxes.width.value = String(view.width);
+  boxes.height.value = String(view.height);
   renderTabs();
   load(current);
-  if (view.viewport) sizeOn(current);
+  connect(current);
   sync();
+  checkShown();
   setInterval(poll, POLL_MS);
   document.addEventListener('visibilitychange', poll);
-  window.addEventListener('pagehide', sizeOff);
+  window.addEventListener('pagehide', () => ctl?.close());
 })();

@@ -89,6 +89,12 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### The viewer: a typed size, Default for the size, Active / Inactive — 2026-11-28
+
+Settled in [D508](SUMMARIZE.md#d508). Console gone; width × height
+prefilled 1280 × 720, applied on Apply only; Default for the size;
+Active / Inactive with a button that brings a minimized window back.
+
 ### The viewer: a tab clicked brings its window to the front — 2026-11-28
 
 Settled in [D507](SUMMARIZE.md#d507). `Page.bringToFront` on a short

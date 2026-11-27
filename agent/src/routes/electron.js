@@ -56,9 +56,9 @@ const BALLOON_CSS = readFileSync(new URL('balloon.css', VIEWER_DIR), 'utf8');
 const VIEWER_JS = readFileSync(new URL('viewer.js', VIEWER_DIR), 'utf8');
 
 const VIEWER_STYLE = `
-  :root { --bar: #f1f3f6; --fg: #1d2129; --muted: #5d6573; --line: #d6dae2; --tab: #e3e6eb; --tab-on: #fff; --accent: #2f6fed; --stage: #fff; }
+  :root { --bar: #f1f3f6; --fg: #1d2129; --muted: #5d6573; --line: #d6dae2; --tab: #e3e6eb; --tab-on: #fff; --accent: #2f6fed; --stage: #fff; --good: #1e8e3e; --bad: #c0392b; }
   @media (prefers-color-scheme: dark) {
-    :root { --bar: #1c1f25; --fg: #e6e8ec; --muted: #9aa1ad; --line: #343a45; --tab: #272b33; --tab-on: #3a404b; --accent: #5b8cff; --stage: #202124; }
+    :root { --bar: #1c1f25; --fg: #e6e8ec; --muted: #9aa1ad; --line: #343a45; --tab: #272b33; --tab-on: #3a404b; --accent: #5b8cff; --stage: #202124; --good: #4cc274; --bad: #ff7b6e; }
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
@@ -70,9 +70,18 @@ const VIEWER_STYLE = `
   .tab { flex: none; height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; white-space: nowrap; cursor: pointer; }
   .tab:hover { border-color: var(--line); }
   .tab[aria-selected="true"] { background: var(--tab-on); border-color: var(--accent); font-weight: 600; }
-  .tools { flex: none; display: flex; gap: 6px; margin-left: auto; }
-  .when-open { display: none; gap: 6px; }
-  body.devtools-open .when-open { display: flex; }
+  .tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+  .size { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+  .size input { width: 64px; height: 30px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--stage); color: var(--fg); font: inherit; text-align: right; -moz-appearance: textfield; }
+  .size input::-webkit-outer-spin-button, .size input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .size input[aria-invalid="true"] { border-color: var(--bad); outline-color: var(--bad); }
+  .shown .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .shown[data-state="visible"] .dot { background: var(--good); }
+  .shown[data-state="hidden"] { border-color: var(--bad); color: var(--bad); }
+  .shown[data-state="hidden"] .dot { background: transparent; border: 1.5px solid var(--bad); }
+  /* above the middle, where DevTools writes its own "The tab is inactive" */
+  .away { position: absolute; top: 25%; left: 50%; transform: translate(-50%, -50%); display: grid; gap: 4px; padding: 16px 20px; border-radius: 10px; background: rgba(16,16,16,.88); color: #fff; text-align: center; z-index: 2; max-width: calc(100% - 32px); }
+  .away[hidden] { display: none; }
   .tool { height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
   .tool:hover { background: var(--tab); }
   .tool[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -104,15 +113,19 @@ function viewerPage(res, { port, id, app, page: frontPage, pages }) {
   <a class="back" href="${ELECTRON_PREFIX}/${port}" aria-label="All windows" title="All windows">←</a>
   <nav class="tabs" id="tabs" role="tablist" aria-label="Windows"></nav>
   <div class="tools">
-    <span class="when-open">
-      <button class="tool" id="console" type="button" aria-pressed="false" title="Show or hide the console (Esc)"><span class="icon">&gt;_</span><span class="label">Console</span></button>
-      <button class="tool" id="viewport" type="button" aria-pressed="false" title="Lay the page out at 1280×720"><span class="icon">⛶</span><span class="label">1280×720</span></button>
-      <button class="tool" id="reset" type="button" title="Back to the default view"><span class="icon">⟲</span><span class="label">Default</span></button>
+    <button class="tool shown" id="shown" type="button" data-state="unknown"><span class="dot" aria-hidden="true"></span><span class="label">Checking</span></button>
+    <span class="size" role="group" aria-label="Page size">
+      <input id="width" type="number" inputmode="numeric" min="200" max="7680" step="1" value="1280" aria-label="Width" />
+      <span aria-hidden="true">×</span>
+      <input id="height" type="number" inputmode="numeric" min="200" max="4320" step="1" value="720" aria-label="Height" />
+      <button class="tool" id="apply" type="button" aria-pressed="false"><span class="icon">⛶</span><span class="label">Apply</span></button>
     </span>
+    <button class="tool" id="reset" type="button" title="The size back to the window's own, the boxes to 1280×720"><span class="icon">⟲</span><span class="label">Default</span></button>
     <button class="tool" id="devtools" type="button" aria-pressed="false" title="Open or close DevTools"><span class="icon">{ }</span><span class="label">DevTools</span></button>
   </div>
 </header>
-<div class="stage" id="stage"><iframe id="frame" title="DevTools"></iframe><p class="note" id="note" role="status" hidden></p></div>
+<div class="stage" id="stage"><iframe id="frame" title="DevTools"></iframe><p class="note" id="note" role="status" hidden></p>
+  <div class="away" id="away" hidden><strong>The window is minimized or covered</strong><span>No live picture while it is. Press <em>Inactive</em> to bring it back.</span></div></div>
 <span id="balloon" aria-hidden="true" data-balloon-pos="down" data-balloon-break data-balloon-length="xlarge"></span>
 <script type="application/json" id="boot">${boot}</script>
 <script>${VIEWER_JS}</script>

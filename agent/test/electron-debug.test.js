@@ -337,7 +337,10 @@ test('the viewer (D506): a window\'s page with the app\'s windows as tabs; signe
   }, 'only windows are tabs: no frames, no workers, no bad ids');
   assert.ok(html.includes('\\u003cb>Main\\u003c/b> window'), 'a title cannot close the script it sits in');
   assert.ok(!html.includes('<b>Main</b>'));
-  for (const id of ['tabs', 'devtools', 'console', 'viewport', 'reset', 'frame', 'stage', 'balloon']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const id of ['tabs', 'devtools', 'shown', 'width', 'height', 'apply', 'reset', 'frame', 'stage', 'away', 'balloon']) assert.ok(html.includes(`id="${id}"`), id);
+  for (const gone of ['id="console"', 'id="viewport"']) assert.ok(!html.includes(gone), `D508: ${gone} is gone`);
+  assert.match(html, /<input id="width" type="number"[^>]*min="200" max="7680"[^>]*value="1280"/);
+  assert.match(html, /<input id="height" type="number"[^>]*min="200" max="4320"[^>]*value="720"/);
   assert.match(html, /balloon\.css v1\.2\.0 \| MIT License/, 'balloon.css, carried with its licence notice');
   assert.match(html, /\.stage \{[^}]*overflow: clip;/, 'clipped, so DevTools focusing itself cannot scroll its side into view');
 
@@ -369,15 +372,31 @@ test('the viewer\'s script: tabs cut at 10 characters; DevTools\' side kept past
   assert.equal(clip('👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻'), `${'👩‍💻'.repeat(10)}…`, 'a character is what the eye counts');
 
   assert.match(src, /frame\.style\.width = view\.devtools \? '100%' : `calc\(100% \+ \$\{sideWidth\(\)\}px\)`/);
-  for (const key of ["'screencast-enabled'", "'inspector-view.screencast-split-view-state'", "'inspector.drawer-split-view-state'"]) assert.ok(src.includes(key), key);
-  assert.match(src, /keyCode: 27/, 'the console is DevTools\' own Esc');
-  assert.match(src, /'Emulation\.setDeviceMetricsOverride'[\s\S]*\{ \.\.\.VIEWPORT, deviceScaleFactor: 0, mobile: false \}/);
-  assert.match(src, /const VIEWPORT = \{ width: 1280, height: 720 \};/);
+  for (const key of ["'screencast-enabled'", "'inspector-view.screencast-split-view-state'"]) assert.ok(src.includes(key), key);
+  assert.ok(!/keyCode: 27|pressEscape/.test(src), 'D508: no Console button any more');
+
+  // D508: the size is typed, prefilled 1280×720, applied only on Apply, given back on Default.
+  assert.match(src, /const SIZE = \{ width: 1280, height: 720 \};/);
+  assert.match(src, /const LIMITS = \{ width: \[200, 7680\], height: \[200, 4320\] \};/);
+  assert.match(src, /'Emulation\.setDeviceMetricsOverride', \{ \.\.\.size, deviceScaleFactor: 0, mobile: false \}/);
   assert.match(src, /'Emulation\.clearDeviceMetricsOverride'/);
+  const start = src.slice(src.indexOf('/* ---------- start'));
+  assert.ok(!/apply\(|applySize\(/.test(start), 'opening the viewer applies no size');
+  const sizeAt = src.indexOf('  function sizeOf(value, which) {');
+  const sizeOf = new Function('LIMITS', `${src.slice(sizeAt, src.indexOf('\n  }\n', sizeAt) + 4)}\nreturn sizeOf;`)({ width: [200, 7680], height: [200, 4320] });
+  assert.equal(sizeOf('1920', 'width'), 1920);
+  assert.equal(sizeOf(' 1080 ', 'height'), 1080);
+  for (const bad of ['199', '7681', '12.5', '', 'abc', '1e3', '-5']) assert.equal(sizeOf(bad, 'width'), null, bad);
+  assert.equal(sizeOf('4321', 'height'), null);
+
+  // D508: Active / Inactive from the window's own visibility; Inactive brings it back.
+  assert.match(src, /'Runtime\.evaluate', \{ expression: 'document\.visibilityState', returnByValue: true \}/);
+  assert.match(src, /bounds\?\.windowState === 'minimized'\) \{\n\s+await link\.call\('Browser\.setWindowBounds', \{ windowId, bounds: \{ windowState: 'normal' \} \}\);/,
+    'restored only when minimized: a maximized window stays maximized');
   // D507: a tab clicked brings that window to the front in the app too, even the one already shown.
-  assert.match(src, /method: 'Page\.bringToFront'/);
-  assert.match(src, /if \(!tab\) return;\n\s+bringToFront\(tab\.dataset\.id\);\n\s+switchTo\(tab\.dataset\.id\);/);
-  assert.match(src, /const timer = setTimeout\(done, 5_000\);/, 'its connection never left open');
+  assert.match(src, /await link\.call\('Page\.bringToFront'\);/);
+  assert.match(src, /if \(!tab\) return;\n\s+switchTo\(tab\.dataset\.id\);\n\s+bringBack\(\)/);
+  assert.match(src, /const timer = setTimeout\(\(\) => \{ waiting\.delete\(n\); resolve\(\{ error: \{ message: 'no answer' \} \}\); \}, CALL_MS\);/, 'no call waits forever');
   assert.ok(!/innerHTML/.test(src), 'titles only ever as text');
   assert.ok(existsSync(new URL('../src/electron/viewer/LICENSE-balloon.txt', import.meta.url)));
 });
