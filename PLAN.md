@@ -89,6 +89,11 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### The viewer: a tab clicked brings its window to the front — 2026-11-28
+
+Settled in [D507](SUMMARIZE.md#d507). `Page.bringToFront` on a short
+connection of the viewer's own.
+
 ### The viewer: an app's windows as tabs, DevTools on a button — 2026-11-28
 
 Settled in [D506](SUMMARIZE.md#d506). `/electron/<port>/inspect/<id>`: the

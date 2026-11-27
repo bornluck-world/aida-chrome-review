@@ -253,9 +253,27 @@
     if (view.viewport) sizeOn(id);
   }
 
+  /**
+   * The window brought to the front in the app as well (D507): DevTools'
+   * `Page.bringToFront`, on a short connection of its own, closed once it
+   * answers or after 5 s. Windows may only flash it in the taskbar when the
+   * app is not the one in front: that is Windows' rule, not the app's.
+   */
+  function bringToFront(id) {
+    let ws;
+    try { ws = new WebSocket(socketUrl(id)); } catch { return; }
+    const done = () => { clearTimeout(timer); try { ws.close(1000); } catch { /* closed */ } };
+    const timer = setTimeout(done, 5_000);
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ id: 1, method: 'Page.bringToFront' })));
+    ws.addEventListener('message', done);
+    ws.addEventListener('error', done);
+  }
+
   tabsEl.addEventListener('click', (event) => {
     const tab = event.target.closest('.tab');
-    if (tab) switchTo(tab.dataset.id);
+    if (!tab) return;
+    bringToFront(tab.dataset.id);
+    switchTo(tab.dataset.id);
   });
 
   async function poll() {

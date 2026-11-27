@@ -503,6 +503,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D504](#d504) | Manage → Chat List's search finds by title and id only; the models are chosen with **Models**, a tick list of every model the conversations are on with how many each, All and None, cleared with the search on leaving the tab | 2026-11-27 |
 | [D505](#d505) | Manage → **Debugging Ports**: a port alone, or a port with its program (a path, and a port or arguments that must name `--remote-debugging-port`); with a program, **Start** runs it and **Restart** closes every copy of it and runs it again. All of it from this PC or a browser signed in over the LAN or Tailscale. Kept in `.aida/debugging-ports.json`, moved there from `config.json` | 2026-11-27 |
 | [D506](#d506) | `/electron/<port>/inspect/<id>`: an app's window opens in a viewer — the app's windows as tabs (titles cut at 10 characters, the full title and address in a balloon.css balloon), the live page filling the rest, and a **DevTools** button that brings DevTools in beside it; open, **Console**, **1280×720** and **⟲ Default** | 2026-11-28 |
+| [D507](#d507) | A tab clicked in the viewer brings that window to the front in the app too (`Page.bringToFront`) | 2026-11-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28259,4 +28260,28 @@ Checked:
     not background tabs.
 - Full agent suite: 2,913 passing; the 2 failing (`sessions.test.js` "none
   of it reaches a provider", `sub-swap.test.js`) failed before.
+- Not tried against Antigravity: it was not running.
+
+## D507
+
+**A tab clicked brings its window to the front.** 2026-11-28.
+
+Asked: clicking one of the viewer's tabs (D506) also focuses that window.
+
+- `bringToFront` (electron/viewer/viewer.js): on a tab's click — the one
+  already shown too — a short connection of the viewer's own to that window,
+  through the same socket route, sends DevTools' `Page.bringToFront`, and
+  closes once it answers, or after 5 s whatever happens. Then the frame
+  switches as before. Nothing new on the agent.
+- On Windows, an app not in front may only flash in the taskbar: Windows
+  does not let a program take the front from another, and the request comes
+  from the app's debug port, not from a click on the app.
+
+Checked:
+- `electron-debug.test.js`: the click sends `Page.bringToFront` before the
+  switch, and the connection has its 5 s end.
+- Live, a throwaway headless Chrome with two tabs in one window, through a
+  test agent: Bravo in front; clicking Alpha's tab made Alpha visible and
+  Bravo hidden, and back again; afterwards only the DevTools frame's
+  connection was left open.
 - Not tried against Antigravity: it was not running.

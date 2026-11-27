@@ -374,6 +374,10 @@ test('the viewer\'s script: tabs cut at 10 characters; DevTools\' side kept past
   assert.match(src, /'Emulation\.setDeviceMetricsOverride'[\s\S]*\{ \.\.\.VIEWPORT, deviceScaleFactor: 0, mobile: false \}/);
   assert.match(src, /const VIEWPORT = \{ width: 1280, height: 720 \};/);
   assert.match(src, /'Emulation\.clearDeviceMetricsOverride'/);
+  // D507: a tab clicked brings that window to the front in the app too, even the one already shown.
+  assert.match(src, /method: 'Page\.bringToFront'/);
+  assert.match(src, /if \(!tab\) return;\n\s+bringToFront\(tab\.dataset\.id\);\n\s+switchTo\(tab\.dataset\.id\);/);
+  assert.match(src, /const timer = setTimeout\(done, 5_000\);/, 'its connection never left open');
   assert.ok(!/innerHTML/.test(src), 'titles only ever as text');
   assert.ok(existsSync(new URL('../src/electron/viewer/LICENSE-balloon.txt', import.meta.url)));
 });

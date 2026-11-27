@@ -90,6 +90,7 @@ Difficulty, on each point:
 
 ## feat(chat)
 
+- **easy** · In the viewer on Antigravity with two windows open, click the other window's tab: besides the viewer switching, that window comes to the front on the PC (or flashes in the taskbar if another program is in front) — D507
 - **easy** · After a restart, open `/electron/29222` with Antigravity running and click **Open** on a window: the page fills the view under a bar of its windows as tabs, each at most 10 characters; hovering one shows the full title and address in a balloon. **DevTools** brings DevTools in beside it, its tabs readable along its top; **Console** shows and hides the console; **1280×720** makes the page 1280×720 (`innerWidth` says so); **⟲ Default** puts it all back. Try it from a browser over Tailscale too — D506
 - **easy** · After a restart and reload, `config.json` no longer has `electronPorts` and `.aida/debugging-ports.json` has the port. In Manage → Debugging Ports add Antigravity's path with `--remote-debugging-port=29222`; with Antigravity closed, **Start** opens it and says it answers on 29222; with it open without the flag, **Restart** (pressed twice) closes it and opens it again answering. Try Add and Start from a browser over Tailscale too — D505
 - **easy** · After a reload, Manage → Chat List: typing a model name finds nothing; **Models** lists each model with its count; unticking one hides its conversations and the count says "N of M"; switching tab and back shows everything again — D504
