@@ -89,6 +89,12 @@ Settled in [D484](SUMMARIZE.md#d484). `#smf1` has Refine once written; the
 model rewrites the summary only in a turn whose message names it. `#lmf1`
 stays the person's.
 
+### The viewer: an app's windows as tabs, DevTools on a button — 2026-11-28
+
+Settled in [D506](SUMMARIZE.md#d506). `/electron/<port>/inspect/<id>`: the
+windows as tabs (10 characters, a balloon with the rest), the page itself,
+DevTools on a button, Console, 1280×720, Default.
+
 ### Debugging Ports: Start and Restart, kept in .aida — 2026-11-27
 
 Settled in [D505](SUMMARIZE.md#d505). A port alone or with its program;

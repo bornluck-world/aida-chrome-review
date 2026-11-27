@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { Router } from 'express';
 
 import {
@@ -43,8 +45,79 @@ const STYLE = `
   .url { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
   a { color: var(--accent); }
   .open { white-space: nowrap; font-weight: 600; }
+  .plain { white-space: nowrap; font-size: 12px; }
   code { font-size: 12px; }
 `;
+
+/* ---------- the viewer, /electron/<port>/inspect/<id> (D506) ---------- */
+
+const VIEWER_DIR = new URL('../electron/viewer/', import.meta.url);
+const BALLOON_CSS = readFileSync(new URL('balloon.css', VIEWER_DIR), 'utf8');
+const VIEWER_JS = readFileSync(new URL('viewer.js', VIEWER_DIR), 'utf8');
+
+const VIEWER_STYLE = `
+  :root { --bar: #f1f3f6; --fg: #1d2129; --muted: #5d6573; --line: #d6dae2; --tab: #e3e6eb; --tab-on: #fff; --accent: #2f6fed; --stage: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bar: #1c1f25; --fg: #e6e8ec; --muted: #9aa1ad; --line: #343a45; --tab: #272b33; --tab-on: #3a404b; --accent: #5b8cff; --stage: #202124; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: var(--stage); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; overflow: hidden; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .back { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 6px; color: var(--fg); text-decoration: none; font-size: 16px; }
+  .back:hover { background: var(--tab); }
+  .tabs { flex: 1 1 240px; min-width: 0; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+  .tab { flex: none; height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 6px; background: var(--tab); color: var(--fg); font: inherit; white-space: nowrap; cursor: pointer; }
+  .tab:hover { border-color: var(--line); }
+  .tab[aria-selected="true"] { background: var(--tab-on); border-color: var(--accent); font-weight: 600; }
+  .tools { flex: none; display: flex; gap: 6px; margin-left: auto; }
+  .when-open { display: none; gap: 6px; }
+  body.devtools-open .when-open { display: flex; }
+  .tool { height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--fg); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .tool:hover { background: var(--tab); }
+  .tool[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tool:disabled { opacity: .45; cursor: default; }
+  .tool .icon { font-size: 14px; line-height: 1; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  /* clip, not hidden: DevTools focusing itself would scroll a hidden one sideways, its side back in view */
+  .stage { position: relative; flex: 1; min-height: 0; overflow: clip; }
+  .stage iframe { position: absolute; inset: 0 auto 0 0; height: 100%; width: 100%; border: 0; background: var(--stage); }
+  .note { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px; background: rgba(16,16,16,.9); color: #fff; font-size: 12px; z-index: 2; max-width: calc(100% - 32px); }
+  #balloon { position: fixed; pointer-events: none; z-index: 20; --balloon-font-size: 12px; --balloon-border-radius: 6px; }
+  @media (max-width: 560px) {
+    .tool .label { display: none; }
+    .tools { margin-left: 0; }
+  }
+`;
+
+/** The viewer: the app's windows as tabs above its DevTools, which starts closed. */
+function viewerPage(res, { port, id, app, page: frontPage, pages }) {
+  // `<` escaped: a title saying `</script>` stays inside the JSON.
+  const boot = JSON.stringify({ port, id, app, page: frontPage, pages }).replace(/</g, '\\u003c');
+  res.status(200);
+  res.setHeader('Cache-Control', 'no-store');
+  res.type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${escape(app)}</title><style>${BALLOON_CSS}${VIEWER_STYLE}</style></head>
+<body>
+<header class="bar">
+  <a class="back" href="${ELECTRON_PREFIX}/${port}" aria-label="All windows" title="All windows">←</a>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Windows"></nav>
+  <div class="tools">
+    <span class="when-open">
+      <button class="tool" id="console" type="button" aria-pressed="false" title="Show or hide the console (Esc)"><span class="icon">&gt;_</span><span class="label">Console</span></button>
+      <button class="tool" id="viewport" type="button" aria-pressed="false" title="Lay the page out at 1280×720"><span class="icon">⛶</span><span class="label">1280×720</span></button>
+      <button class="tool" id="reset" type="button" title="Back to the default view"><span class="icon">⟲</span><span class="label">Default</span></button>
+    </span>
+    <button class="tool" id="devtools" type="button" aria-pressed="false" title="Open or close DevTools"><span class="icon">{ }</span><span class="label">DevTools</span></button>
+  </div>
+</header>
+<div class="stage" id="stage"><iframe id="frame" title="DevTools"></iframe><p class="note" id="note" role="status" hidden></p></div>
+<span id="balloon" aria-hidden="true" data-balloon-pos="down" data-balloon-break data-balloon-length="xlarge"></span>
+<script type="application/json" id="boot">${boot}</script>
+<script>${VIEWER_JS}</script>
+</body></html>`);
+}
 
 function page(res, status, title, body) {
   res.status(status);
@@ -59,6 +132,9 @@ function socketParam(req, port, id) {
   const secure = req.secure || String(req.get('x-forwarded-proto') ?? '').split(',')[0].trim() === 'https';
   return [secure ? 'wss' : 'ws', `${req.get('host')}${ELECTRON_PREFIX}/${port}/devtools/page/${id}`];
 }
+
+/** The app's windows, as the viewer's tabs: `{ id, title, url }`. */
+const windowsOf = (targets) => targets.filter((t) => t.type === 'page').map(({ id, title, url }) => ({ id, title, url }));
 
 const GROUPS = [
   ['Windows', (t) => t.type === 'page'],
@@ -88,10 +164,10 @@ export function electronPageRoutes(ctx) {
 
   router.use(ELECTRON_PREFIX, async (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).json({ error: 'not_found' });
-    const m = /^\/(?:(\d{1,5})(?:\/(devtools\/.*)?)?)?$/.exec(req.path);
+    const m = /^\/(?:(\d{1,5})(?:\/(?:(devtools\/.*)|inspect\/([A-Za-z0-9._-]{1,128})|(pages)))?\/?)?$/.exec(req.path);
     if (!m) return res.status(404).json({ error: 'not_found' });
-    const [, rawPort, rest] = m;
-    const asPage = !rest;
+    const [, rawPort, rest, inspectId, pagesJson] = m;
+    const asPage = !rest && !pagesJson;
     if (!signedIn(req, res, { asPage })) return undefined;
 
     try {
@@ -134,6 +210,18 @@ export function electronPageRoutes(ctx) {
         return await sendMaybeGzipped(req, res, got.body, got.type);
       }
 
+      // `/electron/<port>/pages`: the app's windows, for the viewer's tabs.
+      if (pagesJson) {
+        let targets;
+        try {
+          targets = await listTargets(port);
+        } catch {
+          return res.status(502).json({ error: 'upstream_unreachable', detail: `Nothing answers on port ${port}.` });
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ pages: windowsOf(targets) });
+      }
+
       // `/electron/<port>`: the app's windows.
       const info = await probePort(port);
       if (!info.ok) {
@@ -142,6 +230,19 @@ export function electronPageRoutes(ctx) {
           <p class="sub">Start the app with <code>--remote-debugging-port=${port}</code>, then reload. <a href="${ELECTRON_PREFIX}">All debugging ports</a></p>`);
       }
       const targets = await listTargets(port);
+
+      // `/electron/<port>/inspect/<id>`: the viewer, on one of the app's windows.
+      if (inspectId) {
+        const pages = windowsOf(targets);
+        const here = targets.find((t) => t.id === inspectId && t.type === 'page');
+        if (!here) {
+          return page(res, 404, 'Window closed', `<h1>That window is not open</h1>
+            <p class="sub">It may have been closed or reloaded. <a href="${ELECTRON_PREFIX}/${port}">${escape(info.app)}'s windows</a></p>`);
+        }
+        log.info('electron_viewer_opened', { port, remote: req.aidaRemote === true });
+        return viewerPage(res, { port, id: here.id, app: info.app, page: here.page, pages });
+      }
+
       const sections = [];
       const left = [...targets];
       for (const [name, match] of GROUPS) {
@@ -151,7 +252,12 @@ export function electronPageRoutes(ctx) {
         const items = mine.map((t) => {
           const [scheme, where] = socketParam(req, port, t.id);
           const href = `${ELECTRON_PREFIX}/${port}/devtools/${t.page}?${new URLSearchParams({ [scheme]: where })}`;
-          return `<li><div class="row"><a class="open" href="${escape(href)}" target="_blank" rel="noopener">Open DevTools</a>
+          // A window opens in the viewer (D506); DevTools alone stays a link.
+          const open = t.type === 'page'
+            ? `<a class="open" href="${ELECTRON_PREFIX}/${port}/inspect/${escape(t.id)}" target="_blank" rel="noopener">Open</a>
+              <a class="plain" href="${escape(href)}" target="_blank" rel="noopener">DevTools only</a>`
+            : `<a class="open" href="${escape(href)}" target="_blank" rel="noopener">Open DevTools</a>`;
+          return `<li><div class="row">${open}
             <strong>${escape(t.title || '(untitled)')}</strong></div><span class="url">${escape(t.url)}</span></li>`;
         }).join('');
         sections.push(`<section><h2>${name} · ${mine.length}</h2><ul>${items}</ul></section>`);

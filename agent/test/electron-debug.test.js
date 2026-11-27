@@ -303,6 +303,81 @@ test('the pages: the login page signed out, then the windows with their DevTools
   assert.match(await empty.text(), new RegExp(`--remote-debugging-port=${freePort}`));
 });
 
+test('the viewer (D506): a window\'s page with the app\'s windows as tabs; signed out, the login page; the tabs\' list behind the session', async (t) => {
+  const app = await fakeApp(t);
+  const agent = await startTestAgent({}, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
+  t.after(() => agent.close());
+  const REMOTE = { 'x-test-peer': '100.101.102.103' };
+  await agent.fetch('/debug-ports', { method: 'POST', headers: bearer(agent), body: JSON.stringify({ args: String(app.port) }) });
+  const cookie = await signedIn(agent, REMOTE);
+  const as = { ...REMOTE, cookie };
+  const viewer = `/electron/${app.port}/inspect/PAGE1`;
+
+  // Signed out from another machine: the login page for the viewer, 401 for its tabs.
+  const out = await agent.fetch(viewer, { headers: REMOTE });
+  assert.equal(out.status, 200);
+  assert.match(await out.text(), /type="password"/);
+  assert.equal((await agent.fetch(`/electron/${app.port}/pages`, { headers: REMOTE })).status, 401);
+
+  // The windows list opens a window in the viewer; DevTools alone stays a link.
+  const list = await (await agent.fetch(`/electron/${app.port}`, { headers: as })).text();
+  assert.ok(list.includes(`<a class="open" href="${viewer}" target="_blank" rel="noopener">Open</a>`));
+  assert.match(list, /class="plain" href="\/electron\/\d+\/devtools\/inspector\.html\?ws=[^"]*PAGE1"[^>]*>DevTools only<\/a>/);
+  assert.match(list, /href="\/electron\/\d+\/devtools\/worker_app\.html\?ws=[^"]*WORK1"[^>]*>Open DevTools<\/a>/, 'a worker has no viewer');
+
+  const res = await agent.fetch(viewer, { headers: as });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('content-security-policy'), "frame-ancestors 'none'", 'the viewer itself is never framed');
+  const html = await res.text();
+  const boot = JSON.parse(/<script type="application\/json" id="boot">([\s\S]*?)<\/script>/.exec(html)[1]);
+  assert.deepEqual(boot, {
+    port: app.port, id: 'PAGE1', app: 'Antigravity 1.107.0', page: 'inspector.html',
+    pages: [{ id: 'PAGE1', title: '<b>Main</b> window', url: 'vscode-file://workbench.html' }],
+  }, 'only windows are tabs: no frames, no workers, no bad ids');
+  assert.ok(html.includes('\\u003cb>Main\\u003c/b> window'), 'a title cannot close the script it sits in');
+  assert.ok(!html.includes('<b>Main</b>'));
+  for (const id of ['tabs', 'devtools', 'console', 'viewport', 'reset', 'frame', 'stage', 'balloon']) assert.ok(html.includes(`id="${id}"`), id);
+  assert.match(html, /balloon\.css v1\.2\.0 \| MIT License/, 'balloon.css, carried with its licence notice');
+  assert.match(html, /\.stage \{[^}]*overflow: clip;/, 'clipped, so DevTools focusing itself cannot scroll its side into view');
+
+  const pages = await agent.fetch(`/electron/${app.port}/pages`, { headers: as });
+  assert.equal(pages.status, 200);
+  assert.equal(pages.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await pages.json(), { pages: boot.pages });
+
+  // A window that is gone, one that is not a window, an id that is not one.
+  const gone = await agent.fetch(`/electron/${app.port}/inspect/NOPE`, { headers: as });
+  assert.equal(gone.status, 404);
+  assert.match(await gone.text(), /That window is not open/);
+  assert.equal((await agent.fetch(`/electron/${app.port}/inspect/WORK1`, { headers: as })).status, 404);
+  assert.equal((await agent.fetch(`/electron/${app.port}/inspect/a%2Fb`, { headers: as })).status, 404);
+  assert.equal((await agent.fetch(`/electron/9/inspect/PAGE1`, { headers: as })).status, 403, 'a port not added');
+});
+
+test('the viewer\'s script: tabs cut at 10 characters; DevTools\' side kept past the edge while closed; its settings read where it keeps them', () => {
+  const src = readFileSync(new URL('../src/electron/viewer/viewer.js', import.meta.url), 'utf8');
+  const from = src.indexOf('  const segmenter =');
+  const to = src.indexOf('  /** An address for the balloon');
+  assert.ok(from > 0 && to > from);
+  const clip = new Function('LABEL_MAX', `${src.slice(from, to)}\nreturn clip;`)(10);
+  assert.equal(clip('Google'), 'Google', 'ten or fewer: whole');
+  assert.equal(clip('Lofi hip hop radio beats to relax/study to'), 'Lofi hip h…');
+  assert.equal(clip('0123456789'), '0123456789');
+  assert.equal(clip('01234567890'), '0123456789…');
+  assert.equal(clip('  padded title here  '), 'padded tit…');
+  assert.equal(clip('👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻👩‍💻'), `${'👩‍💻'.repeat(10)}…`, 'a character is what the eye counts');
+
+  assert.match(src, /frame\.style\.width = view\.devtools \? '100%' : `calc\(100% \+ \$\{sideWidth\(\)\}px\)`/);
+  for (const key of ["'screencast-enabled'", "'inspector-view.screencast-split-view-state'", "'inspector.drawer-split-view-state'"]) assert.ok(src.includes(key), key);
+  assert.match(src, /keyCode: 27/, 'the console is DevTools\' own Esc');
+  assert.match(src, /'Emulation\.setDeviceMetricsOverride'[\s\S]*\{ \.\.\.VIEWPORT, deviceScaleFactor: 0, mobile: false \}/);
+  assert.match(src, /const VIEWPORT = \{ width: 1280, height: 720 \};/);
+  assert.match(src, /'Emulation\.clearDeviceMetricsOverride'/);
+  assert.ok(!/innerHTML/.test(src), 'titles only ever as text');
+  assert.ok(existsSync(new URL('../src/electron/viewer/LICENSE-balloon.txt', import.meta.url)));
+});
+
 test('the socket: passed through both ways on the session and this origin; refused otherwise; the app sees no Origin', async (t) => {
   const app = await fakeApp(t);
   const agent = await startTestAgent({}, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
@@ -343,7 +418,7 @@ test('wired: the upgrade hook, the public list page, the mounts', () => {
   const ws = readFileSync(new URL('../src/ws/server.js', import.meta.url), 'utf8');
   assert.match(ws, /if \(ctx\.electron\?\.upgrade\?\.\(req, socket, head, path\)\) return undefined;\n\s+if \(path !== WS_PATH\)/);
   const remote = readFileSync(new URL('../src/middleware/remote.js', import.meta.url), 'utf8');
-  assert.ok(remote.includes(String.raw`/^\/electron(\/\d{1,5})?\/?$/.test(req.path)`));
+  assert.ok(remote.includes(String.raw`/^\/electron(\/\d{1,5}(\/inspect\/[A-Za-z0-9._-]{1,128})?)?\/?$/.test(req.path)`));
 });
 
 test('Manage → Debugging Ports in the panel: its tab, two boxes, Start, Restart, Remove through the agent, Open to /electron/<port>', () => {

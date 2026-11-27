@@ -502,6 +502,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D503](#d503) | `/electron/<port>`: an app started with `--remote-debugging-port` (Antigravity, VS Code, Chrome) lists its windows with Open DevTools, served by the agent from the app's own DevTools and its socket passed through, so a browser on the LAN or Tailscale signed in to the web panel can debug it. Only ports added in Manage → Debug ports, on this PC | 2026-11-27 |
 | [D504](#d504) | Manage → Chat List's search finds by title and id only; the models are chosen with **Models**, a tick list of every model the conversations are on with how many each, All and None, cleared with the search on leaving the tab | 2026-11-27 |
 | [D505](#d505) | Manage → **Debugging Ports**: a port alone, or a port with its program (a path, and a port or arguments that must name `--remote-debugging-port`); with a program, **Start** runs it and **Restart** closes every copy of it and runs it again. All of it from this PC or a browser signed in over the LAN or Tailscale. Kept in `.aida/debugging-ports.json`, moved there from `config.json` | 2026-11-27 |
+| [D506](#d506) | `/electron/<port>/inspect/<id>`: an app's window opens in a viewer — the app's windows as tabs (titles cut at 10 characters, the full title and address in a balloon.css balloon), the live page filling the rest, and a **DevTools** button that brings DevTools in beside it; open, **Console**, **1280×720** and **⟲ Default** | 2026-11-28 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28180,3 +28181,82 @@ Checked:
 - Full agent suite: 2,911 passing; the 2 failing (`sessions.test.js` "none
   of it reaches a provider", `sub-swap.test.js`) failed before.
 - Not tried live.
+
+## D506
+
+**The viewer: an app's windows as tabs, DevTools on a button.** 2026-11-28.
+
+Asked: `/electron/<port>` opened DevTools squeezed into a 300px column beside
+the screencast, its tabs folded into `>>`. Wanted: a bar on top with the
+app's windows as tabs, document title only, at most 10 characters, the full
+title in a balloon.css balloon on hover; below, the page itself; a button to
+toggle DevTools; a button to show and hide the console; 1280×720; a button
+back to the default view.
+
+- **`/electron/<port>/inspect/<id>`** (routes/electron.js, `viewerPage`): the
+  bar, then the app's own DevTools in a frame. The windows list's **Open**
+  goes here for a window; **DevTools only** keeps the plain link, and frames
+  and workers keep theirs. Signed out, the login page (`isPublic`); the
+  window gone, a 404 page with the way back.
+- **Tabs**: the app's windows (`type: page`), from `GET
+  /electron/<port>/pages` (behind the session), asked again every 3 s while
+  the page shows. A tab is the title only, cut at 10 characters (graphemes,
+  so an emoji counts once) with "…"; "Untitled" without one. On hover or
+  focus a balloon shows the full title and the address (cut at 120
+  characters: a `data:` page's address is the whole page). The balloon is
+  one element outside the tab strip, placed over the tab, since the strip
+  scrolls and would cut a balloon of its own off. Clicking a tab switches
+  the frame and the address, with no page load.
+- **Idle: the page only.** DevTools served this way is DevTools' remote
+  layout: its screencast with DevTools as a side. The frame is made wider
+  than the page by exactly that side's width
+  (`inspector-view.screencast-split-view-state`, which DevTools keeps in
+  localStorage, shared with this page since they have one address), so the
+  side sits past the right edge. **DevTools** gives the frame the page's
+  width again — no reload, DevTools as it was. The side starts at half the
+  page; dragging it is remembered by DevTools itself.
+  - The stage is `overflow: clip`, not `hidden`: DevTools focusing itself
+    scrolled a hidden one sideways and brought its side back into view
+    (found live).
+  - `screencast-enabled` is set before DevTools starts; turned off in
+    DevTools' own toolbar, closing DevTools reloads it with it on, or idle
+    would show nothing.
+- **Console** (only while DevTools is open): DevTools' own Esc
+  (`main.toggle-drawer`), sent into the frame as a key. Its pressed state is
+  DevTools' `inspector.drawer-split-view-state`; DevTools saving it fires
+  `storage` in this page, so Esc pressed inside DevTools shows too.
+- **1280×720**: the page's own second connection to the window, through the
+  same socket route, sending `Emulation.setDeviceMetricsOverride` (1280×720,
+  the window's own scale) and keeping the connection open; off sends
+  `clearDeviceMetricsOverride` and closes it. Closing the viewer ends it,
+  which gives the size back too. If the window closes or the connection
+  drops, the button turns itself off with a note.
+- **⟲ Default**: DevTools closed, console hidden, 1280×720 off, this page's
+  remembered choices cleared.
+- Remembered per browser (`aida-electron-view`: DevTools open, 1280×720),
+  every read and write in try/catch.
+- **balloon.css** 1.2.0 copied unchanged into `agent/src/electron/viewer/`
+  with its MIT licence, inlined into the page: no internet needed on the LAN.
+- Narrow: the bar wraps, the buttons drop their words for icons.
+
+Checked:
+- `electron-debug.test.js`: the login page signed out and the tabs' list
+  401; the list's Open, DevTools only, and a worker's plain link; the viewer
+  with only windows as tabs, a title saying `</b>` unable to leave its
+  script, no-store, never framed; the tabs' list; a window gone, a worker, a
+  bad id, a port not added; the 10-character cut (emoji counted once); the
+  frame's width rule, DevTools' setting names, Esc, the 1280×720 calls, no
+  `innerHTML`.
+- Live, against a throwaway headless Chrome 158 on a spare port through a
+  test agent: idle shows the screencast across the page with DevTools out of
+  sight; DevTools shows its tab strip at half the page; Console opens the
+  drawer and the button reads it back; 1280×720 makes the page report
+  1280×720; Default gives the window its own size back (982×604); the
+  balloon over a long title; switching tabs.
+  - A background tab kept its 1280×720 after Default until brought to the
+    front: the tab not laying out while hidden, not the override (the same
+    clear through the agent worked on a tab in front). An app's windows are
+    not background tabs.
+- Full agent suite: 2,913 passing; the 2 failing (`sessions.test.js` "none
+  of it reaches a provider", `sub-swap.test.js`) failed before.
+- Not tried against Antigravity: it was not running.
