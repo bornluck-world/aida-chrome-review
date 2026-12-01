@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status: plan, not built.** Written 2026-12-02 from the Antigravity CLI docs,
+**Status:** D512 built (the Subs card); D513–D517 to come. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -204,7 +204,9 @@ Google's, on the server, automatic. Nothing in `agy` sets or extends it.
 - Switching the user's plugins off for one run only (Q11).
 - `--conversation` with the message on stdin (3.9 item 1).
 - How long `agy` waits on one MCP call (3.9 item 2).
-- `agy acp --login` (the sign-in) and what it prints.
+- ~~`agy acp --login`~~ tried in D512: it prints Google's link (redirect
+  `antigravity.google/oauth-callback`) and waits for the code to be pasted
+  into it; it opens no browser.
 - Exit code of a stopped run.
 
 ---
@@ -539,12 +541,11 @@ Found missing on review, 2026-12-02.
    The card shows the version; an event or field the provider does not know
    is logged and skipped, never fatal; a run whose output cannot be read
    at all says so with the version.
-7. **Effort.** `agy`'s model ids carry the effort (`gemini-4-neon-high`).
-   The picker shows one entry per family (Neon, Carbon, Hydrogen, Claude
-   Opus 5.5, Claude Sonnet 5.5, the Orchestrators) and AIDA's effort picks
-   the id, as the Antigravity subscription does today
+7. **Effort.** `agy`'s model ids carry the effort (`gemini-4-neon-high`),
+   so each id is a model of its own in the picker and the subscription has
+   no rung (`efforts: ['none']`), as the Antigravity subscription does today
    ([subs/antigravity/constants.js](../agent/src/subs/antigravity/constants.js)).
-   An effort the family lacks takes the nearest; the Orchestrators have none.
+   Built so in D512.
 8. **Other platforms.** Found also at `~/.gemini/bin/agy` and on `PATH` on
    macOS and Linux; the tree kill and paths follow the platform.
 9. **A deleted AIDA conversation** is only hidden, so its `agy`
@@ -557,7 +558,8 @@ Found missing on review, 2026-12-02.
   `%LOCALAPPDATA%\agy\bin\agy.exe`, `PATH`; the newest wins.
 - **A card "Antigravity (agy)"** on Subs: version, signed in or not (from
   `agy models`), the account (from `google_accounts.json` `active`).
-- **Log in** runs `agy acp --login`, which opens Google's sign-in on the PC.
+- **Connect** (built, D512): signed in, the card reloads; not, `agy` opens
+  in a terminal window on the PC and signs in itself.
 - **Sign out** says how: run `agy`, then `/logout` (no headless sign-out).
 - **Quota** from `agy -p /usage --output-format json`, at no cost: a bar per
   bucket (Gemini weekly and 5-hour, Claude/GPT weekly and 5-hour) with its
@@ -587,13 +589,15 @@ the meter read what the agent sends.
 agent/src/agy/                     NEW — everything agy-specific
 ├─ index.js         the descriptor's auth and api, and createAgyProvider
 ├─ find.js          the binary: agy.path, ~/.gemini/bin, %LOCALAPPDATA%\agy\bin, PATH; version from agy.version.json
+├─ cli.js           one short command (models, /usage, conversations compact), no shell      [D512]
 ├─ run.js           one run: spawn (no shell), message on stdin (stream-json), env AIDA_AGY_TURN,
 │                   tree kill on Stop, agy.maxRuns queue, stderr kept for errors
 ├─ events.js        stream-json lines → AIDA events: text, thinking (stated), tool chips, done (steps' usage
 │                   summed), error, rate_limited (with /usage's reset time); unknown lines logged, skipped
 ├─ status.js        signed in (`agy models`), the account (google_accounts.json `active`); keeps
-│                   .aida/subs/agy.json: email, models, `limits` copied from the Antigravity records — no token
-├─ login.js         Sign in: `agy acp --login`, its sign-in address handed back as the card's authUrl
+│                   .aida/subs/agy.json: email, ticks, `limits` copied from the Antigravity records — no
+│                   token; Connect signed out opens `agy` in a terminal window to sign in (built, D512:
+│                   `agy acp --login` waits for the code to be pasted back, which the panel cannot do)
 ├─ usage.js         `agy -p /usage --output-format json` → { windows, models }, the shape the bars draw
 ├─ models.js        `agy models` → ids, families, effort ↔ id
 ├─ workspace.js     the conversation folder's .agents/mcp_config.json (the aida relay), plugins off (Q11),
@@ -627,7 +631,7 @@ extension/sidepanel/panel.js       TWO SMALL EDITS
                        whole conversation." under the model picker, when one side is agy (Q16)
 
 agent/test/                        NEW
-├─ fixtures/fake-agy.mjs   answers models, /usage, acp --login, conversations compact, and turns from
+├─ fixtures/fake-agy.mjs   answers models, /usage, conversations compact, and turns from
 │                          recorded stream-json
 └─ agy-*.test.js           one file per item (D512–D517)
 ```
@@ -656,7 +660,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 
 | # | Item | Main files |
 |---|---|---|
-| D512 | Find `agy`; the `agy` descriptor and its Subs card: signed in, account, **Sign in** | `agy/find.js`, `agy/status.js`, `agy/login.js`, `agy/models.js`, `subs/index.js`, `routes/subs.js` |
+| D512 ✔ | Find `agy`; the `agy` descriptor and its Subs card: signed in, account, **Connect** | `agy/find.js`, `agy/cli.js`, `agy/status.js`, `agy/models.js`, `agy/index.js`, `subs/index.js`, `subs/store.js`, `routes/subs.js`, `panel.js` (`subsToAdd`) |
 | D513 | Quota bars from `/usage` | `agy/usage.js` |
 | D514 | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
 | D515 | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
@@ -666,7 +670,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 ### Tests (with the fake `agy`)
 
 - D512: each place it is found, newest wins; signed out when `models` says
-  "authentication required"; Log in spawns `acp --login`; nothing printed
+  "authentication required"; Connect opens `agy` in a terminal; nothing printed
   from the keyring or the accounts file but the address.
 - D513: buckets to bars; a `/usage` that fails shows "unavailable".
 - D514: events mapped; `result.usage` ignored for the turn, steps summed; the

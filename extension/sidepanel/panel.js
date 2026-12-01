@@ -21516,7 +21516,8 @@ let subsShown = [];
  * only ever signed in with Connect on its own card; Add account starts at `#m2`.
  */
 function subsToAdd(subs) {
-  return (subs ?? []).filter((s) => s.built && (!s.type || s.id === s.type));
+  // Not a one-sign-in subscription (`agy`, D512): it can never take another.
+  return (subs ?? []).filter((s) => s.built && (!s.type || s.id === s.type) && !s.singleAccount);
 }
 
 /** Why a subscription cannot take another account now, or null when it can. */

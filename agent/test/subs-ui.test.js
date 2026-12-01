@@ -869,6 +869,8 @@ test('Add account lists all four subscriptions, their accounts and the #mN it ad
     { ...signedIn('antigravity', 'Google Antigravity IDE', 2, { handle: '#m1', next: { id: 'antigravity-3', handle: '#m3' } }), connected: false },
     { ...signedIn('antigravity', 'Google Antigravity IDE', 2), id: 'antigravity-2', handle: '#m2' },
     signedIn('antigravity-cli', 'Google Antigravity CLI', 1, { handle: '#m1', next: { id: 'antigravity-cli-2', handle: '#m2' } }),
+    // One sign-in, ever (D512): not a line at all, rather than one that is always "full".
+    signedIn('agy', 'Google Antigravity (agy)', 1, { handle: '#m1', next: null, singleAccount: true }),
     { id: 'gemini', label: 'Gemini', built: false, connected: false },
   ];
   const { setSubsAddMenu, renderSubsAdd, button, menu } = liftAddAccount({ subs });

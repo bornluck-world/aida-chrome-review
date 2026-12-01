@@ -350,6 +350,10 @@ export function readSub(id, { home = aidaHome() } = {}) {
     // Read as it stands: nothing is copied in from a CLI's file on the way
     // (that is `importCliCredentials`, on request), so this file is the source.
     if (raw && (typeof raw.refreshToken === 'string' || typeof raw.accessToken === 'string')) return raw;
+    // A subscription whose own program holds the sign-in (D512): `agy` keeps
+    // it in the system's keyring, and its record says who signed in where,
+    // with no token at all.
+    if (raw && typeof raw.signedInBy === 'string' && raw.signedInBy) return raw;
   } catch { /* no file or unreadable */ }
   // No record is no sign-in. A CLI's file used to be copied in here the first
   // time a subscription was read, which signed a fresh install in with a login
@@ -384,6 +388,25 @@ export function saveSub(id, record, { home = aidaHome() } = {}) {
     // descriptor's own default — Codex's `max`, Claude's `high`. Left unset,
     // `subEffort` answers with the descriptor's fallback, which is the default.
     effort: record.effort !== undefined ? record.effort : prior?.effort,
+  }, home);
+}
+
+/**
+ * A record for a subscription signed in by its own program (D512): no token,
+ * `signedInBy` naming the program, and the address it is signed in as. Ticks,
+ * limits, effort and Enabled already in the record are kept, so a status
+ * check that finds the same sign-in changes nothing anyone chose.
+ */
+export function saveSignedInElsewhere(id, { signedInBy, email = null }, { home = aidaHome() } = {}) {
+  if (!isSubId(id)) throw new Error(`invalid subscription id: ${id}`);
+  if (typeof signedInBy !== 'string' || !signedInBy) throw new Error('signedInBy names the program holding the sign-in');
+  clearSubDisconnected(id, { home });
+  const prior = readSub(id, { home });
+  return write(id, {
+    ...prior,
+    signedInBy,
+    email: email ?? prior?.email ?? null,
+    connectedAt: prior?.connectedAt ?? Date.now(),
   }, home);
 }
 

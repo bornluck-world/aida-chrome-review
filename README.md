@@ -2664,6 +2664,13 @@ numbered within its subscription.
 - **Appeal.** A signed-in Antigravity IDE or CLI card has an **Appeal**
   button just before Sign out. It opens Google's appeal form for a suspended
   account in a new tab ([D511](SUMMARIZE.md#d511)).
+- **Google Antigravity (agy).** A fifth card, for Google's own Antigravity
+  CLI installed on this PC. `agy` signs in itself and AIDA keeps no token:
+  press **Connect** and the card shows the account `agy` is signed in as. If
+  it is not signed in, `agy` opens in a terminal window; sign in there,
+  close it and press Connect again. Its models are the ones `agy models`
+  lists. It has one account, so Add account leaves it out, and Sign out
+  only makes AIDA forget it ([D512](SUMMARIZE.md#d512)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

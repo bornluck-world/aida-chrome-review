@@ -283,6 +283,22 @@ export function subsRoutes(ctx) {
         return res.status(404).json({ error: 'unknown_account', detail: `No ${sub.label} ${accountHandle(id)}: add one with Add account.` });
       }
     }
+    // A subscription whose own program signs in (`agy`, D512): it either is
+    // signed in now, and the card reloads, or says where to sign in.
+    if (sub.auth.signIn) {
+      try {
+        const done = await sub.auth.signIn({ config: ctx.config, home });
+        // Ticks the descriptor's defaults on a first sign-in, from the list
+        // the check just read, so `agy models` is not run twice.
+        if (done.connected) await ensureDefaultSelection(ctx, id, sub, null, { models: done.models ?? [], limits: done.limits ?? {} });
+        log.info('sub_connected', { id, by: 'program', email: done.email ? '<set>' : null });
+        return res.json({ connected: Boolean(done.connected) });
+      } catch (err) {
+        const status = err?.code === 'sign_in_in_agy' ? 409 : err?.code === 'agy_not_found' ? 404 : 502;
+        log.warn('sub_signin_elsewhere', { id, code: err?.code ?? null });
+        return res.status(status).json({ error: err?.code ?? 'sign_in_failed', detail: err?.message ?? 'Sign-in failed.' });
+      }
+    }
     // Connect always signs in on the provider's page, and never copies a CLI's
     // file: that login would be shared with the CLI. Refetch copies, on request.
     const type = accountType(id);
@@ -308,6 +324,9 @@ export function subsRoutes(ctx) {
     const sub = ctx.subs.get(type);
     if (!sub?.built || isExtraAccount(type)) {
       return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${type}".` });
+    }
+    if (sub.singleAccount) {
+      return res.status(409).json({ error: 'single_account', detail: `${sub.label} has one sign-in: the one on this PC.` });
     }
     const next = nextAccount(type, { home: ctx.config.home });
     if (!next) {

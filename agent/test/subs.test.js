@@ -481,7 +481,7 @@ test('the subs list says which cards are folded, and null for the ones nobody ha
     assert.equal(by.codex.expanded, null);
     // Only the subscriptions that are built. The GitHub Copilot and Cursor
     // placeholders were rows that could be folded and never signed into.
-    assert.deepEqual(listed.map((s) => s.id), ['antigravity', 'antigravity-cli', 'codex', 'claude']);
+    assert.deepEqual(listed.map((s) => s.id), ['antigravity', 'antigravity-cli', 'codex', 'claude', 'agy']);
   });
 });
 
@@ -503,7 +503,7 @@ test('the callback is public and the panel routes need a token', async (t) => {
 
   const list = await (await agent.fetch('/subs', { headers: { authorization: `Bearer ${agent.token}` } })).json();
   const ids = list.subs.map((s) => s.id);
-  assert.deepEqual(ids, ['antigravity', 'antigravity-cli', 'codex', 'claude'], 'the built subscriptions, and nothing that is not');
+  assert.deepEqual(ids, ['antigravity', 'antigravity-cli', 'codex', 'claude', 'agy'], 'the built subscriptions, and nothing that is not');
   assert.ok(list.subs.every((s) => s.built), 'no placeholder rows');
   assert.match(list.redirectUri, /\/subs\/antigravity\/callback$/);
 });

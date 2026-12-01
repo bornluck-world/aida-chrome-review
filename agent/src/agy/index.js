@@ -1,0 +1,61 @@
+import { readSub } from '../subs/store.js';
+import { agyError } from './cli.js';
+import { fetchAgyModels } from './models.js';
+import { AGY_ID, checkAgy, openSignInWindow } from './status.js';
+
+/**
+ * Google Antigravity CLI (`agy`) as a subscription (D512): the `auth` and
+ * `api` a descriptor in `subs/index.js` carries, so the Subs card, its
+ * Connect, Refresh and model ticks work as they do for any subscription.
+ *
+ * Unlike the others, AIDA holds no token: `agy` signs in itself and makes its
+ * own calls. So `accessToken` answers a marker while the record says `agy` is
+ * signed in, and every call goes through `agy`, never to Google from here.
+ */
+
+/** What stands for a token: `agy` holds the real one. */
+export const AGY_TOKEN = 'agy';
+
+export const auth = {
+  /** The marker while signed in; `not_connected` otherwise, which the routes answer 409. */
+  async accessToken({ home, account = AGY_ID } = {}) {
+    if (!readSub(account, home ? { home } : {})) throw agyError('not_connected', 'agy is not signed in.');
+    return AGY_TOKEN;
+  },
+
+  /** Nothing is held in memory to forget. */
+  forgetAccess() {},
+
+  /**
+   * Connect (D512). Signed in already: the record is written and the card
+   * reloads (`{ connected: true }`). Not: `agy` opens in a terminal window to
+   * sign in itself, and the answer says so — the card shows it as Connect's
+   * message, and Connect again (or Refresh) finds the sign-in.
+   */
+  async signIn({ config = {}, home, check = checkAgy, open = openSignInWindow } = {}) {
+    const state = await check({ config, home });
+    if (state.connected) return { connected: true, email: state.email, models: state.models, limits: state.limits };
+    const opened = open({ config });
+    throw agyError('sign_in_in_agy', opened
+      ? 'agy has opened in a terminal window on this PC: sign in there with Google, close it, then press Connect again.'
+      : 'agy signs in itself: run agy in a terminal on the PC, sign in with Google, then press Connect again.');
+  },
+};
+
+export const api = {
+  /**
+   * The model list for the card (`loadCatalog`): `agy models`, with each
+   * model's window from AIDA's stored Antigravity limits. Signed out, the
+   * record goes and the card says so.
+   */
+  async fetchModels(_token, { config = {}, home } = {}) {
+    const state = await checkAgy({ config, home, fetchModels: fetchAgyModels });
+    if (!state.connected) throw agyError('not_connected', 'agy is not signed in.');
+    return { models: state.models, limits: state.limits };
+  },
+
+  /** Quota: D513. Until then, none to show. */
+  async fetchQuota() {
+    return { windows: [], models: [] };
+  },
+};

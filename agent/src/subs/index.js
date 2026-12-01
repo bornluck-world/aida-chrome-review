@@ -7,6 +7,7 @@ import { auth as antigravityCliAuth, api as antigravityCliApi } from './antigrav
 import * as codexAuth from './codex/auth.js';
 import * as codexApi from './codex/api.js';
 import * as claudeAuth from './claude/auth.js';
+import { auth as agyAuth, api as agyApi } from '../agy/index.js';
 import * as claudeApi from './claude/api.js';
 import { DEFAULT_EFFORT as ANTIGRAVITY_EFFORT, EFFORTS as ANTIGRAVITY_EFFORTS } from './antigravity/constants.js';
 import { DEFAULT_EFFORT as CODEX_EFFORT, EFFORTS as CODEX_EFFORTS } from './codex/constants.js';
@@ -78,6 +79,22 @@ const DESCRIPTORS = [
     defaultModels: ['claude-opus-5'],
     defaultEffort: CLAUDE_EFFORT,
     efforts: CLAUDE_EFFORTS,
+  },
+  {
+    // Google's own `agy` binary, run by the agent (D512, docs/agy.md): it
+    // signs in itself and makes its own calls, so AIDA holds no token. Not
+    // the locked `antigravity-cli` above, which called Google with AIDA's.
+    id: 'agy',
+    label: 'Google Antigravity (agy)',
+    built: true,
+    // One sign-in per user of this PC: no Add account, no `#m2`.
+    singleAccount: true,
+    auth: agyAuth,
+    api: agyApi,
+    defaultModels: ['gemini-4-hydrogen-medium'],
+    // The effort is in the model's id (`-low`, `-high`), as on Antigravity.
+    defaultEffort: ANTIGRAVITY_EFFORT,
+    efforts: ANTIGRAVITY_EFFORTS,
   },
 ];
 
@@ -166,7 +183,10 @@ export function createSubs(config = {}) {
           // On the first account only: the one Add account would sign in next,
           // from the same `nextAccount` the route uses, so the menu and the
           // sign-in agree on the number (D496). Null when all nine are taken.
-          ...(id === d.id ? { next: nextOf(d.id) } : {}),
+          // A one-sign-in subscription (D512) has none, and says so, so the
+          // menu can leave it out.
+          ...(id === d.id ? { next: d.singleAccount ? null : nextOf(d.id) } : {}),
+          ...(d.singleAccount ? { singleAccount: true } : {}),
           // Every account of a subscription that has an appeal form (D510).
           ...(d.appealUrl ? { appealUrl: d.appealUrl } : {}),
           effort,

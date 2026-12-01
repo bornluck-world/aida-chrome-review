@@ -138,11 +138,11 @@ test('the refetch and reload routes', async (t) => {
   // The panel is told which cards get the button, and from where.
   const listed = await (await agent.fetch('/subs', { headers: auth })).json();
   const by = Object.fromEntries(listed.subs.map((s) => [s.id, s.cliFile]));
-  assert.deepEqual(by, { antigravity: null, 'antigravity-cli': null, codex: '~/.codex/auth.json', claude: '~/.claude/.credentials.json' });
+  assert.deepEqual(by, { antigravity: null, 'antigravity-cli': null, codex: '~/.codex/auth.json', claude: '~/.claude/.credentials.json', agy: null });
 
   // And whether the file is there, so the card can grey Refetch out.
   const found = (subs) => Object.fromEntries(subs.map((s) => [s.id, s.cliFileFound]));
-  assert.deepEqual(found(listed.subs), { antigravity: false, 'antigravity-cli': false, codex: false, claude: false });
+  assert.deepEqual(found(listed.subs), { antigravity: false, 'antigravity-cli': false, codex: false, claude: false, agy: false });
 
   // The agent holds the saved token in memory...
   assert.equal(await codexAccessToken({ home }), 'a-own');

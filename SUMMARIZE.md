@@ -508,6 +508,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D509](#d509) | Inactive brings a minimized Electron window back: when the app's own calls leave it hidden, the agent restores it through Windows (`POST /electron/<port>/restore/<id>`) | 2026-11-28 |
 | [D510](#d510) | Google Antigravity IDE and CLI accounts start with Enabled unticked; a signed-in Antigravity card has an **Appeal** link before Sign out | 2026-12-01 |
 | [D511](#d511) | Google Antigravity IDE and CLI are locked off: Enabled is greyed and the agent refuses to switch them on; **Appeal** is a button | 2026-12-01 |
+| [D512](#d512) | Google Antigravity (agy) is a fifth subscription: Google's own `agy` found on the PC, its sign-in read through `agy models`, a record with no token; Connect finds the sign-in or opens `agy` to make it | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28497,3 +28498,71 @@ Checked:
 - Related tests (94 files): 1384 passing, none failing.
 - Mutation: 22 mutants, all killed.
 - Not tried live: the agent needs a restart and the extension a reload.
+
+## D512
+
+**Google Antigravity (agy) as a subscription.** 2026-12-02.
+
+The first item of [docs/agy.md](docs/agy.md), the plan agreed on 2026-12-02
+for running Google's own Antigravity CLI (`agy`) as an AIDA model. Not the
+locked `antigravity-cli` subscription of D511, which called Google with
+AIDA's token: here `agy` signs in itself and makes its own calls, and AIDA
+holds no token.
+
+- **Found** (`agy/find.js`): `config.agy.path` as it is, else the newest of
+  `~/.gemini/bin/agy(.exe)`, `%LOCALAPPDATA%\agy\bin\agy.exe` and `PATH`.
+  Newest: a version in `agy.version.json` beside the binary beats none, a
+  higher beats a lower, the later file a tie. On this PC: 1.5.21 in
+  `~/.gemini/bin`, over an older copy in `%LOCALAPPDATA%`.
+- **Run** (`agy/cli.js`): never through a shell (Git Bash turned `/usage`
+  into a path and sent it to the model); a `.js`/`.mjs` path runs on the
+  agent's own Node, for the tests' fake `agy`.
+- **Signed in or not** (`agy/status.js`, `checkAgy`): `agy` has no command
+  for it and keeps the sign-in in the system keyring, so `agy models`
+  answers it — the list signed in, "authentication required" signed out. The
+  address is `~/.gemini/google_accounts.json` `active`.
+- **The record** `.aida/subs/agy.json`: `signedInBy: "agy"`, the address,
+  and the card's ticks and limits; no token (`readSub` takes a record with
+  `signedInBy`; `saveSignedInElsewhere` writes one and keeps what was
+  chosen). Written when a check finds a sign-in, removed (unmarked) when one
+  finds none.
+- **Models** (`agy/models.js`): `agy models`' `<id>\t<label>` lines; the id
+  carries the effort, as on Antigravity (`efforts: ['none']`). Each model's
+  window and output ceiling come from the limits AIDA stored for the
+  Antigravity subscriptions (Q3), read from the files only; all 20 are there.
+- **The card** (descriptor `agy`, "Google Antigravity (agy)",
+  `singleAccount`):
+  - **Connect** (`POST /subs/agy/login`, through `auth.signIn`): signed in,
+    the record is written, the default model ticked
+    (`gemini-4-hydrogen-medium`) and the card reloads (`connected: true`).
+    Not signed in: on Windows `agy` opens in a terminal window to sign in
+    itself, and the card says so (409 `sign_in_in_agy`). `agy acp --login`
+    was tried first: it prints Google's link and then waits for the code to
+    be pasted into it, and the panel has nowhere to paste one.
+  - **Add account** refused (409 `single_account`), and `/subs` says
+    `singleAccount: true`, `next: null`; the panel's `subsToAdd` leaves it
+    out of the menu (one of the two UI edits agreed).
+  - Refresh, model ticks, Enabled and Sign out (AIDA forgets; `agy` stays
+    signed in) work as on any card; Refetch, Swap and Appeal do not show.
+  - Quota bars are D513; the provider that chats is D514.
+
+Checked:
+- `agy-subs.test.js` (5): found in each place, newest wins, a config path
+  wins and a missing one is passed over; `agy models` parsed; limits from the
+  IDE's record first, the CLI's where it has none, none invented;
+  `checkAgy` writes a record with no token and removes it signed out;
+  through the routes, `/subs` shows the card single and unconnected, Connect
+  refused with where to sign in, Add account refused, Connect signed in
+  ticks the default, `/subs/agy/models` lists `agy`'s models with their
+  windows, a sign-out in `agy` turns the card signed out, Sign out forgets;
+  the terminal window opened on Windows only, verbatim and detached.
+- `subs-ui.test.js`: the Add account menu leaves `agy` out. `subs.test.js`:
+  the built subscriptions are five.
+- Live, against the real `agy` with a throwaway home: found 1.5.21 in
+  `~/.gemini/bin`; signed in, with an address; 20 models in 2.0 s; a stored
+  window for all 20 (`gemini-4-hydrogen-medium`: 1,048,576 in, 262,144 out).
+- Full agent suite: 2,921 passing; `cli-refetch.test.js` and `subs.test.js`
+  then updated for the fifth subscription (no CLI file, `agy: null`). Failing
+  before this item and still: `sessions.test.js` "none of it reaches a
+  provider", `sub-swap.test.js` Swap; `scheduler-command.test.js` and
+  `scheduler-model.test.js` pass on their own (load).
