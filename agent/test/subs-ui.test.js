@@ -612,6 +612,33 @@ test('a signed-in card has Enabled in its header; switched off it is grey and sa
   assert.equal(nodeOf(out, 'sub-state').textContent, 'Not connected');
 });
 
+test('a signed-in card with an appeal form links it just before Sign out; others have none (D510)', () => {
+  const subCard = liftCard();
+  const url = 'https://forms.gle/hGzM9MEUv2azZsrb9';
+  const base = { built: true, connected: true, label: 'Google Antigravity CLI', type: 'antigravity-cli', accounts: 2, cliFile: null, email: 'two@example.com', appealUrl: url };
+
+  const on = subCard({ ...base, id: 'antigravity-cli-2', handle: '#m2' });
+  const actions = nodeOf(on, 'sub-actions');
+  const appeal = actions.children[0];
+  assert.equal(appeal.tag, 'a');
+  assert.equal(appeal.className, 'sub-appeal');
+  assert.equal(appeal.textContent, 'Appeal');
+  assert.equal(appeal.href, url);
+  assert.equal(appeal.target, '_blank');
+  assert.equal(appeal.rel, 'noopener');
+  assert.equal(appeal.title, 'Appeal a suspension of Google Antigravity CLI #m2');
+  assert.equal(actions.children[1].textContent, 'Sign out', 'straight before it');
+  let stopped = 0;
+  appeal.handlers.click({ stopPropagation() { stopped += 1; } });
+  assert.equal(stopped, 1, 'following it does not fold the card');
+
+  const out = subCard({ ...base, id: 'antigravity-cli', handle: '#m1', connected: false, email: null });
+  assert.equal(nodeOf(out, 'sub-appeal'), undefined, 'a signed-out card has Connect, and no Appeal');
+  const codex = subCard({ ...base, id: 'codex', type: 'codex', label: 'OpenAI Codex', handle: '#m1', accounts: 1, appealUrl: undefined });
+  assert.equal(nodeOf(codex, 'sub-appeal'), undefined);
+  assert.equal(nodeOf(codex, 'sub-actions').children[0].textContent, 'Sign out');
+});
+
 test('switching Enabled saves it, redraws the line and the pickers; a refusal puts the box back (D496)', async () => {
   const card = liftCard();
   const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', id: 'codex', handle: '#m1', accounts: 1, cliFile: null, email: 'one@example.com' };

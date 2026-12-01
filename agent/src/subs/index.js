@@ -20,6 +20,9 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
  * first-class built subscriptions.
  */
 
+/** The appeal form for a suspended Antigravity account (D510). */
+const ANTIGRAVITY_APPEAL_URL = 'https://forms.gle/hGzM9MEUv2azZsrb9';
+
 const DESCRIPTORS = [
   {
     id: 'antigravity',
@@ -30,6 +33,11 @@ const DESCRIPTORS = [
     // segment, a filename in `.aida/subs/`, and a provider key.
     label: 'Google Antigravity IDE',
     built: true,
+    // Its accounts start unticked (D510): not offered in the pickers until
+    // Enabled is ticked on the card.
+    enabledByDefault: false,
+    // Where a suspended account is appealed, linked beside Sign out (D510).
+    appealUrl: ANTIGRAVITY_APPEAL_URL,
     auth: antigravityAuth,
     api: antigravityApi,
     defaultModels: ['gemini-3.8-flash-high'],
@@ -42,6 +50,8 @@ const DESCRIPTORS = [
     id: 'antigravity-cli',
     label: 'Google Antigravity CLI',
     built: true,
+    enabledByDefault: false,
+    appealUrl: ANTIGRAVITY_APPEAL_URL,
     auth: antigravityCliAuth,
     api: antigravityCliApi,
     defaultModels: ['gemini-3.8-flash-high'],
@@ -77,6 +87,14 @@ const byId = new Map(DESCRIPTORS.map((d) => [d.id, d]));
  * have to tell a signed-into model source from a metered one.
  */
 export const SUB_IDS = new Set(DESCRIPTORS.map((d) => d.id));
+
+/**
+ * Whether an account of this subscription is offered when its record says
+ * nothing either way (D510): `antigravity-cli-2` answers with its type's.
+ */
+export function enabledByDefault(id) {
+  return byId.get(accountType(id))?.enabledByDefault !== false;
+}
 
 export function createSubs(config = {}) {
   return {
@@ -134,11 +152,14 @@ export function createSubs(config = {}) {
           email: status.email,
           // Offered in the model pickers (D496); an account without a record
           // has nothing to switch off, and reads enabled.
-          enabled: subEnabled(id, opts),
+          // Antigravity's start off (D510).
+          enabled: subEnabled(id, { ...opts, byDefault: d.enabledByDefault !== false }),
           // On the first account only: the one Add account would sign in next,
           // from the same `nextAccount` the route uses, so the menu and the
           // sign-in agree on the number (D496). Null when all nine are taken.
           ...(id === d.id ? { next: nextOf(d.id) } : {}),
+          // Every account of a subscription that has an appeal form (D510).
+          ...(d.appealUrl ? { appealUrl: d.appealUrl } : {}),
           effort,
           expanded,
           // The rungs this subscription actually has, so a surface draws the

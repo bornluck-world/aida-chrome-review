@@ -4,7 +4,7 @@ import { createAnthropicProvider } from './anthropic.js';
 import { createOpenAICompatProvider } from './openai-compat.js';
 import { createLocalProvider } from './local.js';
 import { createAntigravityProvider } from './antigravity.js';
-import { SUB_IDS } from '../subs/index.js';
+import { SUB_IDS, enabledByDefault } from '../subs/index.js';
 import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccounts } from '../subs/accounts.js';
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
@@ -344,7 +344,7 @@ export function createRegistry(config) {
           // (D344): `#m1` for the type itself.
           // And whether it is offered in the pickers (D496): switched off on
           // its card, it stays built — a conversation already on it goes on.
-          ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name), enabled: subEnabled(p.name, config.home ? { home: config.home } : {}) } : {}),
+          ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name), enabled: subEnabled(p.name, { ...(config.home ? { home: config.home } : {}), byDefault: enabledByDefault(p.name) }) } : {}),
           // A key's name from Model → Keys (D379), as an endpoint's label is.
           ...(KEY_TYPES.has(p.type) ? { label: p.label } : {}),
         })),

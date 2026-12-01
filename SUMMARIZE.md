@@ -506,6 +506,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D507](#d507) | A tab clicked in the viewer brings that window to the front in the app too (`Page.bringToFront`) | 2026-11-28 |
 | [D508](#d508) | The viewer's bar: no Console button; the size typed in two boxes, prefilled 1280×720 and applied only on **Apply**; **⟲ Default** gives the window its own size back; **Active / Inactive** says whether the window can be seen and brings it back when minimized | 2026-11-28 |
 | [D509](#d509) | Inactive brings a minimized Electron window back: when the app's own calls leave it hidden, the agent restores it through Windows (`POST /electron/<port>/restore/<id>`) | 2026-11-28 |
+| [D510](#d510) | Google Antigravity IDE and CLI accounts start with Enabled unticked; a signed-in Antigravity card has an **Appeal** link before Sign out | 2026-12-01 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28395,3 +28396,55 @@ Checked:
 - Not tried against Antigravity: it was not running.
 - Full agent suite: 2,914 passing; the 2 failing (`sessions.test.js`,
   `sub-swap.test.js`) failed before.
+
+## D510
+
+**Antigravity starts unticked, and an Appeal link before Sign out — 2026-12-01**
+
+Asked:
+- Untick Google Antigravity IDE and CLI first. Disabled is enough; the cards
+  stay.
+- Add an **Appeal** link before Sign out, to the appeal form.
+
+**Off by default.**
+- **Per subscription:** the two Antigravity descriptors carry
+  `enabledByDefault: false`; Codex and Claude have none and stay on.
+  `enabledByDefault(id)` answers for an account past the first from its type.
+- **Reading:** `subEnabled(id, { byDefault })`. An explicit `disabled` in the
+  record wins; without one the default applies. Every Antigravity record
+  written before had no flag, so each reads off, signed-in ones included.
+  Nothing is written at start.
+- **Writing:** `setSubEnabled(id, enabled, { byDefault })`. Enabling an
+  on-by-default account removes the flag, as in D496. Anything else is
+  written out, so ticking an Antigravity account stores `disabled: false`
+  and survives the default.
+- **Callers:** `GET /subs` and the registry's `list()` (so `/providers` and
+  the pickers) pass the default; `PUT /subs/:id/enabled` passes it from the
+  descriptor. A new sign-in and a record picked up by the Live mark start
+  off the same way.
+- **Panel:** unchanged; it already draws `enabled` on the card and leaves a
+  disabled account out of the pickers. A conversation already on an
+  Antigravity model keeps answering, shown "— disabled".
+
+**Appeal.**
+- `appealUrl` on the two Antigravity descriptors, passed on every one of
+  their accounts in `GET /subs`.
+- The card draws an `a.sub-appeal` **Appeal** link first in `.sub-actions`,
+  straight before Sign out, only when signed in and only when `appealUrl` is
+  there. It opens in a new tab (`noopener`); the click is kept from folding
+  the card.
+
+Checked:
+- `sub-enabled.test.js`: an Antigravity record with no flag reads off, no
+  record reads off; ticking writes `false` and is kept across a sign-in; an
+  explicit flag wins over either default. `/subs` and `/providers` say the
+  IDE, CLI and `#m2` are off while Codex and Claude are on; ticking one turns
+  only it on; Codex still leaves no flag when switched back on. `appealUrl`
+  on every Antigravity account and on no other.
+- `subs-ui.test.js`: Appeal is a link to the form, in a new tab, straight
+  before Sign out, with its title and the fold kept; none on a signed-out
+  card or on Codex.
+- Related tests (94 files): 1383 passing, none failing.
+- Mutation: 24 mutants, 23 killed. The one survivor writes `appealUrl:
+  undefined` on Codex and Claude, which JSON drops, so the wire is the same.
+- Not tried live: the agent needs a restart and the extension a reload.

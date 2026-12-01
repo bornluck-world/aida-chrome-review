@@ -21060,6 +21060,21 @@ function subCard(sub, { saved = false, first = null } = {}) {
   actions.className = 'sub-actions';
 
   if (sub.connected) {
+    // Appeal (D510): the form a suspended account is appealed through, for a
+    // subscription that has one, just before Sign out. A link in the summary is
+    // interactive content, so following it does not fold the card; the click
+    // is only kept from reaching the card.
+    if (sub.appealUrl) {
+      const appeal = document.createElement('a');
+      appeal.className = 'sub-appeal';
+      appeal.href = sub.appealUrl;
+      appeal.target = '_blank';
+      appeal.rel = 'noopener';
+      appeal.textContent = 'Appeal';
+      appeal.title = `Appeal a suspension of ${subName(sub)}`;
+      appeal.addEventListener('click', (e) => e.stopPropagation());
+      actions.append(appeal);
+    }
     // Add account is not here: it is one button in the Subscriptions head,
     // which asks which subscription (D348).
     const out = document.createElement('button');

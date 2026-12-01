@@ -545,7 +545,7 @@ export function subsRoutes(ctx) {
     if (typeof req.body?.enabled !== 'boolean') {
       return res.status(400).json({ error: 'invalid_request', detail: 'enabled must be a boolean' });
     }
-    const enabled = setSubEnabled(id, req.body.enabled, { home: ctx.config.home });
+    const enabled = setSubEnabled(id, req.body.enabled, { home: ctx.config.home, byDefault: sub.enabledByDefault !== false });
     if (enabled === null) {
       return res.status(409).json({ error: 'not_connected', detail: `${sub.label} ${accountHandle(id)} is not signed in.` });
     }

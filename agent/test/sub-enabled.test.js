@@ -156,3 +156,64 @@ test('the enabled route refuses a bad body, an account with no record and an unk
   assert.equal(unknown.status, 404);
   assert.equal(unknown.body.error, 'unknown_subscription');
 });
+
+test('Antigravity accounts start off; a choice made on one is written out and kept (D510)', (t) => {
+  const home = tempHome(t);
+  saveSub('antigravity-cli-2', record('two'), { home });
+  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), false, 'no flag reads the default');
+  assert.equal(subEnabled('antigravity-cli-2', { home }), true, 'and the default is on unless said');
+
+  assert.equal(setSubEnabled('antigravity-cli-2', true, { home, byDefault: false }), true);
+  assert.equal(raw(home, 'antigravity-cli-2').disabled, false, 'written as false, so the default does not undo it');
+  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), true);
+  saveSub('antigravity-cli-2', { ...record('two'), refreshToken: 'r-two-again' }, { home });
+  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), true, 'kept across a sign-in');
+
+  assert.equal(setSubEnabled('antigravity-cli-2', false, { home, byDefault: false }), false);
+  assert.equal(raw(home, 'antigravity-cli-2').disabled, true);
+  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: true }), false, 'an explicit flag wins over either default');
+  assert.equal(subEnabled('antigravity-3', { home, byDefault: false }), false, 'no record reads the default too');
+});
+
+test('/subs and /providers say the Antigravity IDE and CLI are off until ticked; Codex and Claude are on (D510)', async (t) => {
+  const { home, call } = await withAgent(t);
+  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2', 'codex', 'claude']) saveSub(id, record(id), { home });
+  await call('/providers/rescan', 'POST');
+
+  let subs = await subsOf(call);
+  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2']) assert.equal(entry(subs, id).enabled, false, id);
+  for (const id of ['codex', 'claude']) assert.equal(entry(subs, id).enabled, true, id);
+  let providers = (await call('/providers')).body.providers;
+  const enabledOf = (name) => providers.find((p) => p.name === name).enabled;
+  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2']) assert.equal(enabledOf(id), false, id);
+  for (const id of ['codex', 'claude']) assert.equal(enabledOf(id), true, id);
+
+  // Ticked on its card: written out, and on everywhere.
+  assert.deepEqual((await call('/subs/antigravity-2/enabled', 'PUT', { enabled: true })).body, { enabled: true });
+  assert.equal(raw(home, 'antigravity-2').disabled, false);
+  assert.equal(entry(await subsOf(call), 'antigravity-2').enabled, true);
+  providers = (await call('/providers')).body.providers;
+  assert.equal(enabledOf('antigravity-2'), true);
+  assert.equal(enabledOf('antigravity'), false, 'only the one ticked');
+
+  // Codex keeps D496's shape: unticked then ticked leaves no flag.
+  await call('/subs/codex/enabled', 'PUT', { enabled: false });
+  await call('/subs/codex/enabled', 'PUT', { enabled: true });
+  assert.ok(!('disabled' in raw(home, 'codex')));
+
+  // A signed-out Antigravity card reads off as well; Codex's on.
+  rmSync(join(home, 'subs', 'antigravity-cli.json'));
+  subs = await subsOf(call);
+  assert.equal(entry(subs, 'antigravity-cli').enabled, false);
+});
+
+test('every Antigravity account carries the appeal form; Codex and Claude carry none (D510)', async (t) => {
+  const { home, call } = await withAgent(t);
+  saveSub('antigravity-cli', record('one'), { home });
+  saveSub('antigravity-cli-2', record('two'), { home });
+  const subs = await subsOf(call);
+  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-cli-2']) {
+    assert.equal(entry(subs, id).appealUrl, 'https://forms.gle/hGzM9MEUv2azZsrb9', id);
+  }
+  for (const id of ['codex', 'claude']) assert.ok(!('appealUrl' in entry(subs, id)), id);
+});
