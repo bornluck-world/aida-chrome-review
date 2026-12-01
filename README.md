@@ -2670,7 +2670,9 @@ numbered within its subscription.
   it is not signed in, `agy` opens in a terminal window; sign in there,
   close it and press Connect again. Its models are the ones `agy models`
   lists. It has one account, so Add account leaves it out, and Sign out
-  only makes AIDA forget it ([D512](SUMMARIZE.md#d512)).
+  only makes AIDA forget it ([D512](SUMMARIZE.md#d512)). Its quota shows
+  as four bars, Weekly and Five Hour for the Gemini models and for the Claude
+  and GPT models, read from `agy` at no cost ([D513](SUMMARIZE.md#d513)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

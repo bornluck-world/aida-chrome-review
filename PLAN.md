@@ -19,8 +19,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 ### Google Antigravity (agy) as an AIDA model — 2026-12-02
 
 The plan is [docs/agy.md](docs/agy.md), items D512–D517, all agreed. Built:
-[D512](SUMMARIZE.md#d512), the Subs card (found, signed in, models, Connect).
-Next: D513 quota bars, D514 chat through `agy -p`, D515 AIDA's tools over
+[D512](SUMMARIZE.md#d512), the Subs card (found, signed in, models, Connect);
+[D513](SUMMARIZE.md#d513), its quota bars. Next: D514 chat through `agy -p`, D515 AIDA's tools over
 MCP, D516 the opening message and pictures, D517 compaction.
 
 ### Antigravity locked off, and Appeal — 2026-12-01

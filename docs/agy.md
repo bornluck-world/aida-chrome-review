@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status:** D512 built (the Subs card); D513–D517 to come. Written 2026-12-02 from the Antigravity CLI docs,
+**Status:** D512 (the Subs card) and D513 (quota bars) built; D514–D517 to come. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -661,7 +661,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 | # | Item | Main files |
 |---|---|---|
 | D512 ✔ | Find `agy`; the `agy` descriptor and its Subs card: signed in, account, **Connect** | `agy/find.js`, `agy/cli.js`, `agy/status.js`, `agy/models.js`, `agy/index.js`, `subs/index.js`, `subs/store.js`, `routes/subs.js`, `panel.js` (`subsToAdd`) |
-| D513 | Quota bars from `/usage` | `agy/usage.js` |
+| D513 ✔ | Quota bars from `/usage` | `agy/usage.js`, `agy/index.js` |
 | D514 | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
 | D515 | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
 | D516 | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |

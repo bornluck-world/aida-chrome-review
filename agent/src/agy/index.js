@@ -1,6 +1,7 @@
-import { readSub } from '../subs/store.js';
+import { deleteSub, readSub } from '../subs/store.js';
 import { agyError } from './cli.js';
 import { fetchAgyModels } from './models.js';
+import { fetchAgyUsage } from './usage.js';
 import { AGY_ID, checkAgy, openSignInWindow } from './status.js';
 
 /**
@@ -54,8 +55,16 @@ export const api = {
     return { models: state.models, limits: state.limits };
   },
 
-  /** Quota: D513. Until then, none to show. */
-  async fetchQuota() {
-    return { windows: [], models: [] };
+  /**
+   * The card's quota bars (D513): `agy -p /usage`, which spends nothing.
+   * Signed out, the record goes as for the models, and the card says so.
+   */
+  async fetchQuota(_token, { config = {}, home } = {}) {
+    try {
+      return await fetchAgyUsage({ config });
+    } catch (err) {
+      if (err?.code === 'not_connected') deleteSub(AGY_ID, { ...(home ? { home } : {}), mark: false });
+      throw err;
+    }
   },
 };

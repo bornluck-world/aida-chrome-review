@@ -509,6 +509,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D510](#d510) | Google Antigravity IDE and CLI accounts start with Enabled unticked; a signed-in Antigravity card has an **Appeal** link before Sign out | 2026-12-01 |
 | [D511](#d511) | Google Antigravity IDE and CLI are locked off: Enabled is greyed and the agent refuses to switch them on; **Appeal** is a button | 2026-12-01 |
 | [D512](#d512) | Google Antigravity (agy) is a fifth subscription: Google's own `agy` found on the PC, its sign-in read through `agy models`, a record with no token; Connect finds the sign-in or opens `agy` to make it | 2026-12-02 |
+| [D513](#d513) | The agy card's quota bars, from `agy -p /usage --output-format json`, which spends nothing: a bar per group and window with its reset | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28566,3 +28567,31 @@ Checked:
   before this item and still: `sessions.test.js` "none of it reaches a
   provider", `sub-swap.test.js` Swap; `scheduler-command.test.js` and
   `scheduler-model.test.js` pass on their own (load).
+
+## D513
+
+**The agy card's quota bars.** 2026-12-02.
+
+Item 2 of [docs/agy.md](docs/agy.md).
+
+- **Read** (`agy/usage.js`, `fetchAgyUsage`): `agy -p /usage --output-format
+  json`, no model named. Measured: 0 tokens, `num_turns: 0`, the report as
+  data in `command.data.groups[].buckets[]` (`name`, `window`,
+  `remaining_fraction`, `reset_time`).
+- **Drawn as every subscription's quota** (`quotaFromUsage`): `{ windows,
+  models }`, a window per bucket with its group's name — Gemini Models and
+  Claude and GPT models, each Weekly and Five Hour. `agy` gives no per-model
+  fractions, so `models` is empty. A bucket never used reports
+  `1970-01-01T00:00:00Z`, read as no reset time; fractions kept in 0–1.
+- **Refused** answers: signed out, the record goes (as for the models) and
+  the route says 409; anything that is not a usage report is 502 with
+  `agy`'s own words. No panel change: `/subs/agy/quota` answers the shape
+  the card's bars already draw.
+
+Checked:
+- `agy-usage.test.js` (2): the mapping, a never-used reset and a fraction
+  out of range; the route before sign-in (409), signed in (four windows,
+  one run with exactly `-p /usage --output-format json`), a broken report
+  (502 with its words, still signed in), signed out (409, record gone).
+- Live, the real `agy`: Gemini 98.6% weekly and 98.0% five-hour, Claude and
+  GPT 89.4% and 97.6%, each with its reset time, in 2.3 s.
