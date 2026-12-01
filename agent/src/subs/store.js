@@ -97,6 +97,11 @@ function disconnectedFile(id, home) {
   return join(home, SUBS_DIR, `${id}.disconnected`);
 }
 
+/** Whether this subscription was signed out on its card, and not signed in since. */
+export function subDisconnected(id, { home = aidaHome() } = {}) {
+  return isSubId(id) && existsSync(disconnectedFile(id, home));
+}
+
 export function clearSubDisconnected(id, { home = aidaHome() } = {}) {
   if (!isSubId(id)) return;
   try {

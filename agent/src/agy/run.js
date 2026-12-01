@@ -1,4 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { log } from '../logger.js';
 import { agyError, commandFor } from './cli.js';
@@ -56,6 +58,80 @@ export async function takeSlot(max = DEFAULT_MAX_RUNS, { signal, onWait } = {}) 
 /** How many runs hold a slot now (for tests and the log). */
 export const runsInFlight = () => running;
 
+/**
+ * Runs in flight, in `<home>/agy-runs.json` (D518): an `agy` this agent
+ * started and has not seen end. Stop ends a run's whole tree, but an agent
+ * that dies mid-turn never does; its `agy` and the server it started run on.
+ * At the next start `reapLeftovers` ends each one still running — checked
+ * by name first, so a process id the system has since given to something
+ * else is left alone.
+ */
+const RUNS_FILE = 'agy-runs.json';
+
+function readRuns(home) {
+  try {
+    const raw = JSON.parse(readFileSync(join(home, RUNS_FILE), 'utf8'));
+    return Array.isArray(raw) ? raw.filter((r) => Number.isInteger(r?.pid)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeRuns(home, runs) {
+  try {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, RUNS_FILE), `${JSON.stringify(runs)}\n`, 'utf8');
+  } catch (err) {
+    log.warn('agy_runs_not_written', { message: err?.message });
+  }
+}
+
+export function noteRun(home, pid, at = Date.now()) {
+  if (!home || !Number.isInteger(pid)) return;
+  writeRuns(home, [...readRuns(home).filter((r) => r.pid !== pid), { pid, at }]);
+}
+
+export function forgetRun(home, pid) {
+  if (!home || !Number.isInteger(pid)) return;
+  writeRuns(home, readRuns(home).filter((r) => r.pid !== pid));
+}
+
+/** The program a process id is now, by name, or null when there is none. */
+export function processName(pid, { platform = process.platform, run = spawnSync } = {}) {
+  try {
+    if (platform === 'win32') {
+      const out = run('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true }).stdout ?? '';
+      const m = /^"([^"]+)","(\d+)"/m.exec(out);
+      return m && Number(m[2]) === pid ? m[1] : null;
+    }
+    const out = run('ps', ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8' }).stdout ?? '';
+    return out.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * At start: end the tree of every run left noted that is still an `agy`
+ * (`agy.exe`, `agy`), and clear the list. Answers the pids ended.
+ */
+export function reapLeftovers({ home, platform = process.platform, name = processName, kill = spawnSync } = {}) {
+  if (!home) return [];
+  const ended = [];
+  for (const { pid } of readRuns(home)) {
+    const now = name(pid, { platform });
+    if (!now || !/^agy(\.exe)?$/i.test(String(now).split(/[\\/]/).pop())) continue;
+    try {
+      if (platform === 'win32') kill('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      else process.kill(-pid, 'SIGTERM');
+      ended.push(pid);
+    } catch { /* gone already */ }
+  }
+  writeRuns(home, []);
+  if (ended.length) log.info('agy_leftovers_ended', { count: ended.length });
+  return ended;
+}
+
 /** End `child` and everything it started. */
 export function killTree(child, { platform = process.platform, run = spawnSync } = {}) {
   if (!child?.pid || child.exitCode !== null) return;
@@ -72,7 +148,7 @@ export function killTree(child, { platform = process.platform, run = spawnSync }
  * stdout line parsed (`{ line }` for one that is not JSON). Ends with
  * `{ exit: { code, stderr } }`. Throws `agy_not_found` with no `agy`.
  */
-export async function* streamAgy(args, { config = {}, cwd, env, message, signal, find = findAgy } = {}) {
+export async function* streamAgy(args, { config = {}, cwd, env, message, signal, home = null, find = findAgy } = {}) {
   const found = find({ config });
   if (!found) throw agyError('agy_not_found', 'Google Antigravity CLI (agy) is not installed on this machine.');
   const { file, pre } = commandFor(found.path);
@@ -84,6 +160,7 @@ export async function* streamAgy(args, { config = {}, cwd, env, message, signal,
     detached: process.platform !== 'win32',
     stdio: ['pipe', 'pipe', 'pipe'],
   });
+  noteRun(home, child.pid);
   const queue = [];
   let wake = null;
   const push = (item) => { queue.push(item); wake?.(); wake = null; };
@@ -104,6 +181,7 @@ export async function* streamAgy(args, { config = {}, cwd, env, message, signal,
   child.stderr.on('data', (chunk) => { if (stderr.length < 64_000) stderr += chunk; });
   child.on('error', (err) => push({ exit: { code: null, stderr: `${stderr}\n${err.message}` } }));
   child.on('close', (code) => {
+    forgetRun(home, child.pid);
     const rest = buf.trim();
     if (rest) { try { push({ event: JSON.parse(rest) }); } catch { push({ line: rest }); } }
     push({ exit: { code, stderr } });

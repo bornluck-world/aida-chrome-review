@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startTestAgent } from './helpers.js';
-import { mcpResult, mcpTool, serveTurnTools } from '../src/agy/tools.js';
+import { mcpResult, mcpTool, serveTurnTools, toolsGuide } from '../src/agy/tools.js';
 import { RELAY } from '../src/agy/workspace.js';
 import { createAgyProvider } from '../src/agy/provider.js';
 import { saveSignedInElsewhere, setSubModels } from '../src/subs/store.js';
@@ -42,9 +42,14 @@ function tempDir(t, prefix = 'aida-agy-tools-') {
 }
 
 test('AIDA tools as MCP lists them, and results with their pictures', () => {
-  assert.deepEqual(mcpTool({ name: 'add_memory', description: 'Add a line', input_schema: { type: 'object', properties: { text: { type: 'string' } } } }), {
-    name: 'add_memory', description: 'Add a line', inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
-  });
+  assert.deepEqual(mcpTool({ name: 'add_memory', description: 'Add a line', input_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } }), {
+    name: 'add_memory', description: 'Add a line\n\nArguments, by these exact names: text (string, required).', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
+  }, 'its arguments named, which agy\'s model otherwise guessed (D518)');
+  assert.equal(toolsGuide([]), '');
+  assert.equal(toolsGuide([{ name: 'schedule_task', input_schema: { type: 'object', properties: { kind: { enum: ['prompt', 'ping'] }, at: { type: 'string' } }, required: ['kind'] } }]),
+    "# AIDA's tools\nCall these through call_mcp_tool with ServerName \"aida\", the ToolName below, and Arguments named exactly as listed:\n"
+    + '- schedule_task: Arguments, by these exact names: kind ("prompt" | "ping", required); at (string).\n'
+    + '- check_tool: Arguments, by these exact names: id (string, required).');
   assert.deepEqual(mcpTool({ name: 'x' }).inputSchema, { type: 'object', properties: {} });
   assert.deepEqual(mcpResult({ content: 'done' }), { content: [{ type: 'text', text: 'done' }], isError: false });
   assert.deepEqual(mcpResult({ content: [{ type: 'text', text: 'a' }, { type: 'image', mediaType: 'image/png', data: 'AAA' }], isError: true }), {
@@ -106,6 +111,7 @@ test('the provider: agy calls an AIDA tool through the relay; it runs in the tur
   const cfg = JSON.parse(readFileSync(join(workdir, '.agents', 'mcp_config.json'), 'utf8'));
   assert.deepEqual(cfg, { mcpServers: { aida: { command: process.execPath, args: [RELAY] } } }, 'the relay on the agent\'s own Node; no token, no address');
   assert.doesNotMatch(readFileSync(join(workdir, '.agents', 'mcp_config.json'), 'utf8'), /127\.0\.0\.1|token/i);
+  assert.match(run.agent, /\n# AIDA's tools\n[\s\S]*- add_memory: Arguments, by these exact names: text \(string\)\.\n- current_time: Arguments: none\./, 'the guide in the agent\'s prompt');
 
   setState({ call: { name: 'run_shell', arguments: { command: 'dir' } } });
   assert.match(await ask(), /permission check failed for mcp "aida\/run_shell"/, 'a tool the turn did not offer is refused by agy');

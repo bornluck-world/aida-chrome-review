@@ -1,4 +1,5 @@
-import { subStatus, subEffort, subEnabled, cliCredentialLabel, cliCredentialFound } from './store.js';
+import { subStatus, subEffort, subEnabled, subDisconnected, cliCredentialLabel, cliCredentialFound } from './store.js';
+import { findAgy } from '../agy/find.js';
 import { subsExpanded } from '../panel-state.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount, nextAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
@@ -152,6 +153,17 @@ export function createSubs(config = {}) {
         return ids.map((id) => account(d, id, ids.length));
       });
 
+      function agyFacts(connected) {
+        const found = findAgy({ config });
+        return {
+          ...(found?.version ? { version: `agy ${found.version}` } : found ? { version: 'agy' } : {}),
+          ...(!connected && subDisconnected('agy', opts)
+            ? { note: 'agy itself is still signed in on this PC; Connect brings it back' }
+            : {}),
+          ...(!found ? { note: 'agy is not installed on this PC' } : {}),
+        };
+      }
+
       function nextOf(type) {
         const id = nextAccount(type, opts);
         return id ? { id, handle: accountHandle(id) } : null;
@@ -187,6 +199,10 @@ export function createSubs(config = {}) {
           // menu can leave it out.
           ...(id === d.id ? { next: d.singleAccount ? null : nextOf(d.id) } : {}),
           ...(d.singleAccount ? { singleAccount: true } : {}),
+          // The program's own version, for a subscription a program on this
+          // PC signs in (D518): `agy 1.5.21`. And, signed out on the card,
+          // that the program itself still is.
+          ...(d.id === 'agy' ? agyFacts(status.connected) : {}),
           // Every account of a subscription that has an appeal form (D510).
           ...(d.appealUrl ? { appealUrl: d.appealUrl } : {}),
           effort,

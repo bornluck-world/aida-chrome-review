@@ -4,9 +4,10 @@ import { ProviderError, doneEvent, errorEvent, textEvent, thinkingEvent } from '
 import { estimateTokens } from '../providers/tokenizer.js';
 import { readSub, subLimits, subSelection } from '../subs/store.js';
 import { log } from '../logger.js';
+import { aidaHome } from '../config.js';
 import { planTurn } from './message.js';
 import { AGENT_NAME, MCP_SERVER, prepareWorkspace, readState, writeState } from './workspace.js';
-import { serveTurnTools } from './tools.js';
+import { serveTurnTools, toolsGuide } from './tools.js';
 import { PICTURES_IN, drawnEvents, pickUpDrawn, picturesToFiles } from './pictures.js';
 import { DEFAULT_MAX_RUNS, streamAgy, takeSlot } from './run.js';
 import { AGY_ID } from './status.js';
@@ -120,10 +121,14 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       // With the Image setting on Default the chat's own model draws (Q10):
       // here `agy`, with its own `generate_image` as the agent's one tool.
       const agentTools = req.drawsItself && !req.oneOff ? ['generate_image'] : [];
+      // The agent's prompt: the conversation's system text, and, with AIDA's
+      // tools on offer, a guide naming each one's arguments (D518).
+      const guide = offering ? toolsGuide(req.tools) : '';
+      const agentSystem = [req.system ?? '', guide].filter(Boolean).join('\n\n');
       let plan = planTurn({
         sessionId: req.sessionId,
         trajectoryId: req.trajectoryId,
-        system: req.system ?? '',
+        system: agentSystem,
         agentTools,
         messages,
         saved: req.oneOff ? null : readState(dir),
@@ -132,7 +137,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         // The agent is written before every run; `agy` reads its prompt only
         // when it starts a conversation, so a continued one keeps its own.
-        prepareWorkspace(dir, { system: req.system ?? '', config: agentConfig, tools: agentTools, mcp: Boolean(served) });
+        prepareWorkspace(dir, { system: agentSystem, config: agentConfig, tools: agentTools, mcp: Boolean(served) });
         // A new conversation opened with a recap: what `agy` was given, shown
         // folded on the turn, so it can be read (D516).
         if (!plan.conversation && plan.recap) yield* contextSent(plan.message);
@@ -148,12 +153,15 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         let lastError = '';
         let exit = null;
         let spoke = false;
-        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env, message: plan.message, signal: req.signal })) {
+        let took = false;
+        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env, message: plan.message, signal: req.signal, home: home ?? aidaHome() })) {
           if (item.exit) { exit = item.exit; break; }
           const ev = item.event;
           if (!ev) continue;
           if (ev.event === 'init') {
             conversationId = ev.conversation_id ?? conversationId;
+            // `agy` took the run: from here it has the message (D518).
+            took = true;
             continue;
           }
           if (ev.event === 'step_update') {
@@ -181,11 +189,13 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         // Safety net: a conversation `agy` no longer has starts again, once.
         if (failed && plan.conversation && !spoke && NOT_FOUND.test(said) && attempt === 0) {
           log.warn('agy_conversation_gone', { sessionId: req.sessionId ?? null });
-          plan = planTurn({ sessionId: req.sessionId, trajectoryId: null, system: req.system, agentTools, messages });
+          plan = planTurn({ sessionId: req.sessionId, trajectoryId: null, system: agentSystem, agentTools, messages });
           continue;
         }
         // The id `agy` made, kept as the conversation's (D514), and what was sent, for the next turn.
-        if (!req.oneOff && conversationId && plan.state) {
+        // Only once `agy` took the run: a run it refused (signed out, no
+        // such conversation) never had the message, and a Try again sends it.
+        if (!req.oneOff && took && conversationId && plan.state) {
           if (!plan.conversation) req.adoptTrajectory?.(conversationId);
           writeState(dir, plan.state(conversationId));
         }
@@ -235,7 +245,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       let text = '';
       let result = null;
       let stderr = '';
-      for await (const item of streamAgy(args, { config: agentConfig, cwd: workdir, message: instruction, signal })) {
+      for await (const item of streamAgy(args, { config: agentConfig, cwd: workdir, message: instruction, signal, home: home ?? aidaHome() })) {
         if (item.exit) { stderr = item.exit.stderr ?? ''; break; }
         const ev = item.event;
         if (ev?.event === 'step_update' && ev.step_update?.step_type === 'agent_response' && typeof ev.step_update.text_delta === 'string') text += ev.step_update.text_delta;

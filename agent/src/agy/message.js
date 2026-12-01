@@ -25,6 +25,9 @@ import { hashOf } from './workspace.js';
  * deleted or edited, a compaction, a branch, a head reset.
  */
 
+/** What a Try again sends when `agy` already has the question (D518). */
+export const RETRY_MESSAGE = 'Your last answer did not reach me. Please answer my last message again.';
+
 /** A message's words, with what is not words said in brackets. */
 export function textOf(content) {
   if (typeof content === 'string') return content;
@@ -104,6 +107,10 @@ export function planTurn({ sessionId, trajectoryId, system = '', agentTools = []
   let rest = list.slice(seen);
   if (rest[0]?.role === 'assistant') rest = rest.slice(1);
   if (rest.some((m) => m.role === 'assistant')) return start('another_model');
+  // Try again after a turn that failed once `agy` had the question (D518):
+  // the same messages, ending with the person's, and no reply since. `agy`
+  // has the question already, so it is asked to answer it, not sent it twice.
+  if (!rest.length && list.at(-1)?.role === 'user') return { conversation: named, message: RETRY_MESSAGE, state: record, why: 'retry' };
   if (!rest.length) return start('nothing_new');
   return { conversation: named, message: newLines(rest), state: record, why: 'continue' };
 }

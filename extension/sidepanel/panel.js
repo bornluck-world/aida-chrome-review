@@ -21012,6 +21012,11 @@ function drawSubState(sub, state, dot) {
   } else {
     state.textContent = 'Not connected';
   }
+  // What the agent says beside it (D518): the program's version for a
+  // subscription a program on this PC signs in, and a note such as agy's
+  // "still signed in" after Sign out.
+  if (typeof sub.version === 'string' && sub.version) state.textContent += ` · ${sub.version}`;
+  if (typeof sub.note === 'string' && sub.note) state.textContent += ` · ${sub.note}`;
   state.dataset.tone = sub.connected && !off ? 'ok' : 'muted';
   dot.dataset.tone = sub.built && sub.connected && !off ? 'ok' : 'muted';
   dot.title = !sub.built || !sub.connected ? 'Not signed in' : (off ? 'Signed in, disabled' : 'Signed in');

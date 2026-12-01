@@ -43,12 +43,51 @@ const stillRunning = (id, name) => ({
   isError: false,
 });
 
+/**
+ * Its arguments in words, at the end of its description (D518): `agy`'s model
+ * reaches MCP tools through one `call_mcp_tool` and, measured, guessed
+ * `content` for `add_memory`'s `text` on its first call, was refused, and
+ * called again. Named in the description, the first call is right.
+ */
+export function argumentsLine(schema) {
+  const props = schema && typeof schema.properties === 'object' ? schema.properties : {};
+  const names = Object.keys(props);
+  if (!names.length) return 'Arguments: none.';
+  const required = new Set(Array.isArray(schema.required) ? schema.required : []);
+  const one = (name) => {
+    const p = props[name] ?? {};
+    const type = Array.isArray(p.enum) ? p.enum.map((v) => JSON.stringify(v)).join(' | ') : (p.type ?? 'any');
+    return `${name} (${type}${required.has(name) ? ', required' : ''})`;
+  };
+  return `Arguments, by these exact names: ${names.map(one).join('; ')}.`;
+}
+
+/**
+ * The turn's tools as the `aida` agent's prompt names them (D518): one line
+ * each, its arguments by name. `agy`'s model sees MCP tools only through
+ * `call_mcp_tool`; measured, a tool's own description did not stop it
+ * guessing an argument name on the first call, and the prompt is what it
+ * reads. Empty with no tools.
+ */
+export function toolsGuide(tools = []) {
+  const listed = tools.filter((t) => t && typeof t.name === 'string');
+  if (!listed.length) return '';
+  const lines = listed.map((t) => `- ${t.name}: ${argumentsLine(t.input_schema ?? t.parameters ?? t.inputSchema ?? {})}`);
+  return [
+    "# AIDA's tools",
+    'Call these through call_mcp_tool with ServerName "aida", the ToolName below, and Arguments named exactly as listed:',
+    ...lines,
+    `- ${CHECK_TOOL}: Arguments, by these exact names: id (string, required).`,
+  ].join('\n');
+}
+
 /** An AIDA tool as MCP lists it. */
 export function mcpTool(tool) {
+  const inputSchema = tool.input_schema ?? tool.parameters ?? tool.inputSchema ?? { type: 'object', properties: {} };
   return {
     name: tool.name,
-    description: tool.description ?? '',
-    inputSchema: tool.input_schema ?? tool.parameters ?? tool.inputSchema ?? { type: 'object', properties: {} },
+    description: `${tool.description ?? ''}\n\n${argumentsLine(inputSchema)}`.trim(),
+    inputSchema,
   };
 }
 

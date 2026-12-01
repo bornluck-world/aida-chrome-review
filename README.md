@@ -2689,7 +2689,12 @@ numbered within its subscription.
   the summary, in its own conversation, keeps it as the chat's summary like
   any other, and starts a fresh agy conversation from it on the next
   message; the old one is shrunk on disk by agy, which keeps a backup
-  ([D517](SUMMARIZE.md#d517)).
+  ([D517](SUMMARIZE.md#d517)). The card shows which agy it runs ("agy
+  1.5.21"), and after Sign out that agy itself is still signed in. If the
+  agent stopped in the middle of an agy turn, the agy it left running is
+  ended the next time the agent starts. Try again after a failed agy turn
+  asks agy to answer again rather than sending the question twice
+  ([D518](SUMMARIZE.md#d518)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

@@ -1,10 +1,11 @@
-import { loadConfig } from './config.js';
+import { aidaHome, loadConfig } from './config.js';
 import { createApp, createContext, VERSION } from './server.js';
 import { reportAccelerators } from './providers/accelerators.js';
 import { refreshApiCatalog } from './providers/api-catalog.js';
 import { log } from './logger.js';
 import { hasPassword } from './web/password.js';
 import { webPanelUrls } from './web/urls.js';
+import { reapLeftovers } from './agy/run.js';
 
 function banner(ctx) {
   const { host, port, home, shellMode } = ctx.config;
@@ -51,6 +52,8 @@ function main() {
   }
 
   const ctx = createContext(config);
+  // `agy` runs an agent that died mid-turn left running (D518).
+  reapLeftovers({ home: config.home ?? aidaHome() });
   const app = createApp(ctx);
 
   const server = app.listen(config.port, config.host, () => {

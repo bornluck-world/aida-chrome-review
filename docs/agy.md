@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status: built**, D512–D517 (the Subs card, quota, chat, AIDA's tools, pictures, compaction), 2026-12-02. Where building measured a better way than this plan, the part says **(built, D5xx)**; SUMMARIZE.md has each item as built. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
+**Status: built**, D512–D518 (the Subs card, quota, chat, AIDA's tools, pictures, compaction, and what those left out), 2026-12-02. Where building measured a better way than this plan, the part says **(built, D5xx)**; SUMMARIZE.md has each item as built. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -507,9 +507,9 @@ section), **open** (needs the user's choice, section 6).
 | **Spend record** (D461) | Each model step's usage, cache reads included, written as one call. Quota, not money: no price. | new |
 | **Cached head** (D462) | Not used: `agy` holds the head | new |
 | **Branch** from a message | A branch has its own derived `trajectoryId`, so a new `agy` conversation with a recap up to that message | new (follows 3.2) |
-| **Try again** after a failed turn | If the failed run got as far as `agy` (an `init` came back), its question is already in that conversation: Try again sends "Answer my last message again" rather than the question twice. Otherwise the question as usual. | new |
+| **Try again** after a failed turn | Built (D518): failed after `agy` took the run → "Please answer my last message again." in the same conversation; refused before → the question as usual | built |
 | **History changed** (a message deleted, a compaction undone, a conversation restored) | The derived `trajectoryId` is put back: a new `agy` conversation with a recap of the history as it now is | new |
-| **Model switched inside `agy`** (Gemini ↔ Claude) | `--model` on the same `--conversation`; not tested, and may cost the cache. If `agy` refuses, a new `agy` conversation with a recap. | new, to test |
+| **Model switched inside `agy`** (Gemini ↔ Claude) | Measured (D518): a new model resets AIDA's head, so `agy` starts a new conversation with the recap and answers from it (Hydrogen → Claude Sonnet answered right). `--model` on a continued conversation is never asked. | checked |
 | **Fallback** on a limit (D385, D467) | A run that fails on quota becomes `rate_limited`, with the reset time from `/usage`, so the conversation's fallback takes over as for any provider. Falling back *to* an `agy` model starts its `agy` conversation with a recap. | new |
 | **Overload retry** | `agy` retries itself; AIDA does not ask again on top | new |
 | **Enabled tick** on the card (D496) | As any subscription | new |
@@ -745,3 +745,17 @@ Answered 2026-12-02 unless marked open.
 | Q15 | An AIDA conversation is deleted: its `agy` conversations? | **Kept, untouched.** Delete only hides the conversation (`ctx.sessions.hide`, [routes/sessions.js](../agent/src/routes/sessions.js)), so it can come back; brought back, it carries on in the `agy` conversation its `trajectoryId` names. |
 | Q16 | A scheduled prompt whose task names another model than the conversation's (D363) | **Q14 as it is, with a warning.** Each such fire costs an `agy` restart (an `agy` task in an OpenRouter chat opens a new `agy` conversation with the full recap every time; an OpenRouter task in an `agy` chat makes the next `agy` turn start over). The task form, and `schedule_task`'s answer to a model, say so: "This model differs from the chat's; each run starts agy over with the whole conversation." |
 | Q10 | Pictures made | **By the chat's Image setting** (`pictureRoute`): Default, the chat model's own provider, which here is `agy`, so `agy`'s image-generator subagent draws (3.7); a chosen key or model, AIDA's own `generate_image` through MCP, by that API, as today. |
+
+---
+
+## 7. After building (D518)
+
+- **Live-found**: `agy`'s model guessed AIDA's tools' argument names on the
+  first call (`content` for `add_memory`'s `text`). A guide in the `aida`
+  agent's prompt naming each tool's arguments fixed it; each tool is now
+  called once.
+- **Added**: the agy version and a sign-out note on the card; `agy` runs a
+  dead agent left ended at the next start; Try again asking `agy` to answer
+  again.
+- **Still not checked live**: `agy`'s quota-exhausted wording, `agy`
+  condensing on its own, automatic compaction at 70%, macOS and Linux.

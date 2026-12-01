@@ -24,8 +24,10 @@ The plan is [docs/agy.md](docs/agy.md), items D512–D517, all agreed. Built:
 through `agy`, as an `aida` agent with none of its own tools;
 [D515](SUMMARIZE.md#d515), AIDA's tools for it through MCP;
 [D516](SUMMARIZE.md#d516), pictures in and out; [D517](SUMMARIZE.md#d517),
-compaction. All six built; what is left is trying them in the panel after a
-restart (CHECKLIST). Was next: D515 AIDA's tools over
+compaction. All six built; [D518](SUMMARIZE.md#d518) added what they left
+out (version and sign-out note on the card, leftover runs ended at start,
+Try again, AIDA's tools' arguments in the agent's prompt). What is left is
+trying them in the panel after a restart (CHECKLIST). Was next: D515 AIDA's tools over
 MCP, D516 the opening message and pictures, D517 compaction.
 
 ### Antigravity locked off, and Appeal — 2026-12-01

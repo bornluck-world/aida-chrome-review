@@ -514,6 +514,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D515](#d515) | AIDA's tools for an agy turn: a server of that turn's own on 127.0.0.1, the relay `agy` starts as MCP server `aida`, each tool allowed by name for that run; a call past `agy`'s 3-minute wait answers "still running" and `check_tool` fetches it | 2026-12-02 |
 | [D516](#d516) | Pictures and agy: a message's picture saved in the conversation folder and looked at with `ready_images`; on the Default Image setting `agy` draws with its own `generate_image` and the picture becomes an AIDA download; a new `agy` conversation shows the context it was given; the task form warns when one of a task's model and the chat's is agy | 2026-12-02 |
 | [D517](#d517) | Compacting an agy conversation: `agy` writes the summary in its own conversation, the record is `kagy-<that conversation>`, the next turn starts a new `agy` conversation from the summary, and the old one is shrunk on disk; AIDA writes it from its record when `agy` cannot | 2026-12-02 |
+| [D518](#d518) | What D512–D517 left out: the agy version and a sign-out note on the card, ending `agy` runs a dead agent left, Try again asking `agy` to answer again, and a guide naming AIDA's tools' arguments in the agent's prompt, after live checks found `agy`'s model guessing them | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28844,3 +28845,68 @@ Checked:
 - Full agent suite: 2,947 passing. Failing before this work and still:
   `sessions.test.js` "none of it reaches a provider", `sub-swap.test.js`
   Swap; `scheduler-queue.test.js` passes on its own (load).
+
+## D518
+
+**What D512–D517 left out, and what the live checks found.** 2026-12-02.
+
+Asked: "which feat havent implement?", then "yes do 1-4 and answer again,
+plus live checks".
+
+- **The agy version on the card**: `/subs` says `version: "agy 1.5.21"`
+  (from `agy.version.json` beside the binary, `findAgy`), and the card's
+  state line shows any `version` a subscription sends: "Connected ·
+  <address> · agy 1.5.21".
+- **After Sign out**, `/subs` says `note: "agy itself is still signed in on
+  this PC; Connect brings it back"` (`subDisconnected`, the mark Sign out
+  leaves), shown on the same line; Connect clears it. "agy is not installed
+  on this PC" when there is none.
+- **Runs a dead agent left**: each `agy` run is noted in
+  `<home>/agy-runs.json` while it runs and dropped when it ends; at agent
+  start `reapLeftovers` ends the tree of each one still noted whose process
+  is still `agy` by name (`tasklist`, `ps`), so an id the system has given
+  to something else is left alone, and clears the list.
+- **Try again asks `agy` to answer again**: a turn that failed after `agy`
+  took the run (its `init` came) leaves the messages recorded as sent; the
+  same messages again, ending with the person's, continue that conversation
+  with "Your last answer did not reach me. Please answer my last message
+  again." instead of the question twice. A run `agy` refused (signed out,
+  no such conversation) records nothing, so its Try again sends the
+  question.
+- **Attached files**: no change needed. They reach `agy` as the line every
+  model gets ("File on this machine: <path> (name) · size"), read with
+  `run_shell`; a test holds it.
+- **AIDA's tools' arguments, named**: found live — `agy`'s model called
+  `add_memory` with `content` (AIDA's is `text`), was refused and called
+  again; `schedule_task` and `ask_agent` likewise. Naming the arguments in
+  the MCP tool's description did not stop it (it reaches MCP tools only
+  through `call_mcp_tool`). A guide in the `aida` agent's prompt does
+  (`toolsGuide`): "# AIDA's tools", how to call them, and each tool's
+  arguments by name. Measured after: each tool called once, the four-tool
+  turn 21 s, not 29 s.
+
+**Live checks** (the real `agy`, a throwaway agent and home):
+- One turn using four AIDA tools: `add_memory` (the line in the
+  conversation's memory), `schedule_task`, `run_shell` (`echo
+  AIDA_SHELL_OK`, exit 0, in auto mode) and `ask_agent` to a second
+  conversation, itself on `agy`, which answered "4".
+- **Switching model** (Hydrogen Low → Claude Sonnet 5.5 Low) on the same
+  chat: AIDA's head resets on a new model, so `agy` started a new
+  conversation with the recap (`head_reset`), and Claude answered from it
+  ("Teal"). Q14's rule, as agreed; `--model` on a continued conversation
+  is never asked for.
+- Not checkable live: `agy`'s quota-exhausted wording (no quota to spend),
+  `agy` condensing on its own, automatic compaction at 70% (a million-token
+  conversation), macOS and Linux.
+
+Checked:
+- `agy-extras.test.js` (5): the card's version and note, and the state line
+  showing them; leftovers ended only when still `agy`, the list cleared; a
+  run noted while it runs and forgotten after; Try again after a failure
+  asks to answer again in the same conversation, after a refusal sends the
+  question; an attached file's line unchanged.
+- `agy-tools.test.js`: the arguments line, the guide, and the guide in the
+  agent's prompt.
+- Full agent suite: 2,952 passing. Failing before and still: `sessions.test.js`
+  "none of it reaches a provider", `sub-swap.test.js` Swap;
+  `scheduler-queue.test.js` passes on its own (load).
