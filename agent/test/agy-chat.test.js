@@ -119,7 +119,7 @@ test('the provider: a turn runs agy as the aida agent in the conversation folder
   assert.equal(provider.type, 'agy');
   assert.equal(provider.model, 'gemini-4-hydrogen-low');
   assert.equal(provider.connected, true);
-  assert.equal(provider.supportsTools, false, 'AIDA tools come with D515');
+  assert.equal(provider.supportsTools, true, 'AIDA tools through MCP (D515)');
 
   setState({ thinking: 120, reply: 'Hello from agy' });
   let adopted = null;

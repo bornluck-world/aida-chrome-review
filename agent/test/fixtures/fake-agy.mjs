@@ -112,7 +112,56 @@ if (flag('--input-format') === 'stream-json') {
     out({ event: 'result', result: { conversation_id: id, status: 'ERROR', response: '', error: state.error, num_turns: 1 } });
     process.exit(1);
   }
-  const reply = state.reply ?? `ok: ${String(content).slice(0, 40)}`;
+  // `state.call`: { name, arguments } — call that tool of MCP server `aida`
+  // as agy does: start the server its folder declares, list, call, and
+  // refuse a tool `--settings` does not allow. The answer is the tool's text.
+  let toolText = null;
+  if (state.call) {
+    const { spawn } = await import('node:child_process');
+    const settings = JSON.parse(flag('--settings') ?? '{}');
+    const allowed = settings?.permissions?.allow ?? [];
+    const cfgPath = join(process.cwd(), '.agents', 'mcp_config.json');
+    const cfg = existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, 'utf8')) : { mcpServers: {} };
+    const server = cfg.mcpServers?.aida;
+    const tool = { name: 'call_mcp_tool', parameters: { ServerName: 'aida', ToolName: state.call.name, Arguments: state.call.arguments ?? {} } };
+    out({ event: 'step_update', step_update: { conversation_id: id, step_index: 2, state: 'ACTIVE', step_type: 'tool', tool_info: tool } });
+    if (!server) {
+      toolText = 'no MCP server aida';
+    } else if (!allowed.includes(`mcp(aida/${state.call.name})`)) {
+      toolText = `permission check failed for mcp "aida/${state.call.name}": user denied permission`;
+    } else {
+      const relay = spawn(server.command, server.args, { env: process.env, stdio: ['pipe', 'pipe', 'inherit'] });
+      relay.stdout.setEncoding('utf8');
+      let buf = '';
+      const waiting = new Map();
+      relay.stdout.on('data', (d) => {
+        buf += d;
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const msg = JSON.parse(buf.slice(0, i));
+          buf = buf.slice(i + 1);
+          waiting.get(msg.id)?.(msg);
+        }
+      });
+      let n = 0;
+      const rpc = (method, params) => new Promise((resolve) => {
+        n += 1;
+        waiting.set(n, resolve);
+        relay.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: n, method, params })}\n`);
+      });
+      await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'fake-agy', version: '0' } });
+      relay.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
+      const list = await rpc('tools/list', {});
+      if (state.log) appendFileSync(state.log, `${JSON.stringify({ listed: list.result?.tools?.map((t) => t.name) ?? [] })}\n`);
+      const called = await rpc('tools/call', { name: state.call.name, arguments: state.call.arguments ?? {} });
+      relay.kill();
+      const blocks = called.result?.content ?? [];
+      toolText = blocks.map((b) => (b.type === 'text' ? b.text : `[${b.type} ${b.mimeType ?? ''}]`)).join(' | ');
+      if (called.result?.isError) toolText = `ERROR ${toolText}`;
+    }
+    out({ event: 'step_update', step_update: { conversation_id: id, step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: toolText } } });
+  }
+  const reply = state.reply ?? (toolText !== null ? `tool said: ${toolText}` : `ok: ${String(content).slice(0, 40)}`);
   const half = Math.ceil(reply.length / 2);
   const usage = { input_tokens: 2000, output_tokens: 30, thinking_tokens: state.thinking ?? 0, cache_read_tokens: asked ? 6000 : 0, total_tokens: 2030 };
   out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: reply.slice(0, half) } });

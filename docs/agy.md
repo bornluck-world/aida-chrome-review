@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status:** D512 (the Subs card), D513 (quota bars) and D514 (chat) built; D515–D517 to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
+**Status:** D512 (the Subs card), D513 (quota bars), D514 (chat) and D515 (AIDA's tools) built; D516–D517 to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -372,11 +372,16 @@ on any model, under the same gates and through the same `executeTool`:
 | Tasks | `schedule_task`, `list_tasks`, `update_task`, `cancel_task`, `current_time` |
 | Files and pictures | `show_files`, `pack_files`, `generate_image`, `ready_images`, `board_*` |
 
-- **The relay.** MCP server `aida` is `node agent/src/mcp/agy-stdio.js`. It
-  reads `AIDA_AGY_TURN` from its environment and talks to the agent's
-  `/mcp/turn`, which accepts only a running turn's token, lists that turn's
-  tools and sends each call to that turn's `executeTool`. The token ends with
-  the turn. It is in no file.
+- **The relay (built, D515).** MCP server `aida` is `node
+  agent/src/mcp/agy-stdio.js`. It reads `AIDA_AGY_URL` and `AIDA_AGY_TURN`
+  from its environment and talks to a server of that turn's own on
+  127.0.0.1 (`agy/tools.js`) — not a `/mcp/turn` route as first planned —
+  which answers only that token, lists that turn's tools and `check_tool`,
+  and sends each call to the turn's `executeTool`. Both end with the turn;
+  neither is in any file.
+- **Slow tools (built, D515)**: `agy` waits 3 minutes on one MCP call
+  (measured). Past 2.5 minutes a call answers "still running" with an id,
+  and `check_tool` waits for it again.
 - **Where it is declared (Q5).** Only in AIDA's own conversation folder,
   `<flowScriptDirectory>/conversation-<id>/.agents/mcp_config.json`, written
   before each turn if missing or changed. That folder is always the turn's
@@ -673,7 +678,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 | D512 ✔ | Find `agy`; the `agy` descriptor and its Subs card: signed in, account, **Connect** | `agy/find.js`, `agy/cli.js`, `agy/status.js`, `agy/models.js`, `agy/index.js`, `subs/index.js`, `subs/store.js`, `routes/subs.js`, `panel.js` (`subsToAdd`) |
 | D513 ✔ | Quota bars from `/usage` | `agy/usage.js`, `agy/index.js` |
 | D514 ✔ | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
-| D515 | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
+| D515 ✔ | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
 | D516 | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
 | D517 | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |
 

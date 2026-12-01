@@ -511,6 +511,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D512](#d512) | Google Antigravity (agy) is a fifth subscription: Google's own `agy` found on the PC, its sign-in read through `agy models`, a record with no token; Connect finds the sign-in or opens `agy` to make it | 2026-12-02 |
 | [D513](#d513) | The agy card's quota bars, from `agy -p /usage --output-format json`, which spends nothing: a bar per group and window with its reset | 2026-12-02 |
 | [D514](#d514) | Chat through agy: one `agy` run per turn as an `aida` agent with none of `agy`'s own tools, the conversation's system text as its prompt, the message on stdin; `agy`'s conversation id kept as the `trajectoryId`, continued only while it holds exactly what AIDA sent | 2026-12-02 |
+| [D515](#d515) | AIDA's tools for an agy turn: a server of that turn's own on 127.0.0.1, the relay `agy` starts as MCP server `aida`, each tool allowed by name for that run; a call past `agy`'s 3-minute wait answers "still running" and `check_tool` fetches it | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28681,3 +28682,57 @@ Checked:
   `session-renew` with the panel's map. Failing before and still:
   `sessions.test.js` "none of it reaches a provider", `sub-swap.test.js`
   Swap; `scheduler-command.test.js` passes on its own (load).
+
+## D515
+
+**AIDA's tools for an agy turn.** 2026-12-02.
+
+Item 4 of [docs/agy.md](docs/agy.md). An `agy` conversation is offered the
+tools any model would be — memory, tasks, agents (`ask_agent`,
+`tell_parent`), `run_shell`, pictures, the board, per the conversation's
+ticks — and they run in the chat turn as for any model.
+
+- **A server of the turn's own** (`agy/tools.js`, `serveTurnTools`) on
+  127.0.0.1, port chosen by the system, answering only that turn's token
+  (`x-aida-agy-turn`) with only that turn's tools, closed when the turn
+  ends. `POST /tools` lists them as MCP does; `POST /call` runs one through
+  the turn's `executeTool` — so the approval card, the shell's mode, the
+  house tools' chips and a steer riding on a result (D478) are the turn's
+  own. A tool the turn was not offered is refused, and nothing runs.
+  Planned as a `/mcp/turn` route on the agent; a server per turn needs no
+  route auth, no port passed in, and leaves nothing open between turns.
+- **The relay** (`mcp/agy-stdio.js`): MCP server `aida`, declared in the
+  conversation folder's `.agents/mcp_config.json` (Q5) as the agent's own
+  Node and the relay's path — no address, no token. `agy` starts it and
+  hands down the run's environment (`AIDA_AGY_URL`, `AIDA_AGY_TURN`,
+  measured in the probe). Run any other way, it lists nothing.
+- **Allowed by name, for the run only**: `agy` asks before any MCP tool and
+  a headless run has no one to ask, so the run's `--settings` lists
+  `mcp(aida/<tool>)` for each tool of the turn. A turn with no tools
+  declares no server and passes no settings.
+- **Slow tools**: measured, `agy` gives up on one MCP call after 3 minutes
+  ("timed out after 3m0s"). A call still running after 2.5 minutes
+  (`config.agy.toolWaitMs`) answers "still running in AIDA (id t1). Call
+  check_tool with this id", and `check_tool`, listed beside the turn's
+  tools, waits for it again. The tool keeps running in AIDA throughout.
+- **Pictures**: a result's `images` (`ready_images`) go as MCP image blocks,
+  which the model sees (measured in the probe).
+- The provider says `supportsTools: true`, so skills that need tools are
+  offered to `agy` too.
+
+Checked:
+- `agy-tools.test.js` (5): the MCP shapes, a result with its pictures; the
+  turn's server — wrong or no token 403, its tools and `check_tool`
+  listed, a call run with its input, a tool not offered refused and not
+  run, closed with the turn; the provider against the fake `agy`, which
+  starts the declared relay, lists and calls as `agy` does — the call runs
+  through `executeTool`, the run allows exactly the turn's tools, the
+  declaration holds no address or token, a tool not offered is refused by
+  `agy`, a turn with no tools declares nothing; through `/chat`, `agy`'s
+  `add_memory` shows as a tool in the turn and the line is in the
+  conversation's memory; a slow call answers "still running" and
+  `check_tool` gets it, once.
+- Live, the real `agy`: called AIDA's `current_time` through the relay and
+  answered with its result (2 calls, 6,087 tokens); with a 5 s wait, a
+  12 s tool answered "still running", `agy` called `check_tool` and
+  answered "Paris" (3 calls, 20 s).

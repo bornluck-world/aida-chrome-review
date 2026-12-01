@@ -5,7 +5,8 @@ import { estimateTokens } from '../providers/tokenizer.js';
 import { readSub, subLimits, subSelection } from '../subs/store.js';
 import { log } from '../logger.js';
 import { planTurn } from './message.js';
-import { AGENT_NAME, prepareWorkspace, readState, writeState } from './workspace.js';
+import { AGENT_NAME, MCP_SERVER, prepareWorkspace, readState, writeState } from './workspace.js';
+import { serveTurnTools } from './tools.js';
 import { DEFAULT_MAX_RUNS, streamAgy, takeSlot } from './run.js';
 import { AGY_ID } from './status.js';
 
@@ -105,7 +106,14 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     // the conversation's `agy` conversation or its agent.
     const dir = req.oneOff ? join(req.workdir, '.aida-ping') : req.workdir;
     const release = await takeSlot(agentConfig.agy?.maxRuns ?? DEFAULT_MAX_RUNS, { signal: req.signal });
+    // AIDA's tools for this turn (D515), served to the relay `agy` starts, and
+    // allowed by name for this run only: `agy` asks before any MCP tool, and a
+    // run with no one to ask refuses it.
+    const offering = !req.oneOff && Array.isArray(req.tools) && req.tools.length > 0 && typeof req.executeTool === 'function';
+    let served = null;
     try {
+      if (offering) served = await serveTurnTools({ tools: req.tools, executeTool: req.executeTool, ...(agentConfig.agy?.toolWaitMs ? { waitMs: agentConfig.agy.toolWaitMs } : {}) });
+      const env = served ? { ...process.env, AIDA_AGY_URL: served.url, AIDA_AGY_TURN: served.token } : req.env;
       let plan = planTurn({
         sessionId: req.sessionId,
         trajectoryId: req.trajectoryId,
@@ -117,9 +125,10 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         // The agent is written before every run; `agy` reads its prompt only
         // when it starts a conversation, so a continued one keeps its own.
-        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig });
+        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig, mcp: Boolean(served) });
         const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME, '--model', model];
         if (plan.conversation) args.push('--conversation', plan.conversation);
+        if (served) args.push('--settings', JSON.stringify({ permissions: { allow: served.names.map((n) => `mcp(${MCP_SERVER}/${n})`) } }));
         log.info('agy_run', { sessionId: req.sessionId ?? null, model, continues: Boolean(plan.conversation), why: plan.why });
 
         const sum = { calls: 0, prompt: 0, cached: 0, out: 0, thinking: 0, last: 0 };
@@ -128,7 +137,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         let lastError = '';
         let exit = null;
         let spoke = false;
-        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env: req.env, message: plan.message, signal: req.signal })) {
+        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env, message: plan.message, signal: req.signal })) {
           if (item.exit) { exit = item.exit; break; }
           const ev = item.event;
           if (!ev) continue;
@@ -176,6 +185,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         return;
       }
     } finally {
+      await served?.close();
       release();
     }
   }
@@ -203,8 +213,9 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       const stated = subLimits(account, null, storeOpts) ?? {};
       return offered().map((id) => ({ id, vendor: /^claude-/.test(id) ? 'anthropic' : 'google', contextTokens: stated[id]?.contextTokens ?? null }));
     },
-    // AIDA's tools reach `agy` through MCP from D515; until then, none.
-    supportsTools: false,
+    // AIDA's tools reach `agy` through MCP (D515): the turn's own, run by
+    // its `executeTool`, so skills that need tools are offered too.
+    supportsTools: true,
     get connected() { return connected(); },
     get options() { return { efforts: ['none'], effort: 'none' }; },
     describe({ model: forModel = null } = {}) {

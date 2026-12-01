@@ -21,7 +21,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 The plan is [docs/agy.md](docs/agy.md), items D512–D517, all agreed. Built:
 [D512](SUMMARIZE.md#d512), the Subs card (found, signed in, models, Connect);
 [D513](SUMMARIZE.md#d513), its quota bars; [D514](SUMMARIZE.md#d514), chat
-through `agy`, as an `aida` agent with none of its own tools. Next: D515 AIDA's tools over
+through `agy`, as an `aida` agent with none of its own tools;
+[D515](SUMMARIZE.md#d515), AIDA's tools for it through MCP. Next: D515 AIDA's tools over
 MCP, D516 the opening message and pictures, D517 compaction.
 
 ### Antigravity locked off, and Appeal — 2026-12-01

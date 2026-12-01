@@ -2677,7 +2677,10 @@ numbered within its subscription.
   `agy` on this PC, in the conversation's own folder, with none of `agy`'s
   own tools or your `agy` plugins. `agy` keeps the conversation, so each
   turn sends only what is new. It shows no reasoning, only how many tokens
-  it thought for ([D514](SUMMARIZE.md#d514)).
+  it thought for ([D514](SUMMARIZE.md#d514)). It gets AIDA's own tools, as
+  any model does — memory, tasks, agents, the shell with its approval
+  card, pictures — through a link that exists only while its turn runs
+  ([D515](SUMMARIZE.md#d515)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**
