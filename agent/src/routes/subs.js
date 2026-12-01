@@ -545,7 +545,12 @@ export function subsRoutes(ctx) {
     if (typeof req.body?.enabled !== 'boolean') {
       return res.status(400).json({ error: 'invalid_request', detail: 'enabled must be a boolean' });
     }
-    const enabled = setSubEnabled(id, req.body.enabled, { home: ctx.config.home, byDefault: sub.enabledByDefault !== false });
+    // A locked subscription (D511) is not switched on, and nothing is written;
+    // switching one off is let through, and changes nothing anyone sees.
+    if (sub.locked && req.body.enabled) {
+      return res.status(409).json({ error: 'locked', detail: `${sub.label} is switched off in AIDA.` });
+    }
+    const enabled = setSubEnabled(id, req.body.enabled, { home: ctx.config.home });
     if (enabled === null) {
       return res.status(409).json({ error: 'not_connected', detail: `${sub.label} ${accountHandle(id)} is not signed in.` });
     }

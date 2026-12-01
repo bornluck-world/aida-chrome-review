@@ -16,12 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
-### Antigravity starts unticked, and Appeal — 2026-12-01
+### Antigravity locked off, and Appeal — 2026-12-01
 
-Settled in [D510](SUMMARIZE.md#d510). Google Antigravity IDE and CLI accounts
-read Enabled unticked until ticked on their card; Codex and Claude stay on.
-A signed-in Antigravity card has an Appeal link before Sign out. Not tried
-live yet.
+Settled in [D511](SUMMARIZE.md#d511), replacing [D510](SUMMARIZE.md#d510)'s
+default. Google Antigravity IDE and CLI accounts are always disabled and
+cannot be enabled; Codex, Claude, API endpoints and keys are untouched. A
+signed-in Antigravity card has an Appeal button before Sign out. Remove
+`locked: true` from the two descriptors to lift it. Not tried live yet.
 
 ### Add account from #m2, and Enabled on every account — 2026-11-26
 

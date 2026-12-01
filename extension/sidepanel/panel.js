@@ -21061,18 +21061,20 @@ function subCard(sub, { saved = false, first = null } = {}) {
 
   if (sub.connected) {
     // Appeal (D510): the form a suspended account is appealed through, for a
-    // subscription that has one, just before Sign out. A link in the summary is
-    // interactive content, so following it does not fold the card; the click
-    // is only kept from reaching the card.
+    // subscription that has one, just before Sign out. A button since D511,
+    // opening the form in a tab the way Connect opens a sign-in; it lives in
+    // the `<summary>`, so the click is kept from folding the card.
     if (sub.appealUrl) {
-      const appeal = document.createElement('a');
-      appeal.className = 'sub-appeal';
-      appeal.href = sub.appealUrl;
-      appeal.target = '_blank';
-      appeal.rel = 'noopener';
+      const appeal = document.createElement('button');
+      appeal.type = 'button';
+      appeal.className = 'secondary sub-btn sub-appeal';
       appeal.textContent = 'Appeal';
       appeal.title = `Appeal a suspension of ${subName(sub)}`;
-      appeal.addEventListener('click', (e) => e.stopPropagation());
+      appeal.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        chrome.tabs.create({ url: sub.appealUrl });
+      });
       actions.append(appeal);
     }
     // Add account is not here: it is one button in the Subscriptions head,
@@ -21122,6 +21124,12 @@ function subCard(sub, { saved = false, first = null } = {}) {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.checked = sub.enabled !== false;
+    // Locked (D511): shown off and greyed, since the agent refuses to switch
+    // it on.
+    if (sub.locked) {
+      box.disabled = true;
+      toggle.title = `${sub.label} is switched off in AIDA`;
+    }
     toggle.append(box, document.createTextNode('Enabled'));
     toggle.addEventListener('click', (e) => e.stopPropagation());
     box.addEventListener('change', async () => {

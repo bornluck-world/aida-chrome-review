@@ -20,7 +20,7 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
  * first-class built subscriptions.
  */
 
-/** The appeal form for a suspended Antigravity account (D510). */
+/** The appeal form for a suspended Antigravity account (D510), opened by Appeal (D511). */
 const ANTIGRAVITY_APPEAL_URL = 'https://forms.gle/hGzM9MEUv2azZsrb9';
 
 const DESCRIPTORS = [
@@ -33,9 +33,10 @@ const DESCRIPTORS = [
     // segment, a filename in `.aida/subs/`, and a provider key.
     label: 'Google Antigravity IDE',
     built: true,
-    // Its accounts start unticked (D510): not offered in the pickers until
-    // Enabled is ticked on the card.
-    enabledByDefault: false,
+    // Switched off in AIDA (D511): every account reads disabled whatever its
+    // record says, and cannot be ticked back on. Its models are not offered;
+    // a Google key is a different provider and is not touched.
+    locked: true,
     // Where a suspended account is appealed, linked beside Sign out (D510).
     appealUrl: ANTIGRAVITY_APPEAL_URL,
     auth: antigravityAuth,
@@ -50,7 +51,7 @@ const DESCRIPTORS = [
     id: 'antigravity-cli',
     label: 'Google Antigravity CLI',
     built: true,
-    enabledByDefault: false,
+    locked: true,
     appealUrl: ANTIGRAVITY_APPEAL_URL,
     auth: antigravityCliAuth,
     api: antigravityCliApi,
@@ -89,11 +90,17 @@ const byId = new Map(DESCRIPTORS.map((d) => [d.id, d]));
 export const SUB_IDS = new Set(DESCRIPTORS.map((d) => d.id));
 
 /**
- * Whether an account of this subscription is offered when its record says
- * nothing either way (D510): `antigravity-cli-2` answers with its type's.
+ * Whether an account's subscription is switched off in AIDA (D511), so it is
+ * never offered and cannot be enabled: `antigravity-cli-2` answers with its
+ * type's.
  */
-export function enabledByDefault(id) {
-  return byId.get(accountType(id))?.enabledByDefault !== false;
+export function subLocked(id) {
+  return byId.get(accountType(id))?.locked === true;
+}
+
+/** Whether an account is offered in the pickers: never when locked (D511), else its own flag (D496). */
+export function accountEnabled(id, opts = {}) {
+  return !subLocked(id) && subEnabled(id, opts);
 }
 
 export function createSubs(config = {}) {
@@ -152,8 +159,10 @@ export function createSubs(config = {}) {
           email: status.email,
           // Offered in the model pickers (D496); an account without a record
           // has nothing to switch off, and reads enabled.
-          // Antigravity's start off (D510).
-          enabled: subEnabled(id, { ...opts, byDefault: d.enabledByDefault !== false }),
+          // Never for a locked subscription (D511), which also says so, so the
+          // card can grey the box rather than offer a tick that is refused.
+          enabled: accountEnabled(id, opts),
+          ...(d.locked ? { locked: true } : {}),
           // On the first account only: the one Add account would sign in next,
           // from the same `nextAccount` the route uses, so the menu and the
           // sign-in agree on the number (D496). Null when all nine are taken.

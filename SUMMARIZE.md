@@ -507,6 +507,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D508](#d508) | The viewer's bar: no Console button; the size typed in two boxes, prefilled 1280×720 and applied only on **Apply**; **⟲ Default** gives the window its own size back; **Active / Inactive** says whether the window can be seen and brings it back when minimized | 2026-11-28 |
 | [D509](#d509) | Inactive brings a minimized Electron window back: when the app's own calls leave it hidden, the agent restores it through Windows (`POST /electron/<port>/restore/<id>`) | 2026-11-28 |
 | [D510](#d510) | Google Antigravity IDE and CLI accounts start with Enabled unticked; a signed-in Antigravity card has an **Appeal** link before Sign out | 2026-12-01 |
+| [D511](#d511) | Google Antigravity IDE and CLI are locked off: Enabled is greyed and the agent refuses to switch them on; **Appeal** is a button | 2026-12-01 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28447,4 +28448,52 @@ Checked:
 - Related tests (94 files): 1383 passing, none failing.
 - Mutation: 24 mutants, 23 killed. The one survivor writes `appealUrl:
   undefined` on Codex and Claude, which JSON drops, so the wire is the same.
+- Not tried live: the agent needs a restart and the extension a reload.
+
+## D511
+
+**Antigravity locked off, and Appeal as a button — 2026-12-01**
+
+Asked: disabled is the default and the user cannot enable it; Appeal is a
+button, not a link. API endpoints and keys stay where they are.
+
+Replaces D510's default, which a tick on the card undid.
+
+**Locked.**
+- The two Antigravity descriptors carry `locked: true` in place of
+  `enabledByDefault`.
+- `subLocked(id)` answers for an account past the first from its type.
+  `accountEnabled(id)` is false for a locked account and its own D496 flag
+  otherwise.
+- `GET /subs` and the registry's `list()` (so `/providers` and the pickers)
+  use `accountEnabled`. `/subs` also says `locked: true` on every account of
+  a locked subscription, signed out included.
+- `PUT /subs/:id/enabled` answers 409 `locked` ("Google Antigravity CLI is
+  switched off in AIDA.") to `enabled: true` on a locked account, and
+  writes nothing. `enabled: false` is let through.
+- `subEnabled` and `setSubEnabled` are D496's again. A `disabled: false`
+  that D510 wrote is ignored while locked.
+- Only the subscriptions: API endpoints and Model → Keys, a Google key
+  included, are untouched. A conversation already on an Antigravity model
+  still sends, shown "— disabled", as any disabled account.
+
+**Panel.**
+- Enabled on a locked card is unticked, `disabled`, greyed
+  (`.sub-enabled:has(input:disabled)`), titled "… is switched off in AIDA".
+- **Appeal** is `button.secondary.sub-btn.sub-appeal`, first in
+  `.sub-actions` before Sign out, opening the form with
+  `chrome.tabs.create`. The click is kept from folding the card.
+
+Checked:
+- `sub-enabled.test.js`: `/subs` and `/providers` say the IDE, CLI and `#m2`
+  are off and locked even with `disabled: false` in the file, and a
+  signed-out one is still locked. Codex and Claude are on and not locked.
+  The route refuses to switch a locked account on with 409 `locked`, leaves
+  the file byte for byte, and lets off through. Codex still toggles with no
+  flag left.
+- `subs-ui.test.js`: Appeal is a button before Sign out that opens the form
+  in a tab and keeps the fold; none on a signed-out card or on Codex. A
+  locked card's box is unticked, disabled and says why; Codex's is not.
+- Related tests (94 files): 1384 passing, none failing.
+- Mutation: 22 mutants, all killed.
 - Not tried live: the agent needs a restart and the extension a reload.

@@ -563,19 +563,20 @@ function cardDom() {
   return { createElement: make, createTextNode: (text) => ({ tag: '#text', textContent: text, children: [] }) };
 }
 
-function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads: [], providers: 0, errors: [] } } = {}) {
+function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads: [], providers: 0, errors: [], tabs: [] } } = {}) {
   const document = cardDom();
   const send = async (type, payload) => { seen.sent.push({ type, payload }); return reply(type, payload); };
   // `subSwapNote` is the panel's one-shot line after a Swap: held here so a
   // test can set it before a card is drawn and read it after a press.
   const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
-    'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote',
+    'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote', 'chrome',
     `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
       + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
   )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch', SUB_SET_ENABLED: 'aida/subSetEnabled', SUBS: 'aida/subs', SUB_RELOAD: 'aida/subReload' }, new Map(), () => false, () => {}, async () => {},
     (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
-    async () => {}, (host, text) => { seen.errors.push(text); host.textContent = text; }, (r) => r.detail ?? r.error ?? '', () => '');
+    async () => {}, (host, text) => { seen.errors.push(text); host.textContent = text; }, (r) => r.detail ?? r.error ?? '', () => '',
+    { tabs: { create: (opts) => seen.tabs.push(opts) } });
   return Object.assign(lifted.subCard, { lifted, seen });
 }
 
@@ -612,31 +613,44 @@ test('a signed-in card has Enabled in its header; switched off it is grey and sa
   assert.equal(nodeOf(out, 'sub-state').textContent, 'Not connected');
 });
 
-test('a signed-in card with an appeal form links it just before Sign out; others have none (D510)', () => {
+test('a signed-in card with an appeal form has an Appeal button just before Sign out; others have none (D511)', () => {
   const subCard = liftCard();
   const url = 'https://forms.gle/hGzM9MEUv2azZsrb9';
-  const base = { built: true, connected: true, label: 'Google Antigravity CLI', type: 'antigravity-cli', accounts: 2, cliFile: null, email: 'two@example.com', appealUrl: url };
+  const base = { built: true, connected: true, label: 'Google Antigravity CLI', type: 'antigravity-cli', accounts: 2, cliFile: null, email: 'two@example.com', appealUrl: url, enabled: false, locked: true };
 
   const on = subCard({ ...base, id: 'antigravity-cli-2', handle: '#m2' });
   const actions = nodeOf(on, 'sub-actions');
   const appeal = actions.children[0];
-  assert.equal(appeal.tag, 'a');
-  assert.equal(appeal.className, 'sub-appeal');
+  assert.equal(appeal.tag, 'button');
+  assert.equal(appeal.type, 'button');
+  assert.equal(appeal.className, 'secondary sub-btn sub-appeal');
   assert.equal(appeal.textContent, 'Appeal');
-  assert.equal(appeal.href, url);
-  assert.equal(appeal.target, '_blank');
-  assert.equal(appeal.rel, 'noopener');
   assert.equal(appeal.title, 'Appeal a suspension of Google Antigravity CLI #m2');
   assert.equal(actions.children[1].textContent, 'Sign out', 'straight before it');
-  let stopped = 0;
-  appeal.handlers.click({ stopPropagation() { stopped += 1; } });
-  assert.equal(stopped, 1, 'following it does not fold the card');
+  const ev = { prevented: 0, stopped: 0, preventDefault() { this.prevented += 1; }, stopPropagation() { this.stopped += 1; } };
+  appeal.handlers.click(ev);
+  assert.deepEqual(subCard.seen.tabs, [{ url }], 'opens the form in a tab');
+  assert.equal(ev.stopped, 1, 'pressing it does not fold the card');
+  assert.equal(ev.prevented, 1);
 
   const out = subCard({ ...base, id: 'antigravity-cli', handle: '#m1', connected: false, email: null });
-  assert.equal(nodeOf(out, 'sub-appeal'), undefined, 'a signed-out card has Connect, and no Appeal');
-  const codex = subCard({ ...base, id: 'codex', type: 'codex', label: 'OpenAI Codex', handle: '#m1', accounts: 1, appealUrl: undefined });
-  assert.equal(nodeOf(codex, 'sub-appeal'), undefined);
+  assert.equal(nodeOf(out, 'secondary sub-btn sub-appeal'), undefined, 'a signed-out card has Connect, and no Appeal');
+  const codex = subCard({ ...base, id: 'codex', type: 'codex', label: 'OpenAI Codex', handle: '#m1', accounts: 1, appealUrl: undefined, enabled: true, locked: undefined });
+  assert.equal(nodeOf(codex, 'secondary sub-btn sub-appeal'), undefined);
   assert.equal(nodeOf(codex, 'sub-actions').children[0].textContent, 'Sign out');
+});
+
+test('a locked card shows Enabled off and greyed, and says why; an unlocked one can be pressed (D511)', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, type: 'antigravity', accounts: 1, cliFile: null, email: 'one@example.com', id: 'antigravity', handle: '#m1' };
+  const locked = nodeOf(subCard({ ...base, label: 'Google Antigravity IDE', enabled: false, locked: true }), 'sub-enabled');
+  assert.equal(locked.children[0].checked, false);
+  assert.equal(locked.children[0].disabled, true);
+  assert.equal(locked.title, 'Google Antigravity IDE is switched off in AIDA');
+
+  const open = nodeOf(subCard({ ...base, id: 'codex', type: 'codex', label: 'OpenAI Codex', enabled: false }), 'sub-enabled');
+  assert.notEqual(open.children[0].disabled, true);
+  assert.equal(open.title, 'Offer this account’s models in Chat, Agents and the Scheduler');
 });
 
 test('switching Enabled saves it, redraws the line and the pickers; a refusal puts the box back (D496)', async () => {

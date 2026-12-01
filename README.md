@@ -2656,14 +2656,14 @@ numbered within its subscription.
   it, and its picker shows the model as "— disabled". The choice is kept in
   the account's own file, so it goes with the account when the file is copied
   or swapped ([D496](SUMMARIZE.md#d496)).
-- **Antigravity starts unticked.** Google Antigravity IDE and CLI accounts,
-  including ones already signed in, start with Enabled unticked, so their
-  models aren't offered until you tick it on the card. Codex and Claude
-  start ticked. Whatever you tick or untick is kept in that account's file
-  ([D510](SUMMARIZE.md#d510)).
-- **Appeal.** A signed-in Antigravity IDE or CLI card has an **Appeal** link
-  just before Sign out. It opens Google's appeal form for a suspended account
-  in a new tab ([D510](SUMMARIZE.md#d510)).
+- **Antigravity is switched off.** Every Google Antigravity IDE and CLI
+  account shows Enabled unticked and greyed, and its models are never
+  offered, whatever its file says. It can't be ticked back on. Codex and
+  Claude are unchanged, and API endpoints and keys, a Google key included,
+  are not affected ([D511](SUMMARIZE.md#d511)).
+- **Appeal.** A signed-in Antigravity IDE or CLI card has an **Appeal**
+  button just before Sign out. It opens Google's appeal form for a suspended
+  account in a new tab ([D511](SUMMARIZE.md#d511)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

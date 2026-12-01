@@ -513,27 +513,21 @@ export function subLimits(id, model = null, { home = aidaHome() } = {}) {
 
 /**
  * Whether an account is offered in the model pickers (D496). Kept in the
- * account's own record as `disabled`, so it goes with the account when the
- * file is copied to another PC or swapped (D491). A record without it reads as
- * its subscription's default, `byDefault`: on for most, off for Antigravity
- * (D510), whose accounts were all written without one.
+ * account's own record as `disabled: true`, so it goes with the account when
+ * the file is copied to another PC or swapped (D491); a record without it,
+ * which is every record written before, is enabled. A locked subscription
+ * (D511) is off whatever this says; that is decided in `subs/index.js`.
  */
-export function subEnabled(id, { home = aidaHome(), byDefault = true } = {}) {
-  const flag = readSub(id, { home })?.disabled;
-  return typeof flag === 'boolean' ? !flag : byDefault;
+export function subEnabled(id, { home = aidaHome() } = {}) {
+  return readSub(id, { home })?.disabled !== true;
 }
 
-/**
- * Enable or disable an account; null when it has no record to keep it in.
- * Enabling one that is on by default removes the flag, as before (D496);
- * anything else is written out, so a choice made on a subscription that starts
- * off is kept whatever its default later becomes (D510).
- */
-export function setSubEnabled(id, enabled, { home = aidaHome(), byDefault = true } = {}) {
+/** Enable or disable an account; null when it has no record to keep it in. */
+export function setSubEnabled(id, enabled, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return null;
   const { disabled, ...kept } = stored;
-  write(id, enabled && byDefault ? kept : { ...kept, disabled: !enabled }, home);
+  write(id, enabled ? kept : { ...kept, disabled: true }, home);
   return Boolean(enabled);
 }
 

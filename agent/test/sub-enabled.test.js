@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -157,54 +157,51 @@ test('the enabled route refuses a bad body, an account with no record and an unk
   assert.equal(unknown.body.error, 'unknown_subscription');
 });
 
-test('Antigravity accounts start off; a choice made on one is written out and kept (D510)', (t) => {
-  const home = tempHome(t);
-  saveSub('antigravity-cli-2', record('two'), { home });
-  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), false, 'no flag reads the default');
-  assert.equal(subEnabled('antigravity-cli-2', { home }), true, 'and the default is on unless said');
-
-  assert.equal(setSubEnabled('antigravity-cli-2', true, { home, byDefault: false }), true);
-  assert.equal(raw(home, 'antigravity-cli-2').disabled, false, 'written as false, so the default does not undo it');
-  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), true);
-  saveSub('antigravity-cli-2', { ...record('two'), refreshToken: 'r-two-again' }, { home });
-  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: false }), true, 'kept across a sign-in');
-
-  assert.equal(setSubEnabled('antigravity-cli-2', false, { home, byDefault: false }), false);
-  assert.equal(raw(home, 'antigravity-cli-2').disabled, true);
-  assert.equal(subEnabled('antigravity-cli-2', { home, byDefault: true }), false, 'an explicit flag wins over either default');
-  assert.equal(subEnabled('antigravity-3', { home, byDefault: false }), false, 'no record reads the default too');
-});
-
-test('/subs and /providers say the Antigravity IDE and CLI are off until ticked; Codex and Claude are on (D510)', async (t) => {
+test('Antigravity IDE and CLI are locked off: /subs and /providers say so whatever the record says (D511)', async (t) => {
   const { home, call } = await withAgent(t);
   for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2', 'codex', 'claude']) saveSub(id, record(id), { home });
+  // As D510 wrote for a ticked account, and as a copied file might carry.
+  writeFileSync(join(home, 'subs', 'antigravity-2.json'), JSON.stringify({ ...raw(home, 'antigravity-2'), disabled: false }));
   await call('/providers/rescan', 'POST');
 
-  let subs = await subsOf(call);
-  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2']) assert.equal(entry(subs, id).enabled, false, id);
-  for (const id of ['codex', 'claude']) assert.equal(entry(subs, id).enabled, true, id);
-  let providers = (await call('/providers')).body.providers;
+  const subs = await subsOf(call);
+  for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2']) {
+    assert.equal(entry(subs, id).enabled, false, id);
+    assert.equal(entry(subs, id).locked, true, id);
+  }
+  for (const id of ['codex', 'claude']) {
+    assert.equal(entry(subs, id).enabled, true, id);
+    assert.ok(!('locked' in entry(subs, id)), id);
+  }
+  const providers = (await call('/providers')).body.providers;
   const enabledOf = (name) => providers.find((p) => p.name === name).enabled;
   for (const id of ['antigravity', 'antigravity-cli', 'antigravity-2']) assert.equal(enabledOf(id), false, id);
   for (const id of ['codex', 'claude']) assert.equal(enabledOf(id), true, id);
 
-  // Ticked on its card: written out, and on everywhere.
-  assert.deepEqual((await call('/subs/antigravity-2/enabled', 'PUT', { enabled: true })).body, { enabled: true });
-  assert.equal(raw(home, 'antigravity-2').disabled, false);
-  assert.equal(entry(await subsOf(call), 'antigravity-2').enabled, true);
-  providers = (await call('/providers')).body.providers;
-  assert.equal(enabledOf('antigravity-2'), true);
-  assert.equal(enabledOf('antigravity'), false, 'only the one ticked');
-
-  // Codex keeps D496's shape: unticked then ticked leaves no flag.
-  await call('/subs/codex/enabled', 'PUT', { enabled: false });
-  await call('/subs/codex/enabled', 'PUT', { enabled: true });
-  assert.ok(!('disabled' in raw(home, 'codex')));
-
-  // A signed-out Antigravity card reads off as well; Codex's on.
+  // Signed out, still locked.
   rmSync(join(home, 'subs', 'antigravity-cli.json'));
-  subs = await subsOf(call);
-  assert.equal(entry(subs, 'antigravity-cli').enabled, false);
+  assert.equal(entry(await subsOf(call), 'antigravity-cli').locked, true);
+});
+
+test('the enabled route will not switch a locked account on, and writes nothing; Codex still toggles (D511)', async (t) => {
+  const { home, call } = await withAgent(t);
+  for (const id of ['antigravity-cli-2', 'codex']) saveSub(id, record(id), { home });
+  const before = readFileSync(join(home, 'subs', 'antigravity-cli-2.json'), 'utf8');
+
+  const refused = await call('/subs/antigravity-cli-2/enabled', 'PUT', { enabled: true });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error, 'locked');
+  assert.equal(refused.body.detail, 'Google Antigravity CLI is switched off in AIDA.');
+  assert.equal(readFileSync(join(home, 'subs', 'antigravity-cli-2.json'), 'utf8'), before, 'untouched');
+  assert.equal(entry(await subsOf(call), 'antigravity-cli-2').enabled, false);
+
+  // Off is let through: it is off already.
+  assert.deepEqual(await call('/subs/antigravity-cli-2/enabled', 'PUT', { enabled: false }), { status: 200, body: { enabled: false } });
+  assert.equal(entry(await subsOf(call), 'antigravity-cli-2').enabled, false);
+
+  assert.equal((await call('/subs/codex/enabled', 'PUT', { enabled: false })).body.enabled, false);
+  assert.equal((await call('/subs/codex/enabled', 'PUT', { enabled: true })).body.enabled, true);
+  assert.ok(!('disabled' in raw(home, 'codex')), 'D496 as it was');
 });
 
 test('every Antigravity account carries the appeal form; Codex and Claude carry none (D510)', async (t) => {
