@@ -2680,7 +2680,12 @@ numbered within its subscription.
   it thought for ([D514](SUMMARIZE.md#d514)). It gets AIDA's own tools, as
   any model does — memory, tasks, agents, the shell with its approval
   card, pictures — through a link that exists only while its turn runs
-  ([D515](SUMMARIZE.md#d515)).
+  ([D515](SUMMARIZE.md#d515)). Pictures you attach reach it, and with
+  Settings → Image on Default it draws itself; its pictures show in the chat
+  and are kept with AIDA's other downloads. On the Scheduler, a task given
+  an agy model in a chat on another model (or the other way round) says that
+  each run starts agy over with the whole conversation
+  ([D516](SUMMARIZE.md#d516)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

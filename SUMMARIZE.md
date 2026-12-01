@@ -512,6 +512,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D513](#d513) | The agy card's quota bars, from `agy -p /usage --output-format json`, which spends nothing: a bar per group and window with its reset | 2026-12-02 |
 | [D514](#d514) | Chat through agy: one `agy` run per turn as an `aida` agent with none of `agy`'s own tools, the conversation's system text as its prompt, the message on stdin; `agy`'s conversation id kept as the `trajectoryId`, continued only while it holds exactly what AIDA sent | 2026-12-02 |
 | [D515](#d515) | AIDA's tools for an agy turn: a server of that turn's own on 127.0.0.1, the relay `agy` starts as MCP server `aida`, each tool allowed by name for that run; a call past `agy`'s 3-minute wait answers "still running" and `check_tool` fetches it | 2026-12-02 |
+| [D516](#d516) | Pictures and agy: a message's picture saved in the conversation folder and looked at with `ready_images`; on the Default Image setting `agy` draws with its own `generate_image` and the picture becomes an AIDA download; a new `agy` conversation shows the context it was given; the task form warns when one of a task's model and the chat's is agy | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28736,3 +28737,56 @@ Checked:
   answered with its result (2 calls, 6,087 tokens); with a 5 s wait, a
   12 s tool answered "still running", `agy` called `check_tool` and
   answered "Paris" (3 calls, 20 s).
+
+## D516
+
+**Pictures, the context sent, and the Q16 warning.** 2026-12-02.
+
+Item 5 of [docs/agy.md](docs/agy.md). The opening message, instruction and
+memory parts of the plan were done in D514 (the system text as the agent's
+prompt, AIDA's own update notes, the recap).
+
+- **Pictures in** (`agy/pictures.js`, `picturesToFiles`): `agy` takes only
+  text on stdin, and sees a picture an MCP tool returns (measured). So a
+  message's inline picture is saved in the conversation folder,
+  `pictures-in/<hash>.<ext>` (a place `ready_images` reads), and the
+  message says "[A picture is attached: <path>. Look at it with
+  ready_images.]". By its content's hash, so the same picture is the same
+  words every turn and the conversation stays comparable (D514).
+  `takesImages: true` offers `ready_images` and `show_files`' `see`, with
+  Antigravity's limits (`picture-limits.js`, `agy: GEMINI`).
+- **Pictures out (Q10)**: the chat turn says when the Image setting is
+  Default and AIDA has no picture model for the chat
+  (`pictureRoute(...).reason === 'cannot_draw'`): then the `aida` agent's
+  one tool of its own is `generate_image`. Measured: with that tool `agy`
+  draws directly (with only `invoke_subagent` it said it could not), into
+  `brain/<conversation>/<name>_<ms>.jpg`. After the turn the new pictures
+  there are saved as AIDA's downloads (D396) and shown as a picture
+  `generate_image` made ("Drawn by agy"). A chosen picture model keeps
+  AIDA's own `generate_image`, through MCP. The agent's tools count with
+  its prompt: switching drawing on or off starts a new `agy` conversation.
+- **Context sent**: a new `agy` conversation opened with a recap shows a
+  folded chip, "Context sent to agy", holding exactly the message `agy`
+  was sent. A scheduled prompt on another model (Q16) shows it on the
+  `agy` turn that starts over.
+- **Q16 on the task form** (`taskAgyWarning`, the second of the two
+  agreed UI edits): under a task's model, "This model differs from the
+  chat's; each run starts agy over with the whole conversation." when
+  exactly one of the task's model and the chat's is `agy`. `schedule_task`
+  takes no model (a model's tasks use the conversation's), so nothing to
+  say there.
+
+Checked:
+- `agy-pictures.test.js` (7): a picture to a file, the same every turn, a
+  url and an empty part; `ready_images` offered with Antigravity's limits;
+  drawing switched on starts a new conversation; on Default the agent has
+  `generate_image`, the drawn picture is saved in AIDA's home and shown
+  with its size, and without it nothing is picked up; the context chip
+  holds exactly what was sent, and a first message shows none; through
+  `/chat` an attached picture reaches `agy` as a file named for
+  `ready_images`; the task form's warning in each case.
+- `scheduler-ui.test.js`: the row builds with the note.
+- Live, the real `agy`: the "ZEBRA 47" picture attached to a message —
+  `agy` called `ready_images` with the saved path and answered "ZEBRA 47";
+  drawing on — "a green triangle", a 1024×1024 JPEG saved as AIDA's
+  download, "Drawn by agy".

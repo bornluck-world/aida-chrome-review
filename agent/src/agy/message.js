@@ -85,15 +85,17 @@ export function openingMessage(messages) {
  * what goes on stdin, `state` what to write down once the turn has a
  * conversation id, and `why` a word for the log.
  */
-export function planTurn({ sessionId, trajectoryId, system = '', messages = [], saved = null, oneOff = false }) {
+export function planTurn({ sessionId, trajectoryId, system = '', agentTools = [], messages = [], saved = null, oneOff = false }) {
   const list = Array.isArray(messages) ? messages : [];
-  const systemHash = hashOf(system ?? '');
+  // The agent's tools are part of what `agy` keeps for a conversation, as its prompt is.
+  const systemHash = hashOf(agentTools.length ? `${system ?? ''}
+[agent tools: ${agentTools.join(', ')}]` : (system ?? ''));
   const record = (conversationId) => ({ conversationId, systemHash, inputCount: list.length, inputHash: hashOf(list) });
   if (oneOff) return { conversation: null, message: newLines(list.slice(-1)), state: null, why: 'one_off' };
 
   const derived = sessionId ? trajectoryIdFor(sessionId) : null;
   const named = typeof trajectoryId === 'string' && trajectoryId && trajectoryId !== derived ? trajectoryId : null;
-  const start = (why) => ({ conversation: null, message: openingMessage(list), state: record, why });
+  const start = (why) => ({ conversation: null, message: openingMessage(list), state: record, why, recap: list.some((m) => m.role === 'assistant') });
   if (!named) return start('none_yet');
   if (!saved || saved.conversationId !== named) return start('not_ours');
   if (saved.systemHash !== systemHash) return start('head_reset');

@@ -7,6 +7,7 @@ import { log } from '../logger.js';
 import { planTurn } from './message.js';
 import { AGENT_NAME, MCP_SERVER, prepareWorkspace, readState, writeState } from './workspace.js';
 import { serveTurnTools } from './tools.js';
+import { PICTURES_IN, drawnEvents, pickUpDrawn, picturesToFiles } from './pictures.js';
 import { DEFAULT_MAX_RUNS, streamAgy, takeSlot } from './run.js';
 import { AGY_ID } from './status.js';
 
@@ -114,18 +115,28 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     try {
       if (offering) served = await serveTurnTools({ tools: req.tools, executeTool: req.executeTool, ...(agentConfig.agy?.toolWaitMs ? { waitMs: agentConfig.agy.toolWaitMs } : {}) });
       const env = served ? { ...process.env, AIDA_AGY_URL: served.url, AIDA_AGY_TURN: served.token } : req.env;
+      // Pictures in a message, as files `ready_images` reads (D516).
+      const messages = picturesToFiles(req.messages, join(req.workdir, PICTURES_IN));
+      // With the Image setting on Default the chat's own model draws (Q10):
+      // here `agy`, with its own `generate_image` as the agent's one tool.
+      const agentTools = req.drawsItself && !req.oneOff ? ['generate_image'] : [];
       let plan = planTurn({
         sessionId: req.sessionId,
         trajectoryId: req.trajectoryId,
         system: req.oneOff ? '' : req.system,
-        messages: req.messages,
+        agentTools,
+        messages,
         saved: req.oneOff ? null : readState(dir),
         oneOff: req.oneOff,
       });
       for (let attempt = 0; attempt < 2; attempt += 1) {
         // The agent is written before every run; `agy` reads its prompt only
         // when it starts a conversation, so a continued one keeps its own.
-        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig, mcp: Boolean(served) });
+        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig, tools: agentTools, mcp: Boolean(served) });
+        // A new conversation opened with a recap: what `agy` was given, shown
+        // folded on the turn, so it can be read (D516).
+        if (!plan.conversation && plan.recap) yield* contextSent(plan.message);
+        const startedAt = Date.now();
         const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME, '--model', model];
         if (plan.conversation) args.push('--conversation', plan.conversation);
         if (served) args.push('--settings', JSON.stringify({ permissions: { allow: served.names.map((n) => `mcp(${MCP_SERVER}/${n})`) } }));
@@ -168,13 +179,17 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         // Safety net: a conversation `agy` no longer has starts again, once.
         if (failed && plan.conversation && !spoke && NOT_FOUND.test(said) && attempt === 0) {
           log.warn('agy_conversation_gone', { sessionId: req.sessionId ?? null });
-          plan = planTurn({ sessionId: req.sessionId, trajectoryId: null, system: req.system, messages: req.messages });
+          plan = planTurn({ sessionId: req.sessionId, trajectoryId: null, system: req.system, agentTools, messages });
           continue;
         }
         // The id `agy` made, kept as the conversation's (D514), and what was sent, for the next turn.
         if (!req.oneOff && conversationId && plan.state) {
           if (!plan.conversation) req.adoptTrajectory?.(conversationId);
           writeState(dir, plan.state(conversationId));
+        }
+        if (agentTools.length && conversationId) {
+          const made = await pickUpDrawn(conversationId, startedAt, { home, sessionId: req.sessionId ?? null, model });
+          for (const e of drawnEvents(made)) yield e;
         }
         if (sum.thinking > 0) yield thinkingEvent('', `Thought for ${sum.thinking.toLocaleString('en-US')} tokens; agy does not show its reasoning.`);
         if (failed) {
@@ -188,6 +203,13 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       await served?.close();
       release();
     }
+  }
+
+  function* contextSent(message) {
+    const jobId = `agy-${Date.now().toString(36)}`;
+    yield { type: 'tool_started', jobId, command: 'agy: a new conversation, opened with the conversation so far' };
+    yield { type: 'tool_output', jobId, stream: 'stdout', text: message };
+    yield { type: 'tool_finished', jobId, exitCode: 0, note: 'Context sent to agy', output: message };
   }
 
   async function test() {
@@ -216,6 +238,9 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     // AIDA's tools reach `agy` through MCP (D515): the turn's own, run by
     // its `executeTool`, so skills that need tools are offered too.
     supportsTools: true,
+    // It sees pictures: a message's through `ready_images`, which returns
+    // them as MCP images (D516), with Antigravity's limits.
+    takesImages: true,
     get connected() { return connected(); },
     get options() { return { efforts: ['none'], effort: 'none' }; },
     describe({ model: forModel = null } = {}) {

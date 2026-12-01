@@ -109,7 +109,7 @@ function makeDocument() {
 
 const LIFTED = [
   'toLocalInput', 'fromLocalInput', 'firedLabel', 'nextLabel', 'paintTaskShape', 'taskProblem', 'paintTaskStatus',
-  'modelTitle', 'chosenText', 'hoverTitle', 'taskModelKey', 'taskModelSelect',
+  'modelTitle', 'chosenText', 'hoverTitle', 'taskModelKey', 'taskModelSelect', 'taskAgyWarning',
   'effortOptionsFor', 'taskTuning', 'paintTaskTuning', 'taskTuningFields',
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
@@ -169,6 +169,7 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
   };
   const script = `
     let session = { id: 'c-open-0001' };
+    let selectedProvider = 'codex';
     let schedulerTasks = [];
     const PING_TEXT = 'ping';
     let schedulerFor = 'c-open-0001';

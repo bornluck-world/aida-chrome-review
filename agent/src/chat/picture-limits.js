@@ -35,6 +35,8 @@ const BY_TYPE = {
   antigravity: GEMINI,
   'antigravity-cli': GEMINI,
   'gemini-key': GEMINI,
+  // Google's `agy` (D516): Antigravity's backend, so its limits.
+  agy: GEMINI,
 };
 
 export function pictureLimits(provider) {

@@ -161,7 +161,24 @@ if (flag('--input-format') === 'stream-json') {
     }
     out({ event: 'step_update', step_update: { conversation_id: id, step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { ...tool, output: toolText } } });
   }
-  const reply = state.reply ?? (toolText !== null ? `tool said: ${toolText}` : `ok: ${String(content).slice(0, 40)}`);
+  // `state.draw`: a picture's name — drawn with agy's own generate_image,
+  // only when the agent allows it, into brain/<id>/<name>_<ms>.png as 1.5.21
+  // saves its pictures.
+  let drew = null;
+  if (state.draw) {
+    const allowedTools = /\ntools: \[([^\]]*)\]/.exec(agentText ?? '')?.[1] ?? '';
+    if (allowedTools.includes('generate_image')) {
+      const { mkdirSync } = await import('node:fs');
+      const { homedir } = await import('node:os');
+      const dir = join(homedir(), '.gemini', 'antigravity-cli', 'brain', id);
+      mkdirSync(dir, { recursive: true });
+      drew = join(dir, `${state.draw}_${Date.now()}.png`);
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAEUlEQVR4nGP8z8Dwn4GBgQEAFxsCAUnVIk0AAAAASUVORK5CYII=', 'base64');
+      writeFileSync(drew, png);
+      out({ event: 'step_update', step_update: { conversation_id: id, step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { name: 'generate_image', parameters: { ImageName: state.draw } } } });
+    }
+  }
+  const reply = state.reply ?? (drew ? `drew ${drew}` : toolText !== null ? `tool said: ${toolText}` : `ok: ${String(content).slice(0, 40)}`);
   const half = Math.ceil(reply.length / 2);
   const usage = { input_tokens: 2000, output_tokens: 30, thinking_tokens: state.thinking ?? 0, cache_read_tokens: asked ? 6000 : 0, total_tokens: 2030 };
   out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: reply.slice(0, half) } });

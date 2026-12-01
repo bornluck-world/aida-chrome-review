@@ -4229,6 +4229,10 @@ html[data-web] header.bar { position: relative; }
 /* A prompt's model and Prompt only (D363), under the head. */
 .task-sendwith { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; }
 .task-sendwith[hidden] { display: none; }
+/* The Q16 note (D516) on a line of its own under the model. */
+.task-sendwith { flex-wrap: wrap; }
+.task-sendwith .task-agy-note { flex: 1 0 100%; margin: 0; }
+.task-sendwith .task-agy-note[hidden] { display: none; }
 .task-sendwith .task-model { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12px; text-overflow: ellipsis; }
 .task-sendwith .task-effort,
 .task-sendwith .task-cache { flex: 0 0 auto; width: auto; font: inherit; font-size: 12px; }

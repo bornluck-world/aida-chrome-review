@@ -14885,6 +14885,21 @@ function taskModelSelect(task) {
   return select;
 }
 
+/**
+ * Q16 (D516): what a task's model costs when one of it and the chat's model is
+ * Google's agy and the other is not. agy keeps its own conversation, and a
+ * reply from another model means the next agy turn starts it over with the
+ * whole transcript. '' when there is nothing to say.
+ */
+function taskAgyWarning(key, chatProvider, providers) {
+  if (!key) return '';
+  const typeOf = (name) => (providers ?? []).find((p) => p?.name === name)?.type ?? null;
+  const taskIsAgy = typeOf(key.split('::')[0]) === 'agy';
+  const chatIsAgy = typeOf(chatProvider) === 'agy';
+  if (taskIsAgy === chatIsAgy) return '';
+  return 'This model differs from the chat’s; each run starts agy over with the whole conversation.';
+}
+
 /** A task's model as a picker value: `provider::model`, or '' for the conversation's. */
 function taskModelKey(task) {
   return task?.provider ? `${task.provider}::${task.model ?? ''}` : '';
@@ -15028,6 +15043,17 @@ function taskRow(task) {
   const sendWith = document.createElement('div');
   sendWith.className = 'task-sendwith';
   sendWith.append(model);
+  // A task on agy in a chat that is not, or the other way round (D516, Q16):
+  // each run starts agy's conversation over with the whole transcript.
+  const agyNote = document.createElement('div');
+  agyNote.className = 'task-agy-note models-note';
+  const noteAgy = () => {
+    agyNote.textContent = taskAgyWarning(model.value, selectedProvider, providerCache);
+    agyNote.hidden = !agyNote.textContent;
+  };
+  noteAgy();
+  model.addEventListener('change', noteAgy);
+  sendWith.append(agyNote);
 
   // What it is for, in the person's words; optional, and never sent (D291).
   const desc = document.createElement('input');

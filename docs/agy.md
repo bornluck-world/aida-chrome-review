@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status:** D512 (the Subs card), D513 (quota bars), D514 (chat) and D515 (AIDA's tools) built; D516–D517 to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
+**Status:** D512–D516 built (the Subs card, quota, chat, AIDA's tools, pictures); D517 (compaction) to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -452,8 +452,9 @@ refused. Denied; AIDA's browser control drives those Chromes.
 
 ### 3.7 Pictures
 
-- **Into `agy`**: through AIDA's `ready_images` over MCP, whose picture
-  reaches the model (2.6). A message with pictures gets a line naming them
+- **Into `agy` (built, D516)**: the picture is saved in the conversation
+  folder (`pictures-in/<hash>`), named in the message, and the model looks
+  at it with AIDA's `ready_images` over MCP, whose picture reaches it (2.6). A message with pictures gets a line naming them
   as the conversation names its pictures ("Pictures attached: … — look at
   them with ready_images"); the model calls it, as it calls `read_file`
   otherwise, one step more. `agy`'s file tools stay denied (3.6), and
@@ -468,7 +469,11 @@ refused. Denied; AIDA's browser control drives those Chromes.
   `invoke_subagent` is denied; **Default** means the chat model's own
   provider, here `agy`, so `generate_image` is not offered and `agy`'s
   image-generator subagent draws.
-- **Drawn by `agy`**: its image-generator subagent draws. After each turn AIDA looks in `brain/<trajectoryId>/` for picture
+- **Drawn by `agy` (built, D516)**: with `generate_image` as the `aida`
+  agent's one tool, `agy` draws directly (not through the image-generator
+  subagent, which it does not find with `invoke_subagent` alone), into
+  `brain/<id>/<name>_<ms>.jpg`; those are saved as AIDA's downloads and
+  shown as "Drawn by agy". After each turn AIDA looks in `brain/<trajectoryId>/` for picture
   files new since the turn began (top level only; not `.system_generated`,
   `.user_uploaded`, `scratch`) and copies them into the conversation's
   pictures, so they show and link as any picture made in AIDA. The
@@ -679,7 +684,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 | D513 ✔ | Quota bars from `/usage` | `agy/usage.js`, `agy/index.js` |
 | D514 ✔ | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
 | D515 ✔ | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
-| D516 | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
+| D516 ✔ | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
 | D517 | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |
 
 ### Tests (with the fake `agy`)

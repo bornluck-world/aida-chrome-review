@@ -9,6 +9,7 @@ import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard
 import { contentProblem, contentChars, flatten, hasImage } from '../providers/content.js';
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
+import { pictureRoute } from '../chat/images.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
@@ -1520,6 +1521,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // where the id of the conversation `agy` makes is kept.
         workdir: cwd,
         oneOff: Boolean(bare),
+        // The Image setting on Default, where the chat's own model draws and
+        // AIDA has no picture model for it: `agy` draws itself (Q10, D516).
+        drawsItself: provider?.type === 'agy' && session && !bare ? pictureRoute(ctx, session, provider).reason === 'cannot_draw' : false,
         adoptTrajectory: session?.id
           ? (value) => {
             if (!ctx.sessions.adoptTrajectory?.(session.id, value)) log.warn('trajectory_not_adopted', { id: turn.id, sessionId: session.id });
