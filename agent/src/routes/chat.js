@@ -1516,6 +1516,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         trajectoryId: session?.trajectoryId ?? null,
         // OpenRouter's `session_id`, once Renew has given it one (D501).
         routerSessionId: session?.routerSessionId ?? null,
+        // For `agy` (D514): the folder it runs in, a ping kept apart, and
+        // where the id of the conversation `agy` makes is kept.
+        workdir: cwd,
+        oneOff: Boolean(bare),
+        adoptTrajectory: session?.id
+          ? (value) => {
+            if (!ctx.sessions.adoptTrajectory?.(session.id, value)) log.warn('trajectory_not_adopted', { id: turn.id, sessionId: session.id });
+          }
+          : null,
         // For adapters whose runtime calls the tool itself rather than
         // handing back a `tool_use` event to be looped on. Anthropic ignores
         // this and keeps its own loop below; the local adapter closes over it

@@ -81,6 +81,9 @@ export function isUuid(value, version) {
 export const RENEWED_BY_TYPE = Object.freeze({
   antigravity: 'trajectoryId',
   'antigravity-cli': 'trajectoryId',
+  // `agy`'s own conversation id, kept as the trajectory (D514): a new one
+  // matches no conversation `agy` holds, so the next turn starts one.
+  agy: 'trajectoryId',
   codex: 'promptCacheKey',
   'codex-key': 'promptCacheKey',
   'openrouter-key': 'routerSessionId',

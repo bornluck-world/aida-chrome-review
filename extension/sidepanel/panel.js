@@ -11517,6 +11517,8 @@ async function chooseSession(select) {
 const RENEWED_BY_TYPE = {
   antigravity: 'trajectoryId',
   'antigravity-cli': 'trajectoryId',
+  // `agy`'s own conversation id (D514): renewed, the next turn starts a new one.
+  agy: 'trajectoryId',
   codex: 'promptCacheKey',
   'codex-key': 'promptCacheKey',
   'openrouter-key': 'routerSessionId',

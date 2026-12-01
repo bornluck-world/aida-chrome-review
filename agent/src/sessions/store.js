@@ -577,6 +577,22 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       return session;
     },
 
+    /**
+     * Take an id the upstream made as this conversation's `trajectoryId`
+     * (D514): Google's `agy` names its own conversations, and the one this
+     * conversation is in is kept here. A UUIDv4 only, the shape `ensureKeys`
+     * keeps; anything else is refused (null) rather than stored to be
+     * replaced on the next turn. Neither timecode moves.
+     */
+    adoptTrajectory(id, value) {
+      const session = visible(id);
+      if (!session || !isUuid(value, 4)) return null;
+      if (session.trajectoryId === value) return session;
+      session.trajectoryId = value;
+      persist(session);
+      return session;
+    },
+
     create({ title } = {}) {
       const id = newSessionId();
       const session = emptySession(id, Date.now());

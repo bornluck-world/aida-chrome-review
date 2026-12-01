@@ -14,6 +14,7 @@ import { createOpenRouterKeyProvider } from './openrouter-key.js';
 import { aidaHome } from '../config.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { createAgyProvider } from '../agy/provider.js';
 
 /**
  * The subscriptions, whose provider name *is* their type.
@@ -55,6 +56,8 @@ const FACTORIES = {
   // An OpenRouter key (D416): chat through the OpenAI-compatible adapter,
   // pictures through OpenRouter's Images API.
   [OPENROUTER_KEY_TYPE]: createOpenRouterKeyProvider,
+  // Google's own `agy`, run per turn (D514, docs/agy.md).
+  agy: createAgyProvider,
 };
 
 /**
@@ -96,7 +99,8 @@ export function createRegistry(config) {
   }
 
   function build(name) {
-    const entry = config.providers?.[name] ?? accountEntry(name) ?? keyEntry(name);
+    // `agy` needs no entry in config.json (D514): it is there when it is installed and signed in.
+    const entry = config.providers?.[name] ?? accountEntry(name) ?? keyEntry(name) ?? (name === 'agy' ? {} : null);
     if (!entry) {
       broken.set(name, { code: 'unknown_provider', detail: `No provider named "${name}".` });
       return;
@@ -132,6 +136,8 @@ export function createRegistry(config) {
             ...entry,
             type,
             ...(SUB_NAMES.has(type) ? { home: config.home, subs: config.subs } : {}),
+            // Where `agy` is and how many may run: the agent's own settings.
+            ...(type === 'agy' ? { agentConfig: config } : {}),
             ...(KEY_TYPES.has(type) ? { home: keyHome() } : {}),
           };
       const provider = factory({ name, config: resolved, apiKey });
@@ -213,6 +219,8 @@ export function createRegistry(config) {
   }
 
   for (const name of Object.keys(config.providers ?? {})) build(name);
+  // `agy` once it is signed in (D514): its record is there, or Connect builds it.
+  if (!config.providers?.agy && existsSync(join(config.home ?? aidaHome(), 'subs', 'agy.json'))) build('agy');
   // Every signed-in account past the first, as a provider of its type.
   for (const type of SUB_NAMES) {
     for (const name of extraAccounts(type, config.home ? { home: config.home } : {})) build(name);
@@ -249,7 +257,8 @@ export function createRegistry(config) {
   const defaultName =
     config.defaultProvider && providers.has(config.defaultProvider)
       ? config.defaultProvider
-      : (providers.keys().next().value ?? null);
+      // Never `agy` by default: it is built whether or not config names it (D514).
+      : ([...providers.keys()].find((n) => n !== 'agy') ?? null);
 
   return {
     get default() {

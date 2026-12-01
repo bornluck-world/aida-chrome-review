@@ -290,7 +290,11 @@ export function subsRoutes(ctx) {
         const done = await sub.auth.signIn({ config: ctx.config, home });
         // Ticks the descriptor's defaults on a first sign-in, from the list
         // the check just read, so `agy models` is not run twice.
-        if (done.connected) await ensureDefaultSelection(ctx, id, sub, null, { models: done.models ?? [], limits: done.limits ?? {} });
+        if (done.connected) {
+          await ensureDefaultSelection(ctx, id, sub, null, { models: done.models ?? [], limits: done.limits ?? {} });
+          // Its chat provider, now that there is a sign-in to chat with (D514).
+          if (!ctx.providers?.all?.().some((p) => p.name === id)) ctx.providers?.reload?.(id);
+        }
         log.info('sub_connected', { id, by: 'program', email: done.email ? '<set>' : null });
         return res.json({ connected: Boolean(done.connected) });
       } catch (err) {

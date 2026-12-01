@@ -1,0 +1,219 @@
+import { join } from 'node:path';
+
+import { ProviderError, doneEvent, errorEvent, textEvent, thinkingEvent } from '../providers/base.js';
+import { estimateTokens } from '../providers/tokenizer.js';
+import { readSub, subLimits, subSelection } from '../subs/store.js';
+import { log } from '../logger.js';
+import { planTurn } from './message.js';
+import { AGENT_NAME, prepareWorkspace, readState, writeState } from './workspace.js';
+import { DEFAULT_MAX_RUNS, streamAgy, takeSlot } from './run.js';
+import { AGY_ID } from './status.js';
+
+/**
+ * Google's `agy` as a chat provider (D514, docs/agy.md).
+ *
+ * One `agy` run per turn, in the conversation's own folder, as the `aida`
+ * agent (no tools of `agy`'s own, the conversation's system text as its
+ * prompt), on the ticked model, with the message on stdin. `agy` holds the
+ * conversation; `message.js` decides whether this turn continues it or
+ * starts one, and the id `agy` makes is kept as the record's `trajectoryId`
+ * through `adoptTrajectory`, which the chat turn hands in.
+ *
+ * Its stream-json lines become AIDA's events:
+ *   - `agent_response` steps' `text_delta` → `text`;
+ *   - each finished model step's `usage`, summed → the `done` usage, the
+ *     last step's prompt kept as the window reading;
+ *   - thinking: `agy` gives no thinking text anywhere (measured, in `-p`,
+ *     its logs, its database and ACP), only a count, said as such;
+ *   - an `ERROR` result → an `error`, "authentication required" as signed
+ *     out, a quota or rate-limit refusal as `rate_limited` so the
+ *     conversation's fallback takes over (D385).
+ */
+
+const RATE_LIMITED = /quota|rate.?limit|resource.?exhausted|\b429\b|limit (?:has been |was )?reached|exhausted/i;
+const SIGNED_OUT = /authentication required|not (?:logged|signed) in|unauthenticated/i;
+const NOT_FOUND = /conversation "[^"]+" not found/i;
+
+/** The usage of one finished model step, as AIDA counts a call. */
+function addStep(sum, usage) {
+  if (!usage) return;
+  const input = Number(usage.input_tokens) || 0;
+  const cached = Number(usage.cache_read_tokens) || 0;
+  sum.calls += 1;
+  sum.prompt += input + cached;
+  sum.cached += cached;
+  sum.out += Number(usage.output_tokens) || 0;
+  sum.thinking += Number(usage.thinking_tokens) || 0;
+  sum.last = input + cached;
+}
+
+/** The `done` usage: the turn's totals for spending, the last call's prompt for the window. */
+function doneUsage(sum) {
+  return {
+    turnCalls: sum.calls,
+    turnPrompt: sum.prompt,
+    turnCompletion: sum.out,
+    turnCached: sum.cached,
+    prompt_tokens: sum.last,
+    completion_tokens: sum.out,
+    ...(sum.cached ? { cache_read_input_tokens: sum.cached } : {}),
+  };
+}
+
+/** What a failed run says, as an AIDA error event. */
+export function failureEvent(text) {
+  const said = String(text ?? '').trim() || 'agy stopped without an answer.';
+  if (SIGNED_OUT.test(said)) {
+    return errorEvent({ code: 'not_connected', message: 'agy is not signed in: press Connect on its card in Subs.' });
+  }
+  if (RATE_LIMITED.test(said)) return errorEvent({ code: 'rate_limited', message: `Rate limited by agy — ${said.slice(0, 400)}` });
+  return errorEvent({ code: 'agy_failed', message: `agy: ${said.slice(0, 600)}` });
+}
+
+export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
+  const home = config.home;
+  const storeOpts = home ? { home } : {};
+  const account = config.account ?? name;
+  let active = typeof config.model === 'string' ? config.model : null;
+  // The whole agent config is what `agy` is found and limited by.
+  const agentConfig = config.agentConfig ?? config;
+
+  const connected = () => Boolean(readSub(account, storeOpts));
+  const offered = () => (connected() ? subSelection(account, storeOpts) : []);
+  const limitsFor = (model) => subLimits(account, model, storeOpts) ?? {};
+  const currentModel = () => {
+    const list = offered();
+    if (active && list.includes(active)) return active;
+    return list[0] ?? active ?? null;
+  };
+
+  async function* stream(req = {}) {
+    const model = req.model || currentModel();
+    if (!connected()) {
+      yield errorEvent({ code: 'not_connected', message: 'agy is not signed in: press Connect on its card in Subs.' });
+      return;
+    }
+    if (!model) {
+      yield errorEvent({ code: 'no_model', message: 'No agy model is ticked: tick one on its card in Subs.' });
+      return;
+    }
+    if (!req.workdir) {
+      yield errorEvent({ code: 'no_workdir', message: 'agy runs in the conversation\'s own folder, and none is set up (flowScriptDirectory).' });
+      return;
+    }
+    // A ping (D363) runs apart, in a folder of its own, so it never touches
+    // the conversation's `agy` conversation or its agent.
+    const dir = req.oneOff ? join(req.workdir, '.aida-ping') : req.workdir;
+    const release = await takeSlot(agentConfig.agy?.maxRuns ?? DEFAULT_MAX_RUNS, { signal: req.signal });
+    try {
+      let plan = planTurn({
+        sessionId: req.sessionId,
+        trajectoryId: req.trajectoryId,
+        system: req.oneOff ? '' : req.system,
+        messages: req.messages,
+        saved: req.oneOff ? null : readState(dir),
+        oneOff: req.oneOff,
+      });
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        // The agent is written before every run; `agy` reads its prompt only
+        // when it starts a conversation, so a continued one keeps its own.
+        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig });
+        const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME, '--model', model];
+        if (plan.conversation) args.push('--conversation', plan.conversation);
+        log.info('agy_run', { sessionId: req.sessionId ?? null, model, continues: Boolean(plan.conversation), why: plan.why });
+
+        const sum = { calls: 0, prompt: 0, cached: 0, out: 0, thinking: 0, last: 0 };
+        let conversationId = plan.conversation;
+        let result = null;
+        let lastError = '';
+        let exit = null;
+        let spoke = false;
+        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env: req.env, message: plan.message, signal: req.signal })) {
+          if (item.exit) { exit = item.exit; break; }
+          const ev = item.event;
+          if (!ev) continue;
+          if (ev.event === 'init') {
+            conversationId = ev.conversation_id ?? conversationId;
+            continue;
+          }
+          if (ev.event === 'step_update') {
+            const s = ev.step_update ?? {};
+            if (s.step_type === 'agent_response' && typeof s.text_delta === 'string' && s.text_delta) {
+              spoke = true;
+              yield textEvent(s.text_delta);
+            }
+            if (s.state === 'DONE' && s.usage) addStep(sum, s.usage);
+            if (s.step_type === 'error_message' && typeof s.text_delta === 'string') lastError = s.text_delta;
+            continue;
+          }
+          if (ev.event === 'result') { result = ev.result ?? null; continue; }
+          // A run refused before it starts (no sign-in, no such conversation)
+          // answers with the bare envelope, no `event`, as `-p` does.
+          if (!ev.event && typeof ev.status === 'string') { result = ev; continue; }
+          log.debug?.('agy_event_skipped', { event: ev.event ?? null });
+        }
+        if (req.signal?.aborted) { yield doneEvent('aborted'); return; }
+
+        const failed = !result || result.status !== 'SUCCESS';
+        const said = result?.error || lastError || exit?.stderr || '';
+        // Safety net: a conversation `agy` no longer has starts again, once.
+        if (failed && plan.conversation && !spoke && NOT_FOUND.test(said) && attempt === 0) {
+          log.warn('agy_conversation_gone', { sessionId: req.sessionId ?? null });
+          plan = planTurn({ sessionId: req.sessionId, trajectoryId: null, system: req.system, messages: req.messages });
+          continue;
+        }
+        // The id `agy` made, kept as the conversation's (D514), and what was sent, for the next turn.
+        if (!req.oneOff && conversationId && plan.state) {
+          if (!plan.conversation) req.adoptTrajectory?.(conversationId);
+          writeState(dir, plan.state(conversationId));
+        }
+        if (sum.thinking > 0) yield thinkingEvent('', `Thought for ${sum.thinking.toLocaleString('en-US')} tokens; agy does not show its reasoning.`);
+        if (failed) {
+          yield failureEvent(said);
+          return;
+        }
+        yield doneEvent('end_turn', doneUsage(sum));
+        return;
+      }
+    } finally {
+      release();
+    }
+  }
+
+  async function test() {
+    return connected() ? { ok: true } : { ok: false, code: 'not_connected', detail: 'agy is not signed in.' };
+  }
+
+  function setModel(next) {
+    if (typeof next !== 'string' || !next.trim()) throw new ProviderError('invalid_model', 'model must be a non-empty string');
+    if (!offered().includes(next)) throw new ProviderError('model_not_offered', `agy is not showing "${next}" — tick it on the Subs tab first.`);
+    active = next;
+    return active;
+  }
+
+  return {
+    name,
+    type: AGY_ID,
+    count(text) { return estimateTokens(text); },
+    get model() { return currentModel(); },
+    get contextTokens() { return limitsFor(currentModel()).contextTokens ?? null; },
+    // One per ticked model, each with the window AIDA stored for it (Q3), so
+    // the Chat picker offers them and the context line has a denominator.
+    get models() {
+      const stated = subLimits(account, null, storeOpts) ?? {};
+      return offered().map((id) => ({ id, vendor: /^claude-/.test(id) ? 'anthropic' : 'google', contextTokens: stated[id]?.contextTokens ?? null }));
+    },
+    // AIDA's tools reach `agy` through MCP from D515; until then, none.
+    supportsTools: false,
+    get connected() { return connected(); },
+    get options() { return { efforts: ['none'], effort: 'none' }; },
+    describe({ model: forModel = null } = {}) {
+      const model = forModel || currentModel();
+      const stated = limitsFor(model);
+      return { model, contextTokens: stated.contextTokens ?? null, maxTokens: stated.maxOutputTokens ?? null, via: 'agy' };
+    },
+    setModel,
+    stream,
+    test,
+  };
+}

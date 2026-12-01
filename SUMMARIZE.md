@@ -510,6 +510,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D511](#d511) | Google Antigravity IDE and CLI are locked off: Enabled is greyed and the agent refuses to switch them on; **Appeal** is a button | 2026-12-01 |
 | [D512](#d512) | Google Antigravity (agy) is a fifth subscription: Google's own `agy` found on the PC, its sign-in read through `agy models`, a record with no token; Connect finds the sign-in or opens `agy` to make it | 2026-12-02 |
 | [D513](#d513) | The agy card's quota bars, from `agy -p /usage --output-format json`, which spends nothing: a bar per group and window with its reset | 2026-12-02 |
+| [D514](#d514) | Chat through agy: one `agy` run per turn as an `aida` agent with none of `agy`'s own tools, the conversation's system text as its prompt, the message on stdin; `agy`'s conversation id kept as the `trajectoryId`, continued only while it holds exactly what AIDA sent | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28595,3 +28596,88 @@ Checked:
   (502 with its words, still signed in), signed out (409, record gone).
 - Live, the real `agy`: Gemini 98.6% weekly and 98.0% five-hour, Claude and
   GPT 89.4% and 97.6%, each with its reset time, in 2.3 s.
+
+## D514
+
+**Chat through agy.** 2026-12-02.
+
+Item 3 of [docs/agy.md](docs/agy.md). An `agy` model ticked on the card is
+now a model in the Chat picker, and a turn on it runs Google's `agy`.
+
+**Measured first** (small Hydrogen Low turns), and they changed the plan:
+- **A custom agent locks `agy` down.** `.agents/agents/aida.md` with
+  `tools: []`, run with `--agent aida`: `run_command` and `search_web`
+  "not available", an MCP tool still called. Its `tools` list is real (a
+  name `agy` does not know refuses the run). Deny rules could not do this:
+  most of `agy`'s 60 tools have no permission action.
+- **The agent's body is the system prompt** of a conversation `agy`
+  starts, and is kept for that conversation's life: a changed body on a
+  continued conversation was not read (MANGO stayed MANGO). So AIDA's
+  composed system text goes there, and only messages after that — which is
+  AIDA's own head rule (D462): the system text holds until a reset, and
+  what changes in between rides on the next line.
+- **Plugins stay out per folder**: `.agents/plugins.json`
+  `{ "exclude": [each installed plugin] }` took 58 skills to `agy`'s own 6
+  (Q11), the person's own `agy` untouched.
+- **Cheaper**: with no tools and no plugins a turn starts at ~2.5k tokens,
+  not ~16k.
+- **Stdin works with `--conversation` and `--agent`**: the message goes in
+  as `{"event":"user","message":{"content":…}}` with `--input-format
+  stream-json`, so no command-line limit.
+
+**Built:**
+- `agy/provider.js`, `createAgyProvider`, built by the registry with no
+  entry in config.json once `agy` is signed in — its record at start, or
+  Connect — and never the default provider. Its models are the
+  ticked ones with their stored windows; `supportsTools: false` until D515.
+- `agy/run.js`: the run, no shell, stdout lines parsed as they come; Stop
+  ends the whole tree (`taskkill /T /F`, a process group elsewhere); at
+  most `config.agy.maxRuns` (3) runs at once, the rest waiting.
+- `agy/workspace.js`: the agent file, the plugin list (`config.agy.plugins:
+  true` lets them in), and `.aida-agy.json`, what was last sent, in the
+  conversation's own folder (Q5). A ping (D363) runs in `.aida-ping/`
+  beside it, a one-off conversation.
+- `agy/message.js`, `planTurn`: which `agy` conversation, and what to
+  send. `trajectoryId` equal to the record's derived value is none yet.
+  Continue only when the record names the saved conversation, the system
+  text is the same, the messages `agy` was sent are still the first ones,
+  unchanged, and the only reply since is `agy`'s; then send everything
+  after that reply — the person's message and any line AIDA wrote in
+  between. Otherwise start one, opening with a recap of the transcript
+  (Q14: another model's reply, a history change, a head reset, a branch,
+  a compaction).
+- **The id**: `agy` makes it, the turn's `adoptTrajectory` keeps it
+  (`sessions.adoptTrajectory`, UUIDv4 only). "Not found" starts again once.
+  Renew draws a new `trajectoryId`, which matches nothing saved, so the
+  next turn starts a new `agy` conversation (`RENEWED_BY_TYPE.agy`, and
+  the same line in the panel's copy of the map, which a test holds equal,
+  so Renew shows on an `agy` conversation).
+- **Events**: `agent_response` text pieces; the finished steps' usage
+  summed (`turnCalls`, `turnPrompt`, `turnCached`, the last call's prompt as
+  the window reading) — never the result's, which is the whole
+  conversation's; "Thought for N tokens; agy does not show its reasoning";
+  an `ERROR` as signed out, `rate_limited` (so the fallback takes over), or
+  `agy`'s own words. Unknown lines are skipped.
+- `routes/chat.js` hands the provider the folder, whether it is a ping,
+  and `adoptTrajectory`.
+
+Checked:
+- `agy-chat.test.js` (6): `planTurn` in every case (none yet, continue
+  with AIDA's lines, head reset, not ours, history changed, another
+  model, nothing new, ping), the recap and a picture in it; failures
+  mapped; run slots; the provider against the fake — the args, the folder,
+  the message on stdin, the agent file (`tools: []`, the system text), the
+  plugin list, the id adopted, the next turn continued with only the new
+  line, "not found" started again with the recap, a ping apart; signed
+  out, no model, no folder, rate limited; Stop ends the process; and
+  through `/chat`, `/providers` lists agy and a turn answers and keeps
+  `agy`'s id.
+- Live, the real `agy` through the provider: turn 1 started a conversation
+  ("ok", 2,554 tokens) and its id was kept; turn 2 continued it and
+  recalled PELICAN (2,771 tokens).
+- Full agent suite: 2,925 passing; the provider-list tests that failed
+  with `agy` always built (`api-keys`, `google-keys`, `local-provider`,
+  `providers`) pass now that it is built only signed in, and
+  `session-renew` with the panel's map. Failing before and still:
+  `sessions.test.js` "none of it reaches a provider", `sub-swap.test.js`
+  Swap; `scheduler-command.test.js` passes on its own (load).

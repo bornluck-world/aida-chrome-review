@@ -66,5 +66,61 @@ if (args[0] === '-p' && args[1] === '/usage') {
   process.exit(0);
 }
 
+// A turn: `--input-format stream-json --output-format stream-json`, the
+// message on stdin, as 1.5.21 streams it. State:
+//   reply       what it answers (default "ok: " and the message's start)
+//   thinking    thinking tokens on its step
+//   error       answer with an ERROR result carrying this
+//   gone        ids that --conversation does not find
+//   holdMs      wait this long before answering (for Stop)
+//   pidFile     write its pid there
+const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
+if (flag('--input-format') === 'stream-json') {
+  const { randomUUID } = await import('node:crypto');
+  const { existsSync, writeFileSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  if (state.pidFile) writeFileSync(state.pidFile, String(process.pid));
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) input += chunk;
+  const line = JSON.parse(input.trim().split('\n')[0]);
+  const content = line?.message?.content ?? '';
+  const agentPath = join(process.cwd(), '.agents', 'agents', `${flag('--agent')}.md`);
+  const agentText = existsSync(agentPath) ? readFileSync(agentPath, 'utf8') : null;
+  const pluginsPath = join(process.cwd(), '.agents', 'plugins.json');
+  if (state.log) {
+    appendFileSync(state.log, `${JSON.stringify({ turn: true, args, cwd: process.cwd(), content, agent: agentText, plugins: existsSync(pluginsPath) ? JSON.parse(readFileSync(pluginsPath, 'utf8')) : null })}\n`);
+  }
+  const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
+  const asked = flag('--conversation');
+  if (state.signedOut) {
+    out({ conversation_id: '', status: 'ERROR', response: '', error: 'authentication required' });
+    process.stderr.write('error: authentication required\n');
+    process.exit(1);
+  }
+  if (asked && (state.gone ?? []).includes(asked)) {
+    out({ conversation_id: asked, status: 'ERROR', response: '', error: `conversation "${asked}" not found`, num_turns: 0 });
+    process.stderr.write(`error: conversation "${asked}" not found\n`);
+    process.exit(1);
+  }
+  const id = asked ?? randomUUID();
+  out({ event: 'init', conversation_id: id, init: { model: flag('--model'), cwd: process.cwd(), tools: [], permission_mode: 'request-review' } });
+  out({ event: 'step_update', step_update: { conversation_id: id, step_index: 0, state: 'DONE', step_type: 'user_input' } });
+  if (state.holdMs) await new Promise((r) => setTimeout(r, state.holdMs));
+  if (state.error) {
+    out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'DONE', step_type: 'error_message', text_delta: state.error } });
+    out({ event: 'result', result: { conversation_id: id, status: 'ERROR', response: '', error: state.error, num_turns: 1 } });
+    process.exit(1);
+  }
+  const reply = state.reply ?? `ok: ${String(content).slice(0, 40)}`;
+  const half = Math.ceil(reply.length / 2);
+  const usage = { input_tokens: 2000, output_tokens: 30, thinking_tokens: state.thinking ?? 0, cache_read_tokens: asked ? 6000 : 0, total_tokens: 2030 };
+  out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'ACTIVE', step_type: 'agent_response', text_delta: reply.slice(0, half) } });
+  out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: `${reply.slice(half)}\n`, usage } });
+  out({ event: 'some_new_event', x: 1 });
+  out({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: `${reply}\n`, num_turns: 3, usage: { input_tokens: 99999, output_tokens: 99999 } } });
+  process.exit(0);
+}
+
 process.stderr.write(`fake agy: no answer for ${JSON.stringify(args)}\n`);
 process.exit(2);

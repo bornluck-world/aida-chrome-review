@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status:** D512 (the Subs card) and D513 (quota bars) built; D514–D517 to come. Written 2026-12-02 from the Antigravity CLI docs,
+**Status:** D512 (the Subs card), D513 (quota bars) and D514 (chat) built; D515–D517 to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -214,23 +214,26 @@ Google's, on the server, automatic. Nothing in `agy` sets or extends it.
 ## 3. Design
 
 ```
-AIDA chat turn ──► providers/agy.js ──spawn──► agy -p --output-format stream-json
-                        ▲     cwd = the conversation's working folder
-                        │     [--conversation <trajectoryId>] --model --effort
-                        │     --settings {permissions: allow aida tools, deny agy's copies}
-                        │     env AIDA_AGY_TURN = <this turn's token>
+AIDA chat turn ──► agy/provider.js ──spawn──► agy --input-format stream-json --output-format stream-json
+                        ▲     cwd = the conversation's working folder           (message on stdin)
+                        │     --agent aida (.agents/agents/aida.md: tools: [], system text as its prompt)
+                        │     [--conversation <trajectoryId>] --model <id>
+                        │     --settings {permissions: allow mcp(aida/<tool>)}   [D515]
+                        │     env AIDA_AGY_TURN = <this turn's token>            [D515]
                         │                         │ call_mcp_tool aida/<tool>
                         │                         ▼
    turn's executeTool ◄── /mcp/turn (token-bound) ◄── node agent/src/mcp/agy-stdio.js
    (dispatchTool: approval cards, limits, scribe — as for any model)
 ```
 
-### 3.1 One `agy -p` process per turn
+### 3.1 One `agy` process per turn (built, D514)
 
-- Spawned with no shell, `cwd` the conversation's working folder,
-  `--output-format stream-json`, `--model <slug>`, `--effort` from the
-  conversation.
-- Only the new user message is sent; `agy` holds the history.
+- Spawned with no shell, `cwd` the conversation's working folder, the
+  message on stdin (`--input-format stream-json --output-format
+  stream-json`), `--agent aida`, `--model <id>` (the id carries the effort).
+- Only what `agy` has not seen is sent; `agy` holds the history
+  (`message.js`, `planTurn`, and `.aida-agy.json` in the folder: continue
+  only while `agy` holds exactly what AIDA sent it).
 - `step_update` lines become AIDA's events: `agent_response` text →
   `text`; `tool` steps → read-only tool chips (ran by `agy`, kept with their
   output in the transcript, cut to the usual tool limits); the turn's summed
@@ -341,17 +344,21 @@ AIDA conversation (one id, one transcript)
   its context here", with its text if it has any). AIDA does nothing about
   it.
 
-### 3.4 Instruction and memory
+### 3.4 Instruction and memory (built, D514: changed from the plan)
 
-`agy` has no system-prompt flag.
+`agy` has no system-prompt flag, but an agent's body is the system prompt of
+a conversation it starts, kept for that conversation's life (measured).
 
-- **The opening message** of each `agy` conversation carries, in this order:
-  the conversation's instruction, its memory lines (long-term, short-term,
-  `#smf1`), and — when the conversation already has turns `agy` has not seen
-  — a recap of them; then the user's message.
-- **Later turns** add a short "Memory changed" block only when the memory
-  lines changed since the last `agy` turn. `list_memory` is always there.
-- The opening message is kept on that turn as **Context sent**.
+- **AIDA's composed system text** (instruction, memory, skills, folder) is
+  the `aida` agent's body when an `agy` conversation starts. That is AIDA's
+  own head (D462): it holds until a reset, so a head reset starts a new
+  `agy` conversation.
+- **What changes in between** (a memory line, a task) rides on the next
+  line as AIDA's update note, as for every model — no separate "Memory
+  changed" block.
+- **The opening message** of a new `agy` conversation is a recap of the
+  transcript so far (when there is one), then the new lines.
+- **Context sent** (D516): the opening message, kept on that turn as a chip.
 
 ### 3.5 AIDA's tools, unchanged
 
@@ -427,11 +434,14 @@ user's Chromes on 19222/19223. It cannot (2.7): it attaches only through
 Chrome's own `chrome://inspect` switch, and its internal port setting is
 refused. Denied; AIDA's browser control drives those Chromes.
 
-- **How they are denied is to be found** (2.7): deny rules in `--settings`
-  (`command(…)` takes a regex per the docs; the action names for browser and
-  agent tools are not documented), or a custom `agy` agent in the
-  conversation folder's `.agents/agents/` with only the allowed tools, run
-  with `--agent` — if an agent file can list tools.
+- **How they are denied (built, D514)**: the `aida` agent in the
+  conversation folder, `tools: []`, run with `--agent aida`. Measured:
+  `run_command` and `search_web` "not available", MCP tools still called;
+  a name `agy` does not know refuses the run, so the list is enforced. Deny
+  rules could not do it: most of these tools have no permission action.
+  With no tools and no plugins a turn starts at ~2.5k tokens, not ~16k.
+- `invoke_subagent`, for drawing (Q10), would be the agent's one tool when
+  the Image setting is Default (D515/D516, to be measured).
 - No per-conversation permission choice is offered any more: what `agy` may
   do is fixed by this table.
 
@@ -587,7 +597,8 @@ the meter read what the agent sends.
 
 ```
 agent/src/agy/                     NEW — everything agy-specific
-├─ index.js         the descriptor's auth and api, and createAgyProvider
+├─ index.js         the descriptor's auth and api                                            [D512]
+├─ provider.js      createAgyProvider: the chat provider                                     [D514]
 ├─ find.js          the binary: agy.path, ~/.gemini/bin, %LOCALAPPDATA%\agy\bin, PATH; version from agy.version.json
 ├─ cli.js           one short command (models, /usage, conversations compact), no shell      [D512]
 ├─ run.js           one run: spawn (no shell), message on stdin (stream-json), env AIDA_AGY_TURN,
@@ -600,12 +611,11 @@ agent/src/agy/                     NEW — everything agy-specific
 │                   `agy acp --login` waits for the code to be pasted back, which the panel cannot do)
 ├─ usage.js         `agy -p /usage --output-format json` → { windows, models }, the shape the bars draw
 ├─ models.js        `agy models` → ids, families, effort ↔ id
-├─ workspace.js     the conversation folder's .agents/mcp_config.json (the aida relay), plugins off (Q11),
-│                   the run's --settings: allow mcp(aida/<tool>), deny agy's own tools (3.6)
-├─ conversation.js  trajectoryId: derived ⇒ start and adopt; else --conversation; "not found" ⇒ start;
-│                   put back on Renew, compaction, branch, history change, another model's reply (Q14)
-├─ message.js       the opening message (instruction, memory, skills, recap); lines since agy's last
-│                   reply (from wire.js); Memory / Instruction / Skills changed; pictures named
+├─ workspace.js     the conversation folder's .agents/agents/aida.md (tools: [], the system text) and
+│                   .agents/plugins.json (plugins out, Q11) [D514]; .agents/mcp_config.json (the aida
+│                   relay) and the run's --settings allowing mcp(aida/<tool>) [D515]
+├─ message.js       planTurn: continue agy's conversation only while it holds exactly what AIDA sent
+│                   (.aida-agy.json), else start one with a recap; the lines since agy's last reply  [D514]
 ├─ compact.js       the summary turn (tools denied), kagy-<id>, then `agy conversations compact <id> --yes`
 └─ pictures.js      pictures agy drew, picked up from brain/<id>/ into the conversation
 
@@ -662,7 +672,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 |---|---|---|
 | D512 ✔ | Find `agy`; the `agy` descriptor and its Subs card: signed in, account, **Connect** | `agy/find.js`, `agy/cli.js`, `agy/status.js`, `agy/models.js`, `agy/index.js`, `subs/index.js`, `subs/store.js`, `routes/subs.js`, `panel.js` (`subsToAdd`) |
 | D513 ✔ | Quota bars from `/usage` | `agy/usage.js`, `agy/index.js` |
-| D514 | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
+| D514 ✔ | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
 | D515 | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
 | D516 | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
 | D517 | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |

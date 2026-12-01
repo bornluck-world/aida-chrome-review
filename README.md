@@ -2673,6 +2673,11 @@ numbered within its subscription.
   only makes AIDA forget it ([D512](SUMMARIZE.md#d512)). Its quota shows
   as four bars, Weekly and Five Hour for the Gemini models and for the Claude
   and GPT models, read from `agy` at no cost ([D513](SUMMARIZE.md#d513)).
+  Tick models there and they are in the Chat picker: a turn on one runs
+  `agy` on this PC, in the conversation's own folder, with none of `agy`'s
+  own tools or your `agy` plugins. `agy` keeps the conversation, so each
+  turn sends only what is new. It shows no reasoning, only how many tokens
+  it thought for ([D514](SUMMARIZE.md#d514)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**
