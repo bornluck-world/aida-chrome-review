@@ -2685,7 +2685,11 @@ numbered within its subscription.
   and are kept with AIDA's other downloads. On the Scheduler, a task given
   an agy model in a chat on another model (or the other way round) says that
   each run starts agy over with the whole conversation
-  ([D516](SUMMARIZE.md#d516)).
+  ([D516](SUMMARIZE.md#d516)). Compact on an agy chat asks agy itself for
+  the summary, in its own conversation, keeps it as the chat's summary like
+  any other, and starts a fresh agy conversation from it on the next
+  message; the old one is shrunk on disk by agy, which keeps a backup
+  ([D517](SUMMARIZE.md#d517)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

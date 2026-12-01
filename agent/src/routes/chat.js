@@ -10,6 +10,9 @@ import { contentProblem, contentChars, flatten, hasImage } from '../providers/co
 import { skillsFor, composeSkills } from '../skills/index.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { pictureRoute } from '../chat/images.js';
+import { readState as readAgyState } from '../agy/workspace.js';
+import { runAgy } from '../agy/cli.js';
+import { trajectoryIdFor } from '../sessions/keys.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
@@ -807,7 +810,7 @@ function outputCeilingFor(provider, model) {
     ?? 8_192;
 }
 
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null }) {
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
@@ -839,6 +842,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // No tools: this is a summarising turn, and a model reaching for the
       // shell here would be acting on a conversation rather than describing it.
       tools: [],
+      // `agy` runs in a folder, here as a one-off conversation apart from the
+      // chat's own (D517): AIDA's summary from its record, when `agy` could
+      // not write it in its conversation.
+      ...(workdir ? { workdir, oneOff: true } : {}),
       /**
        * The least reasoning the model offers, with the caller's output budget.
        *
@@ -1974,6 +1981,34 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   let reached = -1;
   let derailedSplits = 0;
   try {
+    /*
+     * An `agy` conversation (D517): `agy` writes the summary in its own
+     * conversation, which holds everything — its own tool output included,
+     * which this record holds only in part. One more turn there, no tools.
+     * Anything else (no `agy` conversation, a refusal) falls through to the
+     * summary from the record below, as for any model.
+     */
+    if (provider.type === 'agy' && sessionId && typeof provider.summarise === 'function') {
+      const s = ctx.sessions.get(sessionId);
+      const byAgy = await provider.summarise({
+        sessionId,
+        trajectoryId: s?.trajectoryId ?? null,
+        workdir: sessionWorkdir(ctx.config, sessionId),
+        model,
+        signal: control.signal,
+        instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
+          + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
+      });
+      if (byAgy.summary) {
+        answer = { summary: byAgy.summary, parts: 1, agyClosed: byAgy.conversationId };
+        parts.length = 0;
+      } else if (byAgy.error === 'compact_stopped') {
+        answer = { status: 409, error: 'compact_stopped', detail: 'Stopped while agy wrote the summary.' };
+        parts.length = 0;
+      } else {
+        log.info('agy_summary_fell_back', { sessionId, error: byAgy.error, detail: byAgy.detail });
+      }
+    }
     while (parts.length) {
       const part = parts[0];
       // Which part, for every device watching (D467): "part 2 of 5".
@@ -1985,6 +2020,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         signal: control.signal,
         model,
         maxTokens,
+        workdir: provider.type === 'agy' && sessionId ? sessionWorkdir(ctx.config, sessionId) : null,
       });
       if (asked.error) {
         // Ended early with nothing written (D451): the model reached for a
@@ -2024,6 +2060,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       }
     }
     if (!answer) answer = { summary: written, parts: done };
+    else if (answer.agyClosed) written = answer.summary;
   } finally {
     // Whatever happened — answered, stopped, threw — this one is no longer
     // running, and a registry that kept it would let a later stop abort a
@@ -2056,7 +2093,11 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   // Which model wrote it, so the compaction record can say. A summary that
   // lost half a conversation is first of all a question about who produced
   // it, and the picker has usually moved on by the time anyone asks.
-  return { summary: answer.summary, replaced: body.messages.length, model, provider: provider.name, parts: answer.parts };
+  return {
+    summary: answer.summary, replaced: body.messages.length, model, provider: provider.name, parts: answer.parts,
+    // The `agy` conversation whose own summary this is (D517).
+    ...(answer.agyClosed ? { agyClosed: answer.agyClosed } : {}),
+  };
 }
 
 /**
@@ -2075,6 +2116,26 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
  * the one record is rewritten as the next finishes: an agent stopped partway
  * leaves what a Stop would have (D468), and the next compaction carries on.
  */
+/**
+ * After a finished compaction (D517): when the conversation is in an `agy`
+ * conversation — its `trajectoryId` the one its folder's `.aida-agy.json`
+ * names — the derived value goes back, so the next turn starts a new `agy`
+ * conversation from the summary, and the old one is shrunk on disk by `agy
+ * conversations compact <id> --yes` (Q2: kept, `agy` keeps a backup). Never
+ * waited on; a refusal is logged.
+ */
+function closeAgyConversation(ctx, sessionId) {
+  const session = ctx.sessions.get(sessionId);
+  const workdir = sessionWorkdir(ctx.config, sessionId);
+  const held = workdir ? readAgyState(workdir) : null;
+  if (!session || !held || held.conversationId !== session.trajectoryId) return;
+  ctx.sessions.adoptTrajectory?.(sessionId, trajectoryIdFor(sessionId));
+  log.info('agy_conversation_closed', { sessionId });
+  runAgy(['conversations', 'compact', '--yes', held.conversationId], { config: ctx.config, timeoutMs: 120_000 })
+    .then((r) => log.info('agy_conversation_shrunk', { sessionId, code: r.code }))
+    .catch((err) => log.warn('agy_conversation_not_shrunk', { sessionId, code: err?.code ?? null }));
+}
+
 export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null, held = false } = {}) {
   const refuse = (status, error, detail) => ({ ok: false, status, error, detail });
   if (!isSessionId(sessionId)) return refuse(400, 'invalid_session_id', 'not a session id');
@@ -2101,7 +2162,9 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
    * in place at each later one (D489), so a compaction in parts that
    * finishes ends as the single record it always was.
    */
-  const groupId = `k-${randomUUID()}`;
+  // `kagy-<id>` once `agy` wrote it in its conversation `<id>` (D517), so the
+  // record says which `agy` conversation it closed.
+  let groupId = `k-${randomUUID()}`;
   const save = async (written, overlap) => {
     // Read again: a rename or a setting may have landed while it was written.
     const now = ctx.sessions.get(sessionId);
@@ -2157,7 +2220,11 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const partly = kept.covers;
   if (done.error && partly.length === 0) return refuse(done.status, done.error, done.detail);
   const written = partly.length ? { ...done.partial, covers: partly } : { ...done, covers: tail.map((m) => m.id) };
+  if (!partly.length && done.agyClosed) groupId = `kagy-${done.agyClosed}`;
   const put = await save(written, kept.overlap);
+  // A finished compaction closes the `agy` conversation it was in (D517): the
+  // next turn starts a new one from the summary, and the old one is shrunk.
+  if (!partly.length) closeAgyConversation(ctx, sessionId);
   if (!put) return refuse(404, 'unknown_session', 'The conversation was deleted while it was compacted.');
   const { group, at } = put;
   log.info('session_compacted', { id: sessionId, covers: group.covers.length, ...(partly.length ? { partly: true } : {}) });

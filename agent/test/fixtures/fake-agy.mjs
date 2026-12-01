@@ -37,6 +37,12 @@ if (args[0] === 'models') {
   process.exit(0);
 }
 
+// `agy conversations compact --yes <id>`: shrinks it on disk (logged above).
+if (args[0] === 'conversations' && args[1] === 'compact') {
+  process.stdout.write(`Compacted 1 conversation (${args[3]}); originals kept as backups.\n`);
+  process.exit(0);
+}
+
 // `agy -p /usage --output-format json`: the report as data, at no cost, as
 // 1.5.21 answered it. `state.usage` replaces the groups; `state.usageBroken`
 // answers as a model would have.
@@ -178,6 +184,8 @@ if (flag('--input-format') === 'stream-json') {
       out({ event: 'step_update', step_update: { conversation_id: id, step_index: 2, state: 'DONE', step_type: 'tool', tool_info: { name: 'generate_image', parameters: { ImageName: state.draw } } } });
     }
   }
+  // `state.checkpoint`: agy condensing its own context, as a `checkpoint` step.
+  if (state.checkpoint) out({ event: 'step_update', step_update: { conversation_id: id, step_index: 3, state: 'DONE', step_type: 'checkpoint', text_delta: state.checkpoint } });
   const reply = state.reply ?? (drew ? `drew ${drew}` : toolText !== null ? `tool said: ${toolText}` : `ok: ${String(content).slice(0, 40)}`);
   const half = Math.ceil(reply.length / 2);
   const usage = { input_tokens: 2000, output_tokens: 30, thinking_tokens: state.thinking ?? 0, cache_read_tokens: asked ? 6000 : 0, total_tokens: 2030 };

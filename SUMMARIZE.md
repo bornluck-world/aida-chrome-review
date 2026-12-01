@@ -513,6 +513,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D514](#d514) | Chat through agy: one `agy` run per turn as an `aida` agent with none of `agy`'s own tools, the conversation's system text as its prompt, the message on stdin; `agy`'s conversation id kept as the `trajectoryId`, continued only while it holds exactly what AIDA sent | 2026-12-02 |
 | [D515](#d515) | AIDA's tools for an agy turn: a server of that turn's own on 127.0.0.1, the relay `agy` starts as MCP server `aida`, each tool allowed by name for that run; a call past `agy`'s 3-minute wait answers "still running" and `check_tool` fetches it | 2026-12-02 |
 | [D516](#d516) | Pictures and agy: a message's picture saved in the conversation folder and looked at with `ready_images`; on the Default Image setting `agy` draws with its own `generate_image` and the picture becomes an AIDA download; a new `agy` conversation shows the context it was given; the task form warns when one of a task's model and the chat's is agy | 2026-12-02 |
+| [D517](#d517) | Compacting an agy conversation: `agy` writes the summary in its own conversation, the record is `kagy-<that conversation>`, the next turn starts a new `agy` conversation from the summary, and the old one is shrunk on disk; AIDA writes it from its record when `agy` cannot | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28790,3 +28791,56 @@ Checked:
   `agy` called `ready_images` with the saved path and answered "ZEBRA 47";
   drawing on — "a green triangle", a 1024×1024 JPEG saved as AIDA's
   download, "Drawn by agy".
+
+## D517
+
+**Compacting an agy conversation.** 2026-12-02.
+
+Item 6 of [docs/agy.md](docs/agy.md), the last. AIDA's Compact, automatic
+compaction at 70% (the meter reads the stored windows, D514) and an agent's
+compaction all go through `compactTranscript`, so all of them do this.
+
+- **`agy` writes the summary** (`provider.summarise`, Q1): one more turn in
+  the `agy` conversation the record and the folder's `.aida-agy.json` both
+  name, with no MCP server and no tool of `agy`'s own, asked AIDA's own
+  summarising instruction for "this conversation, everything in it so far,
+  including what your tools returned". `agy` holds its whole context; AIDA's
+  record holds `agy`'s tool output only in part.
+- **The record is `kagy-<id>`**, the `agy` conversation it closed (asked by
+  the user: one per `agy` conversation, 41 characters, under `ID_LIMIT`).
+- **Fallback**: no `agy` conversation, or `agy` refuses ("not found", an
+  error): AIDA's summary from its record, as for any model, run as a one-off
+  `agy` conversation in the folder's `.aida-ping/` with AIDA's instruction
+  as its prompt (`askForSummary` passes the folder; a one-off keeps the
+  system it is given). Its record is an ordinary `k-<random>`. A Stop while
+  `agy` writes is a stop, not a fallback.
+- **Closed and shrunk** (`closeAgyConversation`): after any finished
+  compaction of a conversation `agy` holds, the derived `trajectoryId`
+  goes back, so the next turn starts a new `agy` conversation — its
+  instructions holding the summary as `#smf1` — and the old one is shrunk
+  with `agy conversations compact --yes <id>` (Q2: kept, with `agy`'s own
+  backup). Measured: the flag must come before the id; `compact <id> --yes`
+  took `--yes` for a conversation. A compaction stopped partway closes
+  nothing.
+- **`checkpoint` steps** (`agy` condensing on its own, never seen live, Q4)
+  are marked in the turn: "agy condensed its context here".
+
+Checked:
+- `agy-compact.test.js` (4): through `/sessions/:id/compact` on an `agy`
+  conversation — `agy` asked in its own conversation with no tools, the
+  record `kagy-<id>` with its summary as `#smf1`, the `trajectoryId` back
+  to the derived value, the shrink run as `conversations compact --yes
+  <id>`, and the next turn a new `agy` conversation whose instructions hold
+  the summary; `agy`'s conversation gone — the summary from the record in
+  `.aida-ping/`, a `k-` record, still closed and shrunk; a conversation
+  `agy` holds nothing of — compacted as any, nothing of `agy`'s touched;
+  `summarise` only in the folder's conversation, a Stop ends it, a
+  checkpoint step marked.
+- Live, the real `agy`: two turns (a project "Heron" on Fly.io every
+  Friday, Postgres 17), then `agy`'s own summary in that conversation in
+  4.5 s — "Project: Heron / Deployment: Fly.io, every Friday / Database:
+  Postgres 17". `conversations compact --dry-run <id>` matched it;
+  `compact <id> --yes` refused, hence the order.
+- Full agent suite: 2,947 passing. Failing before this work and still:
+  `sessions.test.js` "none of it reaches a provider", `sub-swap.test.js`
+  Swap; `scheduler-queue.test.js` passes on its own (load).

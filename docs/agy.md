@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status:** D512–D516 built (the Subs card, quota, chat, AIDA's tools, pictures); D517 (compaction) to come. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
+**Status: built**, D512–D517 (the Subs card, quota, chat, AIDA's tools, pictures, compaction), 2026-12-02. Where building measured a better way than this plan, the part says **(built, D5xx)**; SUMMARIZE.md has each item as built. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -304,10 +304,10 @@ AIDA conversation (one id, one transcript)
 - **Fallback: AIDA's own compaction** from its record, as today, split into
   parts when too big (D434), when that turn fails (too long, refused,
   signed out).
-- **A is kept, and shrunk (Q2).** Once the summary is saved,
-  `agy conversations compact <A> --yes` shrinks A on disk; `agy` keeps the
-  original as a backup in its `conversations_precompact/`, and `--undo <A>`
-  restores it. A compact that fails (A still `active`, say) is logged and
+- **A is kept, and shrunk (Q2; built, D517).** Once the summary is saved,
+  `agy conversations compact --yes <A>` shrinks A on disk — the flag before
+  the id, measured — and `agy` keeps the original as a backup in its
+  `conversations_precompact/`; `--undo <A>` restores it. A compact that fails (A still `active`, say) is logged and
   left; nothing else waits on it.
 - **The compaction record's id is `kagy-<A's id>`**, the `agy` conversation
   it closed, in place of `k-<random UUID>`
@@ -325,7 +325,8 @@ AIDA conversation (one id, one transcript)
   - `k-<random>` as today when the conversation has no `agy` conversation
     (derived `trajectoryId`), and for a compaction stopped partway (D468),
     which leaves A open and to be compacted again.
-  - AIDA's fallback summary closes A too, so it is also `kagy-<A's id>`.
+  - Built (D517): AIDA's fallback summary closes A too, but its record is
+    an ordinary `k-<random>`: `kagy-` says `agy` wrote it.
 - What is seen is what AIDA shows for any conversation: the compaction line,
   `#smf1` in Memory, and the record, which says who wrote the summary. The first turn after it shows a folded **Context sent**: exactly
   what B opened with.
@@ -685,7 +686,7 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 | D514 ✔ | Chat through `agy`: the provider, `trajectoryId` adoption (3.2), models, effort, stop, tool chips, `agy`'s tools denied per 3.6; stdin input, tree kill, `agy.maxRuns`, unknown events skipped (3.9); thinking as stated, spend record, Try again, fallback and `rate_limited`, Enabled tick (3.8) | `providers/agy.js`, `sessions/store.js` (`adoptTrajectory`), `sessions/keys.js` |
 | D515 ✔ | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
 | D516 ✔ | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
-| D517 | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |
+| D517 ✔ | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |
 
 ### Tests (with the fake `agy`)
 

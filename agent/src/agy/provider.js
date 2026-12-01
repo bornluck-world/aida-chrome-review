@@ -123,7 +123,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       let plan = planTurn({
         sessionId: req.sessionId,
         trajectoryId: req.trajectoryId,
-        system: req.oneOff ? '' : req.system,
+        system: req.system ?? '',
         agentTools,
         messages,
         saved: req.oneOff ? null : readState(dir),
@@ -132,7 +132,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         // The agent is written before every run; `agy` reads its prompt only
         // when it starts a conversation, so a continued one keeps its own.
-        prepareWorkspace(dir, { system: req.oneOff ? '' : req.system ?? '', config: agentConfig, tools: agentTools, mcp: Boolean(served) });
+        prepareWorkspace(dir, { system: req.system ?? '', config: agentConfig, tools: agentTools, mcp: Boolean(served) });
         // A new conversation opened with a recap: what `agy` was given, shown
         // folded on the turn, so it can be read (D516).
         if (!plan.conversation && plan.recap) yield* contextSent(plan.message);
@@ -164,6 +164,8 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
             }
             if (s.state === 'DONE' && s.usage) addStep(sum, s.usage);
             if (s.step_type === 'error_message' && typeof s.text_delta === 'string') lastError = s.text_delta;
+            // `agy` condensing its own context (D517): marked where it happened.
+            if (s.step_type === 'checkpoint' && s.state === 'DONE') yield* checkpointMark(s.text_delta);
             continue;
           }
           if (ev.event === 'result') { result = ev.result ?? null; continue; }
@@ -201,6 +203,52 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       }
     } finally {
       await served?.close();
+      release();
+    }
+  }
+
+  function* checkpointMark(text) {
+    const jobId = `agy-${Date.now().toString(36)}-cp`;
+    const said = typeof text === 'string' && text.trim() ? text : 'agy condensed its context here.';
+    yield { type: 'tool_started', jobId, command: 'agy: checkpoint' };
+    yield { type: 'tool_finished', jobId, exitCode: 0, note: 'agy condensed its context here', output: said };
+  }
+
+  /**
+   * The compaction's summary, written by `agy` in its own conversation (D517):
+   * one more turn there, asking for the summary, with no tools of any kind.
+   * `agy` has its whole context — its own tool output included, which AIDA's
+   * record holds only in part — and right after a turn most of it is cached.
+   * Answers `{ summary, conversationId }`, or `{ error, detail }` when there
+   * is no `agy` conversation this folder holds, or the turn fails.
+   */
+  async function summarise({ sessionId = null, trajectoryId, workdir, model = null, signal, instruction }) {
+    const saved = workdir ? readState(workdir) : null;
+    if (!connected()) return { error: 'not_connected', detail: 'agy is not signed in.' };
+    if (!trajectoryId || !saved || saved.conversationId !== trajectoryId) return { error: 'no_agy_conversation', detail: 'agy holds no conversation for it.' };
+    const release = await takeSlot(agentConfig.agy?.maxRuns ?? DEFAULT_MAX_RUNS, { signal });
+    try {
+      // No MCP server and no tool of agy's own for this turn.
+      prepareWorkspace(workdir, { system: '', config: agentConfig, tools: [], mcp: false });
+      const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME,
+        '--model', model || currentModel(), '--conversation', trajectoryId];
+      let text = '';
+      let result = null;
+      let stderr = '';
+      for await (const item of streamAgy(args, { config: agentConfig, cwd: workdir, message: instruction, signal })) {
+        if (item.exit) { stderr = item.exit.stderr ?? ''; break; }
+        const ev = item.event;
+        if (ev?.event === 'step_update' && ev.step_update?.step_type === 'agent_response' && typeof ev.step_update.text_delta === 'string') text += ev.step_update.text_delta;
+        else if (ev?.event === 'result') result = ev.result;
+        else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
+      }
+      if (signal?.aborted) return { error: 'compact_stopped', detail: 'Stopped.' };
+      if (!result || result.status !== 'SUCCESS' || !text.trim()) {
+        return { error: 'agy_failed', detail: result?.error || stderr.trim().split(/\r?\n/).pop() || 'agy wrote no summary.' };
+      }
+      log.info('agy_summarised', { sessionId, chars: text.length });
+      return { summary: text.trim(), conversationId: trajectoryId };
+    } finally {
       release();
     }
   }
@@ -250,6 +298,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     },
     setModel,
     stream,
+    summarise,
     test,
   };
 }
