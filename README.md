@@ -2290,6 +2290,11 @@ subscription, and it doesn't use up Codex limits.
 - **Hover anything on a card** — a button, the dot, a line, a switch, the
   filters — and a balloon says what it does ([D391](SUMMARIZE.md#d391)). A
   model row's price and window say theirs in its own hover.
+- **Prices and windows** are OpenAI's pages, read on 2 Dec 2026: GPT-6.2
+  Astra $8 in, $0.40 cached, $40 out per 1M tokens, GPT-6.2 Sol $2 / $0.10 /
+  $10, GPT-5.6 Sol $5 / $0.50 / $30 now its promotion has ended. A model
+  OpenAI has deprecated says when it shuts down in its price's hover
+  ([D534](SUMMARIZE.md#d534)).
 - **Fast**, per key: every turn through it is sent at the `priority` service
   tier, billed at the platform's higher priority rate. Overview shows the tier
   and who pays.

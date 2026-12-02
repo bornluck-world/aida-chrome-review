@@ -530,6 +530,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D531](#d531) | The Models tabs read Subs, API, Keys, Local, Web; a key card's search hint opens above its row, at the right | 2026-12-02 |
 | [D532](#d532) | A Google key prices Gemini 4 Neon and Hydrogen, and Carbon and Argon at their 1 Dec price; each model offers the thinking rungs Google lists for it, `xhigh` on Hydrogen and Neon | 2026-12-02 |
 | [D533](#d533) | A first sign-in ticks agy's Hydrogen and Neon at xhigh and Carbon at high, Codex's 6.2 Astra, 6.1 Sol and 6 Luna, Claude's Opus, Sonnet and Haiku 5.5; Sol runs at high, Luna at max and Opus 5.5 at high unless the conversation chose a rung | 2026-12-02 |
+| [D534](#d534) | OpenAI's pricing and model pages read again: GPT-6.2 Astra and Sol added, GPT-5.6 Sol at its price after the promotion, the deprecated models dated, three picture models no longer listed left unpriced | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29554,3 +29555,39 @@ rung over the carry, a model without one still carried, a conversation's
 own), `agy-subs.test.js` (the fake `agy` lists two of the three; those two
 ticked). Related files passing (724 tests). Mutants: 10 of 10 caught, one
 after a test was added.
+
+## D534
+
+**OpenAI key prices and windows read again.** 2026-12-02.
+
+Asked: "D539 do now" (the plan's number for the checklist item "Re-read the
+two pricing pages", due before 2026-11-30, when GPT-5.6 Sol's promotional
+price ended). Google's page was read for D532.
+
+- **Prices** (`key-prices.js`, `PRICES_READ.openai` now 2026-12-02):
+  - Added `gpt-6.2-astra` ($8 / $0.40 cached / $40, writes $10 and $20;
+    long $16 / $0.80 / $60; Fast twice) and `gpt-6.2-sol` (as `gpt-6.1-sol`).
+  - `gpt-5.6-sol` at the page's price after the promotion: $5 / $0.50 /
+    $30, writes $6.25 and $12.50, long $10 / $1 / $45, Fast twice. Its
+    promotion note is gone.
+  - Deprecated models carry a note with the shutdown day from OpenAI's
+    deprecations page, shown in the price's hover: `gpt-5`, `-mini`,
+    `-nano`, `-pro`, `o3`, `o3-pro` on 11 Dec 2026; `gpt-4.1`, `-mini`,
+    `gpt-4o`, `-mini` on 14 Jan 2027; `gpt-5.1`, `gpt-5.3-codex`,
+    `gpt-5.4-nano` on 1 Apr 2027.
+  - `gpt-image-1.5`, `chatgpt-image-latest` and `gpt-image-1-mini` are off
+    the page, so they show no price rather than the old one.
+  - Every other row read the same.
+- **Windows** (`key-windows.js`, `WINDOWS_READ` now 2026-12-02): each model
+  page was read. Added `gpt-6.2-astra`, `gpt-6.2-sol` and `gpt-audio-1.5`.
+  Every GPT-6 and GPT-5.6 page now states a 922,000-token input limit.
+- Not taken: Batch, Flex and Ultrafast rates (a key turn sends none of
+  them), the specialised models (cyber, Rosalind, law, healthcare), and the
+  10% data-residency uplift (the checklist's "prices the cards don't show
+  yet").
+
+Checked: `key-prices.test.js` (the new rows, Sol after the promotion, each
+shutdown note, a snapshot's note, the three picture models unpriced),
+`key-windows.test.js` (the 922K limits, the three new rows, the read day),
+`api-keys-ui.test.js` (the card's read day). Related files passing (96
+tests). Mutants: 14 of 14 caught.

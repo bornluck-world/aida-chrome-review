@@ -23,8 +23,11 @@
  *   reroute               from a date the vendor sends the id to another model, billed as it
  */
 
-/** The day each page was read: Google's again for Gemini 4 Neon and Hydrogen (D532). */
-export const PRICES_READ = { openai: '2026-11-12', google: '2026-12-02' };
+/**
+ * The day each page was read: Google's again for Gemini 4 Neon and Hydrogen
+ * (D532), OpenAI's for GPT-6.2 and the end of GPT-5.6 Sol's promotion (D534).
+ */
+export const PRICES_READ = { openai: '2026-12-02', google: '2026-12-02' };
 
 export const PRICE_PAGES = {
   openai: 'https://developers.openai.com/api/docs/pricing',
@@ -46,18 +49,24 @@ const GPT_IMAGE_2 = {
   in: 5, cached: 1.25, imageIn: 8, imageCached: 2, out: 30, picture: true,
   note: 'Cached input rates apply only to pictures made through the Responses API.',
 };
-const GPT_IMAGE_15 = { in: 5, cached: 1.25, textOut: 10, imageIn: 8, imageCached: 2, out: 32, picture: true };
+
+// What the page says of a model OpenAI has deprecated, as its deprecations page dates it (D534).
+const SHUTS = {
+  dec11: 'Deprecated: shuts down December 11, 2026.',
+  jan14: 'Deprecated: shuts down January 14, 2027.',
+  apr1: 'Deprecated: shuts down April 1, 2027.',
+};
 
 const OPENAI = {
+  'gpt-6.2-astra': { ...r(8, 0.4, 40, 10, 20), long: r(16, 0.8, 60, 20, 40), fast: { ...r(16, 0.8, 80, 20, 40), long: r(32, 1.6, 120, 40, 80) } },
+  'gpt-6.2-sol': { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10), fast: { ...r(4, 0.2, 20, 5, 10), long: r(8, 0.4, 30, 10, 20) } },
   'gpt-6-astra': { ...r(10, 1, 50, 12.5, 25), long: r(20, 2, 75, 25, 50), fast: { ...r(20, 2, 100, 25, 50), long: r(40, 4, 150, 50, 100) } },
   'gpt-6.1-sol': { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10), fast: { ...r(4, 0.2, 20, 5, 10), long: r(8, 0.4, 30, 10, 20) } },
   'gpt-6.1-terra': { ...r(1, 0.05, 5, 1.25, 2.5), long: r(2, 0.1, 7.5, 2.5, 5), fast: { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10) } },
   'gpt-6-sol': { ...r(2, 0.2, 10, 2.5, 5), long: r(4, 0.4, 15, 5, 10), fast: { ...r(4, 0.4, 20, 5, 10), long: r(8, 0.8, 30, 10, 20) } },
   'gpt-6-luna': { ...r(0.1, 0.01, 0.5, 0.125, 0.25), long: r(0.2, 0.02, 0.75, 0.25, 0.5), fast: { ...r(0.2, 0.02, 1, 0.25, 0.5), long: r(0.4, 0.04, 1.5, 0.5, 1) } },
-  'gpt-5.6-sol': {
-    ...r(4, 0.4, 20, 5, 10), long: r(8, 0.8, 30, 10, 20), fast: { ...r(8, 0.8, 40, 10, 20), long: r(16, 1.6, 60, 20, 40) },
-    note: 'A promotional price, available until November 30, 2026; the page does not say what follows.',
-  },
+  // The promotion ended on 30 Nov 2026; this is the price the page lists after it (D534).
+  'gpt-5.6-sol': { ...r(5, 0.5, 30, 6.25, 12.5), long: r(10, 1, 45, 12.5, 25), fast: { ...r(10, 1, 60, 12.5, 25), long: r(20, 2, 90, 25, 50) } },
   'gpt-5.6-terra': { ...r(2, 0.2, 12, 2.5, 5), long: r(4, 0.4, 18, 5, 10), fast: { ...r(4, 0.4, 24, 5, 10), long: r(8, 0.8, 36, 10, 20) } },
   'gpt-5.6-luna': { ...r(0.2, 0.02, 1.2, 0.25, 0.5), long: r(0.4, 0.04, 1.8, 0.5, 1), fast: { ...r(0.4, 0.04, 2.4, 0.5, 1), long: r(0.8, 0.08, 3.6, 1, 2) } },
   'gpt-5.5': { ...r(5, 0.5, 30), long: r(10, 1, 45), fast: r(12.5, 1.25, 75) },
@@ -66,30 +75,29 @@ const OPENAI = {
   'gpt-5.4': { ...r(2.5, 0.25, 15), long: r(5, 0.5, 22.5), fast: r(5, 0.5, 30) },
   'gpt-5.4-pro': { ...r(30, null, 180), long: r(60, null, 270) },
   'gpt-5.4-mini': { ...r(0.75, 0.075, 4.5), fast: r(1.5, 0.15, 9) },
-  'gpt-5.4-nano': r(0.2, 0.02, 1.25),
-  'gpt-5.3-codex': { ...r(1.75, 0.175, 14), fast: r(3.5, 0.35, 28) },
+  'gpt-5.4-nano': { ...r(0.2, 0.02, 1.25), note: SHUTS.apr1 },
+  'gpt-5.3-codex': { ...r(1.75, 0.175, 14), fast: r(3.5, 0.35, 28), note: SHUTS.apr1 },
   'gpt-5.2': { ...r(1.75, 0.175, 14), fast: r(3.5, 0.35, 28) },
   'gpt-5.2-pro': r(21, null, 168),
-  'gpt-5.1': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20) },
-  'gpt-5': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20) },
-  'gpt-5-pro': r(15, null, 120),
-  'gpt-5-mini': { ...r(0.25, 0.025, 2), fast: r(0.45, 0.045, 3.6) },
-  'gpt-5-nano': r(0.05, 0.005, 0.4),
+  'gpt-5.1': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20), note: SHUTS.apr1 },
+  'gpt-5': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20), note: SHUTS.dec11 },
+  'gpt-5-pro': { ...r(15, null, 120), note: SHUTS.dec11 },
+  'gpt-5-mini': { ...r(0.25, 0.025, 2), fast: r(0.45, 0.045, 3.6), note: SHUTS.dec11 },
+  'gpt-5-nano': { ...r(0.05, 0.005, 0.4), note: SHUTS.dec11 },
   'gpt-5-search-api': r(1.25, 0.125, 10),
-  'gpt-4.1': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14) },
-  'gpt-4.1-mini': { ...r(0.4, 0.1, 1.6), fast: r(0.7, 0.175, 2.8) },
-  'gpt-4o': { ...r(2.5, 1.25, 10), fast: r(4.25, 2.125, 17) },
-  'gpt-4o-mini': { ...r(0.15, 0.075, 0.6), fast: r(0.25, 0.125, 1) },
-  'o3': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14) },
-  'o3-pro': r(20, null, 80),
+  'gpt-4.1': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14), note: SHUTS.jan14 },
+  'gpt-4.1-mini': { ...r(0.4, 0.1, 1.6), fast: r(0.7, 0.175, 2.8), note: SHUTS.jan14 },
+  'gpt-4o': { ...r(2.5, 1.25, 10), fast: r(4.25, 2.125, 17), note: SHUTS.jan14 },
+  'gpt-4o-mini': { ...r(0.15, 0.075, 0.6), fast: r(0.25, 0.125, 1), note: SHUTS.jan14 },
+  'o3': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14), note: SHUTS.dec11 },
+  'o3-pro': { ...r(20, null, 80), note: SHUTS.dec11 },
   'gpt-image-2.6-sunburst': GPT_IMAGE_2,
   'gpt-image-2.6-flare': GPT_IMAGE_2,
   'gpt-image-2.5-sunburst': GPT_IMAGE_2,
   'gpt-image-2.5-flare': GPT_IMAGE_2,
   'gpt-image-2': GPT_IMAGE_2,
-  'gpt-image-1.5': GPT_IMAGE_15,
-  'chatgpt-image-latest': GPT_IMAGE_15,
-  'gpt-image-1-mini': { in: 2, cached: 0.2, imageIn: 2.5, imageCached: 0.25, out: 8, picture: true },
+  // gpt-image-1.5, chatgpt-image-latest and gpt-image-1-mini are off the page
+  // since D534, so they show no price rather than an old one.
 };
 
 // Carbon and Argon at the price that took over on 1 Dec 2026; Neon and

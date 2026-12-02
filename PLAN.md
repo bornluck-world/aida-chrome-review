@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenAI key prices read again, D534 — 2026-12-02
+
+Asked 2026-12-02 to re-read OpenAI's pricing and model pages, which were due
+by 30 Nov. Built: [D534](SUMMARIZE.md#d534). The checklist's other easy
+items that need no live check were dropped or kept on the user's word.
+
 ### Models tabs and the key search hint, D531 — 2026-12-02
 
 Asked 2026-12-02: the Models tabs in the order Subs, API, Keys, Local, Web,

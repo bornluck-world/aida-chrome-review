@@ -19,6 +19,12 @@ const KEY = ['sk', 'proj', 'windowtest'.repeat(3)].join('-');
 test('an OpenAI model\'s window is its page\'s, by the id it prints or a dated snapshot of it', () => {
   assert.deepEqual(openaiWindow('gpt-5.5'), { context: 1_050_000, output: 128_000 });
   assert.deepEqual(openaiWindow('gpt-6-astra'), { context: 1_050_000, output: 128_000, input: 922_000 });
+  // Read again on 2 Dec 2026 (D534): GPT-6.2 added, a 922K input limit on every GPT-6 and GPT-5.6.
+  for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
+    assert.deepEqual(openaiWindow(id), { context: 1_050_000, output: 128_000, input: 922_000 }, id);
+  }
+  assert.deepEqual(openaiWindow('gpt-audio-1.5'), { context: 128_000, output: 16_384 });
+  assert.equal(WINDOWS_READ, '2026-12-02');
   assert.deepEqual(openaiWindow('gpt-5.4-mini-2026-03-17'), { context: 400_000, output: 128_000, input: 272_000 });
   assert.deepEqual(openaiWindow('gpt-5-pro'), { context: 400_000, output: 272_000 });
   assert.equal(openaiWindow('gpt-5.4-2026-03-05').context, 1_050_000, 'gpt-5.4, not gpt-5.4-mini');

@@ -73,7 +73,7 @@ test('Gemini 4 as the page lists it on 2 Dec 2026: Carbon and Argon at the new p
   assert.deepEqual(row('gemini-4-neon'), [3, 0.15, 15, 5.4, 0.27, 27, false, 'Implicit caching only.', null]);
   assert.deepEqual(row('gemini-4-hydrogen'), [1.5, 0.075, 7.5, 2.7, 0.135, 13.5, true, 'Implicit caching only.', null]);
   assert.equal(modelPrice('google', 'gemini-4-hydrogen-xhigh', at('2026-12-02')), null, 'only the id the page prints');
-  assert.deepEqual(PRICES_READ, { openai: '2026-11-12', google: '2026-12-02' }, 'each page with the day it was read');
+  assert.deepEqual(PRICES_READ, { openai: '2026-12-02', google: '2026-12-02' }, 'each page with the day it was read');
 });
 
 test('a rerouted id is priced as the model it runs on from that day, and says so', () => {
@@ -133,4 +133,26 @@ test('a key\'s models carry their price, and the key says where prices came from
   const google = publicKey({ id: 'google-x', label: 'G', vendor: 'google', key: 'k', models: [{ id: 'gemini-4-argon' }] }, at('2026-12-01'));
   assert.equal(google.models[0].price.in, 4, 'priced on the day it is shown');
   assert.equal(google.prices.page, PRICE_PAGES.google);
+});
+
+test('OpenAI as the page lists it on 2 Dec 2026: GPT-6.2 added, GPT-5.6 Sol after its promotion, the deprecated dated, the old picture models off (D534)', () => {
+  const astra = modelPrice('openai', 'gpt-6.2-astra', at('2026-12-02'));
+  assert.deepEqual([astra.in, astra.cached, astra.out, astra.write30, astra.write12h], [8, 0.4, 40, 10, 20]);
+  assert.deepEqual(astra.long, { above: 272_000, in: 16, cached: 0.8, out: 60, write30: 20, write12h: 40 });
+  assert.deepEqual(astra.fast.long, { above: 272_000, in: 32, cached: 1.6, out: 120, write30: 40, write12h: 80 });
+  assert.deepEqual([astra.fast.in, astra.fast.cached, astra.fast.out], [16, 0.8, 80]);
+  const sol = modelPrice('openai', 'gpt-6.2-sol', at('2026-12-02'));
+  assert.deepEqual([sol.in, sol.cached, sol.out, sol.long.in, sol.fast.out, sol.fast.long.out], [2, 0.1, 10, 4, 20, 30]);
+  const old = modelPrice('openai', 'gpt-5.6-sol', at('2026-12-02'));
+  assert.deepEqual([old.in, old.cached, old.out, old.write30, old.write12h], [5, 0.5, 30, 6.25, 12.5]);
+  assert.deepEqual([old.long.in, old.long.cached, old.long.out, old.fast.in, old.fast.out, old.fast.long.out], [10, 1, 45, 10, 60, 90]);
+  assert.equal(old.note, undefined, 'no promotion said any more');
+  const shuts = (id) => modelPrice('openai', id, at('2026-12-02')).note;
+  for (const id of ids('gpt-5 gpt-5-mini gpt-5-nano gpt-5-pro o3 o3-pro')) assert.equal(shuts(id), 'Deprecated: shuts down December 11, 2026.', id);
+  for (const id of ids('gpt-4.1 gpt-4.1-mini gpt-4o gpt-4o-mini')) assert.equal(shuts(id), 'Deprecated: shuts down January 14, 2027.', id);
+  for (const id of ids('gpt-5.1 gpt-5.3-codex gpt-5.4-nano')) assert.equal(shuts(id), 'Deprecated: shuts down April 1, 2027.', id);
+  assert.equal(shuts('gpt-5-2025-08-07'), 'Deprecated: shuts down December 11, 2026.', 'a snapshot says it too');
+  for (const id of ids('gpt-5.4 gpt-5.5 gpt-6.1-sol gpt-5.2')) assert.equal(shuts(id), undefined, id);
+  for (const id of ids('gpt-image-1.5 chatgpt-image-latest gpt-image-1-mini')) assert.equal(modelPrice('openai', id, at('2026-12-02')), null, id);
+  assert.equal(modelPrice('openai', 'gpt-image-2', at('2026-12-02')).out, 30);
 });

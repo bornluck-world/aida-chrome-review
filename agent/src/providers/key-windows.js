@@ -18,20 +18,23 @@
  *   input     the most a request may be, where the page states one below the window
  */
 
-export const WINDOWS_READ = '2026-11-12';
+/** Read again on 2 Dec 2026 (D534): each page states a 922K input limit on GPT-5.6 and GPT-6. */
+export const WINDOWS_READ = '2026-12-02';
 export const WINDOWS_PAGE = 'https://developers.openai.com/api/docs/models';
 
 const w = (context, output, input = null) => ({ context, output, ...(input ? { input } : {}) });
 
 const OPENAI_WINDOWS = {
+  'gpt-6.2-astra': w(1_050_000, 128_000, 922_000),
+  'gpt-6.2-sol': w(1_050_000, 128_000, 922_000),
   'gpt-6-astra': w(1_050_000, 128_000, 922_000),
-  'gpt-6.1-sol': w(1_050_000, 128_000),
-  'gpt-6.1-terra': w(1_050_000, 128_000),
-  'gpt-6-sol': w(1_050_000, 128_000),
-  'gpt-6-luna': w(1_050_000, 128_000),
-  'gpt-5.6-sol': w(1_050_000, 128_000),
-  'gpt-5.6-terra': w(1_050_000, 128_000),
-  'gpt-5.6-luna': w(1_050_000, 128_000),
+  'gpt-6.1-sol': w(1_050_000, 128_000, 922_000),
+  'gpt-6.1-terra': w(1_050_000, 128_000, 922_000),
+  'gpt-6-sol': w(1_050_000, 128_000, 922_000),
+  'gpt-6-luna': w(1_050_000, 128_000, 922_000),
+  'gpt-5.6-sol': w(1_050_000, 128_000, 922_000),
+  'gpt-5.6-terra': w(1_050_000, 128_000, 922_000),
+  'gpt-5.6-luna': w(1_050_000, 128_000, 922_000),
   'gpt-5.5': w(1_050_000, 128_000),
   'gpt-5.5-pro': w(1_050_000, 128_000),
   'chat-latest': w(400_000, 128_000, 272_000),
@@ -59,6 +62,7 @@ const OPENAI_WINDOWS = {
   'gpt-realtime-mini': w(32_000, 4_096),
   'gpt-audio': w(128_000, 16_384),
   'gpt-audio-mini': w(128_000, 16_384),
+  'gpt-audio-1.5': w(128_000, 16_384),
 };
 
 export const WINDOW_TABLE = OPENAI_WINDOWS;

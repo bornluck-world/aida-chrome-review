@@ -469,9 +469,9 @@ test('a priced model says what it costs under its id, the Fast price while Fast 
   assert.match(title, /^Standard: input \$5\.00, cached \$0\.50, output \$30\.00 per 1M tokens$/m);
   assert.match(title, /^Above 272K input tokens: input \$10\.00, cached \$1\.00, output \$45\.00/m);
   assert.match(title, /^Fast: input \$12\.50, cached \$1\.25, output \$75\.00/m);
-  assert.match(title, /From https:\/\/developers\.openai\.com\/api\/docs\/pricing, read 12 Nov 2026\.$/);
+  assert.match(title, /From https:\/\/developers\.openai\.com\/api\/docs\/pricing, read 2 Dec 2026\.$/);
   const source = card.find((n) => n.className === 'key-checked key-prices');
-  assert.equal(source.textContent, 'Prices from OpenAI’s pricing page, read 12 Nov 2026 · 3 of 4 models priced');
+  assert.equal(source.textContent, 'Prices from OpenAI’s pricing page, read 2 Dec 2026 · 3 of 4 models priced');
   assert.equal(source.find((n) => n.tag === 'a').href, 'https://developers.openai.com/api/docs/pricing');
   assert.equal(source.dataset.tone, undefined, 'fresh prices are not flagged');
 
