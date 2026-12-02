@@ -1711,21 +1711,23 @@ test('a turn that produced nothing still ships one block', async (t) => {
 // ---------------------------------------------------------------------------
 // Sub defaults, and the two surfaces that read them.
 
-test('codex defaults to luna at max effort, and claude to opus-5 at high', async () => {
+test('a first sign-in ticks agy\'s, codex\'s and claude\'s defaults, at their rungs (D533)', async () => {
   const { CODEX_MODELS } = await import('../src/subs/codex/constants.js');
   const { CLAUDE_MODELS } = await import('../src/subs/claude/constants.js');
   const subs = createSubs();
   const byId = Object.fromEntries(subs.list().map((s) => [s.id, s]));
 
-  assert.deepEqual(subs.get('codex').defaultModels, ['gpt-5.6-luna']);
+  assert.deepEqual(subs.get('agy').defaultModels, ['gemini-4-hydrogen-xhigh', 'gemini-4-neon-xhigh', 'gemini-4-carbon-high']);
+  assert.deepEqual(subs.get('codex').defaultModels, ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-luna']);
   assert.equal(subs.get('codex').defaultEffort, 'max');
-  assert.deepEqual(subs.get('claude').defaultModels, ['claude-opus-5']);
+  assert.deepEqual(subs.get('claude').defaultModels, ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
   assert.equal(subs.get('claude').defaultEffort, 'high');
 
-  // Both ids are real, or a fresh sign-in ticks nothing and falls back to the
-  // whole list — which looks like the default never applied.
-  assert.ok(CODEX_MODELS.some((m) => m.id === 'gpt-5.6-luna'), 'luna is a model codex has');
-  assert.ok(CLAUDE_MODELS.some((m) => m.id === 'claude-opus-5'), 'opus-5 is a model claude has');
+  // Ids the hand-kept lists have, or a fresh sign-in against them ticks
+  // nothing and falls back to the whole list. gpt-6.2-astra and the 5.5s are
+  // newer than those lists, so only what the backend serves is ticked.
+  assert.ok(CODEX_MODELS.some((m) => m.id === 'gpt-6.1-sol') && CODEX_MODELS.some((m) => m.id === 'gpt-6-luna'));
+  assert.ok(CLAUDE_MODELS.length > 0);
 
   // The rungs each subscription publishes, which is what a surface draws.
   assert.deepEqual(byId.antigravity.efforts, ['none'], 'antigravity has no effort field to set');
@@ -2859,4 +2861,34 @@ test('claude asks for prompt caching, leaves a full set of breakpoints alone, an
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('a model\'s own rung (D533): ahead of the account\'s, behind the conversation\'s and a configured one, said per ticked model', async (t) => {
+  const { setSubEffort } = await import('../src/subs/store.js');
+  const codexCfg = signedInCodex(t);
+  const home = codexCfg.config.home;
+  setSubModels('codex', ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-luna'], { home });
+  setSubEffort('codex', 'low', { home, fallback: 'max' });
+  const codex = createCodexProvider(codexCfg);
+  assert.equal(codex.describe({ model: 'gpt-6.1-sol' }).effort, 'high', 'sol at its own');
+  assert.equal(codex.describe({ model: 'gpt-6-luna' }).effort, 'max', 'luna at its own');
+  assert.equal(codex.describe({ model: 'gpt-6.2-astra' }).effort, 'low', 'astra at the account\'s');
+  assert.equal(codex.describe({ model: 'gpt-6.1-sol', effort: 'medium' }).effort, 'medium', 'the conversation\'s wins');
+  assert.deepEqual(codex.options.byModel, {
+    'gpt-6.1-sol': { efforts: codex.options.efforts, effort: 'high' },
+    'gpt-6-luna': { efforts: codex.options.efforts, effort: 'max' },
+  });
+  assert.equal(codex.options.effort, 'low');
+  const pinned = createCodexProvider({ config: { home, effort: 'medium' } });
+  assert.equal(pinned.describe({ model: 'gpt-6-luna' }).effort, 'medium', 'a configured rung is the provider\'s choice');
+  assert.equal(pinned.options.byModel['gpt-6-luna'].effort, 'medium', 'and the control says what a turn sends');
+
+  const claudeCfg = signedInClaude(t);
+  setSubModels('claude', ['claude-opus-5-5', 'claude-sonnet-5-5'], { home: claudeCfg.config.home });
+  setSubEffort('claude', 'medium', { home: claudeCfg.config.home, fallback: 'high' });
+  const claude = createClaudeSubProvider(claudeCfg);
+  assert.equal(claude.describe({ model: 'claude-opus-5-5' }).effort, 'high');
+  assert.equal(claude.describe({ model: 'claude-sonnet-5-5' }).effort, 'medium');
+  assert.deepEqual(Object.keys(claude.options.byModel), ['claude-opus-5-5']);
+  assert.equal(claude.options.byModel['claude-opus-5-5'].effort, 'high');
 });

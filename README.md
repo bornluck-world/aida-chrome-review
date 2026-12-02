@@ -2611,6 +2611,18 @@ sent, so the catalog follows it.
 Opening a subscription's card and both **Refresh** buttons ask the backend for
 its current model list, and save it to `.aida/subs/<id>.json`.
 
+- **Ticked at a first sign-in** ([D533](SUMMARIZE.md#d533)): agy
+  `gemini-4-hydrogen-xhigh`, `gemini-4-neon-xhigh`, `gemini-4-carbon-high`;
+  Codex `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-luna`; Claude
+  `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`. Only those the
+  account serves; when it serves none of them, every model is ticked. An
+  account that has already ticked keeps its own.
+- **A model's own effort** ([D533](SUMMARIZE.md#d533)): `gpt-6.1-sol` runs at
+  high, `gpt-6-luna` at max and `claude-opus-5-5` at high when the
+  conversation has chosen no rung; the other models run at the account's
+  (Codex max, Claude high). The Chat effort control shows it, and picking one
+  of these models shows its rung rather than keeping the one you had.
+
 - **The backend decides.** A model it has added appears, marked **new**, and
   stays unticked until you tick it for the Chat picker. A model it has retired
   is removed, and unticked if it was ticked. Each listed model's context,

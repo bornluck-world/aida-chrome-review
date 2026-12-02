@@ -163,12 +163,12 @@ test("the Subs card: agy is one sign-in, Connect finds it or says where to make 
   const now = await card();
   assert.equal(now.connected, true);
   assert.equal(now.email, 'someone@example.com');
-  assert.deepEqual(subSelection('agy', { home }), ['gemini-4-hydrogen-medium'], "the descriptor's default ticked on a first sign-in");
+  assert.deepEqual(subSelection('agy', { home }), ['gemini-4-hydrogen-xhigh', 'gemini-4-carbon-high'], "the descriptor's defaults agy serves, ticked on a first sign-in (D533)");
 
   saveSub('antigravity', { refreshToken: 'r', limits: { 'gemini-4-neon-high': { contextTokens: 1048576, maxOutputTokens: 262144 } } }, { home });
   const models = await (await agent.fetch('/subs/agy/models', { headers: auth })).json();
-  assert.deepEqual(models.models, ['gemini-4-neon-high', 'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'claude-opus-5-5-low']);
-  assert.deepEqual(models.selected, ['gemini-4-hydrogen-medium']);
+  assert.deepEqual(models.models, ['gemini-4-neon-high', 'gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'claude-opus-5-5-low', 'gemini-4-hydrogen-xhigh', 'gemini-4-carbon-high']);
+  assert.deepEqual(models.selected, ['gemini-4-hydrogen-xhigh', 'gemini-4-carbon-high']);
   assert.deepEqual(models.limits['gemini-4-neon-high'], { contextTokens: 1048576, maxOutputTokens: 262144 });
   assert.equal(models.source, 'backend');
 

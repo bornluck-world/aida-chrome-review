@@ -99,3 +99,27 @@ test('Cancel draws the rung in force again', () => {
   assert.equal(p.effort.value, 'medium');
   assert.equal(p.api.applied, 'medium');
 });
+
+test('a subscription model with a rung of its own takes it over the one carried, and shows it when none was chosen (D533)', () => {
+  const own = [
+    { name: 'codex', type: 'codex', options: { efforts: ['none', 'low', 'medium', 'high', 'max'], effort: 'max', byModel: { 'gpt-6.1-sol': { efforts: ['none', 'low', 'medium', 'high', 'max'], effort: 'high' } } } },
+  ];
+  const session = { provider: 'codex', model: 'gpt-x', effort: 'low' };
+  const p = picker({ choice: 'codex::gpt-x', session });
+  p.api.renderChatEffort(own);
+  assert.equal(p.effort.value, 'low');
+  p.model.fixed = 'codex::gpt-6.1-sol';
+  p.api.renderChatEffort(own, { carry: p.api.shownEffort() });
+  assert.equal(p.effort.value, 'high', 'the model\'s own, not the low carried');
+  p.model.fixed = 'codex::gpt-y';
+  p.api.renderChatEffort(own, { carry: p.api.shownEffort() });
+  assert.equal(p.effort.value, 'high', 'a model without one keeps the carry, as D369');
+
+  // A conversation that chose none on it is shown the model's own; one that chose is shown its own.
+  const fresh = picker({ choice: 'codex::gpt-6.1-sol', session: { provider: 'codex', model: 'gpt-6.1-sol', effort: null } });
+  fresh.api.renderChatEffort(own);
+  assert.equal(fresh.effort.value, 'high');
+  const chose = picker({ choice: 'codex::gpt-6.1-sol', session: { provider: 'codex', model: 'gpt-6.1-sol', effort: 'medium' } });
+  chose.api.renderChatEffort(own);
+  assert.equal(chose.effort.value, 'medium');
+});

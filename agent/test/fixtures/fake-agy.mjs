@@ -27,6 +27,9 @@ const MODELS = state.models ?? [
   ['gemini-4-hydrogen-low', 'Gemini 4 Hydrogen (Low)'],
   ['gemini-4-hydrogen-medium', 'Gemini 4 Hydrogen (Medium)'],
   ['claude-opus-5-5-low', 'Claude Opus 5.5 (Low)'],
+  // Two of the default ticks (D533); Neon at xhigh is left out on purpose.
+  ['gemini-4-hydrogen-xhigh', 'Gemini 4 Hydrogen (XHigh)'],
+  ['gemini-4-carbon-high', 'Gemini 4 Carbon (High)'],
 ];
 
 function signedOut() {

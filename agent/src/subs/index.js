@@ -40,7 +40,7 @@ const DESCRIPTORS = [
     singleAccount: true,
     auth: agyAuth,
     api: agyApi,
-    defaultModels: ['gemini-4-hydrogen-medium'],
+    defaultModels: ['gemini-4-hydrogen-xhigh', 'gemini-4-neon-xhigh', 'gemini-4-carbon-high'],
     // The effort is in the model's id (`-low`, `-high`), as on Antigravity.
     defaultEffort: ANTIGRAVITY_EFFORT,
     efforts: ANTIGRAVITY_EFFORTS,
@@ -51,7 +51,8 @@ const DESCRIPTORS = [
     built: true,
     auth: codexAuth,
     api: codexApi,
-    defaultModels: ['gpt-5.6-luna'],
+    // Ticked at a first sign-in (D533), each one the account serves.
+    defaultModels: ['gpt-6.2-astra', 'gpt-6.1-sol', 'gpt-6-luna'],
     defaultEffort: CODEX_EFFORT,
     efforts: CODEX_EFFORTS,
   },
@@ -61,7 +62,7 @@ const DESCRIPTORS = [
     built: true,
     auth: claudeAuth,
     api: claudeApi,
-    defaultModels: ['claude-opus-5'],
+    defaultModels: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
     defaultEffort: CLAUDE_EFFORT,
     efforts: CLAUDE_EFFORTS,
   },

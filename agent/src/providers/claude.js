@@ -1,7 +1,7 @@
 import { subUserAgent } from '../subs/user-agent.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/claude/auth.js';
-import { DEFAULT_EFFORT, EFFORTS } from '../subs/claude/constants.js';
+import { DEFAULT_EFFORT, EFFORTS, MODEL_EFFORTS } from '../subs/claude/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import {
@@ -222,9 +222,11 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? 'claude-haiku-4-5-20251001';
   }
 
-  function currentEffort() {
-    return config.effort ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
+  /** The provider's configured rung, then the model's own (D533), then the account's. */
+  function currentEffort(model = null) {
+    return config.effort ?? modelEffort(model) ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
+  const modelEffort = (model) => (model && Object.hasOwn(MODEL_EFFORTS, model) ? MODEL_EFFORTS[model] : null);
 
   const limitsFor = (model) => subLimits(account, model, storeOpts) ?? {};
   const limitsNow = () => limitsFor(currentModel());
@@ -259,9 +261,9 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
    * `budget_tokens` instead.
    */
   function describe({ maxTokens = null, effort: reqEffort = null, model: forModel = null, thinkingBudget = null, temperature = undefined, cacheTtl = null } = {}) {
-    const effort = reqEffort ?? currentEffort();
-    const rung = effort && effort !== 'none' ? effort : null;
     const id = forModel || currentModel();
+    const effort = reqEffort ?? currentEffort(id);
+    const rung = effort && effort !== 'none' ? effort : null;
     // The named model's own ceiling, not whichever model the provider happens
     // to be pointed at — the distinction [D188](../../../SUMMARIZE.md#d188)
     // drew on the adapter next door.
@@ -814,7 +816,12 @@ export function createClaudeSubProvider({ name = SUB_ID, config = {} } = {}) {
     // `cacheTtls`: the cache lengths a conversation can pick for this
     // subscription, which is where the panel offers the 5m / 1h switch (D306);
     // `cacheTtlModels`, the models it is offered on (D326).
-    get options() { return { efforts: EFFORTS, effort: currentEffort(), cacheTtls: CACHE_TTLS, cacheTtlModels: CACHE_TTL_MODELS }; },
+    get options() {
+      // A ticked model with a rung of its own says it (D533).
+      const byModel = Object.fromEntries(offered().filter((id) => modelEffort(id))
+        .map((id) => [id, { efforts: EFFORTS, effort: currentEffort(id) }]));
+      return { efforts: EFFORTS, effort: currentEffort(), ...(Object.keys(byModel).length ? { byModel } : {}), cacheTtls: CACHE_TTLS, cacheTtlModels: CACHE_TTL_MODELS };
+    },
     describe,
     wireSystem,
     stream,

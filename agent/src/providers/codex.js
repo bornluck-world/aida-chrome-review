@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { subUserAgent } from '../subs/user-agent.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
-import { DEFAULT_EFFORT, EFFORTS } from '../subs/codex/constants.js';
+import { DEFAULT_EFFORT, EFFORTS, MODEL_EFFORTS } from '../subs/codex/constants.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
@@ -146,10 +146,16 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return list[0] ?? (platform ? 'gpt-5.5' : 'gpt-5.6-turbo');
   }
 
-  function currentEffort() {
+  /**
+   * The rung a turn that chose none runs at: the provider's configured one,
+   * then the model's own on the subscription (D533), then the account's. A
+   * key is billed by the token and keeps its single default.
+   */
+  function currentEffort(model = null) {
     if (platform) return config.effort ?? DEFAULT_EFFORT;
-    return config.effort ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
+    return config.effort ?? modelEffort(model) ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
+  const modelEffort = (model) => (!platform && model && Object.hasOwn(MODEL_EFFORTS, model) ? MODEL_EFFORTS[model] : null);
 
   const limitsNow = () => (platform ? {} : subLimits(account, currentModel(), storeOpts) ?? {});
 
@@ -187,7 +193,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     if (!platform && !viaKey && model === 'gpt-5.6-turbo') {
       model = offered().find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
     }
-    const effort = reqEffort ?? currentEffort();
+    const effort = reqEffort ?? currentEffort(forModel || currentModel());
     const rung = effort && effort !== 'none' ? effort : null;
     return {
       model,
@@ -1197,9 +1203,14 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // `fastModels`: the ticked models the backend offers at its faster tier,
     // which is where the panel offers the Fast switch (D277).
     get options() {
+      // A ticked model with a rung of its own says it (D533), so the Chat
+      // control shows what a turn on it would send.
+      const byModel = Object.fromEntries(offered().filter((id) => modelEffort(id))
+        .map((id) => [id, { efforts: EFFORTS, effort: currentEffort(id) }]));
       return {
         efforts: EFFORTS,
         effort: currentEffort(),
+        ...(Object.keys(byModel).length ? { byModel } : {}),
         // A key's Fast is its own switch on Model → Keys, not the Chat
         // dropdown, so it offers none here (D379).
         fastModels: platform ? [] : offered().filter((id) => subLimits(account, id, storeOpts)?.fast === true),

@@ -529,6 +529,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D530](#d530) | Models → Subs lists agy, Codex, Claude first, then the two switched-off Antigravity subscriptions (IDE, CLI) | 2026-12-02 |
 | [D531](#d531) | The Models tabs read Subs, API, Keys, Local, Web; a key card's search hint opens above its row, at the right | 2026-12-02 |
 | [D532](#d532) | A Google key prices Gemini 4 Neon and Hydrogen, and Carbon and Argon at their 1 Dec price; each model offers the thinking rungs Google lists for it, `xhigh` on Hydrogen and Neon | 2026-12-02 |
+| [D533](#d533) | A first sign-in ticks agy's Hydrogen and Neon at xhigh and Carbon at high, Codex's 6.2 Astra, 6.1 Sol and 6 Luna, Claude's Opus, Sonnet and Haiku 5.5; Sol runs at high, Luna at max and Opus 5.5 at high unless the conversation chose a rung | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29521,3 +29522,35 @@ Hydrogen and Neon, none on Carbon or for 3.8 Flash's minimal; the refused
 level on 3.6 Flash), `api-keys-ui.test.js`. Related files passing (139
 tests). Mutants: 9 of 9 caught. Not sent to Google: `XHIGH` is unproven
 until a turn on Hydrogen or Neon at xhigh.
+
+## D533
+
+**Subs: default ticks, and a rung per model.** 2026-12-02.
+
+Asked: "models -> subs default tick — agy: hydrogen-xhigh, neon-xhigh,
+carbon-high; codex: 6.2 astra, 6.1 sol high, 6 luna max; claude: opus 5.5
+high, sonnet 5.5, haiku 5.5".
+
+- **Ticks** (`defaultModels`, subs/index.js), seeded by
+  `ensureDefaultSelection` on an account that has never ticked: those the
+  account serves, or all when it serves none, as before. Accounts already
+  ticked keep theirs (asked whether to reset them; no answer, so not done).
+- **A rung per model** (`MODEL_EFFORTS` in codex/ and claude/constants.js):
+  `gpt-6.1-sol` high, `gpt-6-luna` max, `claude-opus-5-5` high. An account
+  had one rung (`subEffort`); a turn that chose none now runs at, in order:
+  the provider's configured `effort`, the model's own, the account's. A
+  Codex key (`platform`) is unchanged. `options.byModel` names each ticked
+  model with one, at the rung a turn would send, so the panel's
+  `effortOptionsFor` shows it and marks it `own`.
+- **D369's carry:** switching model keeps the rung on show, except onto a
+  subscription model with a rung of its own, which shows that one.
+- Not done: the hand-kept fallback lists (`CODEX_MODELS`, `CLAUDE_MODELS`)
+  do not have `gpt-6.2-astra` or the 5.5s; a sign-in whose backend list
+  fails ticks only what the fallback has.
+
+Checked: `subs-codex-claude.test.js` (the defaults; the rung order on Codex
+and Claude, `byModel`, a configured rung), `effort-carry.test.js` (the own
+rung over the carry, a model without one still carried, a conversation's
+own), `agy-subs.test.js` (the fake `agy` lists two of the three; those two
+ticked). Related files passing (724 tests). Mutants: 10 of 10 caught, one
+after a test was added.

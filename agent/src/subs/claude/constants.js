@@ -22,6 +22,9 @@ export const CLAUDE = {
 export const DEFAULT_EFFORT = 'high';
 export const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
+/** A model's own rung (D533): ahead of the account's, behind the conversation's. */
+export const MODEL_EFFORTS = { 'claude-opus-5-5': 'high' };
+
 export const CLAUDE_MODELS = [
   { id: 'claude-haiku-4-5-20251001', maxTokens: 200000, maxOutputTokens: 64000 },
   { id: 'claude-sonnet-4-6', maxTokens: 1000000, maxOutputTokens: 128000 },

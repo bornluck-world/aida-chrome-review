@@ -12594,10 +12594,14 @@ function effortOptionsFor(providers, provider, model) {
 
   if (SUB_TYPES.has(item.type)) {
     const efforts = item.options?.efforts?.length ? item.options.efforts : ['none'];
+    // A model with a rung of its own (D533) shows it, and says so: it is the
+    // one a turn on that model sends when the conversation chose none.
+    const own = item.options?.byModel?.[model]?.effort ?? null;
     return {
       efforts,
-      effort: item.options?.effort ?? efforts[0],
+      effort: own ?? item.options?.effort ?? efforts[0],
       disabled: efforts.length < 2,
+      ...(own ? { own: true } : {}),
     };
   }
 
@@ -12619,7 +12623,7 @@ function shownEffort() {
  * `carry` is the rung on show before the model was changed (D369): kept when
  * the new model offers it, so switching model no longer resets the rung to
  * the new model's default. A rung the new model lacks falls back to that
- * default. Not the rung in force, so `appliedEffort` is left alone: Apply
+ * default, and so does a subscription model with a rung of its own (D533). Not the rung in force, so `appliedEffort` is left alone: Apply
  * still sees what changed.
  */
 function renderChatEffort(providers, { carry = null } = {}) {
@@ -12647,7 +12651,8 @@ function renderChatEffort(providers, { carry = null } = {}) {
   // rung chosen, which is held until then (D471).
   const held = heldRun();
   const run = held && session.provider === provider && session.model === model ? held : null;
-  const effort = carry && efforts.includes(carry)
+  // A model with a rung of its own (D533) takes it over the one carried.
+  const effort = carry && efforts.includes(carry) && !offered.own
     ? carry
     : (session?.effort && session.provider === provider && session.model === model
       ? session.effort

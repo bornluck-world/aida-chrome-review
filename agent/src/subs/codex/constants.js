@@ -21,6 +21,12 @@ export const DEFAULT_EFFORT = 'max';
 export const EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 /**
+ * A model's own rung (D533), for a conversation that chose none: ahead of the
+ * account's, behind the conversation's. A model not named takes the account's.
+ */
+export const MODEL_EFFORTS = { 'gpt-6.1-sol': 'high', 'gpt-6-luna': 'max' };
+
+/**
  * The list `fetchModels` falls back on when the backend has never answered
  * (D314): the backend's own catalog as it last stood, copied by hand. Every
  * one 272k of context and 128k out, as the backend states them.
