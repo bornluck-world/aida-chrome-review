@@ -428,6 +428,155 @@
   }
   tabsEl.addEventListener('scroll', hideBalloon, { passive: true });
 
+  /* ---------- the remote clipboard, at the bottom (D555) ---------- */
+  /*
+   * The screencast sends Ctrl+C and Ctrl+V to the app as key presses, so they
+   * copy to and paste from the clipboard of the PC the app runs on. The box
+   * shows that clipboard's text, and what is typed or pasted into it is set
+   * there, so Ctrl+V in the app pastes it. Text only.
+   *
+   * The box is yours while you edit it: a reading never replaces text not
+   * yet sent, nor the box while it has focus (but for the one when it gets
+   * it). An edit is sent a moment after typing stops, and at once when the
+   * box loses focus, which is what clicking into the app does before Ctrl+V.
+   */
+  const CLIP_POLL_MS = 3_000;
+  const CLIP_SEND_MS = 400;
+  const clipBox = $('clip');
+  const clipState = $('clipState');
+  const clipCopy = $('clipCopy');
+  const bridge = { dirty: false, sending: null, timer: null, off: false };
+
+  function clipSay(text, tone = '') {
+    clipState.textContent = text;
+    clipState.title = text;
+    clipState.dataset.tone = tone;
+  }
+
+  /** The agent's answer: `{ ok, status, body }`, never throws. */
+  async function clipCall(method, body, query = '') {
+    try {
+      const res = await fetch(`/electron/${port}/clipboard${query}`, {
+        method,
+        headers: { 'x-aida-csrf': BOOT.csrf ?? '', ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        cache: 'no-store',
+      });
+      return { ok: res.ok, status: res.status, body: await res.json().catch(() => ({})) };
+    } catch {
+      return { ok: false, status: 0, body: { detail: 'the agent did not answer' } };
+    }
+  }
+
+  function clipRefused(got) {
+    if (got.status === 501) {
+      bridge.off = true;
+      clipBox.disabled = true;
+      clipBox.placeholder = 'The clipboard of that PC cannot be reached from here.';
+      clipSay('Not supported on that PC', 'bad');
+    } else if (got.status === 401) {
+      clipSay('Signed out: reload the page', 'bad');
+    } else {
+      clipSay(got.body?.detail ?? got.body?.error ?? `HTTP ${got.status}`, 'bad');
+    }
+  }
+
+  async function readClip({ fresh = false, evenFocused = false } = {}) {
+    if (bridge.off || document.hidden || bridge.dirty) return;
+    if (!evenFocused && document.activeElement === clipBox) return;
+    const got = await clipCall('GET', null, fresh ? '?fresh=1' : '');
+    if (!got.ok) { clipRefused(got); return; }
+    // Typed into meanwhile: the edit wins.
+    if (bridge.dirty) return;
+    const text = typeof got.body.text === 'string' ? got.body.text : '';
+    clipBox.placeholder = got.body.tooLarge
+      ? 'The remote clipboard holds over 1 MB of text: not shown.'
+      : 'No text on the remote clipboard. Type or paste here, then Ctrl+V in the app.';
+    if (clipBox.value !== text) clipBox.value = text;
+    if (clipState.dataset.tone === 'bad') clipSay('');
+  }
+
+  /** The box's text set on the remote clipboard, if it was edited. Resolves when done. */
+  function sendClip() {
+    clearTimeout(bridge.timer);
+    if (!bridge.dirty || bridge.off) return bridge.sending ?? Promise.resolve();
+    const text = clipBox.value;
+    if (text === '') {
+      bridge.dirty = false;
+      clipSay('Empty: nothing sent');
+      return Promise.resolve();
+    }
+    clipSay('Sending…');
+    const sending = (async () => {
+      const got = await clipCall('PUT', { text });
+      if (!got.ok) { clipRefused(got); return; }
+      if (clipBox.value === text) {
+        bridge.dirty = false;
+        clipSay('✓ On the remote clipboard', 'good');
+      }
+    })();
+    bridge.sending = sending;
+    sending.finally(() => { if (bridge.sending === sending) bridge.sending = null; });
+    return sending;
+  }
+
+  clipBox.addEventListener('input', () => {
+    bridge.dirty = true;
+    clipSay('Not sent yet');
+    clearTimeout(bridge.timer);
+    bridge.timer = setTimeout(sendClip, CLIP_SEND_MS);
+  });
+  clipBox.addEventListener('blur', sendClip);
+  clipBox.addEventListener('focus', () => readClip({ fresh: true, evenFocused: true }));
+
+  /** The box's text on this PC's clipboard; over plain http, where the API is refused, by the older copy command. */
+  clipCopy.addEventListener('click', async () => {
+    const text = clipBox.value;
+    if (!text) { clipSay('Nothing to copy'); return; }
+    let copied = false;
+    if (window.isSecureContext && navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); copied = true; } catch { /* the older way below */ }
+    }
+    if (!copied) {
+      const { selectionStart, selectionEnd } = clipBox;
+      clipBox.focus();
+      clipBox.select();
+      try { copied = document.execCommand('copy'); } catch { copied = false; }
+      clipBox.setSelectionRange(selectionStart, selectionEnd);
+    }
+    clipSay(copied ? '✓ Copied to this PC' : 'Copy was refused: select the text and press Ctrl+C', copied ? 'good' : 'bad');
+  });
+
+  /**
+   * Keys in the app's frame (DevTools, same origin): after Ctrl+C or Ctrl+X
+   * the remote clipboard is read again, twice, as the app may set it late.
+   * A Ctrl+V while the box's text is still on its way is held, and sent once
+   * it has arrived, as DevTools would have sent it; otherwise it is DevTools'.
+   */
+  function onFrameKey(event) {
+    const mod = event.ctrlKey || event.metaKey;
+    const key = String(event.key ?? '').toLowerCase();
+    if (!mod || event.altKey) return;
+    if (key === 'c' || key === 'x') {
+      setTimeout(() => readClip({ fresh: true }), 400);
+      setTimeout(() => readClip({ fresh: true }), 1_500);
+      return;
+    }
+    if (key !== 'v' || !event.ctrlKey || !(bridge.dirty || bridge.sending)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    sendClip().then(async () => {
+      const link = control();
+      if (!link) return;
+      for (const type of ['keyDown', 'keyUp']) {
+        await link.call('Input.dispatchKeyEvent', { type, modifiers: 2, key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86 });
+      }
+    });
+  }
+  frame.addEventListener('load', () => {
+    try { frame.contentWindow.addEventListener('keydown', onFrameKey, true); } catch { /* not this origin: DevTools' keys alone */ }
+  });
+
   /* ---------- start: the boxes filled, nothing applied ---------- */
   boxes.width.value = String(view.width);
   boxes.height.value = String(view.height);
@@ -438,5 +587,8 @@
   checkShown();
   setInterval(poll, POLL_MS);
   document.addEventListener('visibilitychange', poll);
+  readClip({ fresh: true });
+  setInterval(readClip, CLIP_POLL_MS);
+  document.addEventListener('visibilitychange', () => readClip({ fresh: true }));
   window.addEventListener('pagehide', () => ctl?.close());
 })();

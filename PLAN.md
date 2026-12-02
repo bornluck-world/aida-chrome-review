@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The viewer's clipboard bridge — D555, 2026-12-03
+
+[D555](SUMMARIZE.md#d555): a bar at the bottom of `/electron/<port>/inspect/<id>`
+shows the app PC's clipboard as text and sets it, so Ctrl+C and Ctrl+V in the
+screencast reach the other PC, in any language.
+
 ### A page that does not answer is not taken for a dialog — D554, 2026-12-03
 
 [D554](SUMMARIZE.md#d554): `cdp.mjs` waits up to 15 seconds for a slow page,

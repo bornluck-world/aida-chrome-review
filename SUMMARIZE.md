@@ -551,6 +551,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D552](#d552) | The agy card's installer line has **Run** beside Copy: it opens the line in PowerShell (Terminal on a Mac) on this PC, in normal mode, the window left open; refused where agy is installed | 2026-12-03 |
 | [D553](#d553) | The agy card's address is agy's own, from its log (`applyAuthResult: email=…`, or on a Mac `OAuth: authenticated successfully as …`), before Gemini CLI's `google_accounts.json` | 2026-12-03 |
 | [D554](#d554) | A page that does not answer is waited on, then named busy or idle from the renderers' CPU; only an idle one is called a likely dialog | 2026-12-03 |
+| [D555](#d555) | The viewer's bottom bar shows the app PC's clipboard as text and sets it, so Ctrl+C and Ctrl+V in the screencast reach the other PC, in any language | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30217,3 +30218,64 @@ Checked:
 - `cdp.mjs eval` against a windowed throwaway Chrome: a real alert → "not busy
   — most likely a dialog" at 16 s; an endless script → "busy, not held by a
   dialog"; a 7-second script → waited on, answered `2` after 5 s.
+
+## D555
+
+**The viewer has a clipboard bridge.** 2026-12-03.
+
+Asked: "for debugging port, cannot copy paste and input other languages from
+1 pc to another pc", then "need a clipboard bridge; when inside the devtools;
+the remote pc clipboard is showing in a 'Type / paste' box in the viewer's
+bottom bar; so the content inside the bar can be replaced, ctrl v will take
+effect on it; only support text".
+
+Why it was missing: DevTools' screencast sends each key to the app as a press.
+Ctrl+C and Ctrl+V therefore copy to and paste from the clipboard of the PC the
+app runs on, which the other PC never sees. An input method (Chinese, Thai…)
+composes its text on the other PC, and the screencast passes on no finished
+text.
+
+Measured first, with a windowed throwaway Chrome: Ctrl+V and Ctrl+C sent as
+DevTools sends them (`Input.dispatchKeyEvent` keyDown and keyUp, Ctrl, no
+text) do paste from and copy to that PC's clipboard, Chinese and Thai intact.
+So keeping that clipboard and a box in step is enough.
+
+- **The agent** (`agent/src/electron/clipboard.js`) reads and sets this PC's
+  clipboard as text:
+  - Windows: `Get-Clipboard -Raw` / `Set-Clipboard`, the text as base64 both
+    ways, never in the script; about 0.2 s a read.
+  - Mac: `pbpaste` / `pbcopy`. Linux: `wl-paste` / `wl-copy`, else `xclip`.
+  - Text only: a picture or files read as no text. At most 1 MB.
+  - One reading is shared by every open viewer for 1.5 s.
+- **Routes**: `GET` / `PUT /electron/<port>/clipboard`, on the web session
+  **and its CSRF token on both**, since a read hands out whatever was copied,
+  a password included; an added port only; logged by length, never content.
+- **The viewer's bottom bar**: "Remote clipboard", a two-line box, a status,
+  and **Copy**.
+  - It shows the app PC's clipboard: read every 3 s while the page is
+    visible, when the box gets focus, and twice after a Ctrl+C or Ctrl+X in
+    the DevTools frame (same origin, so the viewer sees the key and leaves it
+    alone).
+  - Typed or pasted into, its text is set there 0.4 s after typing stops,
+    and at once when the box loses focus, which clicking into the app does.
+    Then Ctrl+V in the app pastes it.
+  - Your edit wins: a reading never replaces text not yet sent, nor the box
+    while it has focus (but for the one on focus).
+  - A Ctrl+V in the app while the text is still on its way is held, then sent
+    by the viewer as DevTools would have.
+  - **Copy** puts the box's text on this PC's clipboard; over plain http,
+    where the clipboard API is refused, by the older copy command.
+- The plan had the box growing when focused; it is a fixed two lines, as a
+  growing box would resize the screencast every time.
+
+Checked:
+- `electron-clipboard.test.js`: each platform with fake programs; the shared
+  reading; the routes (signed out, no token, a port not added, empty, over
+  1 MB, no text, not supported); the bar's rules.
+- End to end: a throwaway agent, a windowed throwaway Chrome as the app on an
+  added port, a headless Chrome as the other PC on the viewer. The box showed
+  the app PC's clipboard; text typed into it was set there ("✓ On the remote
+  clipboard") and Ctrl+V pasted it in the app; a Ctrl+V held while sending
+  pasted the newer text; after Ctrl+C in the app the box showed it; a real
+  click on Copy said "✓ Copied to this PC". This PC's clipboard was used for
+  the check and put back.

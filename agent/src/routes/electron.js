@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
 
 import { Router } from 'express';
 
@@ -9,6 +10,7 @@ import {
   CLOSE_WAIT_MS, EntryError, START_WAIT_MS, closeProgram, launch, parseEntry, programName, readApps, waitForPort, writeApps,
 } from '../electron/apps.js';
 import { restoreWindow } from '../electron/windows.js';
+import { CLIPBOARD_MAX_BYTES, sharedClipboard } from '../electron/clipboard.js';
 import { webPage } from '../web/routes.js';
 import { sendMaybeGzipped } from '../web/gzip.js';
 import { hasPassword } from '../web/password.js';
@@ -93,17 +95,26 @@ const VIEWER_STYLE = `
   .stage { position: relative; flex: 1; min-height: 0; overflow: clip; }
   .stage iframe { position: absolute; inset: 0 auto 0 0; height: 100%; width: 100%; border: 0; background: var(--stage); }
   .note { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px; background: rgba(16,16,16,.9); color: #fff; font-size: 12px; z-index: 2; max-width: calc(100% - 32px); }
+  /* D555: the remote PC's clipboard, at the bottom */
+  .clipbar { border-bottom: 0; border-top: 1px solid var(--line); flex-wrap: nowrap; align-items: center; }
+  .clipbar label { flex: none; color: var(--muted); white-space: nowrap; }
+  .clipbar textarea { flex: 1 1 auto; min-width: 0; height: 44px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--stage); color: var(--fg); font: 12px/1.45 ui-monospace, Consolas, monospace; resize: none; }
+  .clipbar textarea:disabled { opacity: .55; }
+  .clip-state { flex: none; max-width: 30%; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip-state[data-tone="good"] { color: var(--good); }
+  .clip-state[data-tone="bad"] { color: var(--bad); }
   #balloon { position: fixed; pointer-events: none; z-index: 20; --balloon-font-size: 12px; --balloon-border-radius: 6px; }
   @media (max-width: 560px) {
     .tool .label { display: none; }
     .tools { margin-left: 0; }
+    .clipbar label, .clip-state { display: none; }
   }
 `;
 
 /** The viewer: the app's windows as tabs above its DevTools, which starts closed. */
 function viewerPage(res, { port, id, app, page: frontPage, pages, csrf }) {
   // `<` escaped: a title saying `</script>` stays inside the JSON. The CSRF
-  // token for its one state-changing call, Restore (D509), as the panel has it.
+  // token for Restore (D509) and the remote clipboard (D555), as the panel has it.
   const boot = JSON.stringify({ port, id, app, page: frontPage, pages, csrf }).replace(/</g, '\\u003c');
   res.status(200);
   res.setHeader('Cache-Control', 'no-store');
@@ -128,6 +139,13 @@ function viewerPage(res, { port, id, app, page: frontPage, pages, csrf }) {
 </header>
 <div class="stage" id="stage"><iframe id="frame" title="DevTools"></iframe><p class="note" id="note" role="status" hidden></p>
   <div class="away" id="away" hidden><strong>The window is minimized or covered</strong><span>No live picture while it is. Press <em>Inactive</em> to bring it back.</span></div></div>
+<footer class="bar clipbar">
+  <label for="clip" title="The clipboard of the PC the app runs on">Remote clipboard</label>
+  <textarea id="clip" rows="2" spellcheck="false" autocomplete="off" placeholder="Reading the remote clipboard…" aria-describedby="clipState"
+    title="Text copied in the app shows here. Type or paste here, and Ctrl+V in the app pastes it."></textarea>
+  <span class="clip-state" id="clipState" role="status"></span>
+  <button class="tool" id="clipCopy" type="button" title="Copy this text to this PC's clipboard"><span class="icon">⧉</span><span class="label">Copy</span></button>
+</footer>
 <span id="balloon" aria-hidden="true" data-balloon-pos="down" data-balloon-break data-balloon-length="xlarge"></span>
 <script type="application/json" id="boot">${boot}</script>
 <script>${VIEWER_JS}</script>
@@ -203,6 +221,61 @@ export function electronPageRoutes(ctx) {
       log.info('electron_window_restored', { port, ok: done.ok, error: done.error, wasMinimized: done.wasMinimized, remote: req.aidaRemote === true });
       if (!done.ok) return res.status(done.error === 'not_supported' ? 501 : 409).json({ error: done.error, detail: done.detail });
       return res.json({ restored: true, wasMinimized: done.wasMinimized === true });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  /**
+   * `GET` / `PUT /electron/<port>/clipboard` (D555): this PC's clipboard, as
+   * text, for the viewer's bottom bar. The session and its CSRF token on
+   * both: a read hands out whatever was copied here, a password included, so
+   * it is asked for like a change. Never logged but by its length.
+   */
+  const clipboard = () => ctx.clipboard ?? (ctx.clipboard = sharedClipboard());
+  const sameToken = (a, b) => {
+    const x = Buffer.from(String(a ?? ''));
+    const y = Buffer.from(String(b ?? ''));
+    return x.length === y.length && x.length > 0 && timingSafeEqual(x, y);
+  };
+  /** Signed in, with the token, on an added port; else the answer is sent and null comes back. */
+  const clipboardCaller = (req, res) => {
+    const session = ctx.web?.sessionFor?.(req);
+    if (!session) return res.status(401).json({ error: 'sign_in_required' }) && null;
+    if (!sameToken(req.get('x-aida-csrf'), session.csrf)) return res.status(403).json({ error: 'csrf_failed' }) && null;
+    const port = portOf(req.params.port);
+    if (!portAllowed(ctx, port)) return res.status(403).json({ error: 'port_not_allowed' }) && null;
+    res.setHeader('Cache-Control', 'no-store');
+    return { port };
+  };
+  const clipboardFailed = (res, got) => res.status(got.error === 'not_supported' ? 501 : 502).json({ error: got.error, detail: got.detail });
+
+  router.get(`${ELECTRON_PREFIX}/:port/clipboard`, async (req, res, next) => {
+    try {
+      if (!clipboardCaller(req, res)) return undefined;
+      const got = await clipboard().read({ fresh: req.query.fresh === '1' });
+      if (!got.ok) return clipboardFailed(res, got);
+      if (got.text !== null && Buffer.byteLength(got.text, 'utf8') > CLIPBOARD_MAX_BYTES) {
+        return res.json({ text: null, tooLarge: true });
+      }
+      return res.json({ text: got.text });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.put(`${ELECTRON_PREFIX}/:port/clipboard`, async (req, res, next) => {
+    try {
+      const caller = clipboardCaller(req, res);
+      if (!caller) return undefined;
+      const text = req.body?.text;
+      if (typeof text !== 'string' || text === '') return res.status(400).json({ error: 'text_required', detail: 'Only text, and not empty.' });
+      const bytes = Buffer.byteLength(text, 'utf8');
+      if (bytes > CLIPBOARD_MAX_BYTES) return res.status(413).json({ error: 'too_large', detail: 'At most 1 MB of text.' });
+      const got = await clipboard().write(text);
+      log.info('electron_clipboard_set', { port: caller.port, chars: text.length, ok: got.ok, error: got.error, remote: req.aidaRemote === true });
+      if (!got.ok) return clipboardFailed(res, got);
+      return res.json({ set: true });
     } catch (err) {
       return next(err);
     }
