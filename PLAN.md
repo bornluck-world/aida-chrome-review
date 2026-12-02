@@ -28,7 +28,8 @@ watch). [D540](SUMMARIZE.md#d540), what a key's turn cost;
 [D541](SUMMARIZE.md#d541), an OpenAI key budgets by its model's window;
 [D542](SUMMARIZE.md#d542), the fallback for more than a rate limit.
 Checklist set A (D480, D481, D483) checked on a test agent; set B in a
-headless Chrome: [D543](SUMMARIZE.md#d543), Chat List's Models menu. Seen on the way: `sessions.test.js`
+headless Chrome: [D543](SUMMARIZE.md#d543), Chat List's Models menu;
+[D544](SUMMARIZE.md#d544), Send while the first conversation arrives. Seen on the way: `sessions.test.js`
 "none of it reaches a provider" fails on master, apart from this work.
 
 ### Codex and Claude cards say their User-Agent, D535 — 2026-12-02

@@ -20909,6 +20909,10 @@ async function setView(view) {
     // conversation at all — and the boot cover lifts once the list is drawn.
     const turns = refreshLiveTurns().catch(() => {});
     const providers = send(MSG.PROVIDERS);
+    // Send says Loading… while the conversation is on its way (D482, D544):
+    // nothing else draws it before the conversation arrives, and the page's
+    // own Send is on.
+    syncChatBar();
     // Sessions first: the transcript, the instruction and the memory all come
     // from one, so loading providers before it would render a Chat tab that is
     // briefly about no conversation at all.

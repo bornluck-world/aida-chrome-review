@@ -2030,6 +2030,17 @@ test('a reopened panel finds the turn it left running', () => {
   assert.match(body, /attachLiveTurn\(\);/, 'and again after, for the already-current case');
 });
 
+test('Send says Loading… before the first conversation arrives, not the page\'s own on (D544)', () => {
+  // Seen in a headless Chrome over a slow link: the transcript was covered,
+  // but Send was on with no title until the conversation came.
+  const chat = panelJs.slice(panelJs.indexOf("if (view === 'chat') {"));
+  const body = chat.slice(0, chat.indexOf('\n  }'));
+  assert.ok(body.indexOf('syncChatBar();') > 0 && body.indexOf('syncChatBar();') < body.indexOf('await loadSessions('), 'drawn before the list is asked for');
+  // With no conversation yet, the refusal is Loading…: Send off, that its title.
+  assert.match(panelJs, /if \(!session \|\| !providersRead\) return \{ prompt: 'Loading…', detail: '', loading: true \};/);
+  assert.match(panelJs, /if \(refusal\.loading\) return refusal\.prompt;/);
+});
+
 test('the line above the composer counts the send and totals the conversation', () => {
   // It used to move once per reply: usage arrives on `done`, so until then the
   // line read `- / 32,768` however much had been typed. The number is most

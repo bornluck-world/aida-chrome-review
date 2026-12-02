@@ -540,6 +540,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D541](#d541) | A turn through an OpenAI key budgets by its model's page, capped at 272K where the price doubles above it, instead of 128K for every model | 2026-12-02 |
 | [D542](#d542) | A turn moves to the conversation's fallback for spent credit, a refused key or sign-in, and a server error or lost connection, not only a rate limit or overload; a 400 still does not | 2026-12-02 |
 | [D543](#d543) | Manage → Chat List's Models menu lines up at the narrowest width; D504 checked in a headless Chrome | 2026-12-02 |
+| [D544](#d544) | Send says Loading… and is off while the first conversation arrives over a slow link, as D482 meant; D482 checked in a headless Chrome | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29900,3 +29901,26 @@ conversations on three models.
 
 Checked: the same headless run before and after (screenshots), and
 `manage-ui.test.js` for the two rules (56 tests passing).
+
+## D544
+
+**Chat: Send says Loading… while the first conversation arrives.** 2026-12-02.
+
+Found while checking D482 in a headless Chrome over a slow link (400 ms
+each way, about 60 KB/s), on a throwaway test agent with one conversation
+of 600 lines.
+
+- **D482 passed otherwise**: the page showed at about 0.9 s, once the list
+  was in, with "Loading conversation…" over the messages from about 1.1 s;
+  the conversation arrived at about 2 s and the model picker filled in; no
+  page errors.
+- **Send was on, with no title**, all the while: `sendRefusal` says
+  Loading… with no conversation yet, but nothing drew Send before the
+  conversation arrived, so the page's own Send stood. Pressing it was
+  refused anyway (`whyCannotSend` at submit), so nothing went out; it only
+  looked ready. `syncChatBar()` now runs once as the chat view starts, before
+  the list is asked for: Send off, its title "Loading…".
+
+Checked: the same headless run before (Send on, no title) and after (off,
+"Loading…"), and `chat-ui.test.js` for the order and the refusal (133
+tests passing with `chat-model-binding.test.js`).
