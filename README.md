@@ -607,6 +607,12 @@ prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
 "Too big" is past 70% of the model's window, measured on the last request the
 previous reply made, not on the sum of every tool round's request: a turn that
 called six tools at 30k each is 30k, not 180k ([D529](SUMMARIZE.md#d529)).
+**While a conversation is being compacted, Send still works**
+([D528](SUMMARIZE.md#d528)): here or on another device, your message is
+queued, its row saying `after compacting · sent next`, and goes when the
+compaction is done, ahead of any agent's answer. The line under the model
+says "Being compacted — what you send now is queued and goes when it is
+done."
 A text-only message goes to the conversation's queue instead
 ([D490](SUMMARIZE.md#d490)): the box clears at once, the queue row says
 `compacting to fit, then sent`, and the agent compacts and sends it, so
@@ -1654,8 +1660,13 @@ whole handover in its message instead. A queued task keeps its handover.
   - **Its own asker, while the task runs.** From the moment a conversation
     asks an agent until that task ends, the agent works for it (kept in the
     agent's memory only, never saved). Any other conversation asking it then
-    is answered `busy`, with the name of the conversation it works for, and
-    the Chat List shows "working for ‹conversation›" under its row. Its own
+    waits in the agent's queue and goes once that task (and its summary, if
+    one is due) is over ([D528](SUMMARIZE.md#d528)): its card says "In #a1's
+    queue · 2nd · waiting for ‹agent› to finish ‹conversation›'s task". The
+    same when the agent is being compacted: "…to finish compacting". Stop on
+    the asker ends only its own wait. An agent running a turn of its own
+    (typed, scheduled, the API) still answers `busy` at once. The Chat List
+    shows "working for ‹conversation›" under its row. Its own
     asker waits instead, and goes first: asking it twice in one round runs
     the two one after the other ("Waiting for ‹agent› to finish its task for
     this conversation").
@@ -1717,7 +1728,12 @@ whole handover in its message instead. A queued task keeps its handover.
     result ("The user says, while you work: …"), and shows in the reply as
     "You · round 12"; if no round comes it is sent as its own turn. Queue
     waits for the turn to end and gets its own turn, as before. Both are
-    `#msg` in the list, a steer reading `steer · next round`. An agent's
+    `#msg` in the list, a steer reading `steer · next round`. A message
+    sent with attachments is queued too, by path: files and picked elements
+    by the lines already in the box, and a picture from Files → Uploads,
+    where it was saved when attached, its line saying "saved here, not
+    attached to this message: open it with show_files to look at it"
+    ([D528](SUMMARIZE.md#d528)). An agent's
     answer still waiting has **×**, not Cancel: the agent has finished, and
     × only keeps its answer from being sent here (it stays in the agent's
     conversation).

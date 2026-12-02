@@ -119,7 +119,7 @@ test('the turns no panel drives fit first, a fallback too small is not moved to,
 test('the panel compacts before Send when the next request would not fit, says how, and keeps the message when it cannot', () => {
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   assert.match(panelJs, /const fit = needsFit\(\);\n\s+if \(fit\) \{/);
-  assert.match(panelJs, /if \(!attachedTabsContext\.length && await queueMessage\(text\)\) \{/, 'text alone goes to the agent\'s queue (D490)');
+  assert.match(panelJs, /if \(await queueMessage\(text, \{ quiet: true \}\)\) \{/, 'to the agent\'s queue (D490), attachments by path too (D528)');
   assert.match(panelJs, /const fitted = await compactUnderLock\(\{ fit \}\);/);
   assert.match(panelJs, /Not sent: the conversation is too big for/);
   assert.match(panelJs, /return used > size \* AUTO_COMPACT_AT \? \{ model, size, used \} : null;/);

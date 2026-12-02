@@ -397,35 +397,23 @@ test('who answered survives the trip to disk and back', async () => {
   }
 });
 
-test('a compaction refuses Send first, and says whose it is (D236)', () => {
+test('a compaction does not refuse Send: it queues, and says whose it is (D236, D528)', () => {
   const bound = { providerCache: CATALOGUE, selectedProvider: 'antigravity', selectedModel: 'gemini-3.8-flash-high' };
 
-  // Another device is compacting this conversation. The live transcript is
-  // about to be replaced by a summary of itself, so a turn started now
-  // answers lines that are about to stop existing.
-  // The same instruction either way, because Stop works either way (D237).
-  assert.equal(
-    liftPicker({ ...bound, locked: true }).whyCannotSend(),
-    'This conversation is being compacted on another device. Wait, or press Stop.',
-  );
+  // Another device is compacting this conversation. A turn started now would
+  // answer lines about to stop existing, so Send queues the message instead,
+  // and it goes when the compaction is done (D528).
+  const elsewhere = liftPicker({ ...bound, locked: true });
+  assert.equal(elsewhere.whyCannotSend(), null, 'nothing refused');
+  assert.equal(elsewhere.sendRefusal().queues, true);
+  assert.equal(elsewhere.sendRefusal().detail, 'Being compacted on another device — what you send now is queued and goes when it is done.');
   // This device is doing it, which is the case with a Stop button.
-  assert.equal(
-    liftPicker({ ...bound, compacting: 'c-1' }).whyCannotSend(),
-    'This conversation is being compacted here. Wait, or press Stop.',
-  );
-  // This device compacting *another* conversation holds nothing here (D256):
-  // it was one flag for the whole panel, and every conversation opened while
-  // it ran refused to send.
-  assert.equal(
-    liftPicker({ ...bound, compacting: 'c-1', compactingFor: 's-elsewhere' }).whyCannotSend(),
-    null,
-  );
-  // It outranks the model refusals: it is the most temporary of them, and the
-  // one that makes least sense to meet without an explanation.
-  assert.match(
-    liftPicker({ providerCache: CATALOGUE, locked: true }).whyCannotSend(),
-    /being compacted on another device/,
-  );
+  const here = liftPicker({ ...bound, compacting: 'c-1' });
+  assert.equal(here.whyCannotSend(), null);
+  assert.equal(here.sendRefusal().detail, 'Being compacted here — what you send now is queued and goes when it is done.');
+  // This device compacting *another* conversation holds nothing here (D256).
+  assert.equal(liftPicker({ ...bound, compacting: 'c-1', compactingFor: 's-elsewhere' }).sendRefusal(), null);
   // And an unlocked conversation is unaffected.
   assert.equal(liftPicker(bound).whyCannotSend(), null);
+  assert.equal(liftPicker({ providerCache: CATALOGUE }).whyCannotSend(), 'Pick a model first.');
 });

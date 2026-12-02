@@ -3989,6 +3989,15 @@ function runTurn({ followId = null } = {}) {
           // call goes once that is done (D458).
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
           working.set(`Waiting for ${name} to finish its idle compaction`);
+        } else if (event.phase === 'in_queue') {
+          // In the child's line (D459), waiting for its compaction or another
+          // conversation's task to end instead of being refused (D528).
+          const title = event.agent?.title ?? name;
+          const place = Number.isFinite(event.position) ? ` · ${placeLabel(event.position)}` : '';
+          const why = event.reason === 'compacting' ? ` · waiting for “${title}” to finish compacting`
+            : event.reason === 'task' ? ` · waiting for “${title}” to finish “${event.for ?? 'another conversation'}”'s task` : '';
+          setAgentLine(asked, `In ${name}'s queue${place}${why}`);
+          working.set(`Waiting for ${name}`);
         } else if (event.phase === 'queued') {
           // Still on another task for this conversation; this call goes next (D444).
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
@@ -5061,6 +5070,14 @@ el('composer').addEventListener('submit', async (e) => {
     queueMessage(text);
     return;
   }
+  // Being compacted, here or on another device (D528): queued too, and sent
+  // when the compaction is done. Not while this panel compacts to fit the
+  // message in the box: the box is locked then, and that message goes next.
+  if (ownCompaction() || conversationLocked()) {
+    if (input.readOnly) return;
+    queueMessage(text);
+    return;
+  }
   // Nothing is answered on a guess. The button is already disabled for both of
   // these, so this is the second gate — Enter reaches `requestSubmit` without
   // going near the button ([D188](../../SUMMARIZE.md#d188)).
@@ -5082,7 +5099,7 @@ el('composer').addEventListener('submit', async (e) => {
      * the message still reaches this one. With attachments it cannot (the
      * queue is text only), so the panel compacts and sends it as before.
      */
-    if (!attachedTabsContext.length && await queueMessage(text)) {
+    if (await queueMessage(text, { quiet: true })) {
       notice(`Compacting first to fit ${fit.model ?? 'this model'}'s ${fit.size.toLocaleString()}-token window; your message is in the queue and goes when that is done.`);
       return;
     }
@@ -6202,9 +6219,14 @@ async function keepImage(item, blob) {
  */
 function imageReference(item) {
   const name = item.savedName ?? item.name;
+  // The same words as `PICTURE_INLINE`, written here so the line stands alone.
   return `Image on this machine: ${item.path}${name ? ` (${name})` : ''} · ${formatBytes(item.savedBytes ?? item.bytes)}`
     + ' — the same picture is attached to this message when the model can see.';
 }
+
+/** How a picture's line ends when it goes with the message, and when it is queued (D528). */
+const PICTURE_INLINE = ' — the same picture is attached to this message when the model can see.';
+const PICTURE_QUEUED = ' — saved here, not attached to this message: open it with show_files to look at it.';
 
 /* ---------- pictures `generate_image` made (D378) ---------- */
 
@@ -8374,9 +8396,10 @@ function sendRefusal() {
       // The same instruction either way, because Stop works either way now
       // (D237) — the button is this conversation's, not this device's.
       prompt: 'Wait, or press Stop',
-      detail: ownCompaction()
-        ? 'This conversation is being compacted here.'
-        : 'This conversation is being compacted on another device.',
+      // Not a refusal since D528: Send queues the message, and it goes when
+      // the compaction is done. Said under the row; nothing pinned, nothing off.
+      queues: true,
+      detail: `Being compacted ${ownCompaction() ? 'here' : 'on another device'} — what you send now is queued and goes when it is done.`,
     };
   }
   /*
@@ -8400,7 +8423,8 @@ function sendRefusal() {
 /** The refusal as one sentence, for the Send tooltip and for a refused Enter. */
 function whyCannotSend() {
   const refusal = sendRefusal();
-  if (!refusal) return null;
+  // Compacting is not a refusal (D528): Send queues.
+  if (!refusal || refusal.queues) return null;
   if (refusal.loading) return refusal.prompt;
   return refusal.detail ? `${refusal.detail} ${refusal.prompt}.` : `${refusal.prompt}.`;
 }
@@ -8446,7 +8470,7 @@ function pinModelPrompt(host, refusal) {
  */
 function focusChatEntry() {
   const refusal = sendRefusal();
-  if (refusal && !refusal.loading) el('chatModel')?.focus();
+  if (refusal && !refusal.loading && !refusal.queues) el('chatModel')?.focus();
   else el('input')?.focus();
 }
 
@@ -8497,10 +8521,11 @@ function syncChatBar() {
   const refusal = sendRefusal();
   const sendBtn = el('send');
   if (sendBtn) {
-    sendBtn.disabled = Boolean(refusal);
-    sendBtn.title = whyCannotSend() ?? '';
+    // Compacting (D528): Send stays on and queues; its title says so.
+    sendBtn.disabled = Boolean(refusal) && !refusal.queues;
+    sendBtn.title = refusal?.queues ? refusal.detail : (whyCannotSend() ?? '');
   }
-  pinModelPrompt(el('chatModelRow'), refusal);
+  pinModelPrompt(el('chatModelRow'), refusal?.queues ? null : refusal);
   const hint = el('chatModelHint');
   if (hint) {
     hint.textContent = refusal?.detail ?? '';
@@ -14294,25 +14319,53 @@ function placeLabel(n) {
 }
 
 /**
- * Queue the person's message while a turn runs: sent when the conversation is
- * next free, ahead of any agent answer waiting. Text only: pictures and pages
- * attached stay attached for the next thing sent.
+ * A queued message's text, its attachments by where they are (D528). A
+ * queued message is text, so nothing rides inline: a file's and a picked
+ * element's lines are in the box already, and a picture is in Files → Uploads
+ * from when it was attached, its line saying so. One that could not be saved
+ * then is saved now, its line added; `{ error }` when it still cannot be.
  */
-/** Queue a message on the agent; true when it was queued (D490: Send's fit hands one here). */
-async function queueMessage(text, { steer = false } = {}) {
+async function queuedText(text) {
+  let out = text;
+  for (const item of attachedTabsContext.filter((it) => it.image && !it.path)) {
+    const res = item.blob
+      ? await uploadBlob(item.blob, nameWithExtension(item.name, item.blob.type || item.mediaType))
+      : { ok: false };
+    if (!res.ok) return { error: `Could not save ${item.name ?? 'a picture'} to Files, so it can't be queued: send it once this ends, or remove it.` };
+    const kept = { ...item, path: res.data.path, url: res.data.path, savedName: res.data.name, savedBytes: res.data.bytes };
+    attachedTabsContext = attachedTabsContext.map((it) => (it === item ? kept : it));
+    out = `${imageReference(kept)}\n\n${out}`;
+  }
+  return { text: out.split(PICTURE_INLINE).join(PICTURE_QUEUED) };
+}
+
+/**
+ * Queue the person's message while a turn runs or the conversation is
+ * compacted (D528): sent when it is next free, ahead of any agent answer
+ * waiting. Its attachments go by path (`queuedText`), and its pictures are
+ * spent, as a sent message's are. True when it was queued (D490: Send's fit
+ * hands one here, `quiet` where it has another way to send it).
+ */
+async function queueMessage(text, { steer = false, quiet = false } = {}) {
   if (!session?.id) return false;
-  if (attachedTabsContext.length) {
-    notice(`A ${steer ? 'steer' : 'queued message'} is text only. Send it with its attachments once this turn ends, or remove them.`);
+  const id = session.id;
+  const queued = await queuedText(text);
+  if (queued.error) {
+    if (!quiet) notice(queued.error);
     return false;
   }
   input.value = '';
-  const res = await send(MSG.QUEUE_ADD, { id: session.id, text, ...(steer ? { steer: true } : {}) });
+  const res = await send(MSG.QUEUE_ADD, { id, text: queued.text, ...(steer ? { steer: true } : {}) });
   if (!res.ok) {
     input.value = text;
     notice(`Could not queue it: ${explainReply(res)}`);
     return false;
   }
-  renderQueueCard(res.data?.queue ?? null);
+  if (attachedTabsContext.some((it) => it.image)) {
+    attachedTabsContext = attachedTabsContext.filter((it) => !it.image);
+    updateAttachmentUI();
+  }
+  if (session?.id === id) renderQueueCard(res.data?.queue ?? null);
   return true;
 }
 
@@ -14379,6 +14432,10 @@ function queueEntryState(entry, next, view = queueView) {
   // Sent once the agent has compacted it to fit (D490).
   if (entry.now && entry.kind === 'prompt' && conversationLocked()) return 'compacting to fit, then sent';
   if (entry.now) return 'sending now';
+  // Queued while it is compacted (D528): sent once that is done.
+  if (entry.kind === 'prompt' && !entry.steer && !view?.paused && conversationLocked()) {
+    return `after compacting · ${next ? 'sent next' : 'waiting'}`;
+  }
   if (entry.kind === 'task') return queueTaskState(entry, view);
   const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';
   // A steer waits for the running turn's next round (D478).

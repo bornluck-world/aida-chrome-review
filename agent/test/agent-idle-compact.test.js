@@ -317,7 +317,7 @@ test('zero writes the summary right after every task, as before (D458)', async (
   await waitFor(() => summaryState(agent.ctx, b.id) === null);
 });
 
-test('while its task runs the child is its parent\'s: another parent is told busy, until the task ends (D444, D458)', async (t) => {
+test('while its task runs the child is its parent\'s: another parent waits in its line until the task ends (D444, D458, D528)', async (t) => {
   const { agent, kid, a, b, c } = await setup(t, { idleCompactMs: 60_000 });
   const slow = kid.stream;
   let release;
@@ -328,11 +328,14 @@ test('while its task runs the child is its parent\'s: another parent is told bus
   };
   const first = ask(agent, a.id);
   await waitFor(() => workingFor(agent.ctx, b.id) !== null);
-  const refused = await ask(agent, c.id);
-  assert.equal(statusOf(refused), 'busy');
-  assert.match(refused.find((e) => e.type === 'tool_finished').output, /until its task ends/);
+  // Not refused (D528): it waits, and runs once the task is over.
+  const waiting = ask(agent, c.id);
+  await wait(50);
+  assert.equal(workingFor(agent.ctx, b.id)?.id, a.id, 'still its parent\'s');
   release();
   await first;
+  const events = await waiting;
+  assert.equal(events.find((e) => e.type === 'agent_progress' && e.phase === 'in_queue')?.reason, 'task');
+  assert.equal(statusOf(events), 'done');
   assert.equal(workingFor(agent.ctx, b.id), null);
-  assert.equal(statusOf(await ask(agent, c.id)), 'done');
 });

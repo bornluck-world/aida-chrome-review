@@ -965,7 +965,7 @@ test('the count line reads again when an agent\'s task, summary or countdown beg
 
 /* ---------- the queue (D459, D473, D475) ---------- */
 
-function liftQueue({ view = null, sent = [], open = true, next = null, room = null } = {}) {
+function liftQueue({ view = null, sent = [], open = true, next = null, room = null, locked = false } = {}) {
   const host = node('section');
   host.hidden = true;
   host.style = {};
@@ -976,7 +976,7 @@ function liftQueue({ view = null, sent = [], open = true, next = null, room = nu
   const body = node('body');
   // The chat bar the card hangs from, and the top of the transcript (D486).
   if (room) host.parentElement = { getBoundingClientRect: () => ({ top: room.bar }) };
-  const scope = { sent, opened, open, next, notices };
+  const scope = { sent, opened, open, next, notices, locked };
   const page = {
     createElement: (tag) => { const n = document.createElement(tag); n.style ??= {}; return n; },
     body,
@@ -993,6 +993,8 @@ function liftQueue({ view = null, sent = [], open = true, next = null, room = nu
     const explainReply = (r) => r.error;
     const openSession = (id) => scope.opened.push(id);
     const stamp = () => '09:00';
+    // Being compacted (D528): the rows say they go after it.
+    const conversationLocked = () => scope.locked === true;
     let session = { id: 'c-p' };
     let queueView = null;
     let queueOpen = scope.open;
@@ -1331,8 +1333,9 @@ test('while a turn runs the box stays open and Send queues; the Agents count and
   assert.match(panelHtml, /<button id="queueSend" type="submit"[^>]*>Queue<\/button>/);
   assert.match(panelHtml, /<section id="queueCard" class="queue-card" hidden/);
   assert.match(panelHtml, /<button id="queueToggle"/);
-  // Text only: attachments stay for the next thing sent.
-  assert.match(source('queueMessage'), /if \(attachedTabsContext\.length\) \{/);
+  // Attachments go by path (D528): queued, not refused.
+  assert.doesNotMatch(source('queueMessage'), /if \(attachedTabsContext\.length\) \{/);
+  assert.match(source('queueMessage'), /const queued = await queuedText\(text\);/);
 
   const lifted = liftAgents({ agents: [{ id: 'c-b' }], list: [{ id: 'c-a' }, { id: 'c-b', title: 'B', queued: 3 }], choices, maxAgents: 32 });
   assert.equal(lifted.ids.agentCount.textContent, '1 of 32 · #a1 3 queued');
@@ -1499,7 +1502,7 @@ test('Steer beside Queue while a turn runs; the reply keeps what reached it, liv
   assert.match(panelHtml, /<button id="stop"[^>]*>Stop<\/button>\s*<button id="steerSend" type="button" class="secondary" hidden[^>]*>Steer<\/button>\s*<button id="queueSend"/);
   assert.match(panelJs, /if \(el\('steerSend'\)\) el\('steerSend'\)\.hidden = !busy;/);
   assert.match(panelJs, /el\('steerSend'\)\?\.addEventListener\('click', \(\) => \{\s*const text = input\.value\.trim\(\);\s*if \(!text \|\| !\(port \|\| turnInFlight\)\) return;\s*queueMessage\(text, \{ steer: true \}\);/);
-  assert.match(source('queueMessage'), /send\(MSG\.QUEUE_ADD, \{ id: session\.id, text, \.\.\.\(steer \? \{ steer: true \} : \{\}\) \}\)/);
+  assert.match(source('queueMessage'), /send\(MSG\.QUEUE_ADD, \{ id, text: queued\.text, \.\.\.\(steer \? \{ steer: true \} : \{\}\) \}\)/);
   // Enter still queues.
   assert.match(panelJs, /if \(port \|\| turnInFlight\) \{\s*queueMessage\(text\);\s*return;\s*\}/);
   assert.match(panelJs, /case 'arrived': \{\s*const \{ type: _t, \.\.\.entry \} = event;\s*if \(entry\.id && turnArrived\.some\(\(x\) => x\.id === entry\.id\)\) break;\s*turnArrived\.push\(entry\);\s*addArrivals\(target\(\)\.wrap, \[entry\]\);/);

@@ -300,6 +300,15 @@ moves to `agy` from another model sends it the conversation so far; past
 150,000 characters that goes as a file `agy` reads in parts (D524), which
 can add about a minute to that one turn.
 
+### Agents waiting for one another
+
+An API turn whose model hands a task to an agent (`ask_agent`) waits when
+that agent is being compacted or working on another conversation's task,
+instead of the call being refused (D528). The request is open as long as
+that takes, which can be the length of the other task. Only an agent
+running a turn of its own answers its caller `busy` at once. The API's own
+`409 busy` for the conversation you post to is unchanged.
+
 ### Conversation ids in an endpoint's headers
 
 An endpoint whose custom headers hold `{{ conversation.<key> }}` (D527)

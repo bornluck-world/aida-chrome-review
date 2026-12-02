@@ -300,20 +300,25 @@ test('the same conversation named twice in one round runs one after the other: t
   assert.match(stream, /"phase":"settling"/, 'and then for the summary');
 });
 
-test('while its own parent waits for a slot to take it again, another conversation is still told busy (D444)', async (t) => {
+test('while its own parent waits for a slot to take it again, another conversation waits in line behind it (D444, D528)', async (t) => {
   // The parent is first: let go after its summary with that parent still
   // waiting, the hold is kept until the parent takes it again. Here the
   // parent's next call waits for a slot its own sibling holds, and a call
   // from another conversation, on a bucket with room, arrives in between.
   const agent = await startTestAgent({ agents: { maxRunningOther: 1, idleCompactMs: 0 } });
   t.after(() => agent.close());
+  const order = [];
   const children = {
     name: 'child',
     type: 'stub',
     model: 'c-1',
     supportsTools: true,
-    async *stream({ system, signal }) {
+    async *stream({ system, signal, messages }) {
       if (!String(system).startsWith('Summarise the conversation')) {
+        const asked = messages?.at(-1)?.content;
+        const said = typeof asked === 'string' ? asked : JSON.stringify(asked ?? '');
+        const task = ['first', 'second', 'from elsewhere'].find((x) => said.startsWith(x));
+        if (task) order.push(task);
         await wait(String(system).startsWith('Slow') ? 400 : 20);
         if (signal?.aborted) return;
       }
@@ -339,11 +344,13 @@ test('while its own parent waits for a slot to take it again, another conversati
 
   const first = ask(agent, a.id);
   await waitFor(() => (agent.ctx.sessions.get(scoutId).compactions ?? []).length === 1);
-  await ask(agent, c.id, 'other-parent');
-  assert.equal(other.seen.results[0].status, 'busy');
-  assert.match(other.seen.results[0].detail, /working as an agent for "Planning"/);
+  // Not refused (D528): it waits in the child's line, behind the parent that holds it.
+  const elsewhere = ask(agent, c.id, 'other-parent');
   await first;
   assert.deepEqual(parent.seen.results.map((r) => r.status), ['done', 'done', 'done'], 'its own parent took it again');
+  await elsewhere;
+  assert.equal(other.seen.results[0].status, 'done', 'and then it ran');
+  assert.deepEqual(order, ['first', 'second', 'from elsewhere'], 'after the holding parent\'s task, not before');
 });
 
 test('a round asking more than the cap waits for its own siblings instead of refusing itself', async (t) => {

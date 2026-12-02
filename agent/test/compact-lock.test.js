@@ -175,7 +175,7 @@ test('a lock whose process died does not outlive the day', () => {
   assert.equal(anon.busy('c-cccc2222-dddd'), false, 'one conversation, not all of them');
 });
 
-test('the panel takes the lock from the agent and will not send under it', () => {
+test('the panel takes the lock from the agent and queues under it instead of sending (D528)', () => {
   // It never decides for itself that a conversation is locked — it is told,
   // by the frame on the socket and by the sync answer for a panel that
   // arrived after the compaction started.
@@ -184,12 +184,13 @@ test('the panel takes the lock from the agent and will not send under it', () =>
 
   const refusal = panelJs.slice(panelJs.indexOf('function sendRefusal('));
   const body = refusal.slice(0, refusal.indexOf('\n}\n'));
-  assert.match(body, /if \(ownCompaction\(\) \|\| conversationLocked\(\)\) \{/, 'here or elsewhere, Send is off — this conversation\'s, not the panel\'s (D256)');
-  // Said in the same voice as the other refusals, and told apart: "wait for
-  // your own compaction" and "wait for somebody else's" are different
-  // instructions, and only one of them has a Stop button.
-  assert.match(body, /being compacted here/);
-  assert.match(body, /being compacted on another device/);
+  assert.match(body, /if \(ownCompaction\(\) \|\| conversationLocked\(\)\) \{/, 'here or elsewhere — this conversation\'s, not the panel\'s (D256)');
+  // Not under it (D528): Send queues the message, sent when it is done; the
+  // line under the row says so, here or on another device.
+  assert.match(body, /queues: true,/);
+  assert.match(body, /Being compacted \$\{ownCompaction\(\) \? 'here' : 'on another device'\} — what you send now is queued and goes when it is done\./);
+  assert.match(panelJs, /if \(ownCompaction\(\) \|\| conversationLocked\(\)\) \{\n\s+if \(input\.readOnly\) return;\n\s+queueMessage\(text\);\n\s+return;\n\s+\}/, 'Send queues');
+  assert.match(panelJs, /sendBtn\.disabled = Boolean\(refusal\) && !refusal\.queues;/);
   assert.ok(
     body.indexOf('conversationLocked()') < body.indexOf('selectedProvider'),
     'the most temporary refusal is the one reported first',

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent, fakeShells, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { REPLY_FILE_CHARS, finalAnswer } from '../src/chat/delegate.js';
+import { REPLY_FILE_CHARS, finalAnswer, waitsInCircle } from '../src/chat/delegate.js';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -317,7 +317,7 @@ test("a row's chosen model with no rung or cache set sends neither, whatever the
   assert.deepEqual(claude.calls[0], { model: 'c-9', effort: null, cacheTtl: null });
 });
 
-test('a busy conversation answers busy at once, whether it is running a turn or compacting', async (t) => {
+test('a conversation running a turn answers busy at once; one being compacted is waited for in its line, then asked (D528)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
@@ -328,24 +328,30 @@ test('a busy conversation answers busy at once, whether it is running a turn or 
   const running = agent.ctx.turns.create({ sessionId: b.id, provider: 'child', model: 'c-1' });
   await ask(agent, a.id);
   assert.equal(parent.seen.result.status, 'busy');
-  agent.ctx.turns.finish(running, 'done');
   // Answered busy, it keeps no hold (D444): another conversation is not
   // told it works for this one.
   const c = agent.ctx.sessions.create({ title: 'Budget' });
   agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
-  const key0 = agent.ctx.compactions.start('k-0', { sessionId: b.id });
   await ask(agent, c.id);
-  assert.doesNotMatch(parent.seen.result.detail, /working as an agent/);
-  agent.ctx.compactions.done(key0);
-
-  const key = agent.ctx.compactions.start('k-1', { sessionId: b.id });
-  await ask(agent, a.id);
   assert.equal(parent.seen.result.status, 'busy');
-  agent.ctx.compactions.done(key);
-
+  assert.doesNotMatch(parent.seen.result.detail, /working as an agent/);
+  agent.ctx.turns.finish(running, 'done');
   assert.equal(child.calls.length, 0, 'nothing was run in a busy conversation');
-  await ask(agent, a.id);
-  assert.equal(parent.seen.result.status, 'done', 'and free again, it answers');
+
+  // Being compacted (D528): the call waits in its line, and goes once that is done.
+  const key = agent.ctx.compactions.start('k-1', { sessionId: b.id });
+  const waiting = ask(agent, a.id);
+  await waitFor(() => agent.ctx.turns.list().some((x) => x.sessionId === a.id && x.state === 'running'
+    && x.runs.some((r) => String(r.command).startsWith('ask_agent') && r.exitCode == null)));
+  await wait(50);
+  assert.equal(child.calls.length, 0, 'not asked while it is compacted');
+  agent.ctx.compactions.done(key);
+  agent.ctx.agentQueue.wake();
+  const events = await waiting;
+  const lined = events.find((e) => e.type === 'agent_progress' && e.phase === 'in_queue');
+  assert.equal(lined?.reason, 'compacting', 'the card said why it waited');
+  assert.equal(parent.seen.result.status, 'done', 'and then it answers');
+  assert.equal(child.calls.length, 1);
 });
 
 test('a name nobody attached is missing, and a conversation with no model says so', async (t) => {
@@ -901,7 +907,7 @@ test('a call waiting for the last summary says so, and a stop ends the wait, not
   assert.equal(agent.ctx.sessions.get(b.id).compactions.length, 1);
 });
 
-test('asked from another conversation while it works for its parent it is busy; while the summary after is written it waits, since that is nobody\'s (D444, D458)', async (t) => {
+test('while it works for its parent the Chat List says for whom; while the summary after is written another conversation waits, since that is nobody\'s (D444, D458)', async (t) => {
   const agent = await startTestAgent({ agents: { idleCompactMs: 0 } });
   t.after(() => agent.close());
   let releaseTask = () => {};
@@ -926,8 +932,6 @@ test('asked from another conversation while it works for its parent it is busy; 
   // A second asker with the same agent attached.
   const c = agent.ctx.sessions.create({ title: 'Budget' });
   agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
-  // Named as it was when asked; the Chat List reads the title as it is now.
-  const busyFor = /working as an agent for "Planning" until its task ends/;
 
   const announced = [];
   const live = agent.ctx.live ?? (agent.ctx.live = {});
@@ -951,9 +955,7 @@ test('asked from another conversation while it works for its parent it is busy; 
   assert.deepEqual(await listed(), { id: a.id, title: 'Planning 2' });
   assert.deepEqual(await inList(), { workingFor: { id: a.id, title: 'Planning 2' }, compacting: null });
   assert.deepEqual(announced.filter(([id, change]) => id === b.id && change === 'working').length, 1, 'every device told it began');
-  await ask(agent, c.id);
-  assert.equal(parent.seen.result.status, 'busy', 'busy while it works for its parent');
-  assert.match(parent.seen.result.detail, busyFor);
+  // Another conversation asking now waits in its line (D528): `agent-wait.test.js`.
 
   releaseTask();
   await first;
@@ -992,4 +994,86 @@ test('a child with a model of its own is compacted with it, even when the attach
   assert.equal(other.calls.length, 1, 'the attachment\'s model answered');
   await waitFor(() => (agent.ctx.sessions.get(b.id).compactions ?? []).length === 1);
   assert.deepEqual([child.summaries.length, other.summaries.length], [1, 0], "the child's own wrote the summary");
+});
+
+/* ---------- D528: waited for, not refused ---------- */
+
+test('another conversation waits in line while the child works for its parent, and runs after; its Stop ends only its own wait (D528)', async (t) => {
+  // No summary right after a task: the line waits for the task alone.
+  const agent = await startTestAgent({ agents: { idleCompactMs: 60_000 } });
+  t.after(() => agent.close());
+  let releaseTask = () => {};
+  let tasks = 0;
+  const child = childProvider({
+    async *before() {
+      tasks += 1;
+      if (tasks === 1) await new Promise((r) => { releaseTask = r; });
+    },
+  });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+  const c = agent.ctx.sessions.create({ title: 'Budget' });
+  agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
+  const d = agent.ctx.sessions.create({ title: 'Ledger' });
+  agent.ctx.sessions.update(d.id, { agents: [{ id: b.id }] });
+  const asking = (id) => agent.ctx.turns.list().some((x) => x.sessionId === id && x.state === 'running'
+    && x.runs.some((r) => String(r.command).startsWith('ask_agent') && r.exitCode == null));
+
+  const first = ask(agent, a.id);
+  await waitFor(() => tasks === 1);
+  const fromC = ask(agent, c.id);
+  await waitFor(() => asking(c.id));
+  const fromD = ask(agent, d.id);
+  await waitFor(() => asking(d.id));
+  await wait(30);
+  assert.equal(tasks, 1, 'neither is let in while the task runs');
+  assert.deepEqual(agent.ctx.agentQueue.view(c.id).tasks ?? [], [], 'a waiting call is no queued task of its asker');
+
+  // Stop on one asker ends its own wait, nothing else.
+  const dTurn = agent.ctx.turns.list().find((x) => x.sessionId === d.id && x.state === 'running');
+  agent.ctx.turns.stop(dTurn.id, { by: 'user' });
+  const dEvents = await fromD;
+  assert.ok(dEvents.some((e) => e.type === 'agent_progress' && e.phase === 'in_queue'), 'it was in the line');
+  // The stream ends at the stop; the call's own record shows the wait ended.
+  await waitFor(() => [...(agent.ctx.turns.list().find((x) => x.id === dTurn.id)?.runs ?? [])]
+    .some((r) => String(r.command).startsWith('ask_agent') && r.status === 'stopped'));
+  assert.equal(tasks, 1, 'the task goes on');
+
+  releaseTask();
+  await first;
+  const cEvents = await fromC;
+  const lined = cEvents.find((e) => e.type === 'agent_progress' && e.phase === 'in_queue');
+  assert.equal(lined?.reason, 'task');
+  assert.equal(lined?.for, 'Planning', 'whose task it waited for');
+  assert.equal(cEvents.find((e) => e.type === 'tool_finished')?.status, 'done', 'then it ran');
+  assert.equal(tasks, 2, 'the stopped one never did');
+});
+
+test('a wait that leads back to the asker is refused: the circle is found through every wait (D528)', () => {
+  const state = { waits: new Map() };
+  const waits = (from, to, call = `k-${from}-${to}`) => {
+    const mine = state.waits.get(from) ?? new Map();
+    mine.set(call, to);
+    state.waits.set(from, mine);
+  };
+  assert.equal(waitsInCircle(state, 'P1', 'C'), false, 'nobody waits on anybody');
+  waits('C', 'X');
+  assert.equal(waitsInCircle(state, 'P1', 'C'), false, 'C waits, but not on P1');
+  waits('X', 'P1');
+  assert.equal(waitsInCircle(state, 'P1', 'C'), true, 'C → X → P1');
+  assert.equal(waitsInCircle(state, 'P1', 'P1'), true, 'on itself');
+  assert.equal(waitsInCircle(state, null, 'C'), false, 'no asker, no circle');
+  // A circle not through the asker ends, and is not the asker's.
+  const loop = { waits: new Map([['Y', new Map([['k1', 'Z']])], ['Z', new Map([['k2', 'Y']])]]) };
+  assert.equal(waitsInCircle(loop, 'P1', 'Y'), false);
+  // A second call of the same turn is followed too.
+  const two = { waits: new Map([['C', new Map([['k1', 'Q'], ['k2', 'P1']])]]) };
+  assert.equal(waitsInCircle(two, 'P1', 'C'), true);
+
+  const src = readFileSync(new URL('../src/chat/delegate.js', import.meta.url), 'utf8');
+  const at = src.indexOf('if (waitsInCircle(state, me, child.id)) {');
+  assert.ok(at > 0 && at < src.indexOf('ticket = ctx.agentQueue.joinBlocking({ parentId: me, childId: child.id, task });'), 'checked before joining');
+  assert.match(src, /waitOn\(state, me, callId, child\.id\);\n\s+try \{\n\s+await untilStopped\(ticket\.ready, parentTurn\.signal\);\n\s+\} finally \{\n\s+unwait\(state, me, callId\);/);
+  assert.match(src, /waitOn\(state, me, callId, child\.id\);\n\s+try \{\n\s+await untilStopped\(held \? held\.ended : writing\.ended, parentTurn\.signal\);\n\s+\} finally \{\n\s+unwait\(state, me, callId\);/);
 });

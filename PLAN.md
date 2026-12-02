@@ -20,7 +20,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 Reported 2026-12-02: a parent compacted on Send well under 70%. A turn that
 ran its own tool loop was measured by every request's prompt added up.
-Fixed: [D529](SUMMARIZE.md#d529). D528 (queue during compaction) still next.
+Fixed: [D529](SUMMARIZE.md#d529).
 
 ### Conversation ids in custom headers, D527 — 2026-12-02
 
@@ -28,10 +28,10 @@ Agreed 2026-12-02: an endpoint's custom headers may send
 `{{ conversation.<key> }}` — `routerSessionId`, `trajectoryId`,
 `promptCacheKey`, `id` — and a new conversation is made with its
 `routerSessionId`, which OpenRouter's `session_id` sends too. Built:
-[D527](SUMMARIZE.md#d527). Next, agreed: D528, messages queued during a
-compaction (yours and a parent's), and a parent's `ask_agent` waiting in
-the child's line instead of `busy`, with a guard against waiting in a
-circle.
+[D527](SUMMARIZE.md#d527). Then D528: messages queued during a compaction,
+attachments by path, and a parent's `ask_agent` waiting in the child's line
+instead of `busy`, with a guard against waiting in a circle. Built:
+[D528](SUMMARIZE.md#d528).
 
 ### agy follow-ups, D519–D526 — 2026-12-02
 

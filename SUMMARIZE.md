@@ -524,6 +524,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D525](#d525) | Every `ask_agent` goes through a handover: the parent writes it with `write_handover` (a `.md` in its folder, shown in its turn as a file card), and the child reads it with `read_handover` or has it in its message | 2026-12-02 |
 | [D526](#d526) | A turn that fails on a closed connection is continued on the same model by the panel, three times (2, 5, 10 s), with Stop, before Try again and Continue with [model] | 2026-12-02 |
 | [D527](#d527) | An endpoint's custom headers can send the conversation's ids, as `{{ conversation.<key> }}` (`routerSessionId`, `trajectoryId`, `promptCacheKey`, `id`); a new conversation is made with its `routerSessionId`, the one OpenRouter gets; Renew renews what the headers send | 2026-12-02 |
+| [D528](#d528) | While a conversation is compacted Send queues, attachments by path; a waiting `ask_agent` into an agent that is compacted or working for another conversation waits in its queue instead of `busy`, with a guard against waiting in a circle | 2026-12-02 |
 | [D529](#d529) | Send compacts first only past 70% of the window: a turn that ran its own tool loop (Codex, an endpoint, agy) is measured by its last request (`last`), not by every request's prompt added up | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
@@ -29373,3 +29374,70 @@ Checked:
   provider", failing before D512. Mutants: 10 of 10 caught.
 - Not tried in the panel itself: to see after reloading the extension and
   restarting the agent.
+
+## D528
+
+**Queued during a compaction; agents waited for, not refused.** 2026-12-02.
+
+Asked: "during compact allow queue message from (parent and user)"; "B can
+wait now"; "Attachments will save in Files, so message will say refer to
+which path".
+
+Before: while a conversation was compacted, Send was off ("Wait, or press
+Stop", D236). A waiting `ask_agent` into an agent being compacted, or held
+for another conversation's task (D444), was answered `busy`; one with a
+queue joined it (D459), and a summary after a task was waited for (D458).
+A queued message was text only and refused attachments.
+
+- **Send while compacted** (panel): `sendRefusal` says `queues` instead of
+  refusing — Send stays on, nothing is pinned to the picker, and the line
+  under it reads "Being compacted here / on another device — what you send
+  now is queued and goes when it is done." The submit queues
+  (`queueMessage`) before any refusal; not while this panel compacts to fit
+  the message in the box (its input is locked). The agent's queue already
+  waited for a compaction (`free`, D490) and its end already woke it. The
+  row: `after compacting · sent next` (or `waiting`).
+- **Attachments by path** (`queuedText`), for every queued message and a
+  steer: a file's and a picked element's lines are in the box already; a
+  picture is in Files → Uploads since it was attached (`keepImage`), and its
+  line's "the same picture is attached to this message when the model can
+  see" becomes "saved here, not attached to this message: open it with
+  show_files to look at it". One whose save failed is saved now and its
+  line added; if that fails too it is not queued ("Could not save ‹name› to
+  Files, so it can't be queued …"). Pictures are spent once queued, as a
+  sent one's are. Send's fit (D490) now queues a message with attachments
+  too, `quiet`: one that cannot be queued is compacted here as before.
+- **`ask_agent` waits** (delegate.js): a waiting call into an agent that is
+  being compacted (not its own summary, still waited for as before) or held
+  for another conversation's task joins its line (`joinBlocking`), which
+  lets one call in at a time once the agent has no turn, compaction, hold,
+  summary or claim. The card: "In #a1's queue · 2nd · waiting for ‹agent›
+  to finish compacting / ‹conversation›'s task" (`in_queue`, `reason`,
+  `for`). Stop ends that call's wait only. An agent running a turn of its
+  own still answers `busy`. The tool's description says so.
+- **No waiting in a circle** (`waitsInCircle`): each wait is noted
+  (`state.waits`, by call) and a call whose wait leads back to its asker is
+  answered `busy`. None can form today — a task's turn is not offered
+  `ask_agent`, so a held agent waits on nobody — and this keeps it so.
+- Planned, not needed: an `ended(sessionId)` on the compaction registry;
+  the queue's line already waits for and wakes on a compaction's end.
+
+Checked:
+- `compact-queue.test.js` (4): a message queued while compacted is not sent
+  until it ends, then is; queued by path, the picture's line reworded,
+  pictures spent, files and picks kept, nothing uploaded twice; an unsaved
+  picture saved and its line added, or refused with the message left in
+  the box; Send queues before the refusals, not while fitting, the hint and
+  title, and the card's three lines.
+- `ask-agent.test.js`: two other conversations wait while the agent works
+  for its parent; Stop on one ends only its wait; the other runs after,
+  having said whose task it waited for; the circle search (chains, a
+  second call, a loop not through the asker, no asker); and a call into a
+  compacted agent waits and then runs, one into an agent running a turn is
+  still `busy`.
+- Updated for the change: `agent-parallel` (another conversation runs after
+  the holding parent's second task), `agent-idle-compact`, `agents-ui`,
+  `chat-model-binding`, `compact-lock`, `compact-fit`, `send-fit-ui`.
+- Related files (33, 630 tests): passing. Mutants: 22 of 23 caught; the one
+  left was a redundant guard, removed.
+- Not tried in the panel itself, nor with two devices.

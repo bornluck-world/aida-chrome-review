@@ -216,7 +216,8 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
       + 'Each is a separate conversation with its own model, instructions, tools and history: '
       + 'it does the task in its own context, which this conversation never sees, and returns '
       + 'only its final answer. Use one when the task fits it, or when the user asks for it by name. '
-      + 'One that is busy answers "busy" at once. '
+      + 'One running a turn of its own answers "busy" at once; one being compacted, or working on another '
+      + 'conversation\'s task, is waited for in its queue (D528). '
       + 'Set `queue` to true when you do not need the answer to go on: the task joins that agent\'s queue, '
       + 'this call returns at once, and the answer comes back to this conversation later as a message of '
       + 'its own, with a turn to handle it. Queue several to have them work while you do. '
@@ -527,7 +528,9 @@ function runningCalls(ctx) {
     // `timers`: the idle countdowns to that summary (D458).
     // `announce`: every device, that a hold began or ended, so the Chat List's
     // "working for" is redrawn (D445).
-    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), summaries: new Map(), timers: new Map(), announce: (id) => {
+    // `waits`: per conversation, the children its running turn's calls are
+    // waiting for, by call (D528): what `waitsInCircle` follows.
+    state = { calls: new Map(), claimed: new Set(), waiters: new Set(), holds: new Map(), summaries: new Map(), timers: new Map(), waits: new Map(), announce: (id) => {
       ctx.live?.announceActivity?.(id, 'working');
       // A hold or a summary ending may free a child or a parent for its queue (D459).
       ctx.agentQueue?.wake?.();
@@ -535,6 +538,43 @@ function runningCalls(ctx) {
     runningByCtx.set(ctx, state);
   }
   return state;
+}
+
+/** Note that `from`'s call `callId` waits for `childId` (D528). */
+function waitOn(state, from, callId, childId) {
+  if (!from) return;
+  const mine = state.waits.get(from) ?? new Map();
+  mine.set(callId, childId);
+  state.waits.set(from, mine);
+}
+
+/** The wait is over, however it ended. */
+function unwait(state, from, callId) {
+  const mine = state.waits.get(from);
+  if (!mine) return;
+  mine.delete(callId);
+  if (mine.size === 0) state.waits.delete(from);
+}
+
+/**
+ * Whether `me` waiting for `childId` closes a circle (D528): `childId`'s
+ * turn waits for a conversation whose turn waits … for `me`. Each would wait
+ * for the other for ever. Before D528 a call into a busy child was refused at
+ * once, so no wait could form one. None can today either — a task's turn is
+ * not offered `ask_agent`, so a held child waits on nobody — and this is what
+ * keeps it so if that changes.
+ */
+export function waitsInCircle(state, me, childId) {
+  const seen = new Set();
+  const next = [childId];
+  while (next.length) {
+    const id = next.pop();
+    if (id === me) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const to of state.waits.get(id)?.values() ?? []) next.push(to);
+  }
+  return false;
 }
 
 /**
@@ -799,11 +839,33 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   }
 
   // A waiting call into a child with a queue joins the end of it (D459), and
-  // goes when its place comes up and the child is free.
-  if (!fromQueue && ctx.agentQueue?.hasWork(child.id)) {
+  // goes when its place comes up and the child is free. So does one into a
+  // child being compacted, or working on another conversation's task (D528):
+  // it waits its turn instead of being refused `busy`. The child's own
+  // summary after a task is waited for below, as before (D458).
+  const holder = state.holds.get(child.id);
+  const otherTask = Boolean(holder && holder.parent !== me);
+  const compacting = ctx.compactions?.busy?.(child.id) === true && !state.summaries.has(child.id);
+  if (!fromQueue && ctx.agentQueue && (ctx.agentQueue.hasWork(child.id) || compacting || otherTask)) {
+    // Waiting where the wait leads back here would never end (D528).
+    if (waitsInCircle(state, me, child.id)) {
+      return finish({ status: 'busy', agent: who.name, detail: `${who.name} is waiting on this conversation; waiting for it would never end. Do it another way, or ask again once this turn is over.` });
+    }
     ticket = ctx.agentQueue.joinBlocking({ parentId: me, childId: child.id, task });
-    parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase: 'in_queue', position: ticket.position });
-    await untilStopped(ticket.ready, parentTurn.signal);
+    parentTurn.emit({
+      type: 'agent_progress',
+      callId,
+      agent: { ...who },
+      phase: 'in_queue',
+      position: ticket.position,
+      ...(compacting ? { reason: 'compacting' } : otherTask ? { reason: 'task', for: holder.parentTitle ?? null } : {}),
+    });
+    waitOn(state, me, callId, child.id);
+    try {
+      await untilStopped(ticket.ready, parentTurn.signal);
+    } finally {
+      unwait(state, me, callId);
+    }
     if (parentTurn.stopped || parentTurn.signal?.aborted) {
       return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while waiting in "${child.title}"'s queue.` });
     }
@@ -827,7 +889,12 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     if (held || writing) {
       const phase = held ? 'queued' : (writing.kind === 'idle' ? 'idle_compacting' : 'settling');
       parentTurn.emit({ type: 'agent_progress', callId, agent: { ...who }, phase });
-      await untilStopped(held ? held.ended : writing.ended, parentTurn.signal);
+      waitOn(state, me, callId, child.id);
+      try {
+        await untilStopped(held ? held.ended : writing.ended, parentTurn.signal);
+      } finally {
+        unwait(state, me, callId);
+      }
       if (parentTurn.stopped || parentTurn.signal?.aborted) {
         return finish({ status: 'stopped', agent: who.name, detail: `This conversation was stopped while waiting for "${child.title}".` });
       }
