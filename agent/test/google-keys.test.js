@@ -9,7 +9,7 @@ import {
   cleanSecret, cleanVendor, maskKey, modelKind, fetchKeyModels, imageModelsOf, imageModelOf, tickedByUse, vendorOfKey,
   googleOutOfCredit, writeKey, publicKey, readKey, wireModelId,
 } from '../src/providers/api-keys.js';
-import { createAntigravityProvider, usesThinkingLevel, stopDetailOf } from '../src/providers/antigravity.js';
+import { createAntigravityProvider, usesThinkingLevel, keyThinkingEfforts, stopDetailOf } from '../src/providers/antigravity.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { createRegistry } from '../src/providers/index.js';
 import { setSelectedModels } from '../src/providers/selection.js';
@@ -261,7 +261,7 @@ test('a turn goes to the public Gemini API with the key in a header, and none of
   assert.equal(provider.label, 'Studio');
   assert.deepEqual(provider.options, {
     efforts: [],
-    byModel: { 'gemini-3.8-flash': { efforts: ['minimal', 'low', 'medium', 'high'], effort: 'high' } },
+    byModel: { 'gemini-3.8-flash': { efforts: ['low', 'medium', 'high'], effort: 'high' } },
   }, 'the effort control on a model that takes a level; none on Gemma, which Google lists as not thinking');
 
   const events = await drain(provider.stream({
@@ -448,6 +448,22 @@ test('Gemini 3 and later take a level; 2.x, Gemma and the other families keep th
   });
 });
 
+test('each model\'s rungs through a key are the ones Google lists for it (D532)', () => {
+  const table = Object.fromEntries([
+    'gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-neon-preview', 'gemini-4-carbon', 'gemini-4-argon', 'gemini-3.8-flash',
+    'gemini-3.1-pro-preview', 'gemini-3.1-pro-preview-customtools', 'gemini-3-pro-preview', 'gemini-3.6-flash',
+    'gemini-3.5-flash-lite', 'gemini-flash-latest', 'gemini-4-hydrogenx',
+  ].map((id) => [id, keyThinkingEfforts(id).join(' ')]));
+  assert.deepEqual(table, {
+    'gemini-4-hydrogen': 'low medium high xhigh', 'gemini-4-neon': 'low medium high xhigh',
+    'gemini-4-neon-preview': 'low medium high xhigh', 'gemini-4-carbon': 'low medium high', 'gemini-4-argon': 'low medium high',
+    'gemini-3.8-flash': 'low medium high', 'gemini-3.1-pro-preview': 'low medium high',
+    'gemini-3.1-pro-preview-customtools': 'low medium high', 'gemini-3-pro-preview': 'low high',
+    'gemini-3.6-flash': 'minimal low medium high', 'gemini-3.5-flash-lite': 'minimal low medium high',
+    'gemini-flash-latest': 'minimal low medium high', 'gemini-4-hydrogenx': 'low medium high',
+  });
+});
+
 const REPLY = (extra = {}) => sse([{ candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 }, ...extra }]);
 const thinkingOf = (req) => JSON.parse(req.init.body).generationConfig.thinkingConfig;
 
@@ -462,12 +478,21 @@ test('the Chat rung is sent as thinkingLevel on Gemini 3, and a 2.x model keeps 
 
   await turn('gemini-3.8-flash', 'low');
   assert.deepEqual(thinkingOf(seen[0]), { includeThoughts: true, thinkingLevel: 'LOW' });
-  await turn('gemini-3.8-flash', 'minimal');
+  await turn('gemini-3.6-flash', 'minimal');
   assert.deepEqual(thinkingOf(seen[1]), { includeThoughts: true, thinkingLevel: 'MINIMAL' });
   await turn('gemini-3.8-flash', 'xhigh');
   assert.deepEqual(thinkingOf(seen[2]), { includeThoughts: true }, 'a rung with no level: the model\'s own');
   await turn('gemini-2.5-flash', 'high');
   assert.deepEqual(thinkingOf(seen[3]), { includeThoughts: true, thinkingBudget: -1 }, 'no level on 2.x, which the reference says is an error');
+  // D532: xhigh where Google lists it; a rung the model does not take sends none.
+  await turn('gemini-4-hydrogen', 'xhigh');
+  assert.deepEqual(thinkingOf(seen[4]), { includeThoughts: true, thinkingLevel: 'XHIGH' });
+  await turn('gemini-4-neon', 'xhigh');
+  assert.deepEqual(thinkingOf(seen[5]), { includeThoughts: true, thinkingLevel: 'XHIGH' });
+  await turn('gemini-4-carbon', 'xhigh');
+  assert.deepEqual(thinkingOf(seen[6]), { includeThoughts: true }, 'not on Carbon');
+  await turn('gemini-3.8-flash', 'minimal');
+  assert.deepEqual(thinkingOf(seen[7]), { includeThoughts: true }, 'no minimal on 3.8 Flash');
   assert.equal(JSON.parse(seen[0].init.body).generationConfig.temperature, undefined, 'no temperature beside thinking');
 
   const p = provider.describe({ model: 'gemini-3.8-flash', effort: 'medium' });
@@ -487,7 +512,7 @@ test('a level Google refuses for a model is sent again at once with the budget, 
       ? Response.json({ error: { code: 400, message: 'Thinking level MINIMAL is not supported for this model.', status: 'INVALID_ARGUMENT' } }, { status: 400 })
       : REPLY();
   });
-  const turn = (effort) => drain(provider.stream({ model: 'gemini-3.8-flash', effort, messages: [{ role: 'user', content: 'hi' }] }));
+  const turn = (effort) => drain(provider.stream({ model: 'gemini-3.6-flash', effort, messages: [{ role: 'user', content: 'hi' }] }));
   const events = await turn('minimal');
   assert.equal(events.some((e) => e.type === 'error'), false);
   assert.deepEqual([thinkingOf(seen[0]), thinkingOf(seen[1])], [
@@ -498,7 +523,7 @@ test('a level Google refuses for a model is sent again at once with the budget, 
   assert.deepEqual(thinkingOf(seen[2]), { includeThoughts: true, thinkingBudget: -1 }, 'remembered');
   await turn('high');
   assert.deepEqual(thinkingOf(seen[3]), { includeThoughts: true, thinkingLevel: 'HIGH' }, 'only that level');
-  assert.equal(provider.describe({ model: 'gemini-3.8-flash', effort: 'minimal' }).thinking, 'budget dynamic · signed');
+  assert.equal(provider.describe({ model: 'gemini-3.6-flash', effort: 'minimal' }).thinking, 'budget dynamic · signed');
 });
 
 test('Google\'s word on a model\'s stage is kept on the key, shown on its card, and written only when it changes', async (t) => {

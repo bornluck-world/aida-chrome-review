@@ -20,8 +20,10 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 Asked 2026-12-02: the Models tabs in the order Subs, API, Keys, Local, Web,
 and a key card's search hint at the top right. Built:
-[D531](SUMMARIZE.md#d531). Next: D532 (Gemini key prices, xhigh), D533
-(Subs default ticks and rungs).
+[D531](SUMMARIZE.md#d531). Built: [D532](SUMMARIZE.md#d532), Gemini 4
+prices and xhigh on a Google key; open: `XHIGH` not yet sent to Google, and
+Refetch to press on each Google key. Next: D533 (Subs default ticks and
+rungs).
 
 ### Models → Subs order, D530 — 2026-12-02
 

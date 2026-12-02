@@ -528,6 +528,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D529](#d529) | Send compacts first only past 70% of the window: a turn that ran its own tool loop (Codex, an endpoint, agy) is measured by its last request (`last`), not by every request's prompt added up | 2026-12-02 |
 | [D530](#d530) | Models → Subs lists agy, Codex, Claude first, then the two switched-off Antigravity subscriptions (IDE, CLI) | 2026-12-02 |
 | [D531](#d531) | The Models tabs read Subs, API, Keys, Local, Web; a key card's search hint opens above its row, at the right | 2026-12-02 |
+| [D532](#d532) | A Google key prices Gemini 4 Neon and Hydrogen, and Carbon and Argon at their 1 Dec price; each model offers the thinking rungs Google lists for it, `xhigh` on Hydrogen and Neon | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29485,3 +29486,38 @@ id, type, name; -> top right balloon, a small css change on models -> keys".
 
 Checked: `model-ticks.test.js` (the order, markup and state),
 `api-keys-ui.test.js` (the position); related files passing (52 tests).
+
+## D532
+
+**Google key: Gemini 4 prices, and xhigh where Google offers it.** 2026-12-02.
+
+Asked: "models -> Keys -> Google AI Studio (Gemini) refetch models and
+update price; check on Google AI Studio (Gemini) key effort support due to
+hydrogen can xhigh".
+
+Read on 2 Dec 2026, Google's pricing and thinking pages:
+
+- **Prices** (`key-prices.js`): `gemini-4-hydrogen` $1.50 / $0.075 /
+  $7.50, Priority $2.70 / $0.135 / $13.50, on the free tier;
+  `gemini-4-neon` $3 / $0.15 / $15, Priority $5.40 / $0.27 / $27, not on it.
+  Carbon and Argon's 1 Dec change is now their price ($4 / $0.20 / $20). All
+  four: implicit caching only. `PRICES_READ` is per page now (`{ openai,
+  google }`): only Google's was read again, and a card says each page's own
+  day.
+- **Rungs** (`keyThinkingEfforts`, antigravity.js): low, medium, high,
+  xhigh on Hydrogen and Neon; low, medium, high on every other Gemini 4,
+  3.8 Flash and 3.1 Pro (the page lists no minimal); low and high on 3 Pro;
+  the four of D382 elsewhere. The default stays high. `xhigh` is sent as
+  `XHIGH`, spelled as the others; a level Google refuses already falls back
+  to the dynamic budget (D382). A conversation's rung the model does not
+  take (its `minimal` moved onto Gemini 4) sends no level, so the model's own
+  applies, instead of a request Google would refuse.
+- **Refetch:** pressed on each Google key card; no code change. One key's
+  list predated Hydrogen and Neon.
+
+Checked: `key-prices.test.js` (Gemini 4 rows, per-page dates, the change
+ahead now 3.8 Flash's), `google-keys.test.js` (rungs per model; `XHIGH` on
+Hydrogen and Neon, none on Carbon or for 3.8 Flash's minimal; the refused
+level on 3.6 Flash), `api-keys-ui.test.js`. Related files passing (139
+tests). Mutants: 9 of 9 caught. Not sent to Google: `XHIGH` is unproven
+until a turn on Hydrogen or Neon at xhigh.

@@ -452,7 +452,23 @@ export function usesThinkingLevel(model) {
 
 /** The Chat effort control's rungs for a level model, and the level each sends (D382). */
 export const KEY_THINKING_EFFORTS = ['minimal', 'low', 'medium', 'high'];
-const LEVEL_OF_EFFORT = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH' };
+const LEVEL_OF_EFFORT = { minimal: 'MINIMAL', low: 'LOW', medium: 'MEDIUM', high: 'HIGH', xhigh: 'XHIGH' };
+
+/**
+ * The rungs one model takes through a key (D532), from Google's thinking
+ * page: `xhigh` on Gemini 4 Hydrogen and Neon only, no `minimal` on any
+ * Gemini 4, 3.8 Flash or 3.1 Pro, `low` and `high` alone on 3 Pro; every
+ * other level model the four of D382.
+ */
+export function keyThinkingEfforts(model) {
+  const m = String(model ?? '').toLowerCase();
+  if (/^gemini-4-(hydrogen|neon)(-|$)/.test(m)) return ['low', 'medium', 'high', 'xhigh'];
+  if (/^gemini-3-pro-preview$/.test(m)) return ['low', 'high'];
+  if (/^gemini-4-/.test(m) || /^gemini-3\.8-flash(-preview)?$/.test(m) || /^gemini-3\.1-pro-preview(-|$)/.test(m)) {
+    return ['low', 'medium', 'high'];
+  }
+  return KEY_THINKING_EFFORTS;
+}
 
 /** A picture through a Google key: one call, which answers in seconds when it answers (D380). */
 export const KEY_IMAGE_TIMEOUT_MS = 120_000;
@@ -518,7 +534,9 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     if (stated.supportsThinking === false) {
       return { config: null, budget: null, level: null, label: 'off · Google lists it as not thinking' };
     }
-    const level = LEVEL_OF_EFFORT[effort] ?? null;
+    // A rung this model does not take (a conversation's `minimal` moved onto
+    // Gemini 4) sends no level, so the model uses its own (D532).
+    const level = keyThinkingEfforts(model).includes(effort) ? LEVEL_OF_EFFORT[effort] ?? null : null;
     if (usesThinkingLevel(model) && !(level && refusedLevels.has(`${model}:${level}`))) {
       return {
         config: { includeThoughts: true, ...(level ? { thinkingLevel: level } : {}) },
@@ -1374,7 +1392,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         const byModel = {};
         for (const id of offered()) {
           if (limitsFor(id).supportsThinking !== false && usesThinkingLevel(id)) {
-            byModel[id] = { efforts: KEY_THINKING_EFFORTS, effort: 'high' };
+            byModel[id] = { efforts: keyThinkingEfforts(id), effort: 'high' };
           }
         }
         return { efforts: [], byModel };

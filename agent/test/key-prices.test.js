@@ -50,18 +50,30 @@ test('a dated OpenAI snapshot is priced as the model it pins, and nothing is pri
 });
 
 test('an announced price takes over on its day, and the next one ahead is said', () => {
-  const before = modelPrice('google', 'gemini-4-argon', at('2026-11-30'));
-  assert.deepEqual([before.in, before.cached, before.out, before.fast.in], [2, 0.1, 10, 3.6]);
-  assert.equal(before.next.from, '2026-12-01');
-  assert.deepEqual([before.next.in, before.next.cached, before.next.out], [4, 0.2, 20]);
-  const after = modelPrice('google', 'gemini-4-argon', at('2026-12-01'));
-  assert.deepEqual([after.in, after.cached, after.out, after.fast.in], [4, 0.2, 20, 7.2]);
+  const before = modelPrice('google', 'gemini-3.8-flash', at('2026-12-31'));
+  assert.deepEqual([before.in, before.cached, before.out, before.fast.in], [0.75, 0.075, 3.75, 1.35]);
+  assert.equal(before.next.from, '2027-01-01');
+  assert.deepEqual([before.next.in, before.next.cached, before.next.out], [1.5, 0.15, 7.5]);
+  const after = modelPrice('google', 'gemini-3.8-flash', at('2027-01-01'));
+  assert.deepEqual([after.in, after.cached, after.out, after.fast.in], [1.5, 0.15, 7.5, 2.7]);
   assert.equal(after.next, undefined);
   const flash = modelPrice('google', 'gemini-3.6-flash', at('2027-01-01'));
   assert.deepEqual([flash.in, flash.storage, flash.fast.out], [1.5, 1, 13.5]);
   // The table itself is never changed by a lookup.
-  assert.equal(PRICE_TABLES.google['gemini-4-argon'].in, 2);
-  assert.equal(modelPrice('google', 'gemini-4-carbon', at('2026-11-12')).in, 2);
+  assert.equal(PRICE_TABLES.google['gemini-3.8-flash'].in, 0.75);
+});
+
+test('Gemini 4 as the page lists it on 2 Dec 2026: Carbon and Argon at the new price, Neon and Hydrogen added (D532)', () => {
+  const row = (id) => {
+    const p = modelPrice('google', id, at('2026-12-02'));
+    return [p.in, p.cached, p.out, p.fast.in, p.fast.cached, p.fast.out, p.free, p.note, p.next ?? null];
+  };
+  assert.deepEqual(row('gemini-4-carbon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', null]);
+  assert.deepEqual(row('gemini-4-argon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', null]);
+  assert.deepEqual(row('gemini-4-neon'), [3, 0.15, 15, 5.4, 0.27, 27, false, 'Implicit caching only.', null]);
+  assert.deepEqual(row('gemini-4-hydrogen'), [1.5, 0.075, 7.5, 2.7, 0.135, 13.5, true, 'Implicit caching only.', null]);
+  assert.equal(modelPrice('google', 'gemini-4-hydrogen-xhigh', at('2026-12-02')), null, 'only the id the page prints');
+  assert.deepEqual(PRICES_READ, { openai: '2026-11-12', google: '2026-12-02' }, 'each page with the day it was read');
 });
 
 test('a rerouted id is priced as the model it runs on from that day, and says so', () => {
@@ -99,13 +111,14 @@ test('every row is a sane rate: cache cheaper than input, Fast and long prompts 
       }
       for (const change of row.changes ?? []) {
         assert.match(change.from, /^\d{4}-\d{2}-\d{2}$/);
-        assert.ok(change.from > PRICES_READ, `${where} change still ahead when read`);
+        assert.ok(change.from > PRICES_READ[vendor], `${where} change still ahead when read`);
       }
       if (row.reroute) assert.ok(table[row.reroute.to], `${where} reroutes to a priced model`);
     }
   }
   assert.deepEqual(Object.keys(LONG_ABOVE).sort(), Object.keys(PRICE_PAGES).sort());
-  assert.deepEqual(priceSource('google'), { page: PRICE_PAGES.google, read: PRICES_READ });
+  assert.deepEqual(Object.keys(PRICES_READ).sort(), Object.keys(PRICE_PAGES).sort());
+  assert.deepEqual(priceSource('google'), { page: PRICE_PAGES.google, read: PRICES_READ.google });
   assert.equal(priceSource('nobody'), null);
 });
 
@@ -116,7 +129,7 @@ test('a key\'s models carry their price, and the key says where prices came from
   }, at('2026-11-12'));
   assert.equal(shown.models[0].price.cached, 0.5);
   assert.equal('price' in shown.models[1], false, 'a model its page does not list has no price');
-  assert.deepEqual(shown.prices, { page: PRICE_PAGES.openai, read: PRICES_READ });
+  assert.deepEqual(shown.prices, { page: PRICE_PAGES.openai, read: PRICES_READ.openai });
   const google = publicKey({ id: 'google-x', label: 'G', vendor: 'google', key: 'k', models: [{ id: 'gemini-4-argon' }] }, at('2026-12-01'));
   assert.equal(google.models[0].price.in, 4, 'priced on the day it is shown');
   assert.equal(google.prices.page, PRICE_PAGES.google);

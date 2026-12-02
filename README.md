@@ -2251,7 +2251,16 @@ off, the project's own logging setting decides ([D383](SUMMARIZE.md#d383)).
 
 On Gemini 3 and later, the Chat effort control (minimal, low, medium, high) is
 sent as Google's `thinkingLevel`; with none chosen the model uses its own, and
-2.x and Gemma models think on a dynamic budget. A model Google calls legacy,
+2.x and Gemma models think on a dynamic budget. Each model offers the rungs
+Google lists for it: **xhigh** on Gemini 4 Hydrogen and Neon, no minimal on
+Gemini 4, 3.8 Flash or 3.1 Pro, and low and high alone on 3 Pro. A rung a
+model doesn't take, kept by a conversation from another model, sends none
+([D532](SUMMARIZE.md#d532)).
+
+Prices are Google's, read on 2 Dec 2026: Gemini 4 Hydrogen $1.50 in, $0.075
+cached, $7.50 out per 1M tokens (on the free tier too), Neon $3 / $0.15 /
+$15, Carbon and Argon $4 / $0.20 / $20. A key whose list predates Hydrogen
+or Neon shows them after **Refetch models** ([D532](SUMMARIZE.md#d532)). A model Google calls legacy,
 retired or no longer available to the key is marked so on its row, with
 Google's message on hover ([D382](SUMMARIZE.md#d382)).
 

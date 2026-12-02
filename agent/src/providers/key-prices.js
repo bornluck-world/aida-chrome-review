@@ -23,7 +23,8 @@
  *   reroute               from a date the vendor sends the id to another model, billed as it
  */
 
-export const PRICES_READ = '2026-11-12';
+/** The day each page was read: Google's again for Gemini 4 Neon and Hydrogen (D532). */
+export const PRICES_READ = { openai: '2026-11-12', google: '2026-12-02' };
 
 export const PRICE_PAGES = {
   openai: 'https://developers.openai.com/api/docs/pricing',
@@ -91,9 +92,18 @@ const OPENAI = {
   'gpt-image-1-mini': { in: 2, cached: 0.2, imageIn: 2.5, imageCached: 0.25, out: 8, picture: true },
 };
 
+// Carbon and Argon at the price that took over on 1 Dec 2026; Neon and
+// Hydrogen as the page first listed them (D532). Hydrogen alone has a free tier.
 const GEMINI_4 = {
-  ...r(2, 0.1, 10), fast: r(3.6, 0.18, 18), free: false,
-  changes: [{ from: '2026-12-01', ...r(4, 0.2, 20), fast: r(7.2, 0.36, 36) }],
+  ...r(4, 0.2, 20), fast: r(7.2, 0.36, 36), free: false,
+  note: 'Implicit caching only.',
+};
+const GEMINI_4_NEON = {
+  ...r(3, 0.15, 15), fast: r(5.4, 0.27, 27), free: false,
+  note: 'Implicit caching only.',
+};
+const GEMINI_4_HYDROGEN = {
+  ...r(1.5, 0.075, 7.5), fast: r(2.7, 0.135, 13.5), free: true,
   note: 'Implicit caching only.',
 };
 const GEMINI_FLASH_38 = {
@@ -108,6 +118,8 @@ const GEMINI_31_PRO = {
 const GOOGLE = {
   'gemini-4-argon': GEMINI_4,
   'gemini-4-carbon': GEMINI_4,
+  'gemini-4-neon': GEMINI_4_NEON,
+  'gemini-4-hydrogen': GEMINI_4_HYDROGEN,
   'gemini-3.8-flash': GEMINI_FLASH_38,
   'gemini-3.6-flash': GEMINI_FLASH_38,
   'gemini-3.5-flash-lite': { ...r(0.3, 0.03, 2.5), storage: 1, fast: r(0.54, 0.05, 4.5), free: true },
@@ -192,5 +204,5 @@ export function modelPrice(vendor, id, { now = Date.now() } = {}) {
 
 /** Where a vendor's prices came from, and when, for the card to say. */
 export function priceSource(vendor) {
-  return PRICE_PAGES[vendor] ? { page: PRICE_PAGES[vendor], read: PRICES_READ } : null;
+  return PRICE_PAGES[vendor] ? { page: PRICE_PAGES[vendor], read: PRICES_READ[vendor] } : null;
 }
