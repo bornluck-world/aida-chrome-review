@@ -250,6 +250,8 @@ test('every button and remark on a key card says what it does on hover, in a bal
   assert.match(google.find((n) => n.className === 'key-fast key-logs').attrs['aria-label'], /store: false/);
   assert.match(openai.find((n) => n.className === 'sub-subhead').attrs['aria-label'], /Chat picker.*Settings/);
   assert.match(openai.find((n) => n.className === 'key-filters').attrs['aria-label'], /^Search by model id/);
+  // Above the row, at the right, clear of the models it filters (D531).
+  assert.equal(openai.find((n) => n.className === 'key-filters').attrs['data-balloon-pos'], 'up-right');
   // The vendor headings too.
   const heads = h.list.children.filter((c) => c.className === 'keys-group-head');
   assert.deepEqual(heads.map((c) => c.attrs['data-balloon-pos']), ['down-left', 'down-left']);

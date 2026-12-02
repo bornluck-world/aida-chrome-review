@@ -22456,8 +22456,9 @@ function keyCard(key) {
   kindPick.value = kindChoices.some(([value]) => value === keptKind) ? keptKind : '';
   const filters = document.createElement('div');
   filters.className = 'key-filters';
-  // On the row: an input or a select draws no balloon of its own.
-  describeControl(filters, 'Search by model id, type or name, and show one type at a time. Both are kept for this card.', 'down-left');
+  // On the row: an input or a select draws no balloon of its own. Above it,
+  // at the right (D531): below, it covered the models it filters.
+  describeControl(filters, 'Search by model id, type or name, and show one type at a time. Both are kept for this card.', 'up-right');
   filters.append(search, kindPick);
   const rows = document.createElement('div');
   rows.className = 'key-model-rows';

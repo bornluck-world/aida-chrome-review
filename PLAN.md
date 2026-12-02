@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Models tabs and the key search hint, D531 — 2026-12-02
+
+Asked 2026-12-02: the Models tabs in the order Subs, API, Keys, Local, Web,
+and a key card's search hint at the top right. Built:
+[D531](SUMMARIZE.md#d531). Next: D532 (Gemini key prices, xhigh), D533
+(Subs default ticks and rungs).
+
 ### Models → Subs order, D530 — 2026-12-02
 
 Asked 2026-12-02: the Subs cards in the order agy, Codex, Claude. The two

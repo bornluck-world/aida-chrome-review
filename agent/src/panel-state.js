@@ -69,9 +69,10 @@ function folds(state) {
  *
  * Subs first, because a signed-into connection is how most people get a model
  * now — Web led when it was the only source that needed nothing installed and
- * nothing paid for, and that stopped being the common case.
+ * nothing paid for, and that stopped being the common case. Keys sits beside
+ * API (D531): both are models paid for by the token.
  */
-export const MODELS_TABS = ['subs', 'api', 'local', 'web', 'keys'];
+export const MODELS_TABS = ['subs', 'api', 'keys', 'local', 'web'];
 
 /**
  * Which Models tab was last open. `subs` until somebody clicks something.

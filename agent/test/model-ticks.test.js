@@ -210,10 +210,10 @@ test('a subscription is sent to its own route rather than given a second tick li
 
 /* ---------- the tab strip ---------- */
 
-test('the Models tabs are ordered Subs, API, Local, Web, Keys — in the markup and in the state', () => {
-  assert.deepEqual(MODELS_TABS, ['subs', 'api', 'local', 'web', 'keys']);
+test('the Models tabs are ordered Subs, API, Keys, Local, Web — in the markup and in the state (D531)', () => {
+  assert.deepEqual(MODELS_TABS, ['subs', 'api', 'keys', 'local', 'web']);
   const order = [...panelHtml.matchAll(/id="models(Subs|Api|Local|Web|Keys)Btn"/g)].map((m) => m[1]);
-  assert.deepEqual(order, ['Subs', 'Api', 'Local', 'Web', 'Keys']);
+  assert.deepEqual(order, ['Subs', 'Api', 'Keys', 'Local', 'Web']);
   // Whichever is marked active in the markup has to be the one the panel's own
   // variable starts on, or the strip and the body disagree before a click.
   assert.match(panelHtml, /class="models-tab active" id="modelsSubsBtn"/);

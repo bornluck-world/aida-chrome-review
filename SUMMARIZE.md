@@ -527,6 +527,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D528](#d528) | While a conversation is compacted Send queues, attachments by path; a waiting `ask_agent` into an agent that is compacted or working for another conversation waits in its queue instead of `busy`, with a guard against waiting in a circle | 2026-12-02 |
 | [D529](#d529) | Send compacts first only past 70% of the window: a turn that ran its own tool loop (Codex, an endpoint, agy) is measured by its last request (`last`), not by every request's prompt added up | 2026-12-02 |
 | [D530](#d530) | Models → Subs lists agy, Codex, Claude first, then the two switched-off Antigravity subscriptions (IDE, CLI) | 2026-12-02 |
+| [D531](#d531) | The Models tabs read Subs, API, Keys, Local, Web; a key card's search hint opens above its row, at the right | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29467,3 +29468,20 @@ Checked:
   subs-codex-claude, cli-refetch, cli-keychain, codex-connect,
   registry-adopt, live-refresh, antigravity-cli, providers, agy-*; 314
   tests): passing.
+
+## D531
+
+**Models tabs: Subs, API, Keys, Local, Web; the key search hint above.** 2026-12-02.
+
+Asked: "models [Subs, API, Keys, Local, Web] new order"; "search by model
+id, type, name; -> top right balloon, a small css change on models -> keys".
+
+- `MODELS_TABS` (panel-state.js) and the strip in index.html: Keys after
+  API, both paid for by the token. A remembered tab still opens as before.
+- A key card's filter row (search and type) says "Search by model id, type
+  or name…" `up-right` rather than `down-left`: above the row and to the
+  right, over the type picker, not over the models it filters. The search
+  itself already matched id, type and name (`keyModelMatches`).
+
+Checked: `model-ticks.test.js` (the order, markup and state),
+`api-keys-ui.test.js` (the position); related files passing (52 tests).

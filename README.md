@@ -2255,6 +2255,9 @@ sent as Google's `thinkingLevel`; with none chosen the model uses its own, and
 retired or no longer available to the key is marked so on its row, with
 Google's message on hover ([D382](SUMMARIZE.md#d382)).
 
+The Models tabs read **Subs, API, Keys, Local, Web**: Keys sits beside API,
+both paid for by the token ([D531](SUMMARIZE.md#d531)).
+
 **OpenAI keys** — one per API organization or project. Each key is its own
 provider in the Chat picker (`key · <name> · openai/<model>`), answered by the
 Codex adapter at `api.openai.com/v1/responses`. A key is billed to its API
@@ -2267,7 +2270,9 @@ subscription, and it doesn't use up Codex limits.
 - **Models:** every model the key lists, newest first, with a tag saying what
   it's for (chat, image, embedding, audio…), a search box, and beside it a type
   filter listing each type the key has with its count ("chat · 40"), to show
-  one type at a time, alone or with the search ([D388](SUMMARIZE.md#d388)). Nothing is
+  one type at a time, alone or with the search ([D388](SUMMARIZE.md#d388)). The
+  search matches the model id, its type and its name; its hint opens above
+  the row, at the right, clear of the list ([D531](SUMMARIZE.md#d531)). Nothing is
   offered in Chat until you tick it. The tag is a hint only: a model that
   can't chat answers with OpenAI's own error.
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
