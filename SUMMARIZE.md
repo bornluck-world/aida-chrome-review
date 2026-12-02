@@ -545,6 +545,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D546](#d546) | A balloon is written as a sentence whatever it hangs on: on an uppercase heading it came out in capitals; D391 checked in a headless Chrome | 2026-12-02 |
 | [D547](#d547) | Settings → Image's parameter names fit their column whole at 360px; D411 checked in a headless Chrome | 2026-12-02 |
 | [D548](#d548) | Add agent adds a new conversation on each press while a cache run holds the Agents tab's changes: it read the applied rows, so the second press added the held first one again and the tab never grew past one | 2026-12-03 |
+| [D549](#d549) | A model on a switched-off account (D496), Antigravity's locked one (D511) included, writes no summary: Compact is off with the reason as its hover, the auto-compact line skips it, and the agent refuses `account_disabled` for every compaction, the Chat List's and a turn's too. Send on it is unchanged | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30014,3 +30015,38 @@ Checked:
 - `agents-ui.test.js`: three presses while held save `[b]`, `[b, c]`,
   `[b, c, d]`, nothing applied, all three held; the count line's clock reads
   the shown rows.
+
+## D549
+
+**No compaction with a switched-off model.** 2026-12-03.
+
+Reported: "even i tick on model disabled, it still can compact with the
+disabled model". Unticking Enabled on an account's card (D496) takes its
+models out of the pickers, but a conversation already on it keeps it, and
+Compact wrote its summary with the conversation's own model without asking
+whether that model was still offered. Neither the panel nor the agent
+checked.
+
+- **Agent** (`compactTranscript`, `accountSwitchedOff`): a subscription
+  account that is switched off on its card, or locked off as Google
+  Antigravity is (D511), is refused with 409 `account_disabled` before any
+  model is asked. That covers every compaction: the Chat tab's Compact, the
+  Chat List's, the agent's own before a turn that would not fit (D467), and a
+  scheduled task's.
+- **Panel** (`compactModelRefusal`): while the bound model is not on offer,
+  Compact is off and its hover says why ("… is on an account switched off on
+  its card, so it writes no summary. Choose another model to compact."), or
+  "is not available" for a model that is gone. The auto-compact line skips it
+  silently.
+- **Unchanged:** Send. A conversation already on a switched-off account still
+  sends (D496). Only the compaction, which is AIDA choosing to spend the
+  model, is refused.
+
+Checked:
+- `session-compact.test.js`: a switched-off `codex-2` is refused with or
+  without the model named and nothing is asked; enabled again it compacts;
+  the locked `antigravity-cli` is refused with no record at all.
+- `chat-model-binding.test.js`: the refusal for a disabled and a gone model,
+  none when offered or unbound, Send unchanged; the button's and the press's
+  wiring.
+- `compact-lock.test.js`: Compact's off rule reads the refusal.

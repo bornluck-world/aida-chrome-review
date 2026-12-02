@@ -122,6 +122,7 @@ Difficulty, on each point:
 
 ## feat(subs)
 
+- **easy** · Restart the agent and reload the extension. In a conversation on a Codex or Claude model with a few messages, untick Enabled on that account's card: back in Chat, Compact is greyed and its hover says the account is switched off; Send still works; the Chat List's Compact on it says it could not compact for the same reason; tick Enabled again and Compact works — D549
 - **easy** · Restart the agent and reload the extension. Subs shows **Google Antigravity (agy)**, signed in as your Google address; Connect on it reloads the card; its models are `agy`'s list with their windows, `gemini-4-hydrogen-xhigh`, `gemini-4-neon-xhigh` and `gemini-4-carbon-high` ticked on a first sign-in (D533); Add account does not list it — D512
 - **easy** · On the agy card, the quota shows four bars — Gemini Models and Claude and GPT models, each Weekly and Five Hour — with their reset times, and Refresh reads them again — D513
 - **easy** · Pick an agy model (`subs · agy · gemini-4-hydrogen-medium`) in a new chat and send two messages: both answer, the second knows the first, and the reply says "Thought for N tokens"; Stop during a reply ends it at once — D514

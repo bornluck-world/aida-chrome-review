@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { saveSub, setSubEnabled } from '../src/subs/store.js';
 
 /**
  * Compacting a stored conversation on the agent (D353): the Chat List's
@@ -144,6 +145,35 @@ test('it is refused, as an answer, when it cannot run', async (t) => {
 
   assert.equal(seen.length, 0, 'no model was asked for any of them');
   assert.equal(agent.ctx.sessions.get(s.id).compactions.length, 0);
+});
+
+test('a model on a switched-off account writes no summary (D549), the locked Antigravity included', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const home = agent.ctx.config.home;
+  const { provider, seen } = summariser();
+  provider.name = 'codex-2';
+  withProvider(agent, provider);
+  saveSub('codex-2', { refreshToken: 'r', accessToken: 'a', expiresAt: Date.now() + 3_600_000 }, { home });
+  setSubEnabled('codex-2', false, { home });
+  const s = conversation(agent, { provider: 'codex-2', model: 'sum-1' });
+
+  const off = await compact(agent, s.id);
+  assert.equal(off.status, 409);
+  assert.equal(off.body.error, 'account_disabled');
+  assert.match(off.body.detail, /switched off/);
+  // And when the panel names it, as its Compact does (D489).
+  assert.equal((await compact(agent, s.id, { provider: 'codex-2', model: 'sum-1' })).body.error, 'account_disabled');
+  assert.equal(seen.length, 0, 'the model was not asked');
+  assert.equal(agent.ctx.sessions.get(s.id).compactions.length, 0);
+
+  setSubEnabled('codex-2', true, { home });
+  assert.equal((await compact(agent, s.id)).status, 200, 'enabled again, it writes one');
+
+  // Locked off (D511): no record says so, and it is still refused.
+  provider.name = 'antigravity-cli';
+  const locked = conversation(agent, { provider: 'antigravity-cli', model: 'sum-1' });
+  assert.equal((await compact(agent, locked.id)).body.error, 'account_disabled');
 });
 
 test('a compaction run here is stopped by its conversation, and leaves the record as it was', async (t) => {

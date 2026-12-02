@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### No compaction with a switched-off model, D549 — 2026-12-03
+
+Reported 2026-12-03: Compact still wrote a summary with a model whose account
+was switched off. Fixed: [D549](SUMMARIZE.md#d549), refused by the agent and
+the panel. Send on such a conversation is unchanged (D496).
+
 ### Add agent past the first, D548 — 2026-12-03
 
 Reported 2026-12-03: Add agent stopped at one row. Fixed:

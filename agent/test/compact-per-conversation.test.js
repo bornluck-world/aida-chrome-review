@@ -47,6 +47,9 @@ function harness({ pending = false, saveOk = true } = {}) {
     selectedProvider: 'gw',
     defaultProvider: 'gw',
     selectedModel: 'm',
+    // The bound model is on offer (D549); `compactModelRefusal` has its own tests.
+    providersRead: true,
+    compactModelRefusal: () => null,
     compactingHere: new Map(),
     // Which part a compaction in parts is on (D467).
     compactParts: new Map(),

@@ -36,6 +36,8 @@ import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
 import { keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
+import { SUB_IDS, accountEnabled } from '../subs/index.js';
+import { accountType } from '../subs/accounts.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
@@ -1940,12 +1942,34 @@ export function followTurn(ctx, turnId, stream) {
  * to come, with what a stop there would keep, so the stored conversation's
  * compaction saves as it goes (D489).
  */
+/**
+ * Whether a subscription account is switched off (D496), or locked off as
+ * Google Antigravity is (D511). Anything that is not a subscription is never.
+ */
+function accountSwitchedOff(ctx, name) {
+  if (!SUB_IDS.has(accountType(name))) return false;
+  return !accountEnabled(name, ctx.config?.home ? { home: ctx.config.home } : {});
+}
+
 async function compactTranscript(ctx, body, { onPart = null } = {}) {
   let provider;
   try {
     provider = ctx.providers.resolve(body.provider);
   } catch (err) {
     return { status: 400, error: err.code, detail: err.message };
+  }
+  /*
+   * A switched-off account writes no summary (D549). It is still the model of
+   * a conversation already on it, which goes on sending (D496), but a
+   * compaction is AIDA choosing to spend it, by a press or by itself (the
+   * auto-compact line, a turn that would not fit, a scheduled task).
+   */
+  if (accountSwitchedOff(ctx, body.provider)) {
+    return {
+      status: 409,
+      error: 'account_disabled',
+      detail: 'The account of its model is switched off on its card, so it writes no summary. Choose another model, or tick Enabled on the card.',
+    };
   }
 
   /**

@@ -2198,7 +2198,7 @@ test('the compact button stays pressable while it is the stop', () => {
   const body = panelJs.slice(from, panelJs.indexOf('\n}\n', from));
   assert.match(
     body,
-    /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty\)/,
+    /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty \|\| Boolean\(refused\)\)/,
     'a compaction of this conversation keeps the button pressable, because it is the stop (D237)',
   );
   assert.match(body, /const mine = ownCompaction\(\);/, 'this conversation\'s, not the panel\'s (D256)');

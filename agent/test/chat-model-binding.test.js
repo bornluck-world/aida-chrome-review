@@ -61,6 +61,7 @@ function liftPicker({
       slice('boundChoiceKey'),
       slice('boundIsAvailable'),
       slice('unofferedNote'),
+      slice('compactModelRefusal'),
       slice('displayChoiceLabel'),
       slice('providerShown'),
       slice('sendRefusal'),
@@ -68,7 +69,7 @@ function liftPicker({
       slice('pinModelPrompt'),
       slice('focusChatEntry'),
       'return { sendRefusal, whyCannotSend, pinModelPrompt, focusChatEntry,'
-        + ' boundChoiceKey, boundIsAvailable, chatChoices, unofferedNote };',
+        + ' boundChoiceKey, boundIsAvailable, chatChoices, unofferedNote, compactModelRefusal };',
     ].join('\n'),
   )(providerCache, selectedProvider, selectedModel, el, compactingHere, opened ? { id: sessionId } : null, () => locked, providersRead);
 }
@@ -173,10 +174,40 @@ test('a disabled account is not offered, but a conversation already on it still 
 test('every picker that shows a binding not on offer asks unofferedNote which it is (D496)', () => {
   const note = slice('unofferedNote');
   const rest = panelJs.replace(note, '');
-  // Chat, an agent row and its line, a task, a Manage row: none writes the
-  // word itself, or a disabled account's chat would read as gone.
+  // Chat, an agent row and its line, a task, a Manage row, Compact's refusal
+  // (D549): none writes the word itself, or a disabled account's chat would
+  // read as gone.
   assert.doesNotMatch(rest, /— unavailable/);
-  assert.equal((rest.match(/unofferedNote\(/g) ?? []).length, 5);
+  assert.equal((rest.match(/unofferedNote\(/g) ?? []).length, 6);
+});
+
+test('Compact refuses a model on a switched-off account, though Send still goes (D549)', () => {
+  const two = { name: 'claude-2', type: 'claude', handle: '#m2', ok: true, connected: true, enabled: false, models: [{ id: 'claude-opus-5-5' }] };
+  const one = { name: 'claude', type: 'claude', handle: '#m1', ok: true, connected: true, enabled: true, models: [{ id: 'claude-opus-5-5' }] };
+  const providers = [one, two];
+  const off = liftPicker({ providerCache: providers, selectedProvider: 'claude-2', selectedModel: 'claude-opus-5-5' });
+  assert.equal(off.whyCannotSend(), null, 'a conversation already on it still sends (D496)');
+  assert.match(off.compactModelRefusal(), /switched off on its card, so it writes no summary/);
+
+  // A model that is gone: no summary either, said as gone.
+  const gone = liftPicker({ providerCache: providers, selectedProvider: 'codex', selectedModel: 'gpt-6-luna' });
+  assert.match(gone.compactModelRefusal(), /is not available, so it writes no summary/);
+
+  // On offer, or nothing bound (Compact has nothing to say then): no refusal.
+  assert.equal(liftPicker({ providerCache: providers, selectedProvider: 'claude', selectedModel: 'claude-opus-5-5' }).compactModelRefusal(), null);
+  assert.equal(liftPicker({ providerCache: [one, { ...two, enabled: true }], selectedProvider: 'claude-2', selectedModel: 'claude-opus-5-5' }).compactModelRefusal(), null);
+  assert.equal(liftPicker({ providerCache: providers }).compactModelRefusal(), null);
+});
+
+test("Compact's button is off with the refusal as its hover, and a press or the auto-compact line asks it first (D549)", () => {
+  const bar = slice('syncChatBar');
+  assert.match(bar, /const refused = mine \|\| locked \|\| !providersRead \? null : compactModelRefusal\(\);/);
+  assert.match(bar, /turnInFlight \|\| empty \|\| Boolean\(refused\)/);
+  assert.match(bar, /compact\.title = locked \? '[^']+' : \(refused \?\? ''\);/);
+  const run = slice('compactChat');
+  const asked = run.indexOf('compactModelRefusal()');
+  assert.ok(asked > 0 && asked < run.indexOf('askCompaction('), 'asked before the agent is');
+  assert.match(run, /if \(!auto && !fit\) notice\(refused\);/, 'said only when pressed');
 });
 
 test('a conversation stores its own model, and two of them differ', async () => {

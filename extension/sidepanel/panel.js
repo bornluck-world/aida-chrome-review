@@ -8078,6 +8078,12 @@ async function compactChat({ auto = null, fit = null } = {}) {
   if (!provider || forWire(tail).length === 0 || !session?.id) return false;
   // One at a time per conversation; another conversation may have its own.
   if (ownCompaction()) return false;
+  // Not with a model on a switched-off account (D549), the auto-compact line's included.
+  const refused = providersRead ? compactModelRefusal() : null;
+  if (refused) {
+    if (!auto && !fit) notice(refused);
+    return false;
+  }
 
   const button = el('chatCompact');
   /*
@@ -8562,7 +8568,9 @@ function syncChatBar() {
   if (compact) {
     const locked = conversationLocked();
     const mine = ownCompaction();
-    compact.disabled = mine || locked ? false : (turnInFlight || empty);
+    // Not with a model on a switched-off account (D549): off, and its hover says why.
+    const refused = mine || locked || !providersRead ? null : compactModelRefusal();
+    compact.disabled = mine || locked ? false : (turnInFlight || empty || Boolean(refused));
     if (mine) {
       // The label is a clock written every second by the compaction itself;
       // this only puts Stop back at once on returning to the conversation,
@@ -8571,7 +8579,7 @@ function syncChatBar() {
       compact.title = 'Stop compacting';
     } else {
       compact.textContent = locked ? 'Stop' : 'Compact';
-      compact.title = locked ? 'Stop the compaction running on another device' : '';
+      compact.title = locked ? 'Stop the compaction running on another device' : (refused ?? '');
     }
   }
   // Switching conversation mid-reply would leave the stream writing into a
@@ -12432,6 +12440,19 @@ function boundChoiceKey() {
 function boundIsAvailable(providers) {
   const key = boundChoiceKey();
   return Boolean(key) && chatChoices(providers, { disabled: true }).some((c) => choiceKey(c) === key);
+}
+
+/**
+ * Why Compact can't write a summary with the bound model, or null when it can
+ * (D549). A model on a switched-off account (D496) still answers a conversation
+ * already on it, but it writes no summary: a compaction is AIDA spending it, and
+ * switching the account off says not to. A model that is gone writes none either.
+ */
+function compactModelRefusal(providers = providerCache ?? []) {
+  const key = boundChoiceKey();
+  if (!key || chatChoices(providers).some((c) => choiceKey(c) === key)) return null;
+  const off = unofferedNote(key, providers) === ' — disabled';
+  return `${displayChoiceLabel(key)} ${off ? 'is on an account switched off on its card' : 'is not available'}, so it writes no summary. Choose another model to compact.`;
 }
 
 /**

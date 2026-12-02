@@ -259,7 +259,9 @@ test('the panel offers that stop, and the client carries the conversation (D237)
   const bar = panelJs.slice(panelJs.indexOf('function syncChatBar('));
   const body = bar.slice(0, bar.indexOf('\n}\n'));
   assert.match(body, /compact\.textContent = locked \? 'Stop' : 'Compact';/);
-  assert.match(body, /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty\)/);
+  // Stop is never off; Compact is, while a turn runs, with nothing to compact,
+  // or with a model on a switched-off account (D549).
+  assert.match(body, /compact\.disabled = mine \|\| locked \? false : \(turnInFlight \|\| empty \|\| Boolean\(refused\)\)/);
 
   const stop = panelJs.slice(panelJs.indexOf('async function stopCompacting('));
   const how = stop.slice(0, stop.indexOf('\n}\n'));

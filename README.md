@@ -2790,7 +2790,9 @@ numbered within its subscription.
   Agents, the Scheduler or Manage, and the card reads "Disabled · not offered
   in Chat". Nothing else changes: ticks, quota, Refresh and Swap work as
   before. A conversation, agent or task already set to it keeps running on
-  it, and its picker shows the model as "— disabled". The choice is kept in
+  it, and its picker shows the model as "— disabled", but it writes no
+  summary: Compact is off in such a conversation until another model is
+  chosen ([D549](SUMMARIZE.md#d549)). The choice is kept in
   the account's own file, so it goes with the account when the file is copied
   or swapped ([D496](SUMMARIZE.md#d496)).
 - **Antigravity is switched off.** Every Google Antigravity IDE and CLI
