@@ -2703,7 +2703,8 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
   install. A CLI's file on the machine does not count as signed in. To use the
   CLI's sign-in instead, press **Refetch**. A copied sign-in shares its
   refresh token with the CLI, so whichever renews it first signs the other
-  out.
+  out. The card says so in orange, naming the file it came from, until AIDA
+  signs in on its own: Sign out, then Connect ([D539](SUMMARIZE.md#d539)).
 - **Refetch only copies the same account.** A card that names an account
   (Codex or Claude) takes the CLI's tokens only when the CLI is signed in as
   that address. Otherwise nothing is copied and the card says which account

@@ -22,7 +22,8 @@ Asked 2026-12-02 to do the checklist's buildable items through D544,
 starting with the fixes. Built: [D536](SUMMARIZE.md#d536), an agent's task
 sent the same way on every turn (cache #2); [D537](SUMMARIZE.md#d537), a
 stopped turn keeps its finished rounds (cache #4); [D538](SUMMARIZE.md#d538),
-the skill installer's size limits. Seen on the way: `sessions.test.js`
+the skill installer's size limits; [D539](SUMMARIZE.md#d539), a card says
+when its login is shared with the app. Seen on the way: `sessions.test.js`
 "none of it reaches a provider" fails on master, apart from this work.
 
 ### Codex and Claude cards say their User-Agent, D535 — 2026-12-02

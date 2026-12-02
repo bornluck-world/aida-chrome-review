@@ -21268,6 +21268,17 @@ function subUserAgentLines(sub) {
   return lines;
 }
 
+/**
+ * What a card says when its login was copied from the app's own file by
+ * Refetch (D539): one login in two places, so a renewal on either side can
+ * sign the other out.
+ */
+function subSharedLine(sub) {
+  if (!sub?.connected || typeof sub.sharedWith !== 'string' || !sub.sharedWith) return '';
+  const app = (sub.type || sub.id) === 'claude' ? 'Claude Code' : 'the Codex app';
+  return `Signed in with ${app}’s login, copied from ${sub.sharedWith} by Refetch. The two share it, so a renewal on either side can sign the other out. To give AIDA its own, Sign out here, then Connect.`;
+}
+
 /** The lines of `subUserAgentLines`, drawn under the card's state (D535). */
 function subUserAgentRow(sub) {
   const lines = subUserAgentLines(sub);
@@ -21655,6 +21666,14 @@ function subCard(sub, { saved = false, first = null } = {}) {
     subSwapNote = null;
   }
   bodyWrap.append(status, note);
+  // A login shared with the app it was copied from (D539).
+  const shared = subSharedLine(sub);
+  if (shared) {
+    const line = document.createElement('div');
+    line.className = 'sub-shared';
+    line.textContent = shared;
+    bodyWrap.append(line);
+  }
   // Which User-Agent goes out, and from where (D535).
   const uaRow = subUserAgentRow(sub);
   if (uaRow) bodyWrap.append(uaRow);

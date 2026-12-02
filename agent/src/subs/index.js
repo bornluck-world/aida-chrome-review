@@ -205,6 +205,8 @@ export function createSubs(config = {}) {
           built: true,
           connected: status.connected,
           email: status.email,
+          // Refetch copied this login from the app's own file (D539).
+          ...(status.sharedWith ? { sharedWith: status.sharedWith } : {}),
           // Offered in the model pickers (D496); an account without a record
           // has nothing to switch off, and reads enabled.
           // Never for a locked subscription (D511), which also says so, so the

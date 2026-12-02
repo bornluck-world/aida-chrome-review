@@ -127,5 +127,6 @@ test('the card says the header, where it came from, and why a config value is no
     [{ text: 'User-Agent: x', from: 'AIDA’s built-in default' }]);
   assert.deepEqual(subUserAgentLines({ id: 'agy' }), []);
   // Drawn under the state line, on the card's body.
-  assert.match(panelJs, /bodyWrap\.append\(status, note\);\n\s+\/\/ Which User-Agent goes out, and from where \(D535\)\.\n\s+const uaRow = subUserAgentRow\(sub\);\n\s+if \(uaRow\) bodyWrap\.append\(uaRow\);/);
+  // Its place under the state line is checked on a drawn card (subs-ui.test.js).
+  assert.match(panelJs, /const uaRow = subUserAgentRow\(sub\);\n\s+if \(uaRow\) bodyWrap\.append\(uaRow\);/);
 });

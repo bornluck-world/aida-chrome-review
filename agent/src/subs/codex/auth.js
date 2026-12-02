@@ -117,6 +117,8 @@ export async function exchangeCode({ code, state, redirectUri, config = {}, home
     accessToken: data.access_token,
     accountId: extractAccountId(data),
     email,
+    // AIDA's own sign-in: no longer the app's login (D539).
+    sharedWith: undefined,
   // Recorded here because signing in is one of the two moments this value is
   // allowed to move. What the installed client says now is what this
   // subscription will present itself as until somebody presses Refresh — so a

@@ -535,6 +535,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D536](#d536) | An agent's task keeps the framed words it was sent as beside the line the screen shows, and every later turn sends those, so the next task's prompt extends the cached one (cache #2) | 2026-12-02 |
 | [D537](#d537) | A turn you stop keeps the tool rounds that finished, as sent, with its words since the last command, so the next turn still reads the cache from there (cache #4) | 2026-12-02 |
 | [D538](#d538) | The skill installer caps what an archive unpacks to (200 MB, 20,000 files) while unpacking, measures a folder before copying it, and stops reading a download with no length at 25 MB | 2026-12-02 |
+| [D539](#d539) | A Codex or Claude card whose login Refetch copied from the app says it is shared and how to give AIDA its own; AIDA's own sign-in clears it | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29729,3 +29730,36 @@ refused). Related file passing (18 tests). Mutants: 12 of 13 caught; the
 one left is the inflate cap itself, which the check after it backs up, so a
 test sees the same refusal either way (the cap is what keeps memory to the
 limit).
+
+## D539
+
+**Subs: a card says when its login is shared with the app.** 2026-12-02.
+
+Asked: Phase A's fourth item, the checklist's "A record copied from the
+CLI's file … shares its refresh token with the Codex/Claude app … Say on the
+card when the login is shared, and recommend AIDA's own sign-in."
+
+- **Marked by Refetch** (`importCliCredentials`): the record gets
+  `sharedWith`, the file it came from as the card names it
+  (`~/.codex/auth.json`, `~/.claude/.credentials.json`, or Claude Code's
+  Keychain entry), whether Refetch made the record, changed it, or found
+  the tokens already the same.
+- **Cleared by AIDA's own sign-in**: Codex's and Claude's `exchangeCode`
+  save `sharedWith: undefined`. A token renewal keeps it: the login it
+  renews is still the app's. A Swap carries it with the record, which is
+  where the shared tokens go.
+- `subStatus` and `/subs` pass it on for a signed-in account. The card
+  draws it in orange under the state line: "Signed in with the Codex app's
+  login, copied from ~/.codex/auth.json by Refetch. The two share it, so a
+  renewal on either side can sign the other out. To give AIDA its own, Sign
+  out here, then Connect." (Claude Code's for Claude.)
+- A record copied before this has no mark, since nothing recorded the copy;
+  pressing Refetch again marks it.
+
+Checked: `cli-refetch.test.js` (marked when made, changed and unchanged;
+cleared by each sign-in; kept by a renewal; on the list only when there),
+`subs-ui.test.js` (the card's line for Codex and Claude, none for AIDA's
+own login or a signed-out card). `subs-user-agent-source.test.js`'s source
+check loosened, since the new line sits between; the drawn card still
+checks the order. Related files passing (246 tests). Mutants: 10 of 10
+caught.

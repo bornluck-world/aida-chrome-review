@@ -330,7 +330,8 @@ export function importCliCredentials(id, { home = aidaHome(), email } = {}) {
     clearSubDisconnected(id, { home });
     const made = autoDiscoverSub(id, home, cred);
     if (!made) throw coded('no_cli_credentials', `${label} holds no sign-in.`);
-    if (theirs && made.email !== theirs) write(id, { ...made, email: theirs }, home);
+    // Where the login came from (D539): it is shared with that app now.
+    write(id, { ...made, ...(theirs && made.email !== theirs ? { email: theirs } : {}), sharedWith: label }, home);
     return { from: label, created: true, changed: ['accessToken', 'refreshToken'] };
   }
   if (isEmail(stored.email)) {
@@ -344,7 +345,8 @@ export function importCliCredentials(id, { home = aidaHome(), email } = {}) {
   const patch = cliPatch(id, cred, stored);
   // The card's own address is kept; one is only learnt by a card that had none.
   if (theirs && !isEmail(stored.email)) patch.email = theirs; else delete patch.email;
-  if (Object.keys(patch).length) write(id, { ...stored, ...patch }, home);
+  // The record holds the app's login now, copied or already the same (D539).
+  if (Object.keys(patch).length || stored.sharedWith !== label) write(id, { ...stored, ...patch, sharedWith: label }, home);
   return { from: label, created: false, changed: Object.keys(patch) };
 }
 
@@ -562,7 +564,13 @@ export function setSubEnabled(id, enabled, { home = aidaHome() } = {}) {
 export function subStatus(id, { home = aidaHome() } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return { connected: false, email: null };
-  return { connected: true, email: stored.email ?? null, connectedAt: stored.connectedAt ?? null };
+  return {
+    connected: true,
+    email: stored.email ?? null,
+    connectedAt: stored.connectedAt ?? null,
+    // A login Refetch copied from the app's own file (D539), shared with it.
+    ...(typeof stored.sharedWith === 'string' && stored.sharedWith ? { sharedWith: stored.sharedWith } : {}),
+  };
 }
 
 /**

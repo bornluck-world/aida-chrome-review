@@ -276,3 +276,73 @@ test('the refetch route asks Anthropic whose Claude file it is, and refuses anot
   assert.match(twin.body.detail, /already OpenAI Codex #m2/);
   assert.equal(readSub('codex', { home }).refreshToken, 'r-own');
 });
+
+/* ---------- a login shared with the app (D539) ---------- */
+
+import { createSubs } from '../src/subs/index.js';
+
+test('Refetch marks the login as the app\'s, whether it made the record, changed it, or found it the same (D539)', async () => {
+  await withHomes(async (home, userHome) => {
+    // No record yet: made from the file, and marked.
+    writeCodexCli(userHome, { access_token: 'a-cli', refresh_token: 'r-cli', account_id: 'acct' });
+    importCliCredentials('codex', { home });
+    assert.equal(readSub('codex', { home }).sharedWith, '~/.codex/auth.json');
+
+    // A record of AIDA's own, then Refetch: changed and marked.
+    saveSub('claude', { refreshToken: 'r-own', accessToken: 'a-own', expiresAt: 1 }, { home });
+    assert.equal(readSub('claude', { home }).sharedWith, undefined);
+    writeClaudeCli(userHome, { accessToken: 'a-cli', refreshToken: 'r-cli', expiresAt: 2 });
+    importCliCredentials('claude', { home });
+    assert.equal(readSub('claude', { home }).sharedWith, '~/.claude/.credentials.json');
+
+    // Already the same tokens, never marked (a record from before D539): marked, nothing else changed.
+    const stored = readSub('claude', { home });
+    const { sharedWith: _s, ...unmarked } = stored;
+    writeFileSync(join(home, 'subs', 'claude.json'), JSON.stringify(unmarked));
+    assert.deepEqual(importCliCredentials('claude', { home }).changed, []);
+    assert.equal(readSub('claude', { home }).sharedWith, '~/.claude/.credentials.json');
+  });
+});
+
+test('AIDA\'s own sign-in ends the sharing; a token renewal does not (D539)', async () => {
+  await withHomes(async (home) => {
+    const claude = await import('../src/subs/claude/auth.js');
+    saveSub('claude', { refreshToken: 'r-cli', accessToken: 'a-cli', sharedWith: '~/.claude/.credentials.json' }, { home });
+    const redirectUri = 'http://127.0.0.1:8765/subs/claude/callback';
+    const state = new URL(claude.authUrl({ redirectUri })).searchParams.get('state');
+    await claude.exchangeCode({
+      code: 'c', state, redirectUri, home,
+      deps: {
+        fetchImpl: async (target) => (String(target).includes('/oauth/profile')
+          ? new Response(JSON.stringify({ account: { email: 'me@example.com' } }), { status: 200 })
+          : new Response(JSON.stringify({ access_token: 'a-own', refresh_token: 'r-own', expires_in: 3600 }), { status: 200 })),
+      },
+    });
+    assert.equal(readSub('claude', { home }).refreshToken, 'r-own');
+    assert.equal(readSub('claude', { home }).sharedWith, undefined, 'its own now');
+
+    const codex = await import('../src/subs/codex/auth.js');
+    saveSub('codex', { refreshToken: 'r-cli', accessToken: 'a-cli', sharedWith: '~/.codex/auth.json' }, { home });
+    const cState = new URL(codex.authUrl({ redirectUri: 'http://localhost:9/auth/callback' })).searchParams.get('state');
+    await codex.exchangeCode({
+      code: 'c', state: cState, redirectUri: 'http://localhost:9/auth/callback', home,
+      deps: { fetchImpl: async () => new Response(JSON.stringify({ access_token: 'a-own', refresh_token: 'r-own', expires_in: 3600 }), { status: 200 }) },
+    });
+    assert.equal(readSub('codex', { home }).sharedWith, undefined);
+
+    // A renewal keeps the mark: the login it renews is still the app's.
+    saveSub('codex', { refreshToken: 'r-cli-2', sharedWith: '~/.codex/auth.json' }, { home });
+    saveSub('codex', { refreshToken: 'r-cli-3', accessToken: 'a-cli-3' }, { home });
+    assert.equal(readSub('codex', { home }).sharedWith, '~/.codex/auth.json');
+  });
+});
+
+test('the list says a signed-in account\'s login is shared, and nothing for one that is not (D539)', async () => {
+  await withHomes(async (home) => {
+    saveSub('codex', { refreshToken: 'r', accessToken: 'a', sharedWith: '~/.codex/auth.json' }, { home });
+    saveSub('claude', { refreshToken: 'r', accessToken: 'a' }, { home });
+    const list = createSubs({ home }).list();
+    assert.equal(list.find((s) => s.id === 'codex').sharedWith, '~/.codex/auth.json');
+    assert.equal(list.find((s) => s.id === 'claude').sharedWith, undefined);
+  });
+});

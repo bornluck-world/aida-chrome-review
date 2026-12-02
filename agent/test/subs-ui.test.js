@@ -571,7 +571,7 @@ function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads
   const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
     'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote', 'chrome',
-    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\n${slice('subUserAgentLines')}\n${slice('subUserAgentRow')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
+    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\n${slice('subUserAgentLines')}\n${slice('subUserAgentRow')}\n${slice('subSharedLine')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
       + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
   )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch', SUB_SET_ENABLED: 'aida/subSetEnabled', SUBS: 'aida/subs', SUB_RELOAD: 'aida/subReload' }, new Map(), () => false, () => {}, async () => {},
     (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
@@ -584,6 +584,17 @@ const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
 const titleOf = (card) => flatten(card).find((n) => n.className === 'sub-title').textContent;
 
 const nodeOf = (card, className) => flatten(card).find((n) => n.className === className);
+
+test('a card whose login Refetch copied from the app says it is shared, and how to end it (D539)', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', accounts: 1, cliFile: '~/.codex/auth.json', email: 'one@example.com', id: 'codex', handle: '#m1' };
+  const shared = nodeOf(subCard({ ...base, sharedWith: '~/.codex/auth.json' }), 'sub-shared');
+  assert.equal(shared.textContent, 'Signed in with the Codex app’s login, copied from ~/.codex/auth.json by Refetch. The two share it, so a renewal on either side can sign the other out. To give AIDA its own, Sign out here, then Connect.');
+  const claude = nodeOf(subCard({ ...base, id: 'claude', type: 'claude', label: 'Claude', sharedWith: '~/.claude/.credentials.json' }), 'sub-shared');
+  assert.match(claude.textContent, /^Signed in with Claude Code’s login, copied from ~\/\.claude\/\.credentials\.json by Refetch\./);
+  assert.equal(nodeOf(subCard(base), 'sub-shared'), undefined, 'its own login: nothing said');
+  assert.equal(nodeOf(subCard({ ...base, connected: false, sharedWith: '~/.codex/auth.json' }), 'sub-shared'), undefined, 'signed out: nothing shared');
+});
 
 test('a Codex or Claude card says its User-Agent under the state line, and a config value the record outranks (D535)', () => {
   const subCard = liftCard();
