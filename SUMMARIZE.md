@@ -526,6 +526,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D527](#d527) | An endpoint's custom headers can send the conversation's ids, as `{{ conversation.<key> }}` (`routerSessionId`, `trajectoryId`, `promptCacheKey`, `id`); a new conversation is made with its `routerSessionId`, the one OpenRouter gets; Renew renews what the headers send | 2026-12-02 |
 | [D528](#d528) | While a conversation is compacted Send queues, attachments by path; a waiting `ask_agent` into an agent that is compacted or working for another conversation waits in its queue instead of `busy`, with a guard against waiting in a circle | 2026-12-02 |
 | [D529](#d529) | Send compacts first only past 70% of the window: a turn that ran its own tool loop (Codex, an endpoint, agy) is measured by its last request (`last`), not by every request's prompt added up | 2026-12-02 |
+| [D530](#d530) | Models → Subs lists agy, Codex, Claude first, then the two switched-off Antigravity subscriptions (IDE, CLI) | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29441,3 +29442,28 @@ Checked:
 - Related files (33, 630 tests): passing. Mutants: 22 of 23 caught; the one
   left was a redundant guard, removed.
 - Not tried in the panel itself, nor with two devices.
+
+## D530
+
+**Models → Subs: agy, Codex, Claude first.** 2026-12-02.
+
+Asked: "models -> subs -> swap sequence; 1. agy; 2. codex; 3. claude".
+
+- The cards are drawn in the registry's order (`DESCRIPTORS`,
+  subs/index.js), which the panel does not sort. Now agy, Codex, Claude,
+  then Google Antigravity IDE and CLI, switched off since D511 and so last,
+  in their order before. Accounts past `#m1` stay under their `#m1`.
+- Follows from it: the Add account menu (Codex, Claude; agy has one
+  sign-in) and the order a rescan names the accounts it picked up.
+- Unchanged: the Chat picker, which follows the providers' order in
+  `config.json`; ids, files in `.aida/subs/`, Swap. The sign-in callback
+  routes are registered in the new order; each has its own path, and the
+  two Antigravity ones keep theirs relative to each other, so the shared
+  `redirectUri` is the same.
+
+Checked:
+- `subs.test.js`: the listing and `/subs` in the new order.
+- Related files (subs, sub-accounts, sub-enabled, subs-ui,
+  subs-codex-claude, cli-refetch, cli-keychain, codex-connect,
+  registry-adopt, live-refresh, antigravity-cli, providers, agy-*; 314
+  tests): passing.

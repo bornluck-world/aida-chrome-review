@@ -2735,7 +2735,12 @@ numbered within its subscription.
 - **Appeal.** A signed-in Antigravity IDE or CLI card has an **Appeal**
   button just before Sign out. It opens Google's appeal form for a suspended
   account in a new tab ([D511](SUMMARIZE.md#d511)).
-- **Google Antigravity (agy).** A fifth card, for Google's own Antigravity
+- **The order of the cards.** Google Antigravity (agy), OpenAI Codex,
+  Anthropic Claude, then the two switched-off Antigravity cards, IDE and
+  CLI, at the bottom. Each subscription's extra accounts sit under its
+  `#m1`, and Add account lists them in the same order
+  ([D530](SUMMARIZE.md#d530)).
+- **Google Antigravity (agy).** The first card, for Google's own Antigravity
   CLI installed on this PC. `agy` signs in itself and AIDA keeps no token:
   press **Connect** and the card shows the account `agy` is signed in as. If
   it is not signed in, `agy` opens in a terminal window; sign in there,

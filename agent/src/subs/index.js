@@ -27,9 +27,47 @@ import { DEFAULT_EFFORT as CLAUDE_EFFORT, EFFORTS as CLAUDE_EFFORTS } from './cl
 const ANTIGRAVITY_APPEAL_URL = 'https://forms.gle/hGzM9MEUv2azZsrb9';
 
 const DESCRIPTORS = [
+  // The order Models → Subs draws the cards in (D530): agy, Codex, Claude,
+  // then the two Antigravity subscriptions switched off in AIDA (D511).
+  {
+    // Google's own `agy` binary, run by the agent (D512, docs/agy.md): it
+    // signs in itself and makes its own calls, so AIDA holds no token. Not
+    // the locked `antigravity-cli` above, which called Google with AIDA's.
+    id: 'agy',
+    label: 'Google Antigravity (agy)',
+    built: true,
+    // One sign-in per user of this PC: no Add account, no `#m2`.
+    singleAccount: true,
+    auth: agyAuth,
+    api: agyApi,
+    defaultModels: ['gemini-4-hydrogen-medium'],
+    // The effort is in the model's id (`-low`, `-high`), as on Antigravity.
+    defaultEffort: ANTIGRAVITY_EFFORT,
+    efforts: ANTIGRAVITY_EFFORTS,
+  },
+  {
+    id: 'codex',
+    label: 'OpenAI Codex',
+    built: true,
+    auth: codexAuth,
+    api: codexApi,
+    defaultModels: ['gpt-5.6-luna'],
+    defaultEffort: CODEX_EFFORT,
+    efforts: CODEX_EFFORTS,
+  },
+  {
+    id: 'claude',
+    label: 'Anthropic Claude',
+    built: true,
+    auth: claudeAuth,
+    api: claudeApi,
+    defaultModels: ['claude-opus-5'],
+    defaultEffort: CLAUDE_EFFORT,
+    efforts: CLAUDE_EFFORTS,
+  },
   {
     id: 'antigravity',
-    // The maker, like the two below it. On its own "Antigravity" names a
+    // The maker, like Codex and Claude above it. On its own "Antigravity" names a
     // product a lot of people have not heard of; beside "OpenAI Codex" and
     // "Anthropic Claude" it also read as the odd one out, as though it were a
     // different kind of thing. The id stays `antigravity` — it is a path
@@ -59,42 +97,6 @@ const DESCRIPTORS = [
     auth: antigravityCliAuth,
     api: antigravityCliApi,
     defaultModels: ['gemini-3.8-flash-high'],
-    defaultEffort: ANTIGRAVITY_EFFORT,
-    efforts: ANTIGRAVITY_EFFORTS,
-  },
-  {
-    id: 'codex',
-    label: 'OpenAI Codex',
-    built: true,
-    auth: codexAuth,
-    api: codexApi,
-    defaultModels: ['gpt-5.6-luna'],
-    defaultEffort: CODEX_EFFORT,
-    efforts: CODEX_EFFORTS,
-  },
-  {
-    id: 'claude',
-    label: 'Anthropic Claude',
-    built: true,
-    auth: claudeAuth,
-    api: claudeApi,
-    defaultModels: ['claude-opus-5'],
-    defaultEffort: CLAUDE_EFFORT,
-    efforts: CLAUDE_EFFORTS,
-  },
-  {
-    // Google's own `agy` binary, run by the agent (D512, docs/agy.md): it
-    // signs in itself and makes its own calls, so AIDA holds no token. Not
-    // the locked `antigravity-cli` above, which called Google with AIDA's.
-    id: 'agy',
-    label: 'Google Antigravity (agy)',
-    built: true,
-    // One sign-in per user of this PC: no Add account, no `#m2`.
-    singleAccount: true,
-    auth: agyAuth,
-    api: agyApi,
-    defaultModels: ['gemini-4-hydrogen-medium'],
-    // The effort is in the model's id (`-low`, `-high`), as on Antigravity.
     defaultEffort: ANTIGRAVITY_EFFORT,
     efforts: ANTIGRAVITY_EFFORTS,
   },

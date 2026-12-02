@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Models → Subs order, D530 — 2026-12-02
+
+Asked 2026-12-02: the Subs cards in the order agy, Codex, Claude. The two
+switched-off Antigravity subscriptions go last. Built:
+[D530](SUMMARIZE.md#d530).
+
 ### Compacted before Send only past 70%, D529 — 2026-12-02
 
 Reported 2026-12-02: a parent compacted on Send well under 70%. A turn that
