@@ -34,9 +34,7 @@ Difficulty, on each point:
 ## fix(subs)
 
 - **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. Since D357 a record is copied only by Refetch, never by Connect or a first read, so only people who press it are affected. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
-- **easy** · Antigravity's half of D535: say on the IDE and CLI cards which User-Agent is sent and where it came from, as Codex and Claude cards do since D535. Their records can still say `antigravity/ide/2.6.0` or the CLI's `1.4.7` floor while `config.json` says the `hub` header (D406) or 1.5.8 (D404); only Refresh moves them. Both subscriptions are switched off today — D188, D535
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
-- **hard** · The Claude billing line's suffix: derived from the first user message (2.1.289 sent `81d`, `f4d` and `69e` in one capture, the same for the same message whatever the model); a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
 ## fix(cache)
 
@@ -134,11 +132,8 @@ Difficulty, on each point:
 
 - **easy** · Try D416 with a real OpenRouter key: add it, check the list (about 720 models), tick a text model and chat with it (cached tokens on a second turn), tick a picture model and draw with a ratio, a resolution and a reference, then a transparent one on a model with `background` and one without; check the cost on the card against OpenRouter's activity page — D416
 - **easy** · Show an OpenRouter key's credit on its card: `/api/v1/key` already returns `limit`, `limit_remaining` and `usage` at every check — D416
-- **medium** · OpenRouter's other model types, if wanted: speech (`/api/v1/audio/speech`) for Settings → TTS, video, embeddings; listed but untickable today — D416
 - **easy** · Look at the key card balloons in the panel at its narrowest (345px) and widest, light and dark: none clipped at the list's edges, none covering the control below while it is used — D391
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
-- **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
-- **medium** · Google's Interactions API (`POST /v1beta/interactions`): the AI Studio reference now calls `generateContent`/`streamGenerateContent` "Legacy" ("existing integrations remain supported") and points new projects there (`/docs/migrate-to-interactions`). Read it and decide whether a Google key moves — D382
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
 - **medium** · A text fallback for more than a rate limit (spent credit, a refused key, a server down), if wanted: D386 moves a turn on a 429 only, as asked — D386
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
@@ -158,15 +153,6 @@ Difficulty, on each point:
 - **easy** · The agy card reads "Connected · <address> · agy 1.5.21"; Sign out, and it reads "Not connected · agy 1.5.21 · agy itself is still signed in on this PC; Connect brings it back"; Connect brings it back — D518
 - **easy** · Try D406 live: after a restart and Refresh on the IDE card, tick a Gemini 4 model and run a turn with a tool call. Check the `hub` header is answered for `streamGenerateContent` as well as the model list, and that the cached prefix is still read — D406
 - **easy** · Look at a disabled model's row on a Subs card (light and dark, at the narrowest width): faded, its box off, the tooltip shown, and "N of M ticked" leaving it out — D407
-- **medium** · The rest of Antigravity's request ids, as the CLI sends them on `streamGenerateContent`. The rules were settled on 2026-10-28 from the clients' own databases and a capture (`docs/user-agent-findings.md`, "`cascade_id` and `trajectory_id`"). Only `labels.trajectory_id` is sent today (D284, which also confirmed live that `request.labels` is the right place). Each new id is made from the conversation id beside `promptCacheKey` and `trajectoryId`, kept on the record by the same rules, and `sessionId` stays the int64.
-  - **`requestId`**, at the top of the body: `agent/<cascade_uuid>/<send_ms>/<trajectory_uuid>/<step>`. The cascade is a second UUIDv4 of the conversation; the trajectory is `trajectoryId`.
-  - **`step`** is `last_step_index + 1`, the index of the reply the request produces. Per turn: user input then the reply, +2; each tool round, +2 in the CLI (+3 in the IDE, which adds an ephemeral step, and +1 more when a checkpoint lands); a resumed CLI turn adds a system-message step first.
-  - **Labels:** `cascade_id`; `root_cascade_id`, equal to `cascade_id` outside a subagent; `request_id` as `<trajectory_id>-<n>`, the count of generation requests in the trajectory; `last_step_index` as `step − 1`; `last_execution_id`, the previous turn's execution id, absent on the first turn. IDE 2.5.5 sends only `trajectory_id` and `last_step_index` of these.
-  - `used_claude` (and the other `used_*` labels): `"true"` on a Claude model, `"false"` in a Flash-only conversation — sent either way.
-  - **Still to prove** (findings doc, "Research to run on another PC"): that the request after a compaction checkpoint keeps the same `trajectory_id` and goes on counting (the databases say it does: one trajectory row through checkpoints); a subagent's `root_cascade_id`; fresh ids on a second machine; whether a newer IDE sends `cascade_id`.
-  - Not `labels.model_enum` (`MODEL_PLACEHOLDER_M403`, and it differs per variant: M403 low, M405 high) unless `fetchAvailableModels` gives each model its enum — check by logging one entry's keys. Not the CLI's once-per-conversation `checkpoint` request, nor the telemetry calls (`recordCodeAssistMetrics`, `recordTrajectoryAnalytics`), nor the bootstrap ones (`listExperiments`, `loadCodeAssist`, `fetchUserInfo`, `fetchAdminControls`).
-  - Whether any of these labels changes caching or limits was not tested; D275 measured that `sessionId` does not affect caching.
-  - Tests: the `requestId` shape and step count with and without tool rounds; on the wire through a stubbed `fetch`; live two-turn run with a tool, cached tokens no worse.
 
 ## perf(cache)
 
