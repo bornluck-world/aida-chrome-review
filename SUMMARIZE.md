@@ -518,6 +518,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D519](#d519) | agy on macOS (Connect opens Terminal), Update on the card (`agy update`), and Google's installer line where there is no agy | 2026-12-02 |
 | [D520](#d520) | An agy model in the pickers reads `subs · antigravity-agy · <model>`: agy counts as a subscription in the panel, its provider still `agy` | 2026-12-02 |
 | [D521](#d521) | The start scripts give the agent at least a 4 GB heap: a smaller Node default is raised through `NODE_OPTIONS`, a larger one kept, a limit already set left alone | 2026-12-02 |
+| [D522](#d522) | Renew and memory with agy, checked live on macOS: Renew starts a new agy conversation with the recap, a memory line reaches agy on the next message, a new chat inherits nothing; held by a test | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29020,4 +29021,39 @@ Checked:
 - The 8 files reading the start scripts: 160 passing. On this Mac the real
   decision: "heap limit 4192 MB (default kept)". PowerShell itself was not
   run here (no `pwsh` on this Mac).
+
+## D522
+
+**Renew and memory with agy, checked live.** 2026-12-02.
+
+Asked: "check on renew button now" and "check on memory load in agy". No
+change was needed; what was found is held by a test.
+
+Live on macOS, the real `agy` (Gemini 4 Hydrogen Low), a throwaway agent
+and home:
+- Turn 1 started an `agy` conversation and its id was kept; turn 2
+  continued it ("PELICAN").
+- **Renew**: the next turn started a new `agy` conversation, opened with
+  "Context sent to agy", and answered "PELICAN" from the recap.
+- **Memory**: a short-term line added between turns ("favourite colour is
+  TEAL") was known on the next message, in the same `agy` conversation —
+  it rides on the message, as D462 has any change between resets.
+- **A new chat** knew neither, and named its sources as AIDA's prompt,
+  AIDA's memory (empty) and `agy`'s turn metadata. Nothing came from `agy`'s
+  own history: this Mac has no `~/.gemini/GEMINI.md` or `AGENTS.md`. The
+  one thing of `agy`'s own in the prompt is its built-in `browser-control`
+  skill, one of the six it always keeps (Q11).
+
+Also asked, and left as it is: "New -> not inherit instruction and memory"
+— the user chose to do nothing. A new chat gets AIDA's default instruction
+and the long-term memory, as every chat does.
+
+Checked:
+- `agy-renew-memory.test.js` (1), through `/chat` against the fake: the
+  first turn starts, the second continues with only what is new; Renew →
+  no `--conversation`, a new id, the recap with PELICAN; a memory line →
+  the same conversation, the line on the message, no recap; a new chat
+  starts its own with neither word. Mutants: Renew's mapping removed and
+  the recap dropped are caught; sending only the last user line is not,
+  since the memory note travels on that line.
 
