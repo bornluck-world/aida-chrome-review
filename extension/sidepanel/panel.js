@@ -13482,9 +13482,11 @@ async function refreshOverview() {
     if (id) {
       const res = await send(MSG.SESSION_GET, { id });
       if (res.ok && session?.id === id) {
-        const { cacheRun, applied } = res.data ?? {};
+        const { cacheRun, applied, agents } = res.data ?? {};
         const { cacheRun: _was, ...rest } = session;
-        session = { ...rest, ...(cacheRun ? { cacheRun } : {}), applied: applied ?? null };
+        // And its agents (D545), which Overview's Agents is drawn from: one
+        // attached elsewhere showed only after a sync, whatever Refresh said.
+        session = { ...rest, ...(cacheRun ? { cacheRun } : {}), applied: applied ?? null, ...(Array.isArray(agents) ? { agents } : {}) };
       } else if (!res.ok) {
         notice(`Could not read this conversation again: ${explainReply(res)}`);
       }

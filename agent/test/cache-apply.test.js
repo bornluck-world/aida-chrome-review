@@ -227,6 +227,10 @@ test('Overview has a Refresh: the conversation read again, the preview asked fre
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
   assert.match(html, /<span>Sent to the model<\/span>[\s\S]{0,200}id="sentRefresh"[\s\S]{0,200}>Refresh<\/button>/);
   assert.match(panelJs, /el\('sentRefresh'\)\?\.addEventListener\('click', refreshOverview\);/);
-  assert.match(panelJs, /async function refreshOverview\(\) \{[\s\S]*?send\(MSG\.SESSION_GET, \{ id \}\)[\s\S]*?session = \{ \.\.\.rest, \.\.\.\(cacheRun \? \{ cacheRun \} : \{\}\), applied: applied \?\? null \};[\s\S]*?previewRun = \{ id: null, run: null \};[\s\S]*?await refreshSentBody\(\);/);
+  // Its agents too (D545): Overview's Agents is drawn from them, and one
+  // attached elsewhere did not show after Refresh (seen in a headless Chrome).
+  assert.match(panelJs, /const \{ cacheRun, applied, agents \} = res\.data \?\? \{\};/);
+  assert.match(panelJs, /paintNowLines\(el\('overviewAgents'\), overviewAgentLines\(session\?\.agents, sessionList\)\);/);
+  assert.match(panelJs, /async function refreshOverview\(\) \{[\s\S]*?send\(MSG\.SESSION_GET, \{ id \}\)[\s\S]*?session = \{ \.\.\.rest, \.\.\.\(cacheRun \? \{ cacheRun \} : \{\}\), applied: applied \?\? null, \.\.\.\(Array\.isArray\(agents\) \? \{ agents \} : \{\}\) \};[\s\S]*?previewRun = \{ id: null, run: null \};[\s\S]*?await refreshSentBody\(\);/);
   assert.match(panelJs, /button\.textContent = 'Refreshing…';/);
 });

@@ -541,6 +541,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D542](#d542) | A turn moves to the conversation's fallback for spent credit, a refused key or sign-in, and a server error or lost connection, not only a rate limit or overload; a 400 still does not | 2026-12-02 |
 | [D543](#d543) | Manage → Chat List's Models menu lines up at the narrowest width; D504 checked in a headless Chrome | 2026-12-02 |
 | [D544](#d544) | Send says Loading… and is off while the first conversation arrives over a slow link, as D482 meant; D482 checked in a headless Chrome | 2026-12-02 |
+| [D545](#d545) | Overview's Refresh reads the conversation's agents again, so Agents shows one attached elsewhere; D470 checked in a headless Chrome | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29924,3 +29925,26 @@ of 600 lines.
 Checked: the same headless run before (Send on, no title) and after (off,
 "Loading…"), and `chat-ui.test.js` for the order and the refusal (133
 tests passing with `chat-model-binding.test.js`).
+
+## D545
+
+**Overview: Refresh reads the agents again.** 2026-12-02.
+
+Found while checking D470 in a headless Chrome on a throwaway test agent:
+a conversation open in Overview, then an agent attached to it and a cache
+run started on the agent's side, out of the panel's sight, then Refresh.
+
+- **D470 passed otherwise**: Refresh read "Refreshing…" and was off while it
+  worked (with 600 ms of latency added to see it); Now was drawn; the
+  parameters' `cache run:` line and the reset line ("the next message resets
+  the cache") were drawn from what the agent said; nothing was sent to the
+  model (no model call, no `POST /chat`); no page errors.
+- **Agents stayed "None attached"**: Overview's Agents is drawn from the
+  panel's own copy of the conversation (`session.agents`), and Refresh took
+  only `cacheRun` and `applied` from the conversation it read again, though
+  its button says it reads Agents again from the agent. It takes `agents` now
+  too, and the list read "#a1 Price Scout".
+
+Checked: the same headless run before (Agents unchanged) and after (the
+agent listed), and `cache-apply.test.js` for what Refresh takes (19 tests
+passing with `overview-now.test.js`).
