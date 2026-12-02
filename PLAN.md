@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A page that does not answer is not taken for a dialog — D554, 2026-12-03
+
+[D554](SUMMARIZE.md#d554): `cdp.mjs` waits up to 15 seconds for a slow page,
+then says whether it is busy or idle from the renderers' CPU; only an idle one
+is called a likely dialog.
+
 ### agy card: ticks kept, Run, its own address — D551–D553, 2026-12-03
 
 Asked 2026-12-03. [D551](SUMMARIZE.md#d551): a subscription's ticks come
@@ -3919,7 +3925,7 @@ Each of these cost real time, and none announced itself. Symptom first, because 
 | The parent's model gets a subagent's answer cut short and is told the rest is in a conversation it cannot open | `ask_agent` cut the reply at `replyChars` (8,000) | `agent/src/chat/delegate.js` — reply returned whole; over 30,000 also saved as `agent-replies/*.md` ([D341](SUMMARIZE.md#d341)) |
 | Untrusted bytes reach a decompressor before any auth check | Express's `express.json` inflates `Content-Encoding: br/gzip/deflate` by default, and it is mounted before the auth middleware | `inflate: false` on the parser ([D340](SUMMARIZE.md#d340)) |
 | A tooltip (balloon) is drawn under content that comes later in the page | A `transform` on its element (e.g. a hover scale) makes a stacking context, so the balloon's own `z-index` only counts inside it | Give the transformed element a `z-index` of its own ([D338](SUMMARIZE.md#d338)) |
-| `cdp.mjs` says "the page is not answering" | A dialog opened while nothing of AIDA's was attached (D333); CDP cannot answer one it did not see open | Close it by hand; `answerDialogs` in `cdp/cdp.mjs` |
+| `cdp.mjs` says "the page did not answer for 15 seconds" | **busy**: a long script or a heavy page loading; **idle**: most likely a dialog opened while nothing of AIDA's was attached (D333), which CDP cannot answer ([D554](SUMMARIZE.md#d554)) | busy: try again, then reload; idle: close it by hand; `answerDialogs` in `cdp/cdp.mjs` |
 | A confirm was accepted that should not have been | The default presses OK / Leave (D333) | Pass `--dialog dismiss` on that command; `dialogReply` in `cdp/cdp.mjs` |
 | A `node cdp.mjs guard` process is running | The dialog guard for a tab AIDA acted on (D333); it leaves 15 s after the last command there | `guardDialogs` / `runGuard`; leases in the temp folder's `aida-cdp-guard` |
 | Files' Download says `link_expired` | The link is a ticket for one use within a minute (D331); a second click or a slow one spends it | Press Download again; `LINK_TTL_MS` in `agent/src/routes/uploads.js` |

@@ -550,6 +550,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D551](#d551) | A subscription's ticks and effort are remembered per address: the same address signing in again (after Sign out, after agy signed out by itself, or straight over another) gets its own back; another address gets the defaults | 2026-12-03 |
 | [D552](#d552) | The agy card's installer line has **Run** beside Copy: it opens the line in PowerShell (Terminal on a Mac) on this PC, in normal mode, the window left open; refused where agy is installed | 2026-12-03 |
 | [D553](#d553) | The agy card's address is agy's own, from its log (`applyAuthResult: email=…`, or on a Mac `OAuth: authenticated successfully as …`), before Gemini CLI's `google_accounts.json` | 2026-12-03 |
+| [D554](#d554) | A page that does not answer is waited on, then named busy or idle from the renderers' CPU; only an idle one is called a likely dialog | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30168,3 +30169,51 @@ every run logs the sign-in it uses.
 Checked:
 - `agy-subs.test.js`: neither, the Gemini file alone, an older run's log,
   the newest run's last sign-in, `cli.log` naming no one, the Mac's wording.
+
+## D554
+
+**A page that does not answer is not taken for a dialog.** 2026-12-03.
+
+Asked: "not always a page come with dialog when it is not answering; retry
+when it is not answering and understand why". `answerDialogs` gave a page 3
+seconds to take `Page.enable` and then said it was "most likely a dialog", and
+the skill told the model the same. So a page that was only busy, or still
+loading after being brought forward, was reported as held by a dialog, and the
+model asked the user to close one that was not there.
+
+Measured on Chrome 155, in a real window off-screen, with a fresh session:
+- A dialog in the front tab, and a page running a long script, look the same
+  to every call the page answers itself: `Runtime.evaluate`, `Page.enable`,
+  `Page.getFrameTree` and a screenshot all time out, and
+  `Page.handleJavaScriptDialog` says "No dialog is showing" for both. Calls the
+  browser answers (`Page.getNavigationHistory`, `Target.getTargetInfo`) work
+  for both.
+- What differs is CPU (`SystemInfo.getProcessInfo`): the busy page's renderer
+  ran 1.01 s of CPU per second; with the dialog open every renderer was at
+  0.00.
+- A dialog from a tab in the background did not hold its page at all.
+- Headless Chrome closes dialogs by itself, so this had to be checked in a
+  window.
+
+What it does now (`cdp/cdp.mjs`):
+- **Waits.** After 3 seconds it says on stderr that the page has not answered
+  and keeps waiting, up to 15 seconds in all, on the one `Page.enable`. A page
+  that answers then is attached as usual, with a line saying it was busy.
+- **Says why.** One that still has not answered fails with `page_blocked` and a
+  `cause`, from the busiest renderer's CPU over the wait (`rendererCpu`,
+  `busiestRenderer`, `blockedMessage`): `busy` (at least half a core: a long
+  script or a heavy page loading; try again, then ask whether to reload),
+  `idle` (most likely a dialog, or DevTools paused: ask the user to close what
+  is on that tab), or `unknown` (no reading: try again once, then ask). CDP
+  does not say which process a tab is in, so "busy" is any page's script.
+- **The message is printed alone**, as `[cdp] …`, not inside a Node stack.
+- The skill (`capabilities/browser-control/SKILL.md`) says not answering is not
+  a dialog, what each cause means, and not to tell the user a dialog is there
+  unless the message says the page is not busy.
+
+Checked:
+- `browser-dialogs.test.js`: idle, busy and no reading; a slow page waited on
+  and attached; the busiest-renderer reading.
+- `cdp.mjs eval` against a windowed throwaway Chrome: a real alert → "not busy
+  — most likely a dialog" at 16 s; an endless script → "busy, not held by a
+  dialog"; a 7-second script → waited on, answered `2` after 5 s.

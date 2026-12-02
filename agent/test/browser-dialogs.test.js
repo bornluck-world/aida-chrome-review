@@ -23,6 +23,8 @@ import {
   runGuard,
   takeGuardLog,
   pageActivity,
+  busiestRenderer,
+  blockedMessage,
   GUARD_MS,
 } from '../../cdp/cdp.mjs';
 
@@ -35,7 +37,8 @@ import {
  * on the *page's* session (a frame's too), `Page.handleJavaScriptDialog`
  * closes it, and a page already held by a dialog never answers `Page.enable`.
  */
-function fakeSession({ blocked = false, noPage = false, targets } = {}) {
+function fakeSession({ blocked = false, noPage = false, targets, cpu = null } = {}) {
+  let reading = 0;
   const handlers = new Map();
   const sent = [];
   const session = {
@@ -67,6 +70,13 @@ function fakeSession({ blocked = false, noPage = false, targets } = {}) {
         return {};
       }
       if (method === 'Runtime.evaluate') return (await session.onEvaluate?.(params, sessionId)) ?? { result: { value: 'done', type: 'string' } };
+      // Each reading adds `cpu` seconds to the second renderer: 1 for a page
+      // running a script, 0 for one held by a dialog. None: the browser says nothing.
+      if (method === 'SystemInfo.getProcessInfo') {
+        if (cpu === null) throw new Error('SystemInfo.getProcessInfo timed out');
+        reading += 1;
+        return { processInfo: [{ type: 'browser', id: 1, cpuTime: 9 }, { type: 'renderer', id: 7, cpuTime: 2 }, { type: 'renderer', id: 8, cpuTime: 5 + cpu * reading }] };
+      }
       return {};
     },
   };
@@ -121,7 +131,7 @@ test('every attach answers the page\'s dialogs, on the session that raised them,
   const stop = await answerDialogs(session, 's-T1', { answer: 'accept', promptText: null }, { onAnswer: (line) => said.push(line) });
   const enable = session.sent.find((c) => c.method === 'Page.enable');
   assert.equal(enable.sessionId, 's-T1');
-  assert.equal(enable.options.timeoutMs, 3_000, 'a blocked page is named in seconds, not twenty');
+  assert.equal(enable.options.timeoutMs, 15_000, 'a slow page is waited on for fifteen seconds in all, not taken for a dialog at three (D554)');
 
   session.emit('Page.javascriptDialogOpening', { type: 'confirm', message: 'Sure?' }, 's-T1');
   await tick();
@@ -152,16 +162,68 @@ test('attachToPage turns answering on by default, before the file chooser, and a
   assert.equal(worker.listeners('Page.javascriptDialogOpening'), 0);
 });
 
-test('a page already held by a dialog is named as blocked, with what to do', async () => {
-  const session = fakeSession({ blocked: true });
+// D554: not answering is not taken to mean a dialog. The renderers' CPU says
+// which: a page running a script keeps a core busy, a page held by a dialog
+// leaves every renderer idle (both measured on Chrome 155 in a window).
+test('a page that does not answer and is idle is named as most likely a dialog, with what to do', async () => {
+  const session = fakeSession({ blocked: true, cpu: 0 });
   await assert.rejects(attachToPage(session, 'T1'), (err) => {
     assert.equal(err.code, 'page_blocked');
-    assert.match(err.message, /dialog .* opened while AIDA was not attached/);
-    assert.match(err.message, /ask the user to close it/);
+    assert.equal(err.cause, 'idle');
+    assert.match(err.message, /did not answer for \d+ seconds and is not busy — most likely a dialog/);
+    assert.match(err.message, /ask the user to look at that tab and close what is on it/);
     return true;
   });
   assert.equal(session.listeners('Page.javascriptDialogOpening'), 0);
   assert.ok(!session.sent.some((c) => c.method === 'Page.setInterceptFileChooserDialog'), 'not waited on a second time');
+  assert.ok(session.sent.filter((c) => c.method === 'SystemInfo.getProcessInfo').every((c) => c.sessionId === undefined), 'asked of the browser, not the page');
+});
+
+test('a page that does not answer while a script keeps a core busy is named busy, not a dialog', async () => {
+  const session = fakeSession({ blocked: true, cpu: 1 });
+  await assert.rejects(attachToPage(session, 'T1'), (err) => {
+    assert.equal(err.code, 'page_blocked');
+    assert.equal(err.cause, 'busy');
+    assert.match(err.message, /it is busy .*not held by a dialog\. Try again in a little while/);
+    assert.doesNotMatch(err.message, /most likely a dialog/);
+    return true;
+  });
+});
+
+test('when the browser gives no reading, neither cause is claimed', async () => {
+  const session = fakeSession({ blocked: true });
+  await assert.rejects(attachToPage(session, 'T1'), (err) => {
+    assert.equal(err.cause, 'unknown');
+    assert.match(err.message, /may be busy, still loading, or held by a dialog/);
+    assert.match(err.message, /Try again in a little while/);
+    return true;
+  });
+});
+
+test('a slow page is waited on, said on stderr, and attached when it answers', async () => {
+  const session = fakeSession({ cpu: 1 });
+  const plain = session.send;
+  session.send = (method, params, sessionId, options) => (method === 'Page.enable'
+    ? (session.sent.push({ method, params, sessionId, options }), new Promise((r) => setTimeout(() => r({}), 60)))
+    : plain(method, params, sessionId, options));
+  const said = [];
+  const stop = await answerDialogs(session, 's-T1', undefined, { enableMs: 10, waitMs: 5_000, onWait: (line) => said.push(line) });
+  assert.equal(typeof stop, 'function');
+  assert.equal(session.listeners('Page.javascriptDialogOpening'), 1, 'still answering dialogs');
+  assert.equal(session.sent.find((c) => c.method === 'Page.enable').options.timeoutMs, 5_000, 'one Page.enable, given the whole wait');
+  assert.equal(said.length, 2);
+  assert.match(said[0], /has not answered in 0 s; waiting up to 5 s — a busy or loading page answers late, a dialog not at all/);
+  assert.match(said[1], /answered after \d+ s: it was busy, not held by a dialog/);
+});
+
+test('the busiest renderer is read between two readings, and nothing is claimed without both', () => {
+  const at = (ms, pairs) => ({ at: ms, cpu: new Map(pairs) });
+  assert.equal(busiestRenderer(at(0, [[1, 1], [2, 4]]), at(2_000, [[1, 1.2], [2, 6]])), 1);
+  assert.equal(busiestRenderer(at(0, [[1, 1]]), at(1_000, [[1, 1]])), 0);
+  assert.equal(busiestRenderer(null, at(1_000, [[1, 1]])), null);
+  assert.equal(busiestRenderer(at(0, [[1, 1]]), null), null);
+  assert.equal(busiestRenderer(at(0, [[1, 1]]), at(1_000, [[3, 9]])), null, 'a renderer seen only once says nothing');
+  assert.match(blockedMessage('idle', 15), /^the page did not answer for 15 seconds and is not busy/);
 });
 
 test('a tab held by a dialog does not hold up choosing between tabs', async () => {

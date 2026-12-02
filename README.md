@@ -1154,8 +1154,12 @@ dismiss` presses Cancel (Stay) instead, and `--prompt-text` types into a prompt.
 - **Your own dialogs are left alone.** A dialog from your own browsing in other
   tabs, or after the guard has gone, is yours to answer.
 - **What it can't close.** A dialog that opened while nothing was attached
-  can't be closed over CDP. The command then says the page is blocked within
-  3 seconds, instead of timing out after 20.
+  can't be closed over CDP.
+- **A page that doesn't answer isn't assumed to hold a dialog.** A busy or
+  loading page is just as silent, so the command waits up to 15 seconds. If the
+  page still hasn't answered, it says whether the page is busy (try again, or
+  reload it) or idle, which most likely means a dialog for you to close
+  ([D554](SUMMARIZE.md#d554)).
 
 Verified on Luna: it listed the open tabs, then rewrote an `<h1>` and filled an
 input on a scratch page — confirmed by reading the DOM back independently

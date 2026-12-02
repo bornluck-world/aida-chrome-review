@@ -142,9 +142,35 @@ is not what you want, say so on the command:
 - `--prompt-text "..."` types into a prompt; without it, the prompt's own
   default is kept.
 
-If a command fails with **"the page is not answering"**, a dialog opened while
-nothing of yours was attached, and no command can close it. Tell the user to
-close it, then try again.
+### When a page does not answer
+
+**Not answering does not mean a dialog.** A page busy with a long script, or
+still loading after being brought to the front, is just as silent, and it
+answers once it is done. So a command that gets no answer within 3 seconds says
+so on stderr and keeps waiting, up to 15 seconds:
+
+```
+[cdp] the page has not answered in 3 s; waiting up to 15 s — a busy or loading page answers late, a dialog not at all
+[cdp] the page answered after 6 s: it was busy, not held by a dialog
+```
+
+If it still has not answered, the command fails with
+**"the page did not answer for … seconds"**, and the rest of that message says
+why, from how hard the browser is working. Do what it says for that cause:
+
+- **"…kept a CPU core busy"**: the page is busy, not held by a dialog. Wait a
+  little and run the command again. If it is still busy after two or three
+  tries, the page may be stuck: ask the user whether to reload it.
+- **"…and is not busy"**: nothing is running, so most likely a dialog opened
+  while nothing of yours was attached (or DevTools is paused on a
+  breakpoint). No command can close that one. Ask the user to look at that tab
+  and close what is on it, then try again.
+- **"It may be busy, still loading, or held by a dialog"**: the cause could
+  not be read. Try again once after a short wait before asking the user.
+
+Never tell the user a dialog is blocking the page unless the message says the
+page is not busy, and never ask them to close a dialog you have not been told
+about.
 
 ## Attaching a file to a page
 

@@ -292,7 +292,8 @@ export async function attachToPage(session, targetId, { dialogs = dialogPolicy, 
   // the dialog check below would then blame a dialog that is not there.
   if (activate) await bringToFront(session, targetId, sessionId);
   // Dialogs first: a page held by one answers nothing, the interception
-  // included, and this is the call that says so in three seconds, not twenty.
+  // included. This is the call that waits for a slow page and, when it does
+  // not answer, says whether it is busy or idle (D554).
   if (dialogs) await answerDialogs(session, sessionId, dialogs);
   await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId, { timeoutMs: DIALOG_ENABLE_MS }).catch(() => {});
   return sessionId;
@@ -421,17 +422,87 @@ export function dialogLine(dialog, reply) {
 const isTimeout = (err) => /timed out/.test(err?.message ?? '');
 
 /**
+ * How long a page has, in all, to take `Page.enable` (D554). A busy or loading
+ * page answers late; a dialog never does.
+ */
+export const PAGE_WAIT_MS = 15_000;
+/** Renderer CPU, in seconds per second, above which a page counts as busy. */
+export const BUSY_CPU = 0.5;
+/** How long the CPU is watched when there was no earlier reading. */
+const CPU_GAP_MS = 1_000;
+
+/** Every renderer's CPU time now, from the browser, which answers while its pages do not. */
+export async function rendererCpu(session, { now = Date.now } = {}) {
+  try {
+    const { processInfo } = await session.send('SystemInfo.getProcessInfo', {}, undefined, { timeoutMs: 3_000 });
+    const cpu = new Map(processInfo.filter((p) => p.type === 'renderer').map((p) => [p.id, p.cpuTime]));
+    return cpu.size ? { at: now(), cpu } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The busiest renderer between two readings, in CPU seconds per second; null when it cannot be said. */
+export function busiestRenderer(before, after) {
+  const seconds = before && after ? (after.at - before.at) / 1000 : 0;
+  if (seconds <= 0) return null;
+  let most = null;
+  for (const [id, cpu] of after.cpu) {
+    if (!before.cpu.has(id)) continue;
+    const rate = (cpu - before.cpu.get(id)) / seconds;
+    if (most === null || rate > most) most = rate;
+  }
+  return most;
+}
+
+/**
+ * Why a page has not answered, and what to do, as one message (D554).
+ *
+ * Measured on Chrome 155, in a real window: a page held by a dialog and a page
+ * running a long script look the same to every call a page answers itself —
+ * `Runtime.evaluate`, `Page.enable`, a screenshot all time out, and
+ * `Page.handleJavaScriptDialog` says "No dialog is showing" for both. What
+ * differs is the CPU: the busy page's renderer runs a whole core (1.01 s/s),
+ * while with a dialog open every renderer is idle (0.00). So an idle page that
+ * does not answer is most likely a dialog, and a busy one is not. The busy
+ * renderer is not tied to the tab, as CDP does not say which process a tab is
+ * in, so "busy" says a page's script, not this one's.
+ */
+export function blockedMessage(cause, seconds) {
+  const waited = `the page did not answer for ${seconds} seconds`;
+  if (cause === 'busy') {
+    return `${waited}, while a page's script kept a CPU core busy: it is busy (a long script, or a heavy page `
+      + 'still loading), not held by a dialog. Try again in a little while. If it is still busy, the page may '
+      + 'be stuck: ask the user whether to reload it.';
+  }
+  if (cause === 'idle') {
+    return `${waited} and is not busy — most likely a dialog (an alert, a confirm, "Leave site?") opened while `
+      + 'AIDA was not attached, or DevTools paused on a breakpoint. CDP can only answer a dialog it saw open, '
+      + 'so this needs a person: ask the user to look at that tab and close what is on it, then try again.';
+  }
+  return `${waited}. It may be busy, still loading, or held by a dialog opened while AIDA was not attached. `
+    + 'Try again in a little while; if it still does not answer, ask the user to look at that tab.';
+}
+
+/**
  * Answer every dialog the page on `sessionId` opens while this socket is
  * attached to it. Returns a function that stops answering.
  *
- * A page that does not take `Page.enable` within `enableMs` is reported as
- * blocked rather than waited on for twenty seconds: by far the likeliest
- * reason is a dialog already on screen, which nothing here can close. A target
- * with no `Page` domain (a worker) fails fast and is attached without.
+ * A page that does not take `Page.enable` within `enableMs` is **not** taken
+ * to be held by a dialog (D554): a page busy with a script, or still loading
+ * after being brought forward, is just as silent, and those answer when they
+ * are done. So it is said on stderr and waited on, up to `waitMs` in all. One
+ * that answers then is attached as usual. One that does not is reported as
+ * blocked, with the cause the renderers' CPU points to (`blockedMessage`). A
+ * target with no `Page` domain (a worker) fails fast and is attached without.
  */
 export async function answerDialogs(session, sessionId, policy = dialogPolicy, {
   enableMs = DIALOG_ENABLE_MS,
+  waitMs = PAGE_WAIT_MS,
+  gapMs = CPU_GAP_MS,
+  now = Date.now,
   onAnswer = (line) => console.error(`[cdp] dialog: ${line}`),
+  onWait = (line) => console.error(`[cdp] ${line}`),
 } = {}) {
   const onDialog = (dialog, from) => {
     if (from && from !== sessionId) return;
@@ -443,18 +514,32 @@ export async function answerDialogs(session, sessionId, policy = dialogPolicy, {
   };
   session.on('Page.javascriptDialogOpening', onDialog);
   const stop = () => session.off?.('Page.javascriptDialogOpening', onDialog);
-  try {
-    await session.send('Page.enable', {}, sessionId, { timeoutMs: enableMs });
-  } catch (err) {
-    stop();
-    if (!isTimeout(err)) return () => {};
-    throw Object.assign(new Error(
-      'the page is not answering — most likely a dialog (an alert, a confirm, "Leave site?") '
-      + 'opened while AIDA was not attached. CDP can only answer a dialog it saw open, so this '
-      + 'one needs a person: ask the user to close it, then try again.',
-    ), { code: 'page_blocked' });
+  const started = now();
+  const answer = session.send('Page.enable', {}, sessionId, { timeoutMs: Math.max(waitMs, enableMs) })
+    .then(() => null, (err) => err);
+  const SLOW = Symbol('slow');
+  let timer;
+  let err = await Promise.race([answer, new Promise((r) => { timer = setTimeout(() => r(SLOW), enableMs); })]);
+  clearTimeout(timer);
+  let before = null;
+  if (err === SLOW) {
+    onWait(`the page has not answered in ${Math.round(enableMs / 1000)} s; waiting up to `
+      + `${Math.round(waitMs / 1000)} s — a busy or loading page answers late, a dialog not at all`);
+    before = await rendererCpu(session, { now });
+    err = await answer;
+    if (!err) onWait(`the page answered after ${Math.round((now() - started) / 1000)} s: it was busy, not held by a dialog`);
   }
-  return stop;
+  if (!err) return stop;
+  stop();
+  if (!isTimeout(err)) return () => {};
+  if (!before) {
+    before = await rendererCpu(session, { now });
+    if (before) await new Promise((r) => setTimeout(r, gapMs));
+  }
+  const rate = busiestRenderer(before, before && await rendererCpu(session, { now }));
+  const cause = rate === null ? 'unknown' : rate >= BUSY_CPU ? 'busy' : 'idle';
+  const seconds = Math.max(1, Math.round((now() - started) / 1000));
+  throw Object.assign(new Error(blockedMessage(cause, seconds)), { code: 'page_blocked', cause });
 }
 
 /* ---------- the dialog guard ---------- */
@@ -1801,6 +1886,12 @@ export function storageWarning(bundle) {
 /* ---------- CLI ---------- */
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('cdp.mjs')) {
+  // A page that did not answer is a message to act on, not a crash (D554): it
+  // is printed alone, so the cause and what to do are not lost in a stack.
+  process.on('uncaughtException', (err) => {
+    console.error(err?.code === 'page_blocked' ? `[cdp] ${err.message}` : err);
+    process.exit(1);
+  });
   const argv = process.argv.slice(2);
   // Pulled out wherever it appears, so `--port` can follow the expression
   // without being mistaken for part of it.
