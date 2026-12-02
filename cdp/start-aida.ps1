@@ -154,6 +154,30 @@ function Invoke-Node([string]$script, [string[]]$nodeArgs = @()) {
     }
 }
 
+<#
+    The agent's heap (D521): at least $MinHeapMb. Node sizes its own limit from
+    the machine's memory - about 4 GB with 16 GB of RAM, 2 GB with 8 - so only
+    a smaller default is raised, and a machine that gives more keeps it. A
+    limit already in NODE_OPTIONS is the person's own and is left as it is.
+    Through NODE_OPTIONS rather than a flag on `node`, because the supervisor
+    starts the agent as a second Node, which inherits the environment and not
+    the flags.
+
+    Answers the NODE_OPTIONS to start the agent with ($null: leave it as it
+    is) and what was decided.
+#>
+$MinHeapMb = 4096
+function Get-AgentNodeOptions([int]$heapMb, [string]$current) {
+    if ($current -match '--max[-_]old[-_]space[-_]size') {
+        return [pscustomobject]@{ Options = $null; Said = 'heap limit: NODE_OPTIONS sets it - kept' }
+    }
+    if ($heapMb -lt $MinHeapMb) {
+        $options = ("$current --max-old-space-size=$MinHeapMb").Trim()
+        return [pscustomobject]@{ Options = $options; Said = "heap limit raised to $MinHeapMb MB (default was $heapMb MB)" }
+    }
+    return [pscustomobject]@{ Options = $null; Said = "heap limit $heapMb MB (default kept)" }
+}
+
 <# Echo a helper's captured output the way the inline pipelines used to. #>
 function Write-NodeOutput([string]$text) {
     foreach ($line in ($text -split "`r?`n")) {
@@ -238,18 +262,28 @@ if ($NoAgent) {
     # Built with -f rather than interpolation: the inner command has its own
     # $variables and quotes.
     $relayEnv = if ($EnableRelay) { '$env:AIDA_RELAY_ENABLED = "true";' } else { '' }
+    # The heap (D521), read from the same node the agent runs on. Single
+    # quotes in the window's command, doubled, so nothing in NODE_OPTIONS is
+    # read as PowerShell.
+    $heapMb = 0
+    $heapRead = Invoke-Node '-e' @("process.stdout.write(String(Math.round(require('v8').getHeapStatistics().heap_size_limit/1048576)))")
+    [void][int]::TryParse(($heapRead.Output).Trim(), [ref]$heapMb)
+    $heap = Get-AgentNodeOptions $heapMb $env:NODE_OPTIONS
+    Info $heap.Said
+    $heapEnv = if ($heap.Options) { '$env:NODE_OPTIONS = ''' + $heap.Options.Replace("'", "''") + ''';' } else { '' }
     $agentTemplate = @'
 $host.UI.RawUI.WindowTitle = "AIDA agent :{0}";
 Set-Location "{1}";
 $env:AIDA_PORT = "{0}";
 {2}
+{3}
 Write-Host "AIDA agent - leave this window open" -ForegroundColor Cyan;
 node agent/src/supervisor.js;
 Write-Host "";
 Write-Host "agent exited" -ForegroundColor Red;
 Read-Host "press Enter to close"
 '@
-    $agentCmd = $agentTemplate -f $AgentPort, $Root, $relayEnv
+    $agentCmd = $agentTemplate -f $AgentPort, $Root, $relayEnv, $heapEnv
 
     # Handed over base64 rather than as -Command text.
     #

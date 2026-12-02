@@ -104,6 +104,14 @@ relay-oriented launchers enable relay runs for the agent they start; a manual
 Both delegate to `cdp/start-aida.ps1`, which is the shared implementation; the
 two files at the root are the entry points you actually run.
 
+**At least 4 GB for the agent.** Node sizes its memory limit from the
+machine's RAM — about 4 GB with 16 GB, 2 GB with 8 — so `cdp/start-aida.ps1`
+and `cdp/start-aida.sh` raise a smaller default to 4 GB
+(`--max-old-space-size=4096` in `NODE_OPTIONS`) and keep a larger one. A
+limit you set in `NODE_OPTIONS` yourself is left as it is. The launcher says
+which: "heap limit raised to 4096 MB (default was 2048 MB)" or "heap limit
+4192 MB (default kept)" ([D521](SUMMARIZE.md#d521)).
+
 The agent window is visible on purpose: its log is the only place a stalled
 peer or a fallen-through submit shows up, and hiding it means finding out via a
 turn timeout minutes later. Re-running is safe: it reuses a live agent or CDP

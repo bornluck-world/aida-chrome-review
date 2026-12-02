@@ -517,6 +517,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D518](#d518) | What D512–D517 left out: the agy version and a sign-out note on the card, ending `agy` runs a dead agent left, Try again asking `agy` to answer again, and a guide naming AIDA's tools' arguments in the agent's prompt, after live checks found `agy`'s model guessing them | 2026-12-02 |
 | [D519](#d519) | agy on macOS (Connect opens Terminal), Update on the card (`agy update`), and Google's installer line where there is no agy | 2026-12-02 |
 | [D520](#d520) | An agy model in the pickers reads `subs · antigravity-agy · <model>`: agy counts as a subscription in the panel, its provider still `agy` | 2026-12-02 |
+| [D521](#d521) | The start scripts give the agent at least a 4 GB heap: a smaller Node default is raised through `NODE_OPTIONS`, a larger one kept, a limit already set left alone | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28983,4 +28984,40 @@ Checked:
   pictures, the API list, effort, and a name read back.
 - The 15 files lifting the picker's functions, and every agy test: 538
   passing.
+
+## D521
+
+**At least 4 GB of heap for the agent.** 2026-12-02.
+
+Asked: "increase node gc to 4gb", then "minimal 4gb, for those over 16gb
+memory ignore this param", "change in start-aida.ps1", and the same check
+in `start-aida.sh`.
+
+- Node sizes its old-space limit from the machine's memory: 4,192 MB on
+  this Mac (16 GB, Node 26), about 2 GB with 8 GB. So the start scripts
+  read the default from the `node` the agent runs on and raise it only when
+  it is under 4,096 MB; a machine that gives more keeps it.
+- **Through `NODE_OPTIONS`**, not a flag on `node`: the supervisor starts
+  the agent as a second Node, which inherits the environment and not the
+  supervisor's flags. A `--max-old-space-size` (or `_` spelling) already in
+  `NODE_OPTIONS` is the person's own, and nothing is added.
+- `start-aida.sh`: `agent_node_options <default MB> <NODE_OPTIONS>`, and
+  `NODE_OPTIONS` on both ways it starts the agent (foreground and
+  background). A default `node` does not answer reads as none, so the floor
+  applies. `start-aida.ps1`: `Get-AgentNodeOptions`, the default read with
+  `Invoke-Node`, and `$env:NODE_OPTIONS` set in the agent window's command
+  before `node agent/src/supervisor.js`, single-quoted with quotes doubled.
+- Each says which: "heap limit raised to 4096 MB (default was 2048 MB)",
+  "heap limit 4192 MB (default kept)", or "heap limit: NODE_OPTIONS sets it -
+  kept". `npm start` and `npm run dev` are as they were.
+
+Checked:
+- `launcher-heap.test.js` (3): the POSIX decision run in bash as the script
+  has it — 2048 and 4095 raised (other options kept), 4096 and 8192 kept, a
+  limit in either spelling left alone, no answer raised; both starts carry
+  it, after the decision; the PowerShell function's branches, the read
+  before the window is built, and `{3}` before the supervisor line.
+- The 8 files reading the start scripts: 160 passing. On this Mac the real
+  decision: "heap limit 4192 MB (default kept)". PowerShell itself was not
+  run here (no `pwsh` on this Mac).
 

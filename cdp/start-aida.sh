@@ -100,6 +100,33 @@ step() { printf '\n%s[%s] %s%s\n' "$Y" "$1" "$2" "$Z"; }
 ok()   { printf '      %s%s%s\n' "$G" "$1" "$Z"; }
 info() { printf '      %s%s%s\n' "$C" "$1" "$Z"; }
 warn() { printf '      %s%s%s\n' "$M" "$1" "$Z"; }
+
+# The agent's heap (D521): at least MIN_HEAP_MB. Node sizes its own limit from
+# the machine's memory — about 4 GB with 16 GB of RAM, 2 GB with 8 — so only a
+# smaller default is raised, and a machine that gives more keeps it. A limit
+# already in NODE_OPTIONS is the person's own and is left as it is. Through
+# NODE_OPTIONS rather than a flag on `node`, because the supervisor starts the
+# agent as a second Node, which inherits the environment and not the flags.
+#
+#   agent_node_options <default heap MB> <current NODE_OPTIONS>
+#
+# prints the NODE_OPTIONS to start the agent with on the first line, and what
+# was decided on the second.
+MIN_HEAP_MB=4096
+agent_node_options() {
+  case " $2 " in
+    *--max-old-space-size*|*--max_old_space_size*)
+      printf '%s\nheap limit: NODE_OPTIONS sets it - kept\n' "$2"
+      return ;;
+  esac
+  heap=${1:-0}
+  case "$heap" in ''|*[!0-9]*) heap=0 ;; esac
+  if [ "$heap" -lt "$MIN_HEAP_MB" ]; then
+    printf '%s\nheap limit raised to %s MB (default was %s MB)\n' "${2:+$2 }--max-old-space-size=$MIN_HEAP_MB" "$MIN_HEAP_MB" "$heap"
+  else
+    printf '%s\nheap limit %s MB (default kept)\n' "$2" "$heap"
+  fi
+}
 die()  { printf '\n%serror: %s%s\n' "$R" "$1" "$Z" >&2; exit 1; }
 
 # Poll rather than sleep-then-look, for the reason step 4 gives: a fixed pause
@@ -269,6 +296,10 @@ else
   # supervisor restarts on a crash, so "the last code in the file" is not
   # necessarily this agent's — reading from a recorded offset is what makes the
   # code printed below the one that is live.
+  heap_default=$(node -e "process.stdout.write(String(Math.round(require('v8').getHeapStatistics().heap_size_limit/1048576)))" 2>/dev/null)
+  heap_decided=$(agent_node_options "$heap_default" "${NODE_OPTIONS:-}")
+  AGENT_NODE_OPTIONS=$(printf '%s\n' "$heap_decided" | sed -n 1p)
+  info "$(printf '%s\n' "$heap_decided" | sed -n 2p)"
   log_from=0
   [ ! -f "$AGENT_LOG" ] || log_from=$(wc -c <"$AGENT_LOG" | tr -d ' ')
   # `supervisor.js`, not `index.js`: llama.cpp can abort the process outright,
@@ -280,7 +311,7 @@ else
     cd "$ROOT" || die "cannot enter $ROOT"
     relay_flag=false
     [ "$ENABLE_RELAY" = "0" ] || relay_flag=true
-    exec env AIDA_PORT="$AGENT_PORT" AIDA_RELAY_ENABLED="$relay_flag" \
+    exec env AIDA_PORT="$AGENT_PORT" AIDA_RELAY_ENABLED="$relay_flag" NODE_OPTIONS="$AGENT_NODE_OPTIONS" \
       node agent/src/supervisor.js
   fi
   # `exec` inside the backgrounded subshell, and every one of the three
@@ -307,7 +338,7 @@ else
   [ "$ENABLE_RELAY" = "0" ] || relay_flag=true
   (
     cd "$ROOT" || exit 1
-    exec env AIDA_PORT="$AGENT_PORT" AIDA_RELAY_ENABLED="$relay_flag" \
+    exec env AIDA_PORT="$AGENT_PORT" AIDA_RELAY_ENABLED="$relay_flag" NODE_OPTIONS="$AGENT_NODE_OPTIONS" \
       nohup node agent/src/supervisor.js >>"$AGENT_LOG" 2>&1 </dev/null
   ) &
   echo $! >"$ROOT/.aida/agent.pid"
