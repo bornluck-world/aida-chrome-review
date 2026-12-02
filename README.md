@@ -2815,7 +2815,8 @@ numbered within its subscription.
   ([D530](SUMMARIZE.md#d530)).
 - **Google Antigravity (agy).** The first card, for Google's own Antigravity
   CLI installed on this PC. `agy` signs in itself and AIDA keeps no token:
-  press **Connect** and the card shows the account `agy` is signed in as. If
+  press **Connect** and the card shows the account `agy` is signed in as,
+  read from agy's own log ([D553](SUMMARIZE.md#d553)). If
   it is not signed in, `agy` opens in a terminal window; sign in there,
   close it and press Connect again. Its models are the ones `agy models`
   lists. It has one account, so Add account leaves it out, and Sign out

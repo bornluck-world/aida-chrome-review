@@ -549,6 +549,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D550](#d550) | A model on a switched-off account answers nothing, a conversation already on it included: Send in Chat is off with the reason, and the agent refuses `/chat`, `/api`, a scheduled task and an agent's ask (`account_disabled`). Replaces D496's "a chat already on it still sends" | 2026-12-03 |
 | [D551](#d551) | A subscription's ticks and effort are remembered per address: the same address signing in again (after Sign out, after agy signed out by itself, or straight over another) gets its own back; another address gets the defaults | 2026-12-03 |
 | [D552](#d552) | The agy card's installer line has **Run** beside Copy: it opens the line in PowerShell (Terminal on a Mac) on this PC, in normal mode, the window left open; refused where agy is installed | 2026-12-03 |
+| [D553](#d553) | The agy card's address is agy's own, from its log (`applyAuthResult: email=…`, or on a Mac `OAuth: authenticated successfully as …`), before Gemini CLI's `google_accounts.json` | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30141,3 +30142,29 @@ Checked:
   why not elsewhere; the route's 409 and 404; Run's message, its Opened and
   note, and the wiring through messages, handlers and client. No test opens
   a real window.
+
+## D553
+
+**The agy card names agy's own account.** 2026-12-03.
+
+Asked: "Connected agy not showing gmail; anyway to show gmail?" The address
+came from `~/.gemini/google_accounts.json`, which is Gemini CLI's: a PC
+without Gemini CLI has none, so the card read "Connected" alone, and where
+it is there it names whoever last signed in to Gemini CLI. On this PC it
+was last written in July. `agy` has no command that prints its account, but
+every run logs the sign-in it uses.
+
+- **`agyAccount`** (`agy/status.js`): the last address in
+  `~/.gemini/antigravity-cli/cli.log` (the newest run), then in the five
+  newest `log/cli-*.log`; only each file's last 1 MB is read. Both wordings:
+  `applyAuthResult: email=<address>,` (Windows, agy 1.5.x) and
+  `OAuth: authenticated successfully as <address>` (seen on a Mac). Then
+  `google_accounts.json`; then none, as before.
+- Checked against this PC's real log: it finds the Gmail address, the same
+  one `google_accounts.json` names here.
+- A different address than the record's is another account (D551): its
+  ticks start from its own.
+
+Checked:
+- `agy-subs.test.js`: neither, the Gemini file alone, an older run's log,
+  the newest run's last sign-in, `cli.log` naming no one, the Mac's wording.

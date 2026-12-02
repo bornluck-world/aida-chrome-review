@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { startTestAgent } from './helpers.js';
 import { candidates, compareVersions, findAgy } from '../src/agy/find.js';
 import { parseModels, storedLimits } from '../src/agy/models.js';
-import { checkAgy, openSignInWindow } from '../src/agy/status.js';
+import { agyAccount, checkAgy, openSignInWindow } from '../src/agy/status.js';
 import { readSub, saveSub, subSelection, setSubModels, setSubEffort, subEffort } from '../src/subs/store.js';
 
 /**
@@ -182,6 +182,35 @@ test("the Subs card: agy is one sign-in, Connect finds it or says where to make 
   const out = await agent.fetch('/subs/agy/logout', { method: 'POST', headers: auth });
   assert.equal(out.status, 200);
   assert.equal(readSub('agy', { home }), null, 'Sign out: AIDA forgets agy');
+});
+
+test("the address is agy's own, from its log, before Gemini CLI's file (D553)", (t) => {
+  const user = tempHome(t);
+  const cli = join(user, '.gemini', 'antigravity-cli');
+  const line = (email) => `I1203 03:31:51.102827       1 server_oauth.go:221] applyAuthResult: email=${email}, authMethod=consumer, quotaProject=
+`;
+  assert.equal(agyAccount({ userHome: user }), null, 'neither: no address');
+
+  mkdirSync(join(user, '.gemini'), { recursive: true });
+  writeFileSync(join(user, '.gemini', 'google_accounts.json'), JSON.stringify({ active: 'gemini@example.com', old: [] }));
+  assert.equal(agyAccount({ userHome: user }), 'gemini@example.com', "no agy log: Gemini CLI's");
+
+  mkdirSync(join(cli, 'log'), { recursive: true });
+  writeFileSync(join(cli, 'log', 'cli-20261127_063433.log'), `start
+${line('older@gmail.com')}`);
+  assert.equal(agyAccount({ userHome: user }), 'older@gmail.com', 'an older run of agy names it');
+
+  writeFileSync(join(cli, 'cli.log'), `start
+${line('first@gmail.com')}more
+${line('agy@gmail.com')}end
+`);
+  assert.equal(agyAccount({ userHome: user }), 'agy@gmail.com', 'the newest run, its last sign-in');
+
+  writeFileSync(join(cli, 'cli.log'), 'a run that logged no sign-in\n');
+  assert.equal(agyAccount({ userHome: user }), 'older@gmail.com', 'cli.log naming no one: the older runs');
+
+  writeFileSync(join(cli, 'cli.log'), 'I1202 10:00:00 OAuth: authenticated successfully as mac@gmail.com\n');
+  assert.equal(agyAccount({ userHome: user }), 'mac@gmail.com', "the Mac's wording too");
 });
 
 test('your own ticks come back when the same address signs in again; another address gets the defaults (D551)', async (t) => {

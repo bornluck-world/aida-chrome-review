@@ -26,7 +26,6 @@ Difficulty, on each point:
 
 ## fix(subs)
 
-- **easy** · The agy card names no account on a PC without Gemini CLI: the address comes from `~/.gemini/google_accounts.json` (`agyAccount`, `agent/src/agy/status.js`), which Gemini CLI writes and agy does not. No `agy` command prints the account (checked 2026-12-02: every read-only subcommand, each one's help, and ACP `initialize`); agy writes it only to `~/.gemini/antigravity-cli/cli.log` ("OAuth: authenticated successfully as …") and its token file. Read the newest such log line first, falling back to the file; first check on Windows where agy keeps `cli.log`. On the Mac the old file happens to name the same account
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
 ## test(cdp)
