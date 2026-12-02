@@ -1412,3 +1412,10 @@ test('the countdowns\' clock runs only while one is on screen, redraws only them
   assert.match(source2('renderManage'), /chats\.replaceChildren\(\.\.\.found\.map\(manageChatRow\)\);[\s\S]*?tickIdleCountdowns\(\);\n  \}/);
   assert.match(source2('paintNowLines'), /\}\)\);\n  tickIdleCountdowns\(\);\n\}/);
 });
+
+test('Chat List\'s Models ticks line up at the narrowest width: each box its own size, the name the rest (D543)', () => {
+  // Seen in a headless Chrome at 345px: unset, each box stretched like a text
+  // field and every row sat differently.
+  assert.match(panelCss, /\.manage-model-tick input\[type="checkbox"\] \{ width: auto; flex: 0 0 auto; margin: 0; align-self: center; \}/);
+  assert.match(panelCss, /\.manage-model-tick > span:not\(\.section-count\) \{ flex: 1 1 auto; min-width: 0; text-align: left; \}/);
+});

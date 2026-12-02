@@ -539,6 +539,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D540](#d540) | A reply through an OpenAI or Google key says what it cost, priced call by call (cache reads, writes, the long-prompt and Fast rates), and the composer line sums the conversation's | 2026-12-02 |
 | [D541](#d541) | A turn through an OpenAI key budgets by its model's page, capped at 272K where the price doubles above it, instead of 128K for every model | 2026-12-02 |
 | [D542](#d542) | A turn moves to the conversation's fallback for spent credit, a refused key or sign-in, and a server error or lost connection, not only a rate limit or overload; a 400 still does not | 2026-12-02 |
+| [D543](#d543) | Manage → Chat List's Models menu lines up at the narrowest width; D504 checked in a headless Chrome | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29876,3 +29877,26 @@ checked; the panel's words; the D386 test's server error case now a 400),
 `chat-settings-ui.test.js` (Settings' two notes; the reasons lifted with
 the reply line). Related files passing (177 tests). Mutants: 12 of 12
 caught.
+
+## D543
+
+**Chat List: the Models menu lines up.** 2026-12-02.
+
+Found while checking D504 in a headless Chrome at the panel's narrowest
+width (345px), against a throwaway test agent with four made-up
+conversations on three models.
+
+- **D504 itself passed**: typing a model name finds nothing; a title and an
+  id are each found; Models lists each model with its count ("No model"
+  among them); unticking one hides its conversations, the label reads
+  "Models · 2 of 3" and the count "2 of 4"; switching tab and back shows
+  everything again; no page errors.
+- **The menu did not line up**: each tick box had no width of its own, so
+  it stretched like a text field, and the rows sat at different places
+  with the names wrapping ("claude ·" / "claude-opus-5-5"). Now the box is
+  its own size, as the panel's other checkboxes are (`width: auto; flex: 0
+  0 auto`), and the name takes the rest, left-aligned, with the count at
+  the right.
+
+Checked: the same headless run before and after (screenshots), and
+`manage-ui.test.js` for the two rules (56 tests passing).
