@@ -146,10 +146,10 @@ Difficulty, on each point:
 - **hard** · K7: the panel re-sends a turn's tool rounds flattened to prose (`withEvidence`), so the next turn misses the cache from that turn's first reply
 - **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
 - **hard** · Switching the cache between 5m and 1h (cache #3): not measured; switching may write fresh cache entries instead of reusing the ones there. Measure on Claude first, then fix only if it does.
-- **hard** · 10+ parallel tool calls in one round (cache #9): Anthropic looks back only 20 blocks for the previous cache entry, so such a round can miss once. Rare; a breakpoint inside the round would cover it.
 
 ## watch
 
+- More than 20 blocks in one turn (cache #9, restated 2026-12-02): Anthropic looks back at most 20 positions from a breakpoint for the previous cache entry, but a run of `tool_use` blocks counts as one position and so does a run of `tool_result` blocks, so parallel calls in a round never cause it. What still can is a single message of more than about 20 other blocks (a question with 20+ pictures attached): its request misses once, then caches again. If it is seen, put a breakpoint about 15 blocks into that message.
 - Fallback turn starts cold (cache #5): a rate-limited turn sent to the fallback model reads its whole prompt uncached on that model. Back on the main model the cache is still there if within its lifetime (5 min or 1 h). Inherent to switching model; watch the cost.
 - Idle past the cache lifetime (cache #6): after more than 5 min (or 1 h) without a message, Anthropic drops the cache and the next message writes the whole prefix again. Outside AIDA; watch whether a keep-warm is worth it.
 - Intermittent: "a dialog nobody answers closes the app, which no tree kill reaches" (`agent/test/file-pick.test.js`) timed out at 45 s in the full suite on 2026-11-13 and passed alone. If it recurs, find what under load keeps the macOS dialog app from closing in time — D398
