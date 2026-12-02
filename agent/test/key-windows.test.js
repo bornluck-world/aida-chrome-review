@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { openaiWindow, WINDOW_TABLE, WINDOWS_PAGE, WINDOWS_READ } from '../src/providers/key-windows.js';
+import { openaiWindow, keyBudget, KEY_BUDGET_FALLBACK, WINDOW_TABLE, WINDOWS_PAGE, WINDOWS_READ } from '../src/providers/key-windows.js';
 import { publicKey, writeKey } from '../src/providers/api-keys.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import { setSelectedModels } from '../src/providers/selection.js';
@@ -64,12 +64,32 @@ test('a key\'s card has each model\'s window: Google\'s list for a Google key, t
   assert.equal('contextTokens' in named.models[0], false);
 });
 
-test('a turn through an OpenAI key still budgets 128k: the pages are shown, not spent', (t) => {
+test('a turn through an OpenAI key budgets by its model\'s page, no more than the long-prompt line where the price doubles (D541)', (t) => {
+  // A long-prompt price: capped at 272K, whatever the window.
+  assert.equal(keyBudget('gpt-6.1-sol'), 272_000, 'a 1,050,000 window, 922K in');
+  assert.equal(keyBudget('gpt-5.5'), 272_000);
+  assert.equal(keyBudget('gpt-6.2-astra-2026-11-20'), 272_000, 'a snapshot as its model');
+  // None: the most a request may be.
+  assert.equal(keyBudget('gpt-4.1'), 1_047_576);
+  assert.equal(keyBudget('gpt-5.2'), 400_000);
+  assert.equal(keyBudget('gpt-5.4-mini'), 272_000, 'its input limit');
+  assert.equal(keyBudget('gpt-4o'), 128_000);
+  assert.equal(keyBudget('o3'), 200_000);
+  assert.equal(keyBudget('gpt-made-up'), null);
+  assert.equal(KEY_BUDGET_FALLBACK, 128_000);
+
   const dir = mkdtempSync(join(tmpdir(), 'aida-keywindows-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: KEY, models: [{ id: 'gpt-5.5' }] }, { home: dir });
-  setSelectedModels('openai-x', ['gpt-5.5'], { home: dir });
+  writeKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: KEY, models: [{ id: 'gpt-5.5' }, { id: 'gpt-4.1' }, { id: 'gpt-made-up' }] }, { home: dir });
+  setSelectedModels('openai-x', ['gpt-5.5', 'gpt-4.1', 'gpt-made-up'], { home: dir });
   const provider = createCodexProvider({ name: 'openai-x', config: { home: dir, platform: true } });
-  assert.equal(provider.contextTokens, 128000);
-  assert.deepEqual(provider.models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
+  assert.equal(provider.contextTokens, 272_000, 'the first ticked, gpt-5.5');
+  assert.deepEqual(provider.models, [
+    { id: 'gpt-5.5', vendor: 'openai', contextTokens: 272_000 },
+    { id: 'gpt-4.1', vendor: 'openai', contextTokens: 1_047_576 },
+    { id: 'gpt-made-up', vendor: 'openai', contextTokens: 128_000 },
+  ]);
+  // The card says it too.
+  const card = publicKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: KEY, models: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-4o' }] });
+  assert.deepEqual(card.models.map((m) => m.budgetTokens), [272_000, 128_000]);
 });

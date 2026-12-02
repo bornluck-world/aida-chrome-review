@@ -9,9 +9,10 @@
  * the id its page prints, or an OpenAI dated snapshot of one, never by a name
  * that looks close.
  *
- * Shown on a key's card only. A turn through an OpenAI key still budgets as it
- * did (128K): handing it a 1,050,000-token window would move compaction from
- * about 100K tokens to about 840K, and above 272K OpenAI bills input double.
+ * A turn through an OpenAI key budgets by it (D541, `keyBudget`): the most a
+ * request may be, but no more than 272K for a model whose price doubles above
+ * that, so compaction keeps such a conversation under the long price. A model
+ * with no row budgets 128K, as every model did before.
  *
  *   context   the context window, in tokens
  *   output    the most a reply may be
@@ -19,6 +20,8 @@
  */
 
 /** Read again on 2 Dec 2026 (D534): each page states a 922K input limit on GPT-5.6 and GPT-6. */
+import { modelPrice, LONG_ABOVE } from './key-prices.js';
+
 export const WINDOWS_READ = '2026-12-02';
 export const WINDOWS_PAGE = 'https://developers.openai.com/api/docs/models';
 
@@ -75,4 +78,20 @@ export function openaiWindow(id) {
   if (Object.hasOwn(OPENAI_WINDOWS, id)) return OPENAI_WINDOWS[id];
   const base = id.replace(SNAPSHOT, '');
   return base !== id && Object.hasOwn(OPENAI_WINDOWS, base) ? OPENAI_WINDOWS[base] : null;
+}
+
+/** What a turn through an OpenAI key budgets for a model with no row (D541). */
+export const KEY_BUDGET_FALLBACK = 128_000;
+
+/**
+ * The window a turn through an OpenAI key budgets for `id` (D541): the most a
+ * request may be (its input limit, else its whole window), capped at the
+ * long-prompt line where the page prices longer prompts higher. Null for a
+ * model with no row.
+ */
+export function keyBudget(id, { now = Date.now() } = {}) {
+  const stated = openaiWindow(id);
+  if (!stated) return null;
+  const room = stated.input ?? stated.context;
+  return modelPrice('openai', id, { now })?.long ? Math.min(room, LONG_ABOVE.openai) : room;
 }

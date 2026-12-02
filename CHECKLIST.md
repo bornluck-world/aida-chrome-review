@@ -125,7 +125,6 @@ Difficulty, on each point:
 - **medium** · A text fallback for more than a rate limit (spent credit, a refused key, a server down), if wanted: D386 moves a turn on a 429 only, as asked — D386
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
 - **medium** · Reading replies aloud with a chat's Settings → TTS model: a 🔊 button on a reply, the voice to use, and the calls (`/v1/audio/speech` on an OpenAI key; `generateContent` with audio output on Google, raw PCM wrapped as WAV). The model is chosen and kept on the conversation, nothing speaks yet — D385
-- **medium** · Budget an OpenAI key's turns by its model's window from `key-windows.js` (today 128k for every model), with a compaction line that keeps a conversation under 272k input, where OpenAI's long-context price starts — D387
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
 
 ## feat(subs)

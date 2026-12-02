@@ -311,7 +311,7 @@ test('a turn goes to the platform Responses endpoint with the key, and nothing o
   setSelectedModels('openai-personal', ['gpt-5.5'], { home: dir });
   assert.equal(provider.type, 'codex-key');
   assert.equal(provider.label, 'Personal');
-  assert.deepEqual(provider.models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
+  assert.deepEqual(provider.models, [{ id: 'gpt-5.5', vendor: 'openai', contextTokens: 272_000 }], 'budgeted by its page (D541)');
 
   const events = await drain(provider.stream({
     messages: [{ role: 'user', content: 'hi' }], system: 'be brief', model: 'gpt-5.5', effort: 'low', sessionId: 'conv-1',
@@ -462,7 +462,7 @@ test('every key on disk is a provider at start, with its name; one removed is fo
   const registry = createRegistry({ home: dir, providers: {} });
   const rows = registry.list();
   assert.deepEqual(rows.map((r) => [r.name, r.type, r.label]), [['openai-a', 'codex-key', 'A'], ['openai-b', 'codex-key', 'B']]);
-  assert.deepEqual(rows[0].models, [{ id: 'gpt-5.5', vendor: 'openai' }]);
+  assert.deepEqual(rows[0].models, [{ id: 'gpt-5.5', vendor: 'openai', contextTokens: 272_000 }]);
   assert.ok(rows.every((r) => !JSON.stringify(r).includes(SECRET)));
   rmSync(join(dir, 'keys', 'openai-b.json'));
   registry.forget('openai-b');

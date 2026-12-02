@@ -537,6 +537,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D538](#d538) | The skill installer caps what an archive unpacks to (200 MB, 20,000 files) while unpacking, measures a folder before copying it, and stops reading a download with no length at 25 MB | 2026-12-02 |
 | [D539](#d539) | A Codex or Claude card whose login Refetch copied from the app says it is shared and how to give AIDA its own; AIDA's own sign-in clears it | 2026-12-02 |
 | [D540](#d540) | A reply through an OpenAI or Google key says what it cost, priced call by call (cache reads, writes, the long-prompt and Fast rates), and the composer line sums the conversation's | 2026-12-02 |
+| [D541](#d541) | A turn through an OpenAI key budgets by its model's page, capped at 272K where the price doubles above it, instead of 128K for every model | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29807,3 +29808,35 @@ subscription; a saved cost checked; the panel's label, hover and sum),
 `chat-ui.test.js`'s composer line updated. Related files: 782 of 785
 passed before the one update; the other failure is the known "none of it
 reaches a provider". Mutants: 21 of 21 caught, one after a test was added.
+
+## D541
+
+**Keys: an OpenAI key budgets by its model's window.** 2026-12-02.
+
+Asked: Phase B's second item, the checklist's "Budget an OpenAI key's turns
+by its model's window from `key-windows.js` (today 128k for every model),
+with a compaction line that keeps a conversation under 272k input, where
+OpenAI's long-context price starts" (D387).
+
+- `keyBudget(id)` (key-windows.js): the page's input limit, else its whole
+  window; capped at `LONG_ABOVE.openai` (272,000) where the model's price
+  has a long rate. GPT-6, GPT-5.6, GPT-5.5 and GPT-5.4 come to 272,000;
+  GPT-5.4 mini and chat-latest to their 272,000 input limit; GPT-5.2 and
+  GPT-5.1 to 400,000; GPT-4.1 to 1,047,576; GPT-4o to 128,000; o3 to
+  200,000. A model with no row: null, and 128,000 is used, as before.
+- **Where it is read**: the key provider's `models` carry it as
+  `contextTokens`, and its `contextTokens` is the current model's, so the
+  route's window (D467, D529: compaction at 70%) and the panel's context
+  line use it. The adapter's own in-flight shrinking of tool results uses
+  it too in place of a flat 272,000, so GPT-4o's half-window is now inside
+  its 128,000.
+- **The card** keeps showing the page's window, and the hover adds what a
+  turn budgets, and why when it is less ("where OpenAI's long-prompt price
+  starts"). `publicKey` gives each model `budgetTokens`.
+- A sign-in (Codex subscription) is unchanged: its backend's numbers.
+
+Checked: `key-windows.test.js` (each kind of model, a snapshot, an unknown
+one; the provider's models and window; the card's field),
+`api-keys-ui.test.js` (the hover for a capped, a full and an unknown
+model), `api-keys.test.js` (two lists now carry the window). Related files
+passing (121 tests). Mutants: 9 of 9 caught.

@@ -16,6 +16,7 @@ import { runToolRound } from '../chat/tool-round.js';
 import { promptCacheKeyFor } from '../sessions/keys.js';
 import { aidaHome } from '../config.js';
 import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
+import { keyBudget, KEY_BUDGET_FALLBACK } from './key-windows.js';
 import { selectedModels } from './selection.js';
 import { openaiImageSize } from '../chat/image-params.js';
 import { seenPicturesText } from './content.js';
@@ -724,7 +725,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         // Condense older tool results in-flight so long agentic loops stay within budget
         // The model's own window: a flat 1,050,000 put the half-window trigger
         // at 525,000 tokens whatever the model was (D278).
-        const contextLimit = (platform ? null : subLimits(account, model, storeOpts)?.contextTokens) ?? 272_000;
+        const contextLimit = (platform ? keyBudget(model) : subLimits(account, model, storeOpts)?.contextTokens) ?? 272_000;
       compactResponsesTools(inputItems, { contextLimit, from: start });
       }
     } else {
@@ -1186,11 +1187,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     supportsTools: true,
     count,
     get model() { return currentModel(); },
-    get contextTokens() { return limitsNow().contextTokens ?? 128000; },
+    // A key budgets by its model's page (D541); a sign-in by what its backend said.
+    get contextTokens() { return platform ? keyBudget(currentModel()) ?? KEY_BUDGET_FALLBACK : limitsNow().contextTokens ?? 128000; },
     get models() {
       // The output ceiling rides here rather than on `describe`, which reports
       // only what a request carries — and no Codex request carries a cap.
-      if (platform) return offered().map((id) => ({ id, vendor: 'openai' }));
+      if (platform) return offered().map((id) => ({ id, vendor: 'openai', contextTokens: keyBudget(id) ?? KEY_BUDGET_FALLBACK }));
       return offered().map((id) => {
         const stated = subLimits(account, id, storeOpts);
         return { id, vendor: 'openai', contextTokens: stated?.contextTokens, maxOutputTokens: stated?.maxOutputTokens };

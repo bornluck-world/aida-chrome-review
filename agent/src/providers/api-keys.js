@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync } from 'nod
 import { join } from 'node:path';
 
 import { modelPrice, priceSource } from './key-prices.js';
-import { openaiWindow, WINDOWS_PAGE, WINDOWS_READ } from './key-windows.js';
+import { openaiWindow, keyBudget, WINDOWS_PAGE, WINDOWS_READ } from './key-windows.js';
 
 /**
  * API keys, added on Model → Keys: OpenAI Platform keys (D379) and Google AI
@@ -291,6 +291,8 @@ function windowOf(vendor, m) {
     contextTokens: stated.context,
     maxOutputTokens: stated.output,
     ...(stated.input ? { maxInputTokens: stated.input } : {}),
+    // What a turn through the key budgets (D541).
+    budgetTokens: keyBudget(m.id),
   };
 }
 

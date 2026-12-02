@@ -525,7 +525,9 @@ test('a model row says its context window and output ceiling, and where they wer
     {
       ...KEY,
       models: [
-        { id: 'gpt-5.4-mini', kind: 'chat', contextTokens: 400_000, maxOutputTokens: 128_000, maxInputTokens: 272_000 },
+        { id: 'gpt-5.4-mini', kind: 'chat', contextTokens: 400_000, maxOutputTokens: 128_000, maxInputTokens: 272_000, budgetTokens: 272_000 },
+        { id: 'gpt-6.1-sol', kind: 'chat', contextTokens: 1_050_000, maxOutputTokens: 128_000, maxInputTokens: 922_000, budgetTokens: 272_000 },
+        { id: 'gpt-old', kind: 'chat', contextTokens: 8_000, maxOutputTokens: 4_000 },
         { id: 'gpt-image-2', kind: 'image' },
       ],
       windows: { page: 'https://developers.openai.com/api/docs/models', read: '2026-11-12' },
@@ -536,7 +538,10 @@ test('a model row says its context window and output ceiling, and where they wer
   const size = (card, id) => rowsOf(card).find((r) => r.textContent.startsWith(id)).find((n) => n.className === 'sub-model-ctx key-window');
   const mini = size(openai, 'gpt-5.4-mini');
   assert.equal(mini.textContent, '400k ctx · 128k out');
-  assert.equal(mini.title, 'Context window 400,000 tokens\nAt most 272,000 tokens in\nAt most 128,000 tokens out\nFrom OpenAI’s model pages, read 12 Nov 2026. A turn through this key still budgets 128k.');
+  assert.equal(mini.title, 'Context window 400,000 tokens\nAt most 272,000 tokens in\nAt most 128,000 tokens out\nFrom OpenAI’s model pages, read 12 Nov 2026. A turn through this key budgets 272,000 tokens.');
+  // Under its input limit: where the long price starts (D541).
+  assert.match(size(openai, 'gpt-6.1-sol').title, /A turn through this key budgets 272,000 tokens, where OpenAI’s long-prompt price starts\.$/);
+  assert.match(size(openai, 'gpt-old').title, /A turn through this key budgets 128,000 tokens\.$/);
   assert.equal(size(openai, 'gpt-image-2'), null, 'nothing said where nothing is known');
   const flash = size(google, 'gemini-3.8-flash');
   assert.equal(flash.textContent, '1049k ctx · 65.5k out');

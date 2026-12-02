@@ -2311,6 +2311,13 @@ subscription, and it doesn't use up Codex limits.
   the conversation's total. "~" marks one that is about, where calls were
   counted together. A subscription, a local model and OpenRouter show none
   ([D540](SUMMARIZE.md#d540)).
+- **How much a turn may hold**: a conversation through an OpenAI key budgets
+  by its model's page, the most a request may be, but no more than 272,000
+  tokens where the price doubles above that, so compaction (at 70%) keeps it
+  under the long price: GPT-6 and GPT-5.5 budget 272,000, GPT-4.1 its
+  1,047,576, GPT-4o 128,000. A model the pages do not list budgets 128,000,
+  as every model did before. The window's hover says which
+  ([D541](SUMMARIZE.md#d541)).
 - **Fast**, per key: every turn through it is sent at the `priority` service
   tier, billed at the platform's higher priority rate. Overview shows the tier
   and who pays.

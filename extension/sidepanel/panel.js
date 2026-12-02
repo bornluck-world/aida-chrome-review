@@ -22286,8 +22286,15 @@ function keyWindowTitle(m, source = null) {
   const lines = [`Context window ${said(m.contextTokens)} tokens`];
   if (m.maxInputTokens) lines.push(`At most ${said(m.maxInputTokens)} tokens in`);
   if (m.maxOutputTokens) lines.push(`At most ${said(m.maxOutputTokens)} tokens out`);
+  // What a turn through the key budgets (D541): the window, or the
+  // long-prompt line where the price doubles past it.
+  const budget = !source?.page ? ''
+    : !m.budgetTokens ? ' A turn through this key budgets 128,000 tokens.'
+      : m.budgetTokens < (m.maxInputTokens ?? m.contextTokens)
+        ? ` A turn through this key budgets ${said(m.budgetTokens)} tokens, where OpenAI’s long-prompt price starts.`
+        : ` A turn through this key budgets ${said(m.budgetTokens)} tokens.`;
   lines.push(source?.page
-    ? `From OpenAI’s model pages, read ${priceDay(source.read)}. A turn through this key still budgets 128k.`
+    ? `From OpenAI’s model pages, read ${priceDay(source.read)}.${budget}`
     : `From ${source?.from ?? 'Google'}’s model list for this key.`);
   return lines.join('\n');
 }
