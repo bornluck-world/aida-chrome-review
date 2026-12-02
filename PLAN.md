@@ -27,7 +27,8 @@ in the pre-installation scripts; D524 a message over 150,000 characters to
 D525 every `ask_agent` through a handover `.md` the parent writes and the
 child reads; D526 a dropped connection continued three times on the same
 model before the model choice. Built: [D519](SUMMARIZE.md#d519),
-[D520](SUMMARIZE.md#d520), [D521](SUMMARIZE.md#d521), [D522](SUMMARIZE.md#d522).
+[D520](SUMMARIZE.md#d520), [D521](SUMMARIZE.md#d521), [D522](SUMMARIZE.md#d522),
+[D523](SUMMARIZE.md#d523).
 
 ### Google Antigravity (agy) as an AIDA model — 2026-12-02
 

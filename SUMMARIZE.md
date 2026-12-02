@@ -519,6 +519,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D520](#d520) | An agy model in the pickers reads `subs · antigravity-agy · <model>`: agy counts as a subscription in the panel, its provider still `agy` | 2026-12-02 |
 | [D521](#d521) | The start scripts give the agent at least a 4 GB heap: a smaller Node default is raised through `NODE_OPTIONS`, a larger one kept, a limit already set left alone | 2026-12-02 |
 | [D522](#d522) | Renew and memory with agy, checked live on macOS: Renew starts a new agy conversation with the recap, a memory line reaches agy on the next message, a new chat inherits nothing; held by a test | 2026-12-02 |
+| [D523](#d523) | The pre-installation scripts: the Visual C++ runtime on Windows (for the local llama models), and Google's Antigravity CLI (agy) on Windows and macOS, each only where missing | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29056,4 +29057,48 @@ Checked:
   starts its own with neither word. Mutants: Renew's mapping removed and
   the recap dropped are caught; sending only the last user line is not,
   since the memory note travels on that line.
+
+## D523
+
+**The VC++ runtime and agy in the pre-installation scripts.** 2026-12-02.
+
+Asked: "before llama -> winget install --id Microsoft.VCRedist.2015+.x64
+-e", with Google's installer lines for macOS and PowerShell, then
+"install-windows.ps1 for vsredist" and "agy step in both pre-installation
+scripts need add agy".
+
+- **Visual C++ Redistributable (x64)**, `install-windows.ps1`, after Node.js:
+  node-llama-cpp's prebuilt binaries link against it, so a local llama model
+  cannot load without it. Read from the registry
+  (`HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64`,
+  `Installed = 1`, its `Version`), which covers 2015–2022 — no program run to
+  find out. Missing, `winget install --id Microsoft.VCRedist.2015+.x64
+  --exact`, silent, through the script's own winget step (so `-DryRun` only
+  says it).
+- **agy, both scripts**, a normal step after the Codex extension:
+  - Found in `~/.gemini/bin`, `%LOCALAPPDATA%\agy\bin` (Windows) or on
+    PATH: reported with its version from `agy.version.json` (`agy` has no
+    `--version`), and not installed again.
+  - Missing: Google's own installer, as Google gives it — `irm
+    https://antigravity.google/cli/install.ps1 | iex`, and on macOS the
+    `install.sh` saved and run with bash, as `curl -fsSL … | bash` does. Not
+    through winget or a checksum: Google publishes none, and the headers say
+    so.
+  - A failed install is said, with the line to run by hand, and the script
+    goes on: `agy` is one subscription among several, not what AIDA needs to
+    start. `--dry-run` / `-DryRun` print the line and run nothing.
+  - Both summaries list `agy` (and Windows `vc++`); the macOS `--help` shows
+    the longer header.
+
+Checked:
+- `preinstall-scripts.test.js` (6): the macOS agy step run in bash with
+  its helpers stood in — found (version, nothing downloaded), `--dry-run`
+  (the line, nothing fetched), installed by the fetched script (version
+  after), a failing and an unreachable installer (warned, the script goes
+  on); the header and summary; on Windows the runtime step's place, key,
+  winget id and dry run, and the agy step's places, dry run, try/catch and
+  summary line.
+- On this Mac, `install-mac.sh --dry-run`: every tool already there, and
+  "already installed: agy 1.5.21 (~/.gemini/bin/agy)". PowerShell was not
+  run here (no `pwsh`).
 

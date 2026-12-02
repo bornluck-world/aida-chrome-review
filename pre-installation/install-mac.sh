@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Install AIDA's prerequisites on macOS: Git, Node.js, Python, Visual Studio
-# Code, and the Codex extension for VS Code.
+# Code, the Codex extension for VS Code, and Google's Antigravity CLI (agy).
 #
 # No Homebrew and no Xcode. Everything comes from its vendor's own prebuilt
 # download, is checked against the vendor's published SHA-256, and is installed
@@ -12,6 +12,9 @@
 #   Python   python.org, the latest 3.x .pkg                    -> /Library/Frameworks
 #   VS Code  code.visualstudio.com, universal .zip              -> /Applications
 #   Codex    code --install-extension openai.chatgpt
+#   agy      Google's own installer, as Google publishes it   -> ~/.gemini/bin
+#            (curl -fsSL https://antigravity.google/cli/install.sh | bash;
+#            Google publishes no checksum for it, so none is checked here)
 #
 # Safe to run again. A tool that is already installed, from anywhere (nvm,
 # python.org, MacPorts, a VS Code dragged in by hand), is only reported, never
@@ -33,7 +36,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run|-n) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -247,6 +250,45 @@ else
   run "$CODE" --install-extension "$CODEX_EXTENSION" --force
 fi
 
+# --- Google Antigravity CLI (agy) ------------------------------------------------
+#
+# What AIDA runs for the Google Antigravity (agy) subscription (D512, D523).
+# Found where it installs itself, or on PATH; then never installed twice.
+# Installed by Google's own script, saved first and run with bash — the same
+# as the one-line `curl … | bash` Google gives. A failure is said and the rest
+# stands: agy is one subscription among several, not what AIDA needs to start.
+
+AGY_INSTALLER="https://antigravity.google/cli/install.sh"
+find_agy() {
+  local p
+  for p in "$HOME/.gemini/bin/agy" "$(command -v agy 2>/dev/null || true)"; do
+    if [ -n "$p" ] && [ -x "$p" ]; then printf '%s\n' "$p"; return 0; fi
+  done
+  return 1
+}
+agy_version() {  # agy has no --version: its updater writes agy.version.json beside it
+  local file
+  file="$(dirname "$1")/agy.version.json"
+  [ -f "$file" ] && json "$file" 'd.version' 2>/dev/null || echo "version unknown"
+}
+install_agy() {
+  if [ "$DRY_RUN" = 1 ]; then printf '  would run: curl -fsSL %s | bash\n' "$AGY_INSTALLER"; return; fi
+  if ! fetch "$AGY_INSTALLER" "$WORK/agy-install.sh" || ! bash "$WORK/agy-install.sh"; then
+    warn "Google's agy installer failed. Run it yourself: curl -fsSL $AGY_INSTALLER | bash"
+    return
+  fi
+  if AGY="$(find_agy)"; then ok "agy $(agy_version "$AGY")  ($AGY)"
+  else warn "agy was installed but is not found yet; open a new terminal and run agy."
+  fi
+}
+
+say "Google Antigravity CLI (agy)"
+if AGY="$(find_agy)"; then
+  ok "already installed: agy $(agy_version "$AGY")  ($AGY)"
+else
+  install_agy
+fi
+
 # --- summary --------------------------------------------------------------------
 
 echo
@@ -255,6 +297,7 @@ for c in git node npm python3; do
   if have "$c"; then printf '  %-8s %s\n' "$c" "$(version_of "$c")"; fi
 done
 [ -n "$CODE" ] && printf '  %-8s %s\n' "code" "$("$CODE" --version 2>/dev/null | head -1)"
+if AGY="$(find_agy)"; then printf '  %-8s %s\n' "agy" "$(agy_version "$AGY")"; fi
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) warn "$BIN is not on your PATH. Add it to ~/.zprofile:  export PATH=\"$BIN:\$PATH\"" ;;

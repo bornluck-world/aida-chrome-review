@@ -1,15 +1,20 @@
 #Requires -Version 5.1
 <#
-    Install AIDA's prerequisites on Windows: Git, Node.js, Python, Visual Studio
-    Code, and the Codex extension for VS Code.
+    Install AIDA's prerequisites on Windows: Git, Node.js, the Visual C++
+    runtime, Python, Visual Studio Code, the Codex extension for VS Code, and
+    Google's Antigravity CLI (agy).
 
     Everything comes through winget, from the publisher's own manifest:
 
       Git      Git.Git                      (git-for-windows)
       Node.js  OpenJS.NodeJS.LTS
+      VC++     Microsoft.VCRedist.2015+.x64 (the local llama models need it)
       Python   Python.Python.3.<newest>     (python.org)
       VS Code  Microsoft.VisualStudioCode
       Codex    code --install-extension openai.chatgpt
+      agy      Google's own installer, as Google publishes it:
+               irm https://antigravity.google/cli/install.ps1 | iex
+               (not through winget, so no checksum is checked for it)
 
     No checksums here, unlike the macOS script beside this one: a winget manifest
     carries the installer's SHA-256 and winget refuses a download that does not
@@ -150,6 +155,28 @@ $node = Have 'node'
 if ($node) { Ok "already installed: $(Get-VersionLine $node)  ($node)" }
 else { Install-WithWinget -Id 'OpenJS.NodeJS.LTS' -Label 'Node.js (LTS)'; if (Have 'node') { Ok (Get-VersionLine 'node') } }
 
+# --- Visual C++ Redistributable ---------------------------------------------------
+<#
+    The runtime node-llama-cpp's prebuilt binaries link against, so a local
+    llama model cannot load without it (D523). 2015 through 2022 share one
+    runtime and one registry key, which says whether it is there and which
+    version; no program to run to find out.
+#>
+function Get-VcRuntime {
+    $key = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+    if ($key -and $key.Installed -eq 1) { return [string]$key.Version }
+    return $null
+}
+
+Say 'Visual C++ Redistributable (x64)'
+$vc = Get-VcRuntime
+if ($vc) { Ok "already installed: $vc" }
+else {
+    Install-WithWinget -Id 'Microsoft.VCRedist.2015+.x64' -Label 'the Visual C++ Redistributable (x64)'
+    $vc = Get-VcRuntime
+    if ($vc) { Ok $vc }
+}
+
 # --- Python -------------------------------------------------------------------------
 
 <#
@@ -243,6 +270,47 @@ if (-not $code) {
     if ($LASTEXITCODE -ne 0) { Die "code --install-extension exited $LASTEXITCODE." }
 }
 
+# --- Google Antigravity CLI (agy) ----------------------------------------------------------
+<#
+    What AIDA runs for the Google Antigravity (agy) subscription (D512, D523).
+    Found where it installs itself - ~\.gemini\bin, an older
+    %LOCALAPPDATA%\agy\bin - or on PATH, and then never installed twice.
+    Installed by Google's own script, exactly the line Google gives. A failure
+    is said and the rest stands: agy is one subscription among several, not
+    what AIDA needs to start.
+#>
+$AgyInstaller = 'https://antigravity.google/cli/install.ps1'
+function Find-Agy {
+    foreach ($candidate in @(
+        (Join-Path $HOME '.gemini\bin\agy.exe'),
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'agy\bin\agy.exe' })
+    )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    }
+    return (Have 'agy')
+}
+function Get-AgyVersion([string]$Exe) {
+    # agy has no --version: its updater writes agy.version.json beside it.
+    try { (Get-Content -LiteralPath (Join-Path (Split-Path $Exe) 'agy.version.json') -Raw | ConvertFrom-Json).version }
+    catch { 'version unknown' }
+}
+
+Say 'Google Antigravity CLI (agy)'
+$agy = Find-Agy
+if ($agy) { Ok "already installed: agy $(Get-AgyVersion $agy)  ($agy)" }
+elseif ($DryRun) { Write-Host "  would run: irm $AgyInstaller | iex" }
+else {
+    try {
+        Invoke-RestMethod $AgyInstaller | Invoke-Expression
+        Update-PathFromRegistry
+        $agy = Find-Agy
+        if ($agy) { Ok "agy $(Get-AgyVersion $agy)  ($agy)" }
+        else { Warn 'agy was installed but is not found yet; open a new terminal and run agy.' }
+    } catch {
+        Warn "Google's agy installer failed ($($_.Exception.Message)). Run it yourself: irm $AgyInstaller | iex"
+    }
+}
+
 # --- summary ------------------------------------------------------------------------------
 
 Write-Host ''
@@ -252,6 +320,8 @@ foreach ($name in @('git', 'node', 'npm', 'python')) {
     if ($path) { Write-Host ("  {0,-8} {1}" -f $name, (Get-VersionLine $path)) }
 }
 if ($code) { Write-Host ("  {0,-8} {1}" -f 'code', ((& $code --version 2>$null) | Select-Object -First 1)) }
+if ($vc) { Write-Host ("  {0,-8} {1}" -f 'vc++', $vc) }
+if ($agy) { Write-Host ("  {0,-8} {1}" -f 'agy', (Get-AgyVersion $agy)) }
 
 # Said at the end because it is the one thing this script cannot do for you: the
 # PATH was refreshed inside this session only, and every other window still has
