@@ -307,6 +307,28 @@ export function subsRoutes(ctx) {
     }
   });
 
+  /**
+   * Run (D552): the program's installer in a window on this PC, in normal
+   * mode, for a subscription whose program is not installed (`agy`).
+   */
+  router.post('/subs/:id/install', (req, res) => {
+    const id = req.params.id;
+    const sub = ctx.subs.get(id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
+    if (typeof sub.auth?.install !== 'function') {
+      return res.status(404).json({ error: 'not_installable', detail: `${sub.label} has no program to install.` });
+    }
+    try {
+      const done = sub.auth.install({ config: ctx.config });
+      log.info('sub_program_install_opened', { id });
+      return res.json(done);
+    } catch (err) {
+      const code = err?.code ?? 'install_failed';
+      log.warn('sub_program_install_failed', { id, code });
+      return res.status(code === 'agy_installed' ? 409 : code === 'install_not_here' ? 501 : 502).json({ error: code, detail: err?.message ?? 'Could not open the installer.' });
+    }
+  });
+
   router.post('/subs/:id/login', async (req, res) => {
     const id = req.params.id;
     const sub = ctx.subs.get(id);

@@ -548,6 +548,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D549](#d549) | A model on a switched-off account (D496), Antigravity's locked one (D511) included, writes no summary: Compact is off with the reason as its hover, the auto-compact line skips it, and the agent refuses `account_disabled` for every compaction, the Chat List's and a turn's too. Send on it is unchanged | 2026-12-03 |
 | [D550](#d550) | A model on a switched-off account answers nothing, a conversation already on it included: Send in Chat is off with the reason, and the agent refuses `/chat`, `/api`, a scheduled task and an agent's ask (`account_disabled`). Replaces D496's "a chat already on it still sends" | 2026-12-03 |
 | [D551](#d551) | A subscription's ticks and effort are remembered per address: the same address signing in again (after Sign out, after agy signed out by itself, or straight over another) gets its own back; another address gets the defaults | 2026-12-03 |
+| [D552](#d552) | The agy card's installer line has **Run** beside Copy: it opens the line in PowerShell (Terminal on a Mac) on this PC, in normal mode, the window left open; refused where agy is installed | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30112,3 +30113,31 @@ Checked:
   again, with no sign-out between, gets its own; no token in the file.
 - `subs.test.js`: the callback's order, and an exchange writing a new
   address leaves the old ticks under the old one; any case of the address.
+
+## D552
+
+**Run the agy installer from its card.** 2026-12-03.
+
+Asked: a Run button beside Copy on the first sign-in, to run Google's line
+in PowerShell; normal mode chosen over administrator. D519 had AIDA never
+run the installer; now it opens it, and the person watches it run.
+
+- **Agent** (`openInstallWindow` in `agy/update.js`, `auth.install`,
+  `POST /subs/:id/install`): on Windows `cmd /c start "Install agy"
+  powershell.exe -NoExit -NoProfile -Command "<the line>"`, the line exactly
+  as Copy gives it; on macOS Terminal through `osascript`. Never elevated:
+  the installer puts agy in the user's own folder, and an administrator's
+  run from another account would put it in that account's. Refused with
+  `agy_installed` (409) where agy is already there, Update being the way;
+  `install_not_here` (501) on any other system; `not_installable` for a
+  subscription with no program.
+- **Panel** (`subInstallHint`): **Run** after Copy, its hover saying it
+  runs in normal mode; pressed, it reads Opened and the note says to press
+  Connect when the installer has finished.
+
+Checked:
+- `agy-update.test.js`: the exact window each system opens, with nothing
+  elevating it; agy's install refused where installed and the window or
+  why not elsewhere; the route's 409 and 404; Run's message, its Opened and
+  note, and the wiring through messages, handlers and client. No test opens
+  a real window.

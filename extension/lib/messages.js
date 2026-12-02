@@ -22,6 +22,7 @@ export const MSG = {
   SUB_REFETCH: 'aida/subRefetch',
   SUB_SWAP: 'aida/subSwap',
   SUB_UPDATE: 'aida/subUpdate',
+  SUB_INSTALL: 'aida/subInstall',
   PROVIDERS_RESCAN: 'aida/providersRescan',
   SUB_RELOAD: 'aida/subReload',
   SUB_SET_MODELS: 'aida/subSetModels',

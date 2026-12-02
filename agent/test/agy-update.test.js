@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { startTestAgent } from './helpers.js';
-import { installCommand, updateAgy } from '../src/agy/update.js';
+import { installCommand, openInstallWindow, updateAgy } from '../src/agy/update.js';
+import { auth as agyAuth } from '../src/agy/index.js';
 import { takeSlot } from '../src/agy/run.js';
 
 /**
@@ -124,6 +125,13 @@ test('the agy card offers Update where agy is, and the installer line where it i
   assert.equal(codex.status, 404);
   assert.equal((await codex.json()).error, 'not_updatable');
 
+  // Run (D552) where agy is: refused, Update is the way; a subscription
+  // with no program has no Run.
+  const installed = await agent.fetch('/subs/agy/install', { method: 'POST', headers: auth });
+  assert.equal(installed.status, 409);
+  assert.equal((await installed.json()).error, 'agy_installed');
+  assert.equal((await (await agent.fetch('/subs/codex/install', { method: 'POST', headers: auth })).json()).error, 'not_installable');
+
   // No agy anywhere: the config path gone, nothing on PATH or in the homes.
   agent.ctx.config.agy = { path: join(home, 'no-such-agy') };
   process.env.PATH = home;
@@ -167,6 +175,56 @@ test('the card says what Update did, and the installer line has Copy', () => {
     assert.deepEqual(copied, ['curl -fsSL https://antigravity.google/cli/install.sh | bash']);
     assert.equal(copy.textContent, 'Copied');
   });
+});
+
+test('Run opens the installer line in a window of its own, in normal mode, never as administrator (D552)', () => {
+  const launched = (platform) => {
+    const calls = [];
+    const opened = openInstallWindow({ platform, launch: (file, args, opts) => { calls.push({ file, args, opts }); return { on() {}, unref() {} }; } });
+    return { opened, calls };
+  };
+  const win = launched('win32');
+  assert.equal(win.opened, true);
+  assert.equal(win.calls[0].file, 'cmd.exe');
+  assert.deepEqual(win.calls[0].args, ['/c', 'start', '"Install agy"', 'powershell.exe', '-NoExit', '-NoProfile', '-Command', `"${installCommand('win32').command}"`]);
+  assert.equal(win.calls[0].opts.detached, true);
+  assert.ok(!win.calls[0].args.some((a) => /runas|-Verb|Bypass/i.test(a)), 'normal mode, the line exactly as Copy gives it');
+  const mac = launched('darwin');
+  assert.equal(mac.calls[0].file, 'osascript');
+  assert.ok(mac.calls[0].args[1].includes(`do script "${installCommand('darwin').command}"`));
+  assert.ok(!mac.calls[0].args.join(' ').includes('sudo'));
+  assert.deepEqual(launched('linux'), { opened: false, calls: [] });
+
+  // agy's install: refused where agy is; elsewhere the window, or why not.
+  assert.throws(() => agyAuth.install({ find: () => ({ path: 'x' }), open: () => true }), { code: 'agy_installed' });
+  assert.deepEqual(agyAuth.install({ find: () => null, open: () => true }), { opened: true });
+  assert.throws(() => agyAuth.install({ find: () => null, open: () => false }), { code: 'install_not_here' });
+});
+
+test('the installer line has Run beside Copy, which asks the agent and says what to do next (D552)', async () => {
+  const node = (tag) => ({ tag, children: [], dataset: {}, listeners: {}, append(...kids) { this.children.push(...kids); }, addEventListener(type, fn) { this.listeners[type] = fn; } });
+  const sent = [];
+  const notices = [];
+  const send = async (type, payload) => { sent.push([type, payload]); return { ok: true, data: { opened: true } }; };
+  const subInstallHint = new Function('document', 'navigator', 'setTimeout', 'send', 'MSG', 'notice', 'explainReply', `${fromPanel('subInstallHint')}
+return subInstallHint;`)(
+    { createElement: node }, {}, () => {}, send, { SUB_INSTALL: 'aida/subInstall' }, (m) => notices.push(m), () => 'x');
+  const row = subInstallHint({ id: 'agy', install: { shell: 'PowerShell', command: 'irm https://antigravity.google/cli/install.ps1 | iex' } });
+  const [, , copy, run] = row.children;
+  assert.equal(copy.textContent, 'Copy');
+  assert.equal(run.textContent, 'Run');
+  assert.match(run.title, /normal mode/);
+  await run.listeners.click();
+  assert.deepEqual(sent, [['aida/subInstall', { id: 'agy' }]]);
+  assert.equal(run.textContent, 'Opened');
+  assert.match(notices[0], /running in PowerShell on this PC\. When it has finished, press Connect\./);
+
+  const messages = readFileSync(new URL('../../extension/lib/messages.js', import.meta.url), 'utf8');
+  const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  const client = readFileSync(new URL('../../extension/lib/agent-client.js', import.meta.url), 'utf8');
+  assert.match(messages, /SUB_INSTALL: 'aida\/subInstall'/);
+  assert.match(handlers, /\[MSG\.SUB_INSTALL\]: \(\{ id \}\) => agent\.subInstall\(id\)/);
+  assert.match(client, /request\(`\/subs\/\$\{encodeURIComponent\(id\)\}\/install`, \{ method: 'POST' \}\)/);
 });
 
 test('subCard draws Update only when the agent says the program can be updated', () => {

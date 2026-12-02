@@ -3,7 +3,8 @@ import { agyError } from './cli.js';
 import { fetchAgyModels } from './models.js';
 import { fetchAgyUsage } from './usage.js';
 import { AGY_ID, checkAgy, openSignInWindow } from './status.js';
-import { updateAgy } from './update.js';
+import { openInstallWindow, updateAgy } from './update.js';
+import { findAgy } from './find.js';
 
 /**
  * Google Antigravity CLI (`agy`) as a subscription (D512): the `auth` and
@@ -41,6 +42,16 @@ export const auth = {
     throw agyError('sign_in_in_agy', opened
       ? 'agy has opened in a terminal window on this PC: sign in there with Google, close it, then press Connect again.'
       : 'agy signs in itself: run agy in a terminal on the PC, sign in with Google, then press Connect again.');
+  },
+
+  /**
+   * Install (D552): Google's installer line in a window on this PC, in
+   * normal mode. Refused where `agy` is already installed.
+   */
+  install({ config = {}, find = findAgy, open = openInstallWindow } = {}) {
+    if (find({ config })) throw agyError('agy_installed', 'agy is already installed on this PC: use Update to bring it up to date.');
+    if (!open()) throw agyError('install_not_here', 'AIDA can open the installer on Windows and macOS only: copy the line and run it in a terminal.');
+    return { opened: true };
   },
 
   /** Update (D519): `agy update`, Google's own updater, signed in or not. */

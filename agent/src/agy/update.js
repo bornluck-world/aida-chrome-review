@@ -1,4 +1,7 @@
+import { spawn } from 'node:child_process';
+
 import { agyError, runAgy } from './cli.js';
+import { log } from '../logger.js';
 import { findAgy } from './find.js';
 import { runsInFlight } from './run.js';
 
@@ -22,6 +25,41 @@ export function installCommand(platform = process.platform) {
   return platform === 'win32'
     ? { shell: 'PowerShell', command: 'irm https://antigravity.google/cli/install.ps1 | iex' }
     : { shell: 'Terminal', command: 'curl -fsSL https://antigravity.google/cli/install.sh | bash' };
+}
+
+/**
+ * **Run** beside Copy (D552): Google's installer line in a window of its own
+ * on this PC, in normal mode — never as administrator, because the installer
+ * puts `agy` in the user's own folder and an elevated run by another admin
+ * account would put it in that account's. The window stays open, so what
+ * the installer said can be read. PowerShell on Windows, Terminal on macOS;
+ * false elsewhere (the card's line is still there to copy).
+ */
+export function openInstallWindow({ platform = process.platform, launch = spawn } = {}) {
+  const { command } = installCommand(platform);
+  let run;
+  if (platform === 'win32') {
+    // `start` opens a new console window; its first quoted argument is the
+    // window's title. Verbatim, so Node does not escape the quotes.
+    run = ['cmd.exe', ['/c', 'start', '"Install agy"', 'powershell.exe', '-NoExit', '-NoProfile', '-Command', `"${command}"`],
+      { windowsHide: false, windowsVerbatimArguments: true }];
+  } else if (platform === 'darwin') {
+    // Terminal runs the line in a new window and is brought to the front.
+    const script = command.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    run = ['osascript', ['-e', `tell application "Terminal" to do script "${script}"`, '-e', 'tell application "Terminal" to activate'], {}];
+  } else {
+    return false;
+  }
+  const [file, args, extra] = run;
+  try {
+    const child = launch(file, args, { detached: true, stdio: 'ignore', ...extra });
+    child.on?.('error', (err) => log.warn('agy_install_window_failed', { message: err.message }));
+    child.unref?.();
+    return true;
+  } catch (err) {
+    log.warn('agy_install_window_failed', { message: err.message });
+    return false;
+  }
 }
 
 /** The last lines of what `agy update` said, for the card. */

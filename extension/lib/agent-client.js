@@ -274,6 +274,11 @@ export async function subUpdate(id) {
   return request(`/subs/${encodeURIComponent(id)}/update`, { method: 'POST' });
 }
 
+/** Open the program's installer in a window on this PC, in normal mode (D552). */
+export async function subInstall(id) {
+  return request(`/subs/${encodeURIComponent(id)}/install`, { method: 'POST' });
+}
+
 /** Exchange an account past the first with `#m1`, records and all (D491). */
 export async function subSwap(id) {
   return request(`/subs/${encodeURIComponent(id)}/swap`, { method: 'POST' });

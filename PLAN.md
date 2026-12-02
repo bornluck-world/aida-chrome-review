@@ -19,7 +19,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 ### agy card: ticks kept, Run, its own address — D551–D553, 2026-12-03
 
 Asked 2026-12-03. [D551](SUMMARIZE.md#d551): a subscription's ticks come
-back when the same address signs in again.
+back when the same address signs in again. [D552](SUMMARIZE.md#d552): Run
+beside Copy opens agy's installer on this PC, in normal mode.
 
 ### No compaction with a switched-off model, D549 — 2026-12-03
 

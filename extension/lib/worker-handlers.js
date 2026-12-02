@@ -32,6 +32,7 @@ export function createHandlers(extras = {}) {
     [MSG.SUB_REFETCH]: ({ id }) => agent.subRefetch(id),
     [MSG.SUB_SWAP]: ({ id }) => agent.subSwap(id),
     [MSG.SUB_UPDATE]: ({ id }) => agent.subUpdate(id),
+    [MSG.SUB_INSTALL]: ({ id }) => agent.subInstall(id),
     [MSG.PROVIDERS_RESCAN]: () => agent.rescanProviders(),
     [MSG.SUB_RELOAD]: ({ id }) => agent.subReload(id),
     [MSG.SUB_SET_MODELS]: ({ id, models }) => agent.subSetModels(id, models),

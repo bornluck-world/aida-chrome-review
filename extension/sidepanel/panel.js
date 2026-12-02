@@ -21394,7 +21394,11 @@ function subUserAgentRow(sub) {
   return row;
 }
 
-/** The installer line for a program that is not on this PC, with Copy (D519). */
+/**
+ * The installer line for a program that is not on this PC, with Copy (D519)
+ * and Run (D552): Run opens it in PowerShell (Terminal on a Mac) on this PC,
+ * in normal mode, the window left open; then Connect once it has finished.
+ */
 function subInstallHint(sub) {
   const row = document.createElement('div');
   row.className = 'sub-install';
@@ -21415,7 +21419,24 @@ function subInstallHint(sub) {
     }
     setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
   });
-  row.append(label, code, copy);
+  const run = document.createElement('button');
+  run.type = 'button';
+  run.className = 'secondary sub-btn sub-install-run';
+  run.textContent = 'Run';
+  run.title = `Open ${sub.install.shell ?? 'a terminal'} on this PC and run this line, in normal mode. When it has finished, press Connect.`;
+  run.addEventListener('click', async () => {
+    run.disabled = true;
+    const res = await send(MSG.SUB_INSTALL, { id: sub.id });
+    run.disabled = false;
+    if (!res.ok) {
+      notice(`Could not run the installer: ${explainReply(res)}`);
+      return;
+    }
+    run.textContent = 'Opened';
+    setTimeout(() => { run.textContent = 'Run'; }, 2500);
+    notice(`The installer is running in ${sub.install.shell ?? 'a terminal'} on this PC. When it has finished, press Connect.`);
+  });
+  row.append(label, code, copy, run);
   return row;
 }
 

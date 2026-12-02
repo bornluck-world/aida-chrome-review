@@ -2847,8 +2847,10 @@ numbered within its subscription.
   sign in. **Update** on the card runs agy's own updater (`agy update`) and
   shows the version before and after; it waits until no agy turn is running.
   With no agy on the PC, the card shows Google's installer line for your
-  system with a Copy button — AIDA does not run it
-  ([D519](SUMMARIZE.md#d519)). In the pickers an agy model reads
+  system with Copy, and **Run**, which opens it in PowerShell (Terminal on a
+  Mac) on this PC in normal mode and leaves the window open; press Connect
+  when it has finished ([D519](SUMMARIZE.md#d519),
+  [D552](SUMMARIZE.md#d552)). In the pickers an agy model reads
   `subs · antigravity-agy · <model>`, as a subscription
   ([D520](SUMMARIZE.md#d520)). agy keeps only the first ~192,000 characters
   of a message and drops the rest silently, so a message over 150,000 — a
