@@ -36,8 +36,7 @@ import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
 import { keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
-import { SUB_IDS, accountEnabled } from '../subs/index.js';
-import { accountType } from '../subs/accounts.js';
+import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
@@ -1942,13 +1941,9 @@ export function followTurn(ctx, turnId, stream) {
  * to come, with what a stop there would keep, so the stored conversation's
  * compaction saves as it goes (D489).
  */
-/**
- * Whether a subscription account is switched off (D496), or locked off as
- * Google Antigravity is (D511). Anything that is not a subscription is never.
- */
-function accountSwitchedOff(ctx, name) {
-  if (!SUB_IDS.has(accountType(name))) return false;
-  return !accountEnabled(name, ctx.config?.home ? { home: ctx.config.home } : {});
+/** Whether this agent's provider `name` is a switched-off account (D549, D550). */
+function switchedOff(ctx, name) {
+  return accountSwitchedOff(name, ctx.config?.home ? { home: ctx.config.home } : {});
 }
 
 async function compactTranscript(ctx, body, { onPart = null } = {}) {
@@ -1959,17 +1954,12 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
     return { status: 400, error: err.code, detail: err.message };
   }
   /*
-   * A switched-off account writes no summary (D549). It is still the model of
-   * a conversation already on it, which goes on sending (D496), but a
-   * compaction is AIDA choosing to spend it, by a press or by itself (the
-   * auto-compact line, a turn that would not fit, a scheduled task).
+   * A switched-off account writes no summary (D549), by a press or by itself
+   * (the auto-compact line, a turn that would not fit, a scheduled task), as
+   * it answers no turn (D550).
    */
-  if (accountSwitchedOff(ctx, body.provider)) {
-    return {
-      status: 409,
-      error: 'account_disabled',
-      detail: 'The account of its model is switched off on its card, so it writes no summary. Choose another model, or tick Enabled on the card.',
-    };
+  if (switchedOff(ctx, body.provider)) {
+    return { status: 409, error: 'account_disabled', detail: SWITCHED_OFF };
   }
 
   /**
@@ -2942,6 +2932,11 @@ export function chatRoutes(ctx) {
       provider = ctx.providers.resolve(req.body.provider);
     } catch (err) {
       return res.status(400).json({ error: err.code, detail: err.message });
+    }
+    // Switched off on its card (D550): it answers nothing, a conversation
+    // already on it included, until another model is chosen or it is enabled.
+    if (switchedOff(ctx, provider.name)) {
+      return res.status(409).json({ error: 'account_disabled', detail: SWITCHED_OFF });
     }
 
     // One turn at a time in a conversation (D310).

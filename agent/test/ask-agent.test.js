@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startTestAgent, fakeShells, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { saveSub, setSubEnabled } from '../src/subs/store.js';
 import { REPLY_FILE_CHARS, finalAnswer, waitsInCircle } from '../src/chat/delegate.js';
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -372,6 +373,22 @@ test('a name nobody attached is missing, and a conversation with no model says s
   await ask(agent, second.a.id);
   assert.equal(unbound.seen.result.status, 'no_model');
   assert.equal(child.calls.length, 0);
+});
+
+test('an agent on a switched-off account answers nothing, and says why (D550)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const home = agent.ctx.config.home;
+  saveSub('codex-2', { refreshToken: 'r', accessToken: 'a', expiresAt: Date.now() + 3_600_000 }, { home });
+  setSubEnabled('codex-2', false, { home });
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const child = childProvider({ name: 'codex-2' });
+  withProviders(agent, [parent, child]);
+  const { a } = twoConversations(agent, { child: { provider: 'codex-2' } });
+  await ask(agent, a.id);
+  assert.equal(parent.seen.result.status, 'no_model');
+  assert.match(parent.seen.result.detail, /switched off on its card/);
+  assert.equal(child.calls.length, 0, 'not asked');
 });
 
 test('a child is never offered more than its parent: no shell for the child of a parent without one', async (t) => {

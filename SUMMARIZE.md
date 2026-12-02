@@ -546,6 +546,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D547](#d547) | Settings → Image's parameter names fit their column whole at 360px; D411 checked in a headless Chrome | 2026-12-02 |
 | [D548](#d548) | Add agent adds a new conversation on each press while a cache run holds the Agents tab's changes: it read the applied rows, so the second press added the held first one again and the tab never grew past one | 2026-12-03 |
 | [D549](#d549) | A model on a switched-off account (D496), Antigravity's locked one (D511) included, writes no summary: Compact is off with the reason as its hover, the auto-compact line skips it, and the agent refuses `account_disabled` for every compaction, the Chat List's and a turn's too. Send on it is unchanged | 2026-12-03 |
+| [D550](#d550) | A model on a switched-off account answers nothing, a conversation already on it included: Send in Chat is off with the reason, and the agent refuses `/chat`, `/api`, a scheduled task and an agent's ask (`account_disabled`). Replaces D496's "a chat already on it still sends" | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30050,3 +30051,33 @@ Checked:
   none when offered or unbound, Send unchanged; the button's and the press's
   wiring.
 - `compact-lock.test.js`: Compact's off rule reads the refusal.
+
+## D550
+
+**A switched-off account answers nothing.** 2026-12-03.
+
+Asked after D549, which stopped only Compact: Send should stop too, and so
+should scheduled tasks and agents on that account. D496 had kept a
+conversation, agent or task already on a switched-off account running on it;
+that rule is gone. Switched off now means not used, until another model is
+chosen or Enabled is ticked again.
+
+- **One check** (`accountSwitchedOff` and `SWITCHED_OFF` in
+  `subs/index.js`): a subscription account switched off on its card, or
+  locked off (D511). The compaction (D549) uses it too.
+- **Agent:** `/chat` and `/api/:id/conversation` answer 409
+  `account_disabled`; a scheduled task fails as a send with "Nothing was
+  sent. The account of its model is switched off on its card…" on the task;
+  `ask_agent` answers `no_model` with the same reason, and the agent is not
+  asked.
+- **Panel:** `boundIsAvailable` counts only offered models, so Send is off
+  and the note under the picker says "bound to …, which is on an account
+  switched off on its card. Pick another to continue." Pickers still show
+  such a binding as "— disabled", so it reads as coming back when enabled.
+
+Checked:
+- new `account-off.test.js`: Send refused then sent once enabled; a task's
+  error; `/api` refused; nothing asked.
+- `ask-agent.test.js`: an agent on it answers nothing and says why.
+- `chat-model-binding.test.js`: Send refused with the reason (D496's test
+  turned round), Compact as before.

@@ -144,7 +144,7 @@ async function withStore(fn) {
   }
 }
 
-test('a disabled account is not offered, but a conversation already on it still sends (D496)', () => {
+test('a disabled account is not offered, and a conversation already on it does not send (D496, D550)', () => {
   const two = { name: 'claude-2', type: 'claude', handle: '#m2', ok: true, connected: true, enabled: false, models: [{ id: 'claude-opus-5-5' }] };
   const one = { name: 'claude', type: 'claude', handle: '#m1', ok: true, connected: true, enabled: true, models: [{ id: 'claude-opus-5-5' }] };
   const providers = [one, two, CATALOGUE[1]];
@@ -156,9 +156,9 @@ test('a disabled account is not offered, but a conversation already on it still 
   assert.match(p.chatChoices(providers)[0].label, /claude #m1/);
   assert.deepEqual(p.chatChoices(providers, { disabled: true }).map((c) => c.provider), ['claude', 'claude-2', 'lfm']);
 
-  // Switched off for picking only: the bound conversation is not refused.
-  assert.equal(p.boundIsAvailable(providers), true);
-  assert.equal(p.whyCannotSend(), null);
+  // Switched off, it answers nothing (D550): the bound conversation is refused, and says why.
+  assert.equal(p.boundIsAvailable(providers), false);
+  assert.match(p.whyCannotSend(), /bound to .*, which is on an account switched off on its card\. Pick another to continue\./);
   // And a picker showing it says which of the two it is.
   assert.equal(p.unofferedNote('claude-2::claude-opus-5-5', providers), ' — disabled');
   assert.equal(p.unofferedNote('claude-2::claude-haiku-5-5', providers), ' — unavailable', 'a model it does not have is gone');
@@ -178,15 +178,15 @@ test('every picker that shows a binding not on offer asks unofferedNote which it
   // (D549): none writes the word itself, or a disabled account's chat would
   // read as gone.
   assert.doesNotMatch(rest, /— unavailable/);
-  assert.equal((rest.match(/unofferedNote\(/g) ?? []).length, 6);
+  assert.equal((rest.match(/unofferedNote\(/g) ?? []).length, 7, "and Send's refusal (D550)");
 });
 
-test('Compact refuses a model on a switched-off account, though Send still goes (D549)', () => {
+test('Compact refuses a model on a switched-off account, as Send does (D549, D550)', () => {
   const two = { name: 'claude-2', type: 'claude', handle: '#m2', ok: true, connected: true, enabled: false, models: [{ id: 'claude-opus-5-5' }] };
   const one = { name: 'claude', type: 'claude', handle: '#m1', ok: true, connected: true, enabled: true, models: [{ id: 'claude-opus-5-5' }] };
   const providers = [one, two];
   const off = liftPicker({ providerCache: providers, selectedProvider: 'claude-2', selectedModel: 'claude-opus-5-5' });
-  assert.equal(off.whyCannotSend(), null, 'a conversation already on it still sends (D496)');
+  assert.match(off.whyCannotSend(), /switched off on its card/, 'nor does it send (D550)');
   assert.match(off.compactModelRefusal(), /switched off on its card, so it writes no summary/);
 
   // A model that is gone: no summary either, said as gone.

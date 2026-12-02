@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { log } from '../logger.js';
 import { safeEqual } from '../token.js';
 import { isSessionId } from '../sessions/store.js';
+import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
 import { hasPassword, isPasswordLocked, verifyPassword, recordFailure, clearFailures, FAILURES_BEFORE_LOCK } from '../web/password.js';
 import { isFree, isClaimed, claim, unclaim } from '../chat/delegate.js';
 import { headlessBody, runHeadless } from '../chat/headless-turn.js';
@@ -125,6 +126,10 @@ export function apiRoutes(ctx, { runTurn = (options) => runChatTurn(ctx, options
       provider = ctx.providers.resolve(session.provider);
     } catch (err) {
       return res.status(409).json({ error: 'model_unavailable', detail: err?.message ?? session.provider });
+    }
+    // Switched off on its card (D550).
+    if (accountSwitchedOff(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})) {
+      return res.status(409).json({ error: 'account_disabled', detail: SWITCHED_OFF });
     }
     const model = session.model ?? provider.model;
     // Compacted first when it no longer fits its model (D467).

@@ -2789,10 +2789,11 @@ numbered within its subscription.
   its header. Untick it and that account's models are not offered in Chat,
   Agents, the Scheduler or Manage, and the card reads "Disabled · not offered
   in Chat". Nothing else changes: ticks, quota, Refresh and Swap work as
-  before. A conversation, agent or task already set to it keeps running on
-  it, and its picker shows the model as "— disabled", but it writes no
-  summary: Compact is off in such a conversation until another model is
-  chosen ([D549](SUMMARIZE.md#d549)). The choice is kept in
+  before. A conversation, agent or task already set to it answers nothing
+  until another model is chosen or Enabled is ticked again: Send and Compact
+  are off with the reason, a scheduled task fails saying why, and an agent on
+  it can't be asked ([D549](SUMMARIZE.md#d549), [D550](SUMMARIZE.md#d550)).
+  Its picker shows the model as "— disabled". The choice is kept in
   the account's own file, so it goes with the account when the file is copied
   or swapped ([D496](SUMMARIZE.md#d496)).
 - **Antigravity is switched off.** Every Google Antigravity IDE and CLI

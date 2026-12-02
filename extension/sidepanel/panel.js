@@ -8484,7 +8484,7 @@ function sendRefusal() {
   if (!boundIsAvailable(providerCache)) {
     return {
       prompt: 'Pick another to continue',
-      detail: `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which is not available.`,
+      detail: `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which ${unofferedNote(boundChoiceKey(), providerCache ?? []) === ' — disabled' ? 'is on an account switched off on its card' : 'is not available'}.`,
     };
   }
   return null;
@@ -12358,9 +12358,9 @@ function chatChoices(providers, { disabled = false } = {}) {
   const choices = [];
   for (const item of providers) {
     if (item.ok === false) continue;
-    // An account switched off on its card (D496) is not offered — but it can
-    // still answer, so a conversation already on it is not refused: what can
-    // answer asks with `disabled: true`.
+    // An account switched off on its card (D496) is not offered, and answers
+    // nothing (D550). `disabled: true` lists it too, for `unofferedNote` to
+    // tell a disabled account's model (it comes back when enabled) from one gone.
     if (item.enabled === false && !disabled) continue;
     // A subscription that is not signed in offers nothing, even though it still
     // reports a model: the provider falls back to a hard-coded id when nothing
@@ -12439,14 +12439,15 @@ function boundChoiceKey() {
  */
 function boundIsAvailable(providers) {
   const key = boundChoiceKey();
-  return Boolean(key) && chatChoices(providers, { disabled: true }).some((c) => choiceKey(c) === key);
+  // Offered only (D550): a model on an account switched off on its card answers
+  // nothing, a conversation already on it included.
+  return Boolean(key) && chatChoices(providers).some((c) => choiceKey(c) === key);
 }
 
 /**
  * Why Compact can't write a summary with the bound model, or null when it can
- * (D549). A model on a switched-off account (D496) still answers a conversation
- * already on it, but it writes no summary: a compaction is AIDA spending it, and
- * switching the account off says not to. A model that is gone writes none either.
+ * (D549). A model on a switched-off account (D496) writes no summary, as it
+ * answers no turn (D550); nor does a model that is gone.
  */
 function compactModelRefusal(providers = providerCache ?? []) {
   const key = boundChoiceKey();
@@ -12457,8 +12458,8 @@ function compactModelRefusal(providers = providerCache ?? []) {
 
 /**
  * What a binding that is not on offer is called beside its name: a disabled
- * account's model (D496) is still there and still answers, switched off only
- * for picking; anything else is gone.
+ * account's model (D496) is still there, switched off until its account is
+ * enabled again (it answers nothing meanwhile, D550); anything else is gone.
  */
 function unofferedNote(key, providers = providerCache ?? []) {
   return chatChoices(providers, { disabled: true }).some((c) => choiceKey(c) === key) ? ' — disabled' : ' — unavailable';

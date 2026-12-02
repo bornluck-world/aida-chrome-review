@@ -126,6 +126,18 @@ export function accountEnabled(id, opts = {}) {
   return !subLocked(id) && subEnabled(id, opts);
 }
 
+/**
+ * Whether a provider is a subscription account switched off on its card
+ * (D496), or locked off (D511): it answers nothing, a turn or a summary
+ * (D549, D550). Anything that is not a subscription is never.
+ */
+export function accountSwitchedOff(name, opts = {}) {
+  return SUB_IDS.has(accountType(name)) && !accountEnabled(name, opts);
+}
+
+/** What a turn or a summary refused for it says. */
+export const SWITCHED_OFF = 'The account of its model is switched off on its card. Choose another model, or tick Enabled on the card.';
+
 export function createSubs(config = {}) {
   return {
     /**

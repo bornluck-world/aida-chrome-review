@@ -20,7 +20,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 Reported 2026-12-03: Compact still wrote a summary with a model whose account
 was switched off. Fixed: [D549](SUMMARIZE.md#d549), refused by the agent and
-the panel. Send on such a conversation is unchanged (D496).
+the panel. Then [D550](SUMMARIZE.md#d550): such a model answers nothing at
+all, Send, scheduled tasks, agents and `/api` included.
 
 ### Add agent past the first, D548 — 2026-12-03
 

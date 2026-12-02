@@ -11,6 +11,7 @@ import { STATE } from '../shell/jobs.js';
 import { sessionWorkdir, ensureWorkdir } from '../sessions/workdir.js';
 import { startCommandLine } from './rerun.js';
 import { wantsCompact } from './auto-compact.js';
+import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
 
 /**
  * Tasks: a prompt and a time, sent into a conversation when the time comes.
@@ -400,6 +401,10 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       provider = ctx.providers.resolve(providerName);
     } catch (err) {
       return failed(entry, `Its model is not available: ${err?.message ?? providerName}`);
+    }
+    // Switched off on its card (D550): the task fails as a send, and says why.
+    if (accountSwitchedOff(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})) {
+      return failed(entry, `Nothing was sent. ${SWITCHED_OFF}`);
     }
     const model = (chosen ? entry.model : session.model) ?? provider.model;
     // A chosen model that is no longer offered fails the send rather than
