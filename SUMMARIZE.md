@@ -542,6 +542,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D543](#d543) | Manage → Chat List's Models menu lines up at the narrowest width; D504 checked in a headless Chrome | 2026-12-02 |
 | [D544](#d544) | Send says Loading… and is off while the first conversation arrives over a slow link, as D482 meant; D482 checked in a headless Chrome | 2026-12-02 |
 | [D545](#d545) | Overview's Refresh reads the conversation's agents again, so Agents shows one attached elsewhere; D470 checked in a headless Chrome | 2026-12-02 |
+| [D546](#d546) | A balloon is written as a sentence whatever it hangs on: on an uppercase heading it came out in capitals; D391 checked in a headless Chrome | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29948,3 +29949,23 @@ run started on the agent's side, out of the panel's sight, then Refresh.
 Checked: the same headless run before (Agents unchanged) and after (the
 agent listed), and `cache-apply.test.js` for what Refresh takes (19 tests
 passing with `overview-now.test.js`).
+
+## D546
+
+**Balloons: a sentence, not a heading's capitals.** 2026-12-02.
+
+Found while checking D391 in a headless Chrome: a made-up OpenAI key's card
+(no real key, no call to OpenAI) on a throwaway test agent, each of its
+nine balloons hovered, at 345px and 700px, light and dark.
+
+- **D391 passed otherwise**: no balloon clipped at the list's edges at
+  either width or in either theme; each covers the row below only while its
+  own control is hovered, which is what a balloon is.
+- **The "2 of 4 ticked — 1 for chat · 1 for pictures" heading's balloon was
+  in capitals**: the heading is `text-transform: uppercase`, and a balloon
+  (`::after`) takes its element's text style. The shared balloon rule in
+  `ui.css` now sets `text-transform: none`, `letter-spacing: normal` and
+  `font-weight: normal`, so every balloon reads as written, on any element.
+
+Checked: the four headless sheets after the fix, and `api-keys-ui.test.js`
+for the rule (101 tests passing with the other UI files that read `ui.css`).

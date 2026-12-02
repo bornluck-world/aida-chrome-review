@@ -30,7 +30,8 @@ watch). [D540](SUMMARIZE.md#d540), what a key's turn cost;
 Checklist set A (D480, D481, D483) checked on a test agent; set B in a
 headless Chrome: [D543](SUMMARIZE.md#d543), Chat List's Models menu;
 [D544](SUMMARIZE.md#d544), Send while the first conversation arrives;
-[D545](SUMMARIZE.md#d545), Overview's Refresh reads the agents again. Seen on the way: `sessions.test.js`
+[D545](SUMMARIZE.md#d545), Overview's Refresh reads the agents again;
+[D546](SUMMARIZE.md#d546), balloons in sentence case. Seen on the way: `sessions.test.js`
 "none of it reaches a provider" fails on master, apart from this work.
 
 ### Codex and Claude cards say their User-Agent, D535 — 2026-12-02

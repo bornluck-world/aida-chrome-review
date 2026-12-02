@@ -641,3 +641,15 @@ test('an OpenRouter row says in, cached, cache write and out per 1M; a picture m
   assert.doesNotMatch(title, /No Fast price listed/, 'OpenRouter has no Fast to list');
   assert.match(title, /From https:\/\/openrouter\.ai\/models, read/);
 });
+
+test('a balloon is written as a sentence whatever it hangs on, not in a heading\'s capitals (D546)', async () => {
+  // Seen in a headless Chrome: the key card's "2 of 4 ticked" heading is
+  // uppercase, and its balloon came out in capitals.
+  const { readFileSync: read } = await import('node:fs');
+  const ui = read(new URL('../../extension/ui.css', import.meta.url), 'utf8');
+  const rule = ui.slice(ui.indexOf('[aria-label][data-balloon-pos]::after {\n  white-space: normal;'));
+  const body = rule.slice(0, rule.indexOf('}'));
+  assert.match(body, /text-transform: none;/);
+  assert.match(body, /letter-spacing: normal;/);
+  assert.match(body, /font-weight: normal;/);
+});
