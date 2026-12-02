@@ -1,6 +1,6 @@
 # agy — Google Antigravity CLI as an AIDA model
 
-**Status: built**, D512–D518 (the Subs card, quota, chat, AIDA's tools, pictures, compaction, and what those left out), 2026-12-02. Where building measured a better way than this plan, the part says **(built, D5xx)**; SUMMARIZE.md has each item as built. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
+**Status: built**, D512–D518 (the Subs card, quota, chat, AIDA's tools, pictures, compaction, and what those left out), 2026-12-02; follow-ups D519–D526 the same day (macOS, Update and the installer line, the picker's name, a message too long for `agy`, handovers between agents; §9). Where building measured a better way than this plan, the part says **(built, D5xx)**; SUMMARIZE.md has each item as built. D514 changed the plan where it measured better ways; those parts are marked **(built, D514)**. Written 2026-12-02 from the Antigravity CLI docs,
 `agy` 1.5.21's own `--help`, and a live probe on this PC on the user's
 Antigravity account (with their OK). Decision numbers D512–D517 are proposed
 and will be taken in order when each item is built. No credential, token or
@@ -16,18 +16,27 @@ for every conversation: the transcript, memory, tasks, agents and tools.
 
 ## 1. What `agy` is on this PC
 
-| Path | Version | Note |
-|---|---|---|
-| `C:\Users\user\.gemini\bin\agy.exe` | 1.5.21 | `agy.version.json` beside it; kept current by the auto-updater |
-| `C:\Users\user\AppData\Local\agy\bin\agy.exe` | older (2026-11-26) | an earlier install, with a `.old` copy left by an update |
+| System | Path | Version | Note |
+|---|---|---|---|
+| Windows | `%USERPROFILE%\.gemini\bin\agy.exe` | 1.5.21 | `agy.version.json` beside it; kept current by the auto-updater |
+| Windows | `%LOCALAPPDATA%\agy\bin\agy.exe` | older (2026-11-26) | an earlier install, with a `.old` copy left by an update |
+| macOS (D519) | `~/.gemini/bin/agy` | 1.5.21 | `agy.version.json` beside it; not on `PATH` |
 
-Neither folder is on `PATH`. The Antigravity IDE's `bin` on `PATH` holds
-`antigravity-ide`, not `agy`.
+On Windows neither folder is on `PATH`; the Antigravity IDE's `bin` on
+`PATH` holds `antigravity-ide`, not `agy`. `agy` has no `--version`: the
+version is the one in `agy.version.json`.
 
 Its own data: `~/.gemini/antigravity-cli/` (`conversations/<id>.db`, one
-SQLite file per conversation; `settings.json`; logs). Sign-in is kept in the
-Windows Credential Manager, not in a file. `~/.gemini/google_accounts.json`
-`active` names the signed-in account.
+SQLite file per conversation; `settings.json`; logs; `brain/<id>/`, where it
+also saves an MCP result too long to show its model, §8). Sign-in is kept in
+the system's keyring (the Windows Credential Manager), not in a file.
+`~/.gemini/google_accounts.json` `active` names the signed-in account.
+
+Installed by Google's own line (D523 runs it in the pre-installation
+scripts; the card shows it where there is no `agy`, D519):
+`irm https://antigravity.google/cli/install.ps1 | iex` in PowerShell,
+`curl -fsSL https://antigravity.google/cli/install.sh | bash` on macOS and
+Linux.
 
 ---
 
@@ -196,14 +205,17 @@ Google's, on the server, automatic. Nothing in `agy` sets or extends it.
 
 - Whether `agy` condenses a long conversation by itself (`checkpoint` steps),
   and what such a step carries. Finding out means filling a conversation,
-  perhaps a million tokens or more.
-- How to deny `agy`'s own tools (3.6): deny-rule action names for its
-  shell, browser, task and agent tools, or a custom agent with a tool list.
-- `agy conversations compact <id> --yes` right after a turn: refused while
-  the conversation is `active`?
-- Switching the user's plugins off for one run only (Q11).
-- `--conversation` with the message on stdin (3.9 item 1).
-- How long `agy` waits on one MCP call (3.9 item 2).
+  perhaps a million tokens or more. Still not tested (Q4).
+- ~~How to deny `agy`'s own tools~~: a custom agent with `tools: []`
+  (D514).
+- ~~`agy conversations compact <id> --yes`~~: the flag goes before the id,
+  `compact --yes <id>` (D517).
+- ~~Switching the user's plugins off for one run only~~:
+  `.agents/plugins.json` `exclude` in AIDA's conversation folder (D514).
+- ~~`--conversation` with the message on stdin~~: works (D514).
+- ~~How long `agy` waits on one MCP call~~: 3 minutes (D515).
+- ~~How long a message, and how long an MCP result, `agy` takes~~: about
+  192,000 and 10,000 characters (D524, §8).
 - ~~`agy acp --login`~~ tried in D512: it prints Google's link (redirect
   `antigravity.google/oauth-callback`) and waits for the code to be pasted
   into it; it opens no browser.
@@ -537,8 +549,9 @@ Found missing on review, 2026-12-02.
    can be far longer. So a turn runs as `--input-format stream-json
    --output-format stream-json`, one `{"event":"user","message":{…}}` line on
    stdin, then stdin closed (2.2 docs: no `-p` in this mode, a `result` per
-   line). It also ends quoting problems. To test: `--conversation` with
-   stdin input.
+   line). It also ends quoting problems. Built (D514). Stdin has a limit of
+   its own: `agy` keeps the first ~192,000 characters of a message, so one
+   over 150,000 goes as a handover file (D524, §8).
 2. **Slow AIDA tools versus `agy`'s MCP timeout.** An AIDA tool can wait
    minutes: an approval card for `run_shell`, an `ask_agent` that runs a
    whole turn elsewhere, a picture being drawn. If `agy` gives up on an MCP
@@ -568,7 +581,9 @@ Found missing on review, 2026-12-02.
    ([subs/antigravity/constants.js](../agent/src/subs/antigravity/constants.js)).
    Built so in D512.
 8. **Other platforms.** Found also at `~/.gemini/bin/agy` and on `PATH` on
-   macOS and Linux; the tree kill and paths follow the platform.
+   macOS and Linux; the tree kill and paths follow the platform. Checked
+   on macOS (D519, D522): models, quota, turns, AIDA's tools, Renew,
+   memory, Compact. Linux not tried.
 9. **A deleted AIDA conversation** is only hidden, so its `agy`
    conversations are left as they are, and one brought back carries on in
    its own (Q15).
@@ -580,13 +595,21 @@ Found missing on review, 2026-12-02.
 - **A card "Antigravity (agy)"** on Subs: version, signed in or not (from
   `agy models`), the account (from `google_accounts.json` `active`).
 - **Connect** (built, D512): signed in, the card reloads; not, `agy` opens
-  in a terminal window on the PC and signs in itself.
-- **Sign out** says how: run `agy`, then `/logout` (no headless sign-out).
+  in a terminal window on the PC and signs in itself — `cmd /c start` on
+  Windows, Terminal on macOS (D519); on Linux the card says to run `agy`.
+- **Sign out** (built, D512, D518): AIDA forgets `agy`; `agy` itself stays
+  signed in, and the card says so. Connect brings it back.
+- **Update** (built, D519): `agy update`, Google's updater, with the
+  version before and after on the card; refused while an `agy` turn holds a
+  run slot (Windows will not replace a program in use).
+- **Not installed** (D519): the card shows the installer line for the
+  system, with Copy; AIDA never runs it.
 - **Quota** from `agy -p /usage --output-format json`, at no cost: a bar per
   bucket (Gemini weekly and 5-hour, Claude/GPT weekly and 5-hour) with its
   reset time, refreshed like the other subscriptions' quota.
-- **Models** from `agy models`, kept a while, in the Chat picker under
-  "Antigravity (agy)". Effort maps to `--effort`.
+- **Models** from `agy models`, kept a while, in the Chat picker as
+  `subs · antigravity-agy · <model>` (D520; the provider is still `agy`).
+  Effort is in the model id (3.9 item 7).
 
 ---
 
@@ -687,6 +710,15 @@ where seen, README. Tests use a fake `agy`: a Node script that answers
 | D515 ✔ | AIDA tools over MCP: `/mcp/turn` (loopback only), `agy-stdio.js` on the agent's Node, the MCP timeout and `check_tool` if needed (3.9), per-run allow and deny rules, the user's plugins off per run (Q11), steers into tool results; shell, browser and pictures made as Q8–Q10 settle | `mcp/turn.js`, `mcp/agy-stdio.js`, `routes/chat.js` |
 | D516 ✔ | Opening message; Memory, Instruction and Skills changed; Context sent; pictures in through `ready_images` (3.7); branch and history changes restart with a recap; lines written between `agy` turns forwarded; ping in a one-off conversation; the Q16 warning (3.8) | `providers/agy.js`, `chat/wire.js`, `chat/pictures.js` |
 | D517 ✔ | Compaction: `agy`'s summary, fallback, new `agy` conversation, meter, `checkpoint` marker | `routes/chat.js` (`compactStoredSession`), `chat/auto-compact.js` |
+| D518 ✔ | What D512–D517 left out: version and sign-out note on the card, leftover runs ended at start, Try again, the tools guide | `agy/run.js`, `agy/tools.js`, `subs/index.js` |
+| D519 ✔ | macOS: Connect in Terminal; **Update** (`agy update`); the installer line where there is no `agy` | `agy/status.js`, `agy/update.js`, `routes/subs.js`, `panel.js` |
+| D520 ✔ | The picker: `subs · antigravity-agy · <model>` | `panel.js` (`SUB_TYPES`, `subProviderName`) |
+| D521 ✔ | The agent's heap at least 4 GB (start scripts), for long `agy` and agent turns | `cdp/start-aida.ps1`, `cdp/start-aida.sh` |
+| D522 ✔ | Renew and memory, checked live on macOS; held by a test | `test/agy-renew-memory.test.js` |
+| D523 ✔ | `agy` (and the VC++ runtime) in the pre-installation scripts | `pre-installation/` |
+| D524 ✔ | A message over 150,000 characters as a handover file, read in 9,000-character parts (§8) | `agy/fit.js`, `chat/handover.js`, `agy/provider.js` |
+| D525 ✔ | Every `ask_agent` through a handover; `agy` as parent and child (§9) | `chat/handover.js`, `chat/delegate.js`, `chat/house-tools.js`, `agy/tools.js` |
+| D526 ✔ | A dropped connection continued three times on the same model, any model | `panel.js` |
 
 ### Tests (with the fake `agy`)
 
@@ -758,8 +790,10 @@ Answered 2026-12-02 unless marked open.
   dead agent left ended at the next start; Try again asking `agy` to answer
   again.
 - **Still not checked live**: `agy`'s quota-exhausted wording, `agy`
-  condensing on its own, automatic compaction at 70%, Linux. macOS was
-  checked in D519 and D522.
+  condensing on its own, automatic compaction at 70%, Linux; `agy update`
+  itself (it would replace the installed `agy`) and the Terminal sign-in
+  window on macOS (it was signed in already). macOS was checked in D519
+  and D522.
 
 ## 8. Limits measured after (D524)
 
@@ -773,3 +807,30 @@ Answered 2026-12-02 unless marked open.
   `read_handover` gives `agy` 9,000-character parts
   (`agy.handoverPartChars`). A 300,000-character message: 34 parts, about a
   minute, read whole.
+- **The cost**: each part is one more model round, so a handover is for the
+  rare message that needs it. A short message is sent as it is, and served
+  exactly as before: `read_handover` is offered only to a run that has one.
+
+## 9. Handovers between agents, with `agy` (D525)
+
+Every `ask_agent` now goes through a handover: the parent writes it with
+`write_handover` (a `.md` in its conversation folder's `handover/`, shown in
+its turn as a file card), then `ask_agent` names it; the child reads it with
+`read_handover`. The same files and tool as §8; what is particular to `agy`:
+
+- **`agy` as the parent.** Measured: its model called `ask_agent` first, was
+  refused for want of a handover, then wrote one (54 s). The `aida` agent's
+  guide (`toolsGuide`) now ends, where both tools are offered: "Before every
+  ask_agent call, call write_handover for that agent first, and pass the id
+  it returns as ask_agent's handover." Then it wrote first (41 s). The line
+  is in the agent's prompt, so adding it started those `agy` conversations
+  over once.
+- **`agy` as the child.** Its `read_handover` reaches the turn's own tool
+  through MCP, which reads the parent's file in 9,000-character parts. The
+  provider's own `read_handover` (§8) answers only for an id in the child's
+  folder; any other id goes to the turn's tool.
+- **Live**: an `agy` parent handed a 40-line release spec to an `agy` child
+  (Hydrogen Medium); the parent's handover was 47 lines, the child called
+  `read_handover` once and used the codename, date and build number found
+  only in the file.
+

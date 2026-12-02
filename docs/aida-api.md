@@ -145,7 +145,7 @@ The request has no parameters and no body.
 | --- | --- | --- |
 | `id` | string | The conversation id, the `{chatId}` in §4. Shape: `c-<1–12 of a-z0-9>-<1–8 of a-z0-9>`. |
 | `title` | string \| null | The conversation's title. |
-| `provider` | string \| null | The provider its model comes from. `null` means no model is chosen, so it can't be sent to (§4, `no_model`). |
+| `provider` | string \| null | The provider its model comes from. `null` means no model is chosen, so it can't be sent to (§4, `no_model`). An id, not the panel's label: Google's Antigravity CLI is `agy` here, shown in the panel as `antigravity-agy`. |
 | `model` | string \| null | The model bound to the conversation. `null` means the provider's default is used. |
 | `messageCount` | number | Messages in the transcript, both questions and replies. |
 | `createdAt` | number \| null | When the conversation was created, in epoch milliseconds. |
@@ -273,6 +273,32 @@ To stop a turn, use Stop in a panel.
 An API message is an ordinary message in the conversation's history. The panel,
 the web panel, scheduled tasks and subagent calls all see it, and it is part
 of the transcript the model receives on later turns.
+
+### A dropped connection is not continued for you
+
+In the panel, a turn that fails because the connection to the model dropped
+is continued on the same model up to three times before anyone is asked
+(D526). An API turn is not: it ends with `502`, `"status": "failed"` and a
+`detail` such as "Could not reach the provider.", with whatever `reply` was
+written. To carry on, send another message — the question again if `reply`
+is empty, or "Continue from where you stopped." if it is not.
+
+### Agents and handovers
+
+When the conversation has agents (the panel's Agents tab), its model may hand
+them work during an API turn, as in a typed one. Each hand-off goes through a
+handover file the model writes first (`write_handover`), kept in the
+conversation's folder under `handover/` (D525). The agent's work happens in
+its own conversation; `reply` holds only this conversation's final text.
+
+### Conversations on `agy`
+
+A conversation whose model is Google's Antigravity CLI (`provider` `agy`) is
+answered by `agy` on the agent's machine. A `message` is at most 100,000
+characters, under `agy`'s own limit. The first turn after the conversation
+moves to `agy` from another model sends it the conversation so far; past
+150,000 characters that goes as a file `agy` reads in parts (D524), which
+can add about a minute to that one turn.
 
 ---
 
