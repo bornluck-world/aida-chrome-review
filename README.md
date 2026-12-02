@@ -2699,7 +2699,9 @@ numbered within its subscription.
   shows the version before and after; it waits until no agy turn is running.
   With no agy on the PC, the card shows Google's installer line for your
   system with a Copy button — AIDA does not run it
-  ([D519](SUMMARIZE.md#d519)).
+  ([D519](SUMMARIZE.md#d519)). In the pickers an agy model reads
+  `subs · antigravity-agy · <model>`, as a subscription
+  ([D520](SUMMARIZE.md#d520)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

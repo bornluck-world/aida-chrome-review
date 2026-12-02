@@ -12062,7 +12062,9 @@ let providersRead = false;
  * here instead of a silent mislabel: an unlisted one reads as `api`, which is
  * the wrong answer about how it is paid for and looks like nothing is broken.
  */
-const SUB_TYPES = new Set(['antigravity', 'antigravity-cli', 'codex', 'claude']);
+// `agy` (D520): Google's own Antigravity CLI, run by AIDA on this PC — a
+// subscription, paid for already, not an API.
+const SUB_TYPES = new Set(['antigravity', 'antigravity-cli', 'codex', 'claude', 'agy']);
 
 /** Provider types that are keys from Model → Keys: OpenAI's (D379) and Google's (D380). */
 const KEY_TYPES = new Set(['codex-key', 'gemini-key', 'openrouter-key']);
@@ -12079,6 +12081,9 @@ function subTypeOf(id) {
  */
 function subProviderName(item, providers) {
   const type = item.type ?? subTypeOf(item.name);
+  // `agy` is named for whose subscription it is (D520): Antigravity's, through
+  // agy. One account only, so no handle.
+  if (type === 'agy') return 'antigravity-agy';
   const accounts = providers.filter((p) => p.type === type && p.ok !== false && p.connected !== false).length;
   return accounts > 1 && item.handle ? `${type} ${item.handle}` : item.name;
 }
@@ -12269,7 +12274,7 @@ function displayChoiceLabel(key) {
  * the next draw. A removed endpoint is no longer listed, and is its id again.
  */
 function providerShown(name) {
-  return providerCache.find((p) => p.name === name)?.label || name;
+  return providerCache.find((p) => p.name === name)?.label || (name === 'agy' ? 'antigravity-agy' : name);
 }
 
 /**

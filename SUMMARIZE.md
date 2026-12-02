@@ -516,6 +516,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D517](#d517) | Compacting an agy conversation: `agy` writes the summary in its own conversation, the record is `kagy-<that conversation>`, the next turn starts a new `agy` conversation from the summary, and the old one is shrunk on disk; AIDA writes it from its record when `agy` cannot | 2026-12-02 |
 | [D518](#d518) | What D512–D517 left out: the agy version and a sign-out note on the card, ending `agy` runs a dead agent left, Try again asking `agy` to answer again, and a guide naming AIDA's tools' arguments in the agent's prompt, after live checks found `agy`'s model guessing them | 2026-12-02 |
 | [D519](#d519) | agy on macOS (Connect opens Terminal), Update on the card (`agy update`), and Google's installer line where there is no agy | 2026-12-02 |
+| [D520](#d520) | An agy model in the pickers reads `subs · antigravity-agy · <model>`: agy counts as a subscription in the panel, its provider still `agy` | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28957,4 +28958,29 @@ Checked:
   conversation (`kagy-…`, closed). Not tried live: `agy update` itself
   (it would change the installed `agy`) and the Terminal window (signed in
   already).
+
+## D520
+
+**agy in the pickers as a subscription.** 2026-12-02.
+
+Asked: "api .agy . <models> change to subs . antigravity-agy . <models>".
+
+- `agy` joins the panel's `SUB_TYPES`, so its options read `subs` (paid for
+  already) rather than `api`, and `subProviderName` names it
+  `antigravity-agy` — Antigravity's subscription, through `agy`. One account
+  only, so no handle. `providerShown` says the same, so a choice nothing
+  offers any more and a model's tooltip read `antigravity-agy · <model>`.
+- Only what is shown changes: the provider is still `agy`, so
+  `.aida/subs/agy.json`, the bindings `agy::<model>` and the agent's own
+  words to models are as they were.
+- What else `SUB_TYPES` decides, checked for `agy`: it sees pictures unless
+  a model says otherwise (as D516's `takesImages`), it is left out of
+  Models → API (it is a card on Subs), and its effort control shows the
+  card's one rung, greyed.
+
+Checked:
+- `agy-picker.test.js` (2): the Chat picker's labels and the provider kept;
+  pictures, the API list, effort, and a name read back.
+- The 15 files lifting the picker's functions, and every agy test: 538
+  passing.
 
