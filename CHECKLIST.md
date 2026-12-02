@@ -38,7 +38,6 @@ Difficulty, on each point:
 
 ## fix(cache)
 
-- **medium** · An agent's task is stored without its framing (cache #2): saved as the short line (`check stock`) but sent with the parent's framing around it, so its next task's prompt does not extend the cached one. Store the text actually sent beside the line, as `update` is; the line still shows `check stock`, and the panel and the agent both send the framed text. One field, the same in both places, and a test.
 - **medium** · A stopped turn's rounds aren't kept (cache #4): a turn you stop gets no final `done`, so its tool rounds are not kept as sent (D477) and go back as prose, missing the cache from that turn on. Keep the rounds that finished when the turn is stopped.
 
 ## test(cdp)

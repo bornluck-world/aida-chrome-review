@@ -532,6 +532,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D533](#d533) | A first sign-in ticks agy's Hydrogen and Neon at xhigh and Carbon at high, Codex's 6.2 Astra, 6.1 Sol and 6 Luna, Claude's Opus, Sonnet and Haiku 5.5; Sol runs at high, Luna at max and Opus 5.5 at high unless the conversation chose a rung | 2026-12-02 |
 | [D534](#d534) | OpenAI's pricing and model pages read again: GPT-6.2 Astra and Sol added, GPT-5.6 Sol at its price after the promotion, the deprecated models dated, three picture models no longer listed left unpriced | 2026-12-02 |
 | [D535](#d535) | A Codex or Claude card says which User-Agent it sends and where it came from (the record, config.json, the installed client, the built-in default), and when the record outranks a different value in config.json | 2026-12-02 |
+| [D536](#d536) | An agent's task keeps the framed words it was sent as beside the line the screen shows, and every later turn sends those, so the next task's prompt extends the cached one (cache #2) | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29626,3 +29627,35 @@ equal config value, the floor, an `#m2` record, Claude's sign-in leg, the
 list on signed-in Codex and Claude only), `subs-ui.test.js` (the card's
 lines, their tone, under the state line, none when none said). Related files
 passing (250 tests). Mutants: 13 of 13 caught.
+
+## D536
+
+**Cache: an agent's task goes back as it was sent.** 2026-12-02.
+
+Asked: "proceed to do what u can do first", Phase A's first item, the
+checklist's cache #2. An agent's task was stored as its short line and sent
+with the asker's framing around it ("(Asked by another of the user's
+conversations …)"), so on the next task that line went back without the
+framing, and the prompt stopped matching the one cached at it.
+
+- `headlessBody` puts `wire` on the stored question when it differs from
+  the line, as `update` is kept (D462). `/chat` keeps it only on a
+  delegated turn, the way `from` is kept: a panel cannot store a line that
+  reads one way and is sent another. A `wire` that is not text is refused.
+- Both copies of `withEvidence` (the agent's wire.js and the panel's) send a
+  user line's `wire` in place of its words, except on a rerun or scheduled
+  line, which are the person's own.
+- The store keeps it through a later write of the line (a retry, a panel's
+  whole-list save) while the line's words are the ones it was sent for; an
+  edited line loses it and goes as it now reads. A panel's own `wire` is
+  never taken.
+
+Checked: `ask-agent.test.js` (the second task's prompt starts with the whole
+first one, byte for byte; the screen's line is the task alone; a panel's
+`wire` dropped, a bad one refused), `wire-parity.test.js` (the panel and the
+agent send the same; a rerun keeps its own), `sessions.test.js` (kept
+through a retry and a whole-list save, not taken from a panel, dropped on an
+edit). Related files: 195 of 196 pass; the one failure, "none of it reaches
+a provider" in `sessions.test.js`, fails the same without this change (it
+looks for a panel source line that has since changed). Mutants: 13 of 13
+caught.

@@ -667,6 +667,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (Array.isArray(before?.sent) && line.sent === undefined && line.role === before.role) line.sent = before.sent;
       // And what reached it while it ran (D478).
       if (Array.isArray(before?.arrived) && line.arrived === undefined && line.role === before.role) line.arrived = before.arrived;
+      // And an agent's task as it was sent (D536), while its words are the same.
+      if (typeof before?.wire === 'string' && line.wire === undefined && line.role === before.role && line.content === before.content) line.wire = before.wire;
       if (!before) line.at = Date.now();
       else if (Object.hasOwn(before, 'at')) line.at = before.at;
       else delete line.at;
@@ -767,18 +769,23 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // transcript, and the other devices are owed the news.
       // A line's update (D462) is the agent's to write: a panel that saves the
       // line without it, not having heard of it yet, does not take it away.
-      // Likewise a reply's rounds as sent (D463).
+      // Likewise a reply's rounds as sent (D463), and an agent's task as it
+      // was sent (D536): the stored one alone, and only while the line's words
+      // are the ones it was sent for, so an edited line goes as it now reads.
       const agentOwn = new Map((Array.isArray(session.messages) ? session.messages : [])
-        .filter((m) => typeof m?.update === 'string' || Array.isArray(m?.sent) || Array.isArray(m?.arrived))
+        .filter((m) => typeof m?.update === 'string' || Array.isArray(m?.sent) || Array.isArray(m?.arrived) || typeof m?.wire === 'string')
         .map((m) => [m.id, m]));
-      const keepOwn = (m) => {
-        const stored = m && agentOwn.get(m.id);
+      const keepOwn = (given) => {
+        if (!given || typeof given !== 'object') return given;
+        const { wire: _offered, ...m } = given;
+        const stored = agentOwn.get(m.id);
         if (!stored) return m;
         return {
           ...m,
           ...(m.update === undefined && typeof stored.update === 'string' ? { update: stored.update } : {}),
           ...(m.sent === undefined && Array.isArray(stored.sent) && m.role === stored.role ? { sent: stored.sent } : {}),
           ...(m.arrived === undefined && Array.isArray(stored.arrived) && m.role === stored.role ? { arrived: stored.arrived } : {}),
+          ...(typeof stored.wire === 'string' && m.role === stored.role && m.content === stored.content ? { wire: stored.wire } : {}),
         };
       };
       const nextMessages = Array.isArray(patch.messages)

@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Phase A: cache, skills, subs fixes, D536– — 2026-12-02
+
+Asked 2026-12-02 to do the checklist's buildable items through D544,
+starting with the fixes. Built: [D536](SUMMARIZE.md#d536), an agent's task
+sent the same way on every turn (cache #2). Seen on the way: `sessions.test.js`
+"none of it reaches a provider" fails on master, apart from this work.
+
 ### Codex and Claude cards say their User-Agent, D535 — 2026-12-02
 
 Asked 2026-12-02 to show, on Codex and Claude, which User-Agent goes out

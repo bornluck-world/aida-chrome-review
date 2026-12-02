@@ -103,6 +103,9 @@ export function withEvidence(m, { thinking = false, describedBy = null } = {}) {
   const rerun = m.role === 'user' && Boolean(m.rerun) && Array.isArray(m.tools);
   const scheduledRun = m.role === 'user' && Boolean(m.scheduled) && !m.content && Array.isArray(m.tools) && m.tools.length > 0;
   if (typeof m.content !== 'string') return m.content;
+  // An agent's task as it was sent, framed (D536): the same bytes on every
+  // later turn, so the prompt that cached it still matches.
+  if (m.role === 'user' && typeof m.wire === 'string' && m.wire && !rerun && !scheduledRun) return m.wire;
   if (rerun || scheduledRun) {
     const parts = [];
     if (rerun) parts.push('[rerun] The user ran this command again themselves, from its card. The result is theirs.');

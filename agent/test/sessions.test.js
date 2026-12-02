@@ -688,3 +688,34 @@ test('the list is ordered by the last chat, not the last change: a rename or a m
     }
   });
 });
+
+test("an agent's task as it was sent stays on its line through later writes while its words do, and a panel cannot add one (D536)", async () => {
+  await withHome(async (home) => {
+    const store = createSessionStore({ home });
+    const s = store.create({ title: 'Scout' });
+    const framed = 'check stock\n\n(Asked by another conversation.)';
+    store.writeMessage(s.id, { id: 'm-1', role: 'user', content: 'check stock', wire: framed });
+    const line = () => store.get(s.id).messages.find((m) => m.id === 'm-1');
+
+    // Written again without it (a retry): kept.
+    store.writeMessage(s.id, { id: 'm-1', role: 'user', content: 'check stock' });
+    assert.equal(line().wire, framed);
+    // A panel's whole-list save without it: kept.
+    store.update(s.id, { messages: [{ id: 'm-1', role: 'user', content: 'check stock' }] });
+    assert.equal(line().wire, framed);
+    // A panel's save that offers another: the stored one, not that.
+    store.update(s.id, { messages: [{ id: 'm-1', role: 'user', content: 'check stock', wire: 'made up' }] });
+    assert.equal(line().wire, framed);
+    // The words edited: it goes as it now reads.
+    store.update(s.id, { messages: [{ id: 'm-1', role: 'user', content: 'check stock and price' }] });
+    assert.equal(line().wire, undefined);
+    // And a panel cannot put one on a line that never had one.
+    store.update(s.id, { messages: [{ id: 'm-1', role: 'user', content: 'check stock and price' }, { id: 'm-2', role: 'user', content: 'x', wire: 'hidden' }] });
+    assert.equal(store.get(s.id).messages.find((m) => m.id === 'm-2').wire, undefined);
+
+    // writeMessage with new words drops it too.
+    store.writeMessage(s.id, { id: 'm-3', role: 'user', content: 'a', wire: 'a, framed' });
+    store.writeMessage(s.id, { id: 'm-3', role: 'user', content: 'b' });
+    assert.equal(store.get(s.id).messages.find((m) => m.id === 'm-3').wire, undefined);
+  });
+});

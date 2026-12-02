@@ -221,6 +221,14 @@ const conversations = {
     ],
     compactions: [],
   },
+  "an agent's task goes as it was sent, framed; a rerun keeps its own (D536)": {
+    messages: [
+      { id: 'm-1', role: 'user', content: 'check stock', wire: 'check stock\n\n(Asked by another of the user\'s conversations, "Planning".)', from: { sessionId: 'c-p', title: 'Planning' } },
+      { id: 'm-2', role: 'assistant', content: 'in stock' },
+      { id: 'm-3', role: 'user', content: 'and the price?' },
+    ],
+    compactions: [],
+  },
 };
 
 for (const [name, session] of Object.entries(conversations)) {
@@ -408,4 +416,15 @@ test('an Apply drops the updates said before it from the wire (D471)', () => {
   const sent = JSON.stringify(wireMessages(conversations['updates before an Apply are not sent, those after are (D471)']));
   assert.doesNotMatch(sent, /old/);
   assert.match(sent, /new/);
+});
+
+test("an agent's task is sent as its stored wire by both, and the line without one as its words (D536)", () => {
+  const session = conversations["an agent's task goes as it was sent, framed; a rerun keeps its own (D536)"];
+  const sent = wireMessages(session);
+  assert.equal(sent[0].content, 'check stock\n\n(Asked by another of the user\'s conversations, "Planning".)');
+  assert.equal(sent[2].content, 'and the price?');
+  assert.deepEqual(panelWire(session), sent);
+  // A rerun line is the person's: its runs, not a wire it never had.
+  const rerun = { id: 'm-9', role: 'user', content: 'ls', rerun: true, tools: [], wire: 'not this' };
+  assert.notEqual(wireMessages({ messages: [rerun], compactions: [] })[0]?.content, 'not this');
 });

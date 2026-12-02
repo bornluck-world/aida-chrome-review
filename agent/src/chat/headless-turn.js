@@ -43,6 +43,8 @@ export function headlessStream() {
  * the model is sent for it, which differs only for a subagent call — that one
  * is framed with who asked and what to hand back. `question` carries any
  * other fields for the stored line; the agent decides which of them it keeps.
+ * A `wire` that differs is kept on the line too (D536), so every later turn
+ * sends the line as it was first sent and the cached prefix still matches.
  */
 export function headlessBody(session, { provider, model, effort = null, ask, wire = ask, question = {}, bare = false }) {
   // Prompt only (D363): the prompt and nothing else, not the history and not
@@ -51,7 +53,7 @@ export function headlessBody(session, { provider, model, effort = null, ask, wir
     return {
       sessionId: session.id,
       messageId: `m-${randomUUID()}`,
-      question: { id: `m-${randomUUID()}`, content: ask, ...question },
+      question: { id: `m-${randomUUID()}`, content: ask, ...(wire !== ask ? { wire } : {}), ...question },
       messages: [{ role: 'user', content: wire }],
       provider: provider.name,
       model,
@@ -64,7 +66,7 @@ export function headlessBody(session, { provider, model, effort = null, ask, wir
   return {
     sessionId: session.id,
     messageId: `m-${randomUUID()}`,
-    question: { id: `m-${randomUUID()}`, content: ask, ...question },
+    question: { id: `m-${randomUUID()}`, content: ask, ...(wire !== ask ? { wire } : {}), ...question },
     // The question carries the last reply's record in front of it (D456).
     messages: wireMessages(session, { ask: wire }),
     provider: provider.name,

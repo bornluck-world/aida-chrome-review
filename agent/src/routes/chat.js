@@ -221,6 +221,7 @@ export function validateBody(body) {
     const bad = contentProblem(q.content);
     if (bad) return `question needs valid content — ${bad}`;
     if (q.at !== undefined && !Number.isFinite(q.at)) return 'question.at must be a timestamp';
+    if (q.wire !== undefined && (typeof q.wire !== 'string' || !q.wire)) return 'question.wire must be text';
   }
   return null;
 }
@@ -1112,10 +1113,14 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
       // `aside` (D394) the same: a ping's question, marked by the scheduler.
       // `answer` (D459) likewise: a queued agent task's answer, from the queue's
       // own argument, never the body.
-      const { from, scheduled: _claimed, aside: _aside, answer: _answer, ...asked } = body.question;
+      // `wire` (D536), the framed text an agent's task was sent as, likewise:
+      // a line the model reads differently from what the screen shows is the
+      // agent's to write.
+      const { from, wire, scheduled: _claimed, aside: _aside, answer: _answer, ...asked } = body.question;
       const line = {
         ...asked,
         ...(delegated && from ? { from } : {}),
+        ...(delegated && typeof wire === 'string' && wire ? { wire } : {}),
         ...(answer ? { answer } : {}),
         ...(scheduled ? { scheduled } : {}),
         ...(turn.aside ? { aside: turn.aside } : {}),

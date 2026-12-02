@@ -1597,7 +1597,10 @@ skills, tools, memory and history. The question is marked "Asked by
 ‹conversation›" there, and only the final reply comes back. It also tells the
 agent that its answer reaches the asker when it finishes
 ([D485](SUMMARIZE.md#d485)), and that to tell it something before then it
-uses `tell_parent`.
+uses `tell_parent`. The agent's conversation shows the task alone, but keeps
+the words it was sent beside it and sends those on every later turn, so the
+next task's prompt starts with the one already cached
+([D536](SUMMARIZE.md#d536)).
 
 **Every hand-off goes through a handover file** ([D525](SUMMARIZE.md#d525)).
 Before `ask_agent`, the asking model calls **`write_handover`** with the agent

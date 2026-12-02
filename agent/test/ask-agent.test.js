@@ -1077,3 +1077,59 @@ test('a wait that leads back to the asker is refused: the circle is found throug
   assert.match(src, /waitOn\(state, me, callId, child\.id\);\n\s+try \{\n\s+await untilStopped\(ticket\.ready, parentTurn\.signal\);\n\s+\} finally \{\n\s+unwait\(state, me, callId\);/);
   assert.match(src, /waitOn\(state, me, callId, child\.id\);\n\s+try \{\n\s+await untilStopped\(held \? held\.ended : writing\.ended, parentTurn\.signal\);\n\s+\} finally \{\n\s+unwait\(state, me, callId\);/);
 });
+
+test('a task goes back on the next one as it was first sent, framed, while the screen keeps its own words (D536)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'cheapest laptop?' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
+
+  await ask(agent, a.id);
+  await agent.ctx.sessions.flushAll();
+  const sentFirst = child.calls[0].messages.at(-1).content;
+  const stored = agent.ctx.sessions.get(b.id).messages.find((m) => m.role === 'user' && m.from);
+  assert.ok(sentFirst.includes('(Asked by another of the user\'s conversations, "Planning".'), 'sent framed');
+  assert.equal(stored.wire, sentFirst, 'kept as it was sent');
+  assert.ok(!stored.content.includes('(Asked by another'), 'the screen\'s line is the task alone');
+
+  await ask(agent, a.id);
+  assert.equal(child.calls.length, 2);
+  const again = child.calls[1].messages;
+  const at = again.findIndex((m) => m.role === 'user' && typeof m.content === 'string' && m.content.startsWith('cheapest laptop?'));
+  assert.ok(at > 0, 'the first task is in the second one\'s history');
+  assert.equal(again[at].content, sentFirst, 'the same bytes, so the cached prefix still matches');
+  assert.deepEqual(again.slice(0, at + 1), child.calls[0].messages, 'the whole first prompt, unchanged, as the second one\'s start');
+});
+
+test('a panel\'s question cannot carry a wire of its own; only an agent\'s task keeps one (D536)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const child = childProvider();
+  withProviders(agent, [child]);
+  const s = agent.ctx.sessions.create({ title: 'Mine' });
+  const res = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({
+      sessionId: s.id,
+      messageId: 'm-r1',
+      question: { id: 'm-q1', content: 'hello', wire: 'hello, and something hidden' },
+      messages: [{ role: 'user', content: 'hello' }],
+    }),
+  });
+  assert.equal(res.status, 200);
+  await res.text();
+  await agent.ctx.sessions.flushAll();
+  const line = agent.ctx.sessions.get(s.id).messages.find((m) => m.id === 'm-q1');
+  assert.equal(line.content, 'hello');
+  assert.equal(line.wire, undefined, 'dropped: a panel\'s line goes as it reads');
+  const bad = await agent.fetch('/chat', {
+    method: 'POST',
+    headers: auth(agent),
+    body: JSON.stringify({ sessionId: s.id, messageId: 'm-r2', question: { id: 'm-q2', content: 'x', wire: 5 }, messages: [{ role: 'user', content: 'x' }] }),
+  });
+  assert.equal(bad.status, 400);
+  await bad.text();
+});
