@@ -11,6 +11,7 @@ import { log } from '../logger.js';
 import { SUB_IDS } from '../subs/index.js';
 import { accountHandle } from '../subs/accounts.js';
 import { wantsCompact } from './auto-compact.js';
+import { WRITE_HANDOVER, handoverFor, handoverText, writeHandoverTool } from './handover.js';
 
 /**
  * Another conversation, asked as a subagent.
@@ -232,16 +233,29 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
         },
         task: {
           type: 'string',
-          description: 'Everything it needs to do the task. It cannot see this conversation.',
+          description: 'The task in one line. Everything it needs goes in the handover.',
+        },
+        handover: {
+          type: 'string',
+          description: `The id ${WRITE_HANDOVER} returned for this agent. Required: write the handover first.`,
         },
         queue: {
           type: 'boolean',
           description: 'True: queue it and go on without waiting; its answer arrives later as its own message (D459). Leave out to wait for the answer.',
         },
       },
-      required: ['agent', 'task'],
+      required: ['agent', 'task', 'handover'],
     },
   };
+}
+
+/**
+ * `write_handover` (D525), offered exactly where `ask_agent` is, for the
+ * same agents: every hand-off goes through a handover the parent writes.
+ */
+export function handoverWriteTool(ctx, session, { delegated = false, provider = null } = {}) {
+  if (!agentTool(ctx, session, { delegated, provider })) return null;
+  return writeHandoverTool(attachedAgents(ctx, session).filter((a) => !a.off).map((a) => a.name));
 }
 
 /**
@@ -663,6 +677,7 @@ function saveReply(ctx, { parentSession, who, task, reply, callId }) {
 export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [], input, runTurn, validate, compact = null, room = null, fromQueue = false, taskId = null }) {
   const name = typeof input?.agent === 'string' ? input.agent.trim() : '';
   const task = typeof input?.task === 'string' ? input.task.trim() : '';
+  const handoverId = typeof input?.handover === 'string' ? input.handover.trim().replace(/\.md$/i, '') : '';
   const callId = `a-${randomUUID()}`;
   const agents = attachedAgents(ctx, parentSession);
   const found = agents.find((a) => a.name === name) ?? null;
@@ -717,6 +732,22 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       detail: `"${found.child.title}" is switched off in the Agents tab. Only the user switches it on.`,
     });
   }
+  // The handover (D525): written by this conversation with write_handover,
+  // for this agent, before the call. A queued task's was checked when it was
+  // queued, and the agent may have been renumbered since; one queued before
+  // handovers existed (a saved queue) has none, and runs as it was asked.
+  const handoverDir = sessionWorkdir(ctx.config, parentSession?.id);
+  const legacy = fromQueue && !handoverId;
+  if (!handoverId && !legacy) {
+    return finish({ status: 'refused', agent: who.name, detail: `Write the handover first with ${WRITE_HANDOVER} (agent and markdown), then call ${AGENT_TOOL_NAME} again with its id as \`handover\` and a one-line task.` });
+  }
+  const handoverMarkdown = legacy ? null : (handoverDir ? handoverText(handoverDir, handoverId) : null);
+  if (!legacy && handoverMarkdown === null) {
+    return finish({ status: 'refused', agent: who.name, detail: `No handover "${handoverId}" in this conversation. Write one with ${WRITE_HANDOVER} and use the id it returns.` });
+  }
+  if (!fromQueue && !handoverFor(handoverId, found.name)) {
+    return finish({ status: 'refused', agent: who.name, detail: `Handover "${handoverId}" was written for another agent. Write one for ${found.name} with ${WRITE_HANDOVER}.` });
+  }
   const child = found.child;
 
   // The model the attachment chose, else the conversation's own binding.
@@ -752,6 +783,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       parentTitle: parentSession?.title ?? null,
       childId: child.id,
       task,
+      handover: handoverId,
       parentTools,
     });
     return finish({
@@ -831,7 +863,13 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   }
 
   const parentTitle = parentSession?.title ?? 'another conversation';
-  const framed = `${task}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
+  // How the child gets the handover (D525): it reads it with read_handover
+  // where its model can call tools; else the whole of it is in the message.
+  const reads = !legacy && Boolean(provider.supportsTools);
+  const asked = legacy ? task : reads
+    ? `${task}\n\nRead the handover first with read_handover (id "${handoverId}"): it holds everything this task needs. Read every part.`
+    : `${task}\n\nThe handover, everything this task needs:\n\n${handoverMarkdown}`;
+  const framed = `${asked}\n\n(Asked by another of the user's conversations, "${parentTitle}". `
     + 'Do the task, then end with a short answer for it: the result, not how you got there. '
     // D485: an agent once posted its progress into the parent's queue as
     // steers. D487: tell_parent is the way to say something before the end.
@@ -845,7 +883,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
     // A model the row chose comes with the row's rung; with its own model,
     // the conversation's own.
     effort: own ? child.effort : found.effort,
-    ask: task,
+    ask: asked,
     wire: framed,
     question: { from: { sessionId: parentSession.id, title: parentTitle } },
   });
@@ -947,6 +985,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
         parentTools,
         parentId: parentSession?.id ?? null,
         taskId: fromQueue ? taskId : null,
+        // The handover the child reads, from the parent's folder (D525).
+        ...(reads ? { handover: { dir: handoverDir, id: handoverId } } : {}),
         ...(own ? {} : { cacheTtl: found.cacheTtl }),
       },
       onTurn: (turn) => {

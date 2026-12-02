@@ -521,6 +521,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D522](#d522) | Renew and memory with agy, checked live on macOS: Renew starts a new agy conversation with the recap, a memory line reaches agy on the next message, a new chat inherits nothing; held by a test | 2026-12-02 |
 | [D523](#d523) | The pre-installation scripts: the Visual C++ runtime on Windows (for the local llama models), and Google's Antigravity CLI (agy) on Windows and macOS, each only where missing | 2026-12-02 |
 | [D524](#d524) | A message over 150,000 characters goes to agy as a handover `.md` it reads with `read_handover` in 9,000-character parts: agy drops a message past ~192,000 silently, and shows an MCP result only to ~10,000 | 2026-12-02 |
+| [D525](#d525) | Every `ask_agent` goes through a handover: the parent writes it with `write_handover` (a `.md` in its folder, shown in its turn as a file card), and the child reads it with `read_handover` or has it in its message | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29161,4 +29162,64 @@ Checked:
   parts, answered "ALPHA-1, BRAVO-2, CHARLIE-3, 005357" — the three words and
   the last line — in 64 s; a 300,011-character conversation moved to `agy`,
   "DELTA-4" from the recap's middle, in 60 s.
+
+## D525
+
+**Every hand-off to an agent through a handover `.md`.** 2026-12-02.
+
+Asked: "parent might failed to handover, ask model to make a md first then
+ask child to read the md", then "A" (always, not when the model decides or
+above a size) "and always show_files in parent".
+
+- **`write_handover`** (`agent`, `markdown`), offered wherever `ask_agent`
+  is and for the same agents (`handoverWriteTool`): the text kept as
+  `handover/<a1>-<yyyymmdd-hhmmss>.md` (`-2` and on when taken) in the
+  asking conversation's folder; answers `written` with the id, the path and
+  "Now call ask_agent with agent …, handover … and a one-line task". Refused
+  for an agent not on, or empty markdown.
+- **Shown in the parent's turn** as a file card, the record `show_files`
+  makes, remembered at once so the panel can fetch it mid-turn — whether or
+  not `show_files` is offered. `packGuard` lets a handover file through
+  (`isHandoverPath`: `conversation-*/handover/*.md`), so it is served even
+  where the conversation folders sit inside AIDA's own folder.
+- **`ask_agent` needs one**: `handover` is required in its schema and `task`
+  is "the task in one line". No handover → refused, "Write the handover
+  first with write_handover …"; one not in this conversation, or written
+  for another agent (its id starts with the agent's name), → refused. The
+  child does not run.
+- **The child reads it**: its message is the task and "Read the handover
+  first with read_handover (id "…"): it holds everything this task needs.
+  Read every part." It is offered `read_handover` for that one id, read from
+  the parent's folder, in parts of 9,000 characters on an `agy` model (D524)
+  and 100,000 on others. Its record keeps the task and the pointer, not the
+  handover. A child whose model calls no tools has the whole handover in its
+  message instead.
+- **Queued** (`queue: true`): the handover goes with the task and is read
+  when it runs; the agent name is not checked again then (rows may be
+  renumbered). A task saved in a queue before this has no handover and runs
+  as it was asked.
+- **`agy` as the parent**: measured live, its model called `ask_agent`
+  first, was refused, then wrote the handover. The `aida` agent's guide now
+  says "Before every ask_agent call, call write_handover for that agent
+  first …" where both are offered; the next run called them in order, 41 s
+  instead of 54 s.
+- The existing tests' parents now write a handover before `ask_agent`
+  (`handedOver`, `handOverEvents` in `helpers.js`), as a model must.
+
+Checked:
+- `handover-ask.test.js` (6): refused without a handover and the child not
+  run, the schemas; written in the parent's folder, the card in the turn
+  with `show_files` off, served, the child's message, its `read_handover`
+  and an answer with what only the file said, its record without the
+  handover; another agent's, missing and unsafe ids refused, empty markdown,
+  another id refused in the child, servable mid-turn; a child with no tools
+  has it in its message, 9,000-character parts for `agy`; a queued task's
+  child reads it; the guide line.
+- The 31 files touching agents, house tools, show_files and agy: 569
+  passing. Mutants: 16 of 16 caught.
+- Live, the real `agy` (Hydrogen Medium) as parent and child: asked to hand
+  a 40-line release spec to `#a1`, the parent wrote a 47-line handover (the
+  card "Handover for #a1 · 1,910 characters"), called `ask_agent` with it,
+  the child called `read_handover` once and wrote the note with the
+  codename, the date and the build number found only in the file.
 

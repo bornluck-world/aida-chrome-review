@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent, fakeShells } from './helpers.js';
+import { startTestAgent, fakeShells, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { REPLY_FILE_CHARS, finalAnswer } from '../src/chat/delegate.js';
 import { readFileSync, statSync } from 'node:fs';
@@ -58,11 +58,11 @@ function parentProvider({ call, contextTokens = null }) {
     model: 'p-1',
     supportsTools: true,
     ...(contextTokens ? { contextTokens } : {}),
-    async *stream({ messages, tools, signal }) {
+    async *stream({ messages, tools, signal, workdir }) {
       seen.rounds.push({ tools: tools ?? [] });
       const result = toolResultOf(messages);
       if (!result) {
-        yield { type: 'tool_use', id: 'call-1', name: 'ask_agent', input: call };
+        yield { type: 'tool_use', id: 'call-1', name: 'ask_agent', input: handedOver(workdir, call) };
         yield { type: 'done', stopReason: 'tool_use' };
         return;
       }
@@ -84,9 +84,9 @@ function executingParent({ call }) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ tools, executeTool }) {
+    async *stream({ tools, executeTool, workdir }) {
       seen.tools = tools ?? [];
-      const ran = await executeTool({ name: 'ask_agent', input: call });
+      const ran = await executeTool({ name: 'ask_agent', input: handedOver(workdir, call) });
       seen.result = JSON.parse(ran.content);
       yield { type: 'text', text: 'done' };
       yield { type: 'done', stopReason: 'end_turn' };
@@ -203,7 +203,9 @@ test('a parent asks an attached conversation, which answers in its own conversat
   assert.equal(call.model, 'c-1');
   assert.match(call.system, /^You are B\. Find prices\./);
   assert.deepEqual(call.messages.slice(0, 2), [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }]);
-  assert.equal(call.messages.at(-1).content, 'cheapest laptop?\n\n(Asked by another of the user\'s conversations, "Planning". '
+  assert.match(call.messages.at(-1).content, /^cheapest laptop\?\n\nRead the handover first with read_handover \(id "a1-\d{8}-\d{6}"\): it holds everything this task needs\. Read every part\.\n\n\(Asked by/, 'the task, then where the handover is (D525)');
+  assert.ok(call.tools.includes('read_handover'), 'the child is offered read_handover (D525)');
+  assert.equal(call.messages.at(-1).content.replace(/\n\nRead the handover first[^\n]*/, ''), 'cheapest laptop?\n\n(Asked by another of the user\'s conversations, "Planning". '
     + 'Do the task, then end with a short answer for it: the result, not how you got there. '
     + 'Your answer reaches it when you finish. To tell it something it needs before then, use tell_parent; '
     + 'don\'t post to it any other way.)', 'the framing, whole (D485, D487)');
@@ -219,7 +221,7 @@ test('a parent asks an attached conversation, which answers in its own conversat
   // Written in the child, marked as asked by the parent.
   await agent.ctx.sessions.flushAll();
   const stored = agent.ctx.sessions.get(b.id).messages;
-  const question = stored.find((m) => m.role === 'user' && m.content === 'cheapest laptop?');
+  const question = stored.find((m) => m.role === 'user' && m.content.startsWith('cheapest laptop?\n\nRead the handover first'));
   assert.deepEqual(question.from, { sessionId: a.id, title: 'Planning' });
   const answer = stored.at(-1);
   assert.equal(answer.role, 'assistant');

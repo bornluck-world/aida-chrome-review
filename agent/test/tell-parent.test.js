@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { startTestAgent, ownWords } from './helpers.js';
+import { startTestAgent, ownWords, handOverEvents } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { recordOf, noteText, arrivalsText } from '../src/chat/wire.js';
 import { HOUSE_TOOLS } from '../src/chat/house-tools.js';
@@ -74,7 +74,7 @@ function askerModel(script) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages, system, tools }) {
+    async *stream({ messages, system, tools, workdir }) {
       if (isSummary(system)) {
         yield { type: 'text', text: 'summary' };
         yield { type: 'done', stopReason: 'end_turn' };
@@ -82,7 +82,7 @@ function askerModel(script) {
       }
       seen.calls.push(messages);
       seen.tools.push((tools ?? []).map((t) => t.name));
-      yield* script(seen.calls.length, messages);
+      yield* handOverEvents(workdir, script(seen.calls.length, messages));
     },
     async test() { return { ok: true }; },
   };

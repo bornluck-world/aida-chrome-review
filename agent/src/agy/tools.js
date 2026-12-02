@@ -73,11 +73,17 @@ export function toolsGuide(tools = []) {
   const listed = tools.filter((t) => t && typeof t.name === 'string');
   if (!listed.length) return '';
   const lines = listed.map((t) => `- ${t.name}: ${argumentsLine(t.input_schema ?? t.parameters ?? t.inputSchema ?? {})}`);
+  // Measured live (D525): without this, `agy`'s model called ask_agent first,
+  // was refused for want of a handover, and then wrote one.
+  const handover = listed.some((t) => t.name === 'write_handover') && listed.some((t) => t.name === 'ask_agent')
+    ? ['Before every ask_agent call, call write_handover for that agent first, and pass the id it returns as ask_agent\'s handover.']
+    : [];
   return [
     "# AIDA's tools",
     'Call these through call_mcp_tool with ServerName "aida", the ToolName below, and Arguments named exactly as listed:',
     ...lines,
     `- ${CHECK_TOOL}: Arguments, by these exact names: id (string, required).`,
+    ...handover,
   ].join('\n');
 }
 

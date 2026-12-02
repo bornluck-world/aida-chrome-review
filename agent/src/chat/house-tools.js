@@ -43,6 +43,8 @@ import { READY_TOOL, readyOffered, readyTool, readyImages } from './ready.js';
 import { pictureLimits } from './picture-limits.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
 import { TELL_PARENT_TOOL, createTellParent } from './tell-parent.js';
+import { PART_CHARS, READ_HANDOVER, WRITE_HANDOVER, newHandoverId, readHandover, saveHandover } from './handover.js';
+import { AGY_PART_CHARS } from '../agy/fit.js';
 
 /**
  * Tools that change the conversation itself, not the machine (D313).
@@ -96,6 +98,7 @@ export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, TIME_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
   BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS, TELL_PARENT_TOOL,
+  WRITE_HANDOVER, READ_HANDOVER,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -592,7 +595,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     // `extra` rides on the end event: a picture's record (D378). `images`
     // ride on the result only, to the model, never on an event (D418).
     const done = (payload, note, extra = {}, images = null) => {
-      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown', 'sent'].includes(payload.status);
+      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown', 'sent', 'written'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
@@ -1122,6 +1125,59 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     [BOARD_EXPORT_TOOL, boardGate(BOARD_EXPORT_TOOL, exportBoard)],
   ]);
 
+  /**
+   * `write_handover` (D525): the parent writes what an agent needs, as a
+   * `.md` in its own folder, before `ask_agent`. Shown in the turn as a file
+   * card, whatever the Tools tab says about show_files: it is what the agent
+   * was given, and the person reads it there.
+   */
+  async function writeHandover(input) {
+    return call(WRITE_HANDOVER, { agent: input?.agent, chars: typeof input?.markdown === 'string' ? input.markdown.length : 0 }, async (done) => {
+      const session = ctx.sessions.get(sessionId);
+      const agent = typeof input?.agent === 'string' ? input.agent.trim() : '';
+      const markdown = typeof input?.markdown === 'string' ? input.markdown.trim() : '';
+      const found = session ? attachedAgents(ctx, session).find((a) => a.name === agent && !a.off) : null;
+      if (!found) return done({ status: 'refused', detail: `No agent "${agent}" is on: write the handover for one ask_agent lists.` }, 'No handover written');
+      if (!markdown) return done({ status: 'refused', detail: '`markdown` is empty: put in everything the agent needs for the task.' }, 'No handover written');
+      const dir = sessionWorkdir(ctx.config, sessionId);
+      if (!dir) return done({ status: 'refused', detail: 'This conversation has no folder to keep a handover in.' }, 'No handover written');
+      const saved = saveHandover(dir, { id: newHandoverId(dir, agent), text: `${markdown}\n` });
+      const { shown } = await showFiles({ input: { paths: [saved.path] }, home: ctx.config.home });
+      if (shown) rememberShown(sessionId, shown.files);
+      log.info('handover_written', { sessionId, agent, chars: saved.chars });
+      return done({
+        status: 'written',
+        handover: saved.id,
+        agent,
+        path: saved.path,
+        chars: saved.chars,
+        detail: `Now call ask_agent with agent "${agent}", handover "${saved.id}" and a one-line task. The user sees this file in the chat.`,
+      }, `Handover for ${agent} · ${saved.chars.toLocaleString('en-US')} characters`, shown ? { shown } : {});
+    });
+  }
+
+  /**
+   * `read_handover` (D525), in a turn working on another conversation's task:
+   * the handover it was given, from the parent's folder, part by part. Parts
+   * an `agy` model can see whole (D524), else up to 100,000 characters.
+   */
+  async function readGivenHandover(input) {
+    return call(READ_HANDOVER, input, async (_done, jobId) => {
+      const given = delegated?.handover;
+      const id = String(input?.id ?? '').trim().replace(/\.md$/i, '');
+      const answer = (result, note) => {
+        turn.emit({ type: 'tool_finished', jobId, exitCode: result.isError ? 1 : 0, note, output: result.content.length > 600 ? `${result.content.slice(0, 600)}…` : result.content });
+        log.info('house_tool', { tool: READ_HANDOVER, sessionId, status: result.isError ? 'refused' : 'read' });
+        return result;
+      };
+      if (!given?.dir || !given.id) return answer({ content: 'No handover was given to this turn.', isError: true }, 'No handover');
+      if (id !== given.id) return answer({ content: `Read the handover this task gave you: id "${given.id}".`, isError: true }, 'Not this handover');
+      const result = readHandover(given.dir, input, { partChars: provider?.type === 'agy' ? AGY_PART_CHARS : PART_CHARS });
+      const part = Number.isInteger(input?.part) ? input.part : 1;
+      return answer(result, result.isError ? 'Not read' : `Read the handover · part ${part}`);
+    });
+  }
+
   // `asked`: what the user said this turn, which may name the summary to refine (D484).
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh, asked });
   // A note to the conversation that gave this turn its task (D487).
@@ -1133,6 +1189,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       const remembered = memory.run(name, input);
       if (remembered) return remembered;
       if (name === TELL_PARENT_TOOL) return tellParent(input);
+      if (name === WRITE_HANDOVER) return writeHandover(input);
+      if (name === READ_HANDOVER) return readGivenHandover(input);
       if (name === SHOW_TOOL) return show(input);
       if (name === READY_TOOL) return ready(input);
       if (name === IMAGE_TOOL) return generateImage(input);

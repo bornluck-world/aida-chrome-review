@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { summaryState, workingFor, claim, unclaim } from '../src/chat/delegate.js';
 
@@ -46,11 +46,11 @@ function parentProvider(name = 'parent') {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages }) {
+    async *stream({ messages, workdir }) {
       const last = messages.at(-1);
       const answered = Array.isArray(last?.content) && last.content.some((p) => p.type === 'tool_result');
       if (!answered) {
-        yield { type: 'tool_use', id: `call-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: { agent: '#a1', task: 'go' } };
+        yield { type: 'tool_use', id: `call-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: handedOver(workdir, { agent: '#a1', task: 'go' }) };
         yield { type: 'done', stopReason: 'tool_use' };
         return;
       }

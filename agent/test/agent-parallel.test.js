@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent } from './helpers.js';
+import { startTestAgent, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { runToolRound, queueInTurn, runsAlongside } from '../src/chat/tool-round.js';
 import { createOpenAICompatProvider } from '../src/providers/openai-compat.js';
@@ -179,11 +179,11 @@ function askingParent(calls) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages }) {
+    async *stream({ messages, workdir }) {
       const last = messages.at(-1);
       const parts = Array.isArray(last?.content) ? last.content.filter((p) => p.type === 'tool_result') : [];
       if (parts.length === 0) {
-        for (const [i, call] of calls.entries()) yield { type: 'tool_use', id: `call-${i}`, name: 'ask_agent', input: call };
+        for (const [i, call] of calls.entries()) yield { type: 'tool_use', id: `call-${i}`, name: 'ask_agent', input: handedOver(workdir, call) };
         yield { type: 'done', stopReason: 'tool_use' };
         return;
       }

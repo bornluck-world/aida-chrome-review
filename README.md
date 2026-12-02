@@ -1577,6 +1577,19 @@ agent that its answer reaches the asker when it finishes
 ([D485](SUMMARIZE.md#d485)), and that to tell it something before then it
 uses `tell_parent`.
 
+**Every hand-off goes through a handover file** ([D525](SUMMARIZE.md#d525)).
+Before `ask_agent`, the asking model calls **`write_handover`** with the agent
+and, in Markdown, everything it needs — the goal, the context it cannot see,
+files, rules, what to send back. AIDA keeps it as
+`handover/a1-<date>-<time>.md` in the asking conversation's folder and shows
+it in that turn as a file card, so you can read exactly what the agent was
+given (whether or not `show_files` is on). `ask_agent` then takes the
+handover's id and a one-line task; without one, or with one written for
+another agent, it is refused and nothing runs. The agent is told to read it
+first with **`read_handover`**, part by part (9,000 characters a part for an
+agy model, 100,000 for others); an agent whose model calls no tools gets the
+whole handover in its message instead. A queued task keeps its handover.
+
 - **`tell_parent`** ([D487](SUMMARIZE.md#d487)): a conversation working on
   another's task may send it a short note (at most 5 a task, 1,000
   characters each). It shows in the asker's Queue as `#msg` from the agent

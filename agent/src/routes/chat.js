@@ -26,7 +26,8 @@ import { isSessionId, isModelRef, pendingPatch, withPending } from '../sessions/
 import { fillBody, linkPictures } from '../chat/pictures.js';
 import { lowestEffort } from '../providers/api-catalog.js';
 import { startScribe } from '../chat/scribe.js';
-import { agentTool, askAgent, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
+import { agentTool, askAgent, handoverWriteTool, AGENT_TOOL_NAME, HINT_CHARS, isFree, isClaimed, cancelIdleCompact } from '../chat/delegate.js';
+import { readHandoverTool } from '../chat/handover.js';
 import { houseTools, createHouseCalls, clockLine, HOUSE_TOOLS } from '../chat/house-tools.js';
 import { tellParentTool } from '../chat/tell-parent.js';
 import { runToolRound } from '../chat/tool-round.js';
@@ -541,9 +542,13 @@ function sessionOf(ctx, id) {
  */
 function ownTools(ctx, session, { delegated = null, provider = null } = {}) {
   const agents = agentTool(ctx, session, { delegated: Boolean(delegated), provider });
+  // Every hand-off is written first (D525): offered beside ask_agent.
+  const handover = agents ? handoverWriteTool(ctx, session, { delegated: Boolean(delegated), provider }) : null;
   // A turn working on another conversation's task may send it a note (D487).
   const tell = delegated?.parentId && provider?.supportsTools && typeof ctx.agentQueue?.queueNote === 'function' ? [tellParentTool()] : [];
-  return [...(agents ? [agents] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider }), ...tell];
+  // And reads the handover it was given (D525).
+  const reading = delegated?.handover && provider?.supportsTools ? [readHandoverTool] : [];
+  return [...(agents ? [agents] : []), ...(handover ? [handover] : []), ...houseTools(ctx, session, { delegated: Boolean(delegated), provider }), ...tell, ...reading];
 }
 
 function composeTurn(ctx, provider, requestSystem, session, model = null, { delegated = null, clock = true } = {}) {

@@ -1,3 +1,4 @@
+import { isHandoverPath } from './handover.js';
 import { createReadStream, createWriteStream, rmSync } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -103,7 +104,9 @@ export async function packGuard(home) {
     root = resolve(home);
   }
   const open = [UPLOADS_DIR, DOWNLOADS_DIR, RUN_LOGS_DIR].map((d) => join(root, d));
-  return (path) => within(path, root) && !open.some((o) => within(path, o));
+  // A handover a parent wrote (D525) is shown in its turn, wherever the
+  // conversation folders are.
+  return (path) => within(path, root) && !open.some((o) => within(path, o)) && !isHandoverPath(path);
 }
 
 const OWN_FOLDER = 'the agent\'s own folder, which holds its keys, sign-ins and settings';

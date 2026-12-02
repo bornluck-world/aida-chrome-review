@@ -167,13 +167,15 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
    * which the child's tools are cut to when it runs, as for a waiting call.
    * Answers its id and its place: 1 is next.
    */
-  function queueTask({ parentId, parentTitle = null, childId, task, parentTools = [] }) {
+  function queueTask({ parentId, parentTitle = null, childId, task, handover = null, parentTools = [] }) {
     const entry = {
       id: `q-${randomUUID()}`,
       parentId,
       parentTitle,
       childId,
       task,
+      // The handover the parent wrote for it (D525), read when it runs.
+      ...(typeof handover === 'string' && handover ? { handover } : {}),
       parentTools: Array.isArray(parentTools) ? parentTools.filter((n) => typeof n === 'string') : [],
       state: 'waiting',
       queuedAt: Date.now(),
@@ -271,7 +273,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         parentTurn,
         parentSession,
         parentTools: task.parentTools ?? [],
-        input: { agent: found.name, task: task.task },
+        input: { agent: found.name, task: task.task, ...(task.handover ? { handover: task.handover } : {}) },
         runTurn,
         validate,
         compact,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startTestAgent, fakeShells, ownWords } from './helpers.js';
+import { startTestAgent, fakeShells, ownWords, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { workingFor } from '../src/chat/delegate.js';
 
@@ -104,7 +104,7 @@ function parent({ plan = [], onAnswer = null } = {}) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages }) {
+    async *stream({ messages, workdir }) {
       const said = lastUser(messages);
       if (hasToolResult(messages)) {
         seen.queued.push(...resultsOf(messages));
@@ -120,7 +120,7 @@ function parent({ plan = [], onAnswer = null } = {}) {
         const more = onAnswer?.(answered[2], said, seen.answers.length) ?? [];
         if (more.length) {
           for (const [agentName, task] of more) {
-            yield { type: 'tool_use', id: `c-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: { agent: agentName, task, queue: true } };
+            yield { type: 'tool_use', id: `c-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: handedOver(workdir, { agent: agentName, task, queue: true }) };
           }
           yield { type: 'done', stopReason: 'tool_use' };
           return;
@@ -131,7 +131,7 @@ function parent({ plan = [], onAnswer = null } = {}) {
       }
       if (said === 'go') {
         for (const [agentName, task] of plan) {
-          yield { type: 'tool_use', id: `c-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: { agent: agentName, task, queue: true } };
+          yield { type: 'tool_use', id: `c-${Math.random().toString(36).slice(2)}`, name: 'ask_agent', input: handedOver(workdir, { agent: agentName, task, queue: true }) };
         }
         yield { type: 'done', stopReason: 'tool_use' };
         return;
@@ -264,14 +264,14 @@ test('a waiting ask_agent into a child with a queue joins the end of it (D459)',
   const other = agent.ctx.sessions.create({ title: 'Budget' });
   const asker = {
     name: 'asker', type: 'stub', model: 'k-1', supportsTools: true, seen: {},
-    async *stream({ messages }) {
+    async *stream({ messages, workdir }) {
       if (hasToolResult(messages)) {
         asker.seen.result = resultsOf(messages)[0];
         yield { type: 'text', text: 'ok' };
         yield { type: 'done', stopReason: 'end_turn' };
         return;
       }
-      yield { type: 'tool_use', id: 'w-1', name: 'ask_agent', input: { agent: '#a1', task: 'waiting call' } };
+      yield { type: 'tool_use', id: 'w-1', name: 'ask_agent', input: handedOver(workdir, { agent: '#a1', task: 'waiting call' }) };
       yield { type: 'done', stopReason: 'tool_use' };
     },
   };

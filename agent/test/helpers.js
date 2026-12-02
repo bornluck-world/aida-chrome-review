@@ -5,6 +5,7 @@ import { loadConfig } from '../src/config.js';
 import { createApp, createContext } from '../src/server.js';
 import { closeCallbackPorts } from '../src/subs/callback-port.js';
 import { SHELLS } from '../src/shell/shells.js';
+import { newHandoverId, saveHandover } from '../src/chat/handover.js';
 
 /**
  * A machine's shells, described rather than probed.
@@ -144,3 +145,33 @@ export function ownWords(content) {
   }
   return content;
 }
+
+/**
+ * An `ask_agent` call as a parent makes it since D525: its handover written
+ * first, in the parent's folder (the turn's `workdir`), and named in the
+ * call. The task's words are the handover's. A call that already names one,
+ * or names no agent, is left as it is.
+ */
+export function handedOver(workdir, input) {
+  if (!workdir || !input || typeof input.handover === 'string' || typeof input.agent !== 'string') return input;
+  const id = newHandoverId(workdir, input.agent);
+  saveHandover(workdir, { id, text: `${input.task ?? ''}\n` });
+  return { ...input, handover: id };
+}
+
+/** A stub's events with each `ask_agent` call handed over (`handedOver`), in its `done` too. */
+export async function* handOverEvents(workdir, events) {
+  const handed = new Map();
+  for await (const e of events) {
+    if (e?.type === 'tool_use' && e.name === 'ask_agent') {
+      const input = handedOver(workdir, e.input);
+      handed.set(e.id, input);
+      yield { ...e, input };
+    } else if (e?.type === 'done' && Array.isArray(e.content)) {
+      yield { ...e, content: e.content.map((c) => (c?.type === 'tool_use' && handed.has(c.id) ? { ...c, input: handed.get(c.id) } : c)) };
+    } else {
+      yield e;
+    }
+  }
+}
+

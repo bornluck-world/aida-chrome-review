@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { handedOver } from './helpers.js';
 import { schedulerAgent, stubProvider } from './scheduler-kit.js';
 import { claim, unclaim, isClaimed } from '../src/chat/delegate.js';
 import { headlessBody, headlessStream } from '../src/chat/headless-turn.js';
@@ -184,11 +185,11 @@ test('a scheduled turn makes ask_agent into its conversation answer busy', async
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages }) {
+    async *stream({ messages, workdir }) {
       const last = messages.at(-1);
       const part = Array.isArray(last?.content) ? last.content.find((p) => p.type === 'tool_result') : null;
       if (!part) {
-        yield { type: 'tool_use', id: 'call-1', name: 'ask_agent', input: { agent: '#a1', task: 'do it' } };
+        yield { type: 'tool_use', id: 'call-1', name: 'ask_agent', input: handedOver(workdir, { agent: '#a1', task: 'do it' }) };
         yield { type: 'done', stopReason: 'tool_use' };
         return;
       }

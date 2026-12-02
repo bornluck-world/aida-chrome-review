@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { startTestAgent, fakeShells } from './helpers.js';
+import { startTestAgent, fakeShells, handedOver } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
 import { createTurns } from '../src/chat/turns.js';
 import { startScribe } from '../src/chat/scribe.js';
@@ -59,13 +59,13 @@ function scripted(rounds, { name = 'p', executing = false } = {}) {
     type: 'stub',
     model: 'p-1',
     supportsTools: true,
-    async *stream({ messages, tools, system, executeTool }) {
+    async *stream({ messages, tools, system, executeTool, workdir }) {
       if (executing) {
         for (const calls of rounds) {
           seen.tools.push((tools ?? []).map((t) => t.name));
           const out = [];
           for (const call of calls) {
-            const ran = await executeTool(call);
+            const ran = await executeTool(call.name === 'ask_agent' ? { ...call, input: handedOver(workdir, call.input) } : call);
             out.push(JSON.parse(ran.content));
           }
           seen.results.push(out);
@@ -87,7 +87,7 @@ function scripted(rounds, { name = 'p', executing = false } = {}) {
         return;
       }
       for (const [i, call] of calls.entries()) {
-        yield { type: 'tool_use', id: `call-${round}-${i}`, name: call.name, input: call.input };
+        yield { type: 'tool_use', id: `call-${round}-${i}`, name: call.name, input: call.name === 'ask_agent' ? handedOver(workdir, call.input) : call.input };
       }
       yield { type: 'done', stopReason: 'tool_use' };
     },
