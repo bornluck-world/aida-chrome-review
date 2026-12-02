@@ -408,7 +408,14 @@ export function saveSignedInElsewhere(id, { signedInBy, email = null }, { home =
   if (!isSubId(id)) throw new Error(`invalid subscription id: ${id}`);
   if (typeof signedInBy !== 'string' || !signedInBy) throw new Error('signedInBy names the program holding the sign-in');
   clearSubDisconnected(id, { home });
-  const prior = readSub(id, { home });
+  let prior = readSub(id, { home });
+  // Another address than before (D551): another account, whose ticks are not
+  // these. Kept under the old address, and the new one starts from its own.
+  if (prior?.email && email && prior.email.toLowerCase() !== email.toLowerCase()) {
+    rememberTicks(id, prior, home);
+    const { models, limits, ...kept } = prior;
+    prior = kept;
+  }
   return write(id, {
     ...prior,
     signedInBy,
@@ -482,9 +489,65 @@ export function hasSubSelection(id, { home = aidaHome() } = {}) {
  * install. `limits` goes with it for the same reason: it describes that
  * account's models, not these.
  */
-export function clearSubSelection(id, { home = aidaHome() } = {}) {
+/*
+ * Ticks remembered per account (D551). A sign-out, a sign-in that starts the
+ * ticks again, and `agy` found signed out all drop an account's ticks, so a
+ * different account never inherits models it can't answer with. They are kept
+ * here first, by subscription type and address, and come back when the same
+ * address signs in again (`rememberedTicks`, read by the default ticking);
+ * another address gets the defaults. Outside `subs/`, so nothing that reads
+ * the accounts' records takes it for one. Ticks and effort only, no token.
+ */
+const REMEMBERED_FILE = 'subs-remembered.json';
+
+const rememberedKey = (id, email) => `${String(id).replace(/-[2-9]$/, '')}:${String(email).trim().toLowerCase()}`;
+
+function readRemembered(home) {
+  try {
+    const raw = JSON.parse(readFileSync(join(home, REMEMBERED_FILE), 'utf8'));
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Keep an account's ticks and effort under its address before they are dropped. */
+export function rememberSubTicks(id, stored, { home = aidaHome() } = {}) {
+  rememberTicks(id, stored, home);
+}
+
+function rememberTicks(id, stored, home) {
+  if (!stored || !Array.isArray(stored.models) || typeof stored.email !== 'string' || !stored.email.includes('@')) return;
+  try {
+    const all = readRemembered(home);
+    all[rememberedKey(id, stored.email)] = {
+      models: stored.models,
+      ...(typeof stored.effort === 'string' && stored.effort ? { effort: stored.effort } : {}),
+      at: Date.now(),
+    };
+    mkdirSync(home, { recursive: true });
+    const path = join(home, REMEMBERED_FILE);
+    writeFileSync(`${path}.tmp`, `${JSON.stringify(all, null, 2)}
+`, { mode: 0o600 });
+    renameSync(`${path}.tmp`, path);
+  } catch { /* remembering is a courtesy; dropping the ticks still happens */ }
+}
+
+/** The ticks and effort this account's address had when last signed in here, or null (D551). */
+export function rememberedTicks(id, { home = aidaHome() } = {}) {
+  const email = readSub(id, { home })?.email;
+  if (typeof email !== 'string' || !email.includes('@')) return null;
+  const kept = readRemembered(home)[rememberedKey(id, email)];
+  return kept && Array.isArray(kept.models) ? { models: kept.models, effort: typeof kept.effort === 'string' ? kept.effort : null } : null;
+}
+
+export function clearSubSelection(id, { home = aidaHome(), remember = true } = {}) {
   const stored = readSub(id, { home });
   if (!stored) return false;
+  // `remember: false` where the record already carries another address than
+  // the ticks were made under (a sign-in's exchange has written it): the
+  // caller keeps them under the old one.
+  if (remember) rememberTicks(id, stored, home);
   const { models, limits, ...kept } = stored;
   if (models === undefined && limits === undefined) return false;
   write(id, kept, home);
@@ -629,6 +692,8 @@ export function swapSubs(a, b, { home = aidaHome(), deps = {} } = {}) {
  */
 export function deleteSub(id, { home = aidaHome(), mark = true } = {}) {
   if (!isSubId(id)) return false;
+  // Its ticks are kept for the same address signing in again (D551).
+  rememberTicks(id, readSub(id, { home }), home);
   try {
     const p = file(id, home);
     const had = existsSync(p);

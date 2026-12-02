@@ -9,7 +9,7 @@ import { startTestAgent } from './helpers.js';
 import { candidates, compareVersions, findAgy } from '../src/agy/find.js';
 import { parseModels, storedLimits } from '../src/agy/models.js';
 import { checkAgy, openSignInWindow } from '../src/agy/status.js';
-import { readSub, saveSub, subSelection } from '../src/subs/store.js';
+import { readSub, saveSub, subSelection, setSubModels, setSubEffort, subEffort } from '../src/subs/store.js';
 
 /**
  * D512: Google Antigravity CLI (`agy`) as a subscription — found on the
@@ -182,6 +182,51 @@ test("the Subs card: agy is one sign-in, Connect finds it or says where to make 
   const out = await agent.fetch('/subs/agy/logout', { method: 'POST', headers: auth });
   assert.equal(out.status, 200);
   assert.equal(readSub('agy', { home }), null, 'Sign out: AIDA forgets agy');
+});
+
+test('your own ticks come back when the same address signs in again; another address gets the defaults (D551)', async (t) => {
+  const home = tempHome(t);
+  signInAs('someone@example.com');
+  setState({});
+  const agent = await startTestAgent({ home, ...config });
+  t.after(() => agent.close());
+  const auth = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  const login = () => agent.fetch('/subs/agy/login', { method: 'POST', headers: auth });
+  const DEFAULTS = ['gemini-4-hydrogen-xhigh', 'gemini-4-carbon-high'];
+  const MINE = ['gemini-4-neon-high', 'claude-opus-5-5-low'];
+
+  await login();
+  assert.deepEqual(subSelection('agy', { home }), DEFAULTS, 'a first sign-in: the defaults');
+  setSubModels('agy', MINE, { home });
+  setSubEffort('agy', 'high', { home });
+
+  // Sign out on the card, then in again: yours.
+  await agent.fetch('/subs/agy/logout', { method: 'POST', headers: auth });
+  assert.equal(readSub('agy', { home }), null);
+  await login();
+  assert.deepEqual(subSelection('agy', { home }), MINE, 'Sign out and in: your ticks');
+  assert.equal(subEffort('agy', { home }), 'high', 'and your effort');
+  const kept = JSON.parse(readFileSync(join(home, 'subs-remembered.json'), 'utf8'));
+  for (const key of ['refreshToken', 'accessToken', 'apiKey']) assert.ok(!JSON.stringify(kept).includes(key), `no ${key}`);
+
+  // agy signed out by itself, found at a check, then in again: yours.
+  setState({ signedOut: true });
+  assert.equal((await agent.fetch('/subs/agy/models', { headers: auth })).status, 409);
+  assert.equal(readSub('agy', { home }), null);
+  setState({});
+  await login();
+  assert.deepEqual(subSelection('agy', { home }), MINE, 'signed out in agy and back: your ticks');
+
+  // Another address: the defaults, and the first one's ticks are not its.
+  signInAs('other@example.com');
+  await login();
+  assert.equal(readSub('agy', { home }).email, 'other@example.com');
+  assert.deepEqual(subSelection('agy', { home }), DEFAULTS, 'another account starts from the defaults');
+
+  // The first address again, without a sign-out in between: its own ticks.
+  signInAs('someone@example.com');
+  await login();
+  assert.deepEqual(subSelection('agy', { home }), MINE);
 });
 
 test('Connect opens agy in its own terminal window on Windows and macOS, and nowhere else', () => {

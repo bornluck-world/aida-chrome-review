@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { subStatus, deleteSub, setSubEnabled, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub, swapSubs } from '../subs/store.js';
+import { subStatus, deleteSub, setSubEnabled, subSelection, setSubModels, hasSubSelection, subEffort, setSubEffort, clearSubSelection, rememberedTicks, rememberSubTicks, importCliCredentials, cliCredentials, cliCredentialLabel, readSub, replaceSub, swapSubs } from '../subs/store.js';
 import { accountType, accountHandle, isExtraAccount, nextAccount, sameAccountAs, beginSignIn, takeSignIn, MAX_ACCOUNTS } from '../subs/accounts.js';
 import { setSubExpanded } from '../panel-state.js';
 import { recordSubUserAgents } from '../subs/user-agent.js';
@@ -49,6 +49,15 @@ async function ensureDefaultSelection(ctx, id, sub, token, available = null) {
     // never saves the hand-kept fallback (D307).
     const fetched = available ?? await loadCatalog(ctx, id, sub, token);
     const { models } = fetched;
+    // The same address signed in again (D551): its own ticks and effort come
+    // back, less any model this account no longer lists.
+    const kept = rememberedTicks(id, { home });
+    const back = kept ? kept.models.filter((m) => models.includes(m)) : [];
+    if (back.length) {
+      if (kept.effort) setSubEffort(id, kept.effort, { home, fallback: sub.defaultEffort ?? null });
+      log.info('sub_ticks_restored', { id, models: back.length });
+      return setSubModels(id, back, { home });
+    }
     // The rung a fresh sign-in runs at, written once so it is a stored choice
     // like the models are rather than a default re-derived on every read.
     if (sub.defaultEffort) setSubEffort(id, sub.defaultEffort, { home, fallback: sub.defaultEffort });
@@ -190,7 +199,10 @@ async function answerCallback(ctx, subId, req, res) {
      * account then kept the previous account's models in the dropdown, where
      * they do not answer.
      */
-    clearSubSelection(account, { home });
+    // Kept under the address they were made under (D551): the exchange has
+    // written the new one already, so the record as it was is what says.
+    rememberSubTicks(account, before, { home });
+    clearSubSelection(account, { home, remember: false });
     // An account past the first is a provider of its own, built now so its
     // models are in the picker without a restart.
     if (isExtraAccount(account)) ctx.providers?.reload?.(account);

@@ -547,6 +547,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D548](#d548) | Add agent adds a new conversation on each press while a cache run holds the Agents tab's changes: it read the applied rows, so the second press added the held first one again and the tab never grew past one | 2026-12-03 |
 | [D549](#d549) | A model on a switched-off account (D496), Antigravity's locked one (D511) included, writes no summary: Compact is off with the reason as its hover, the auto-compact line skips it, and the agent refuses `account_disabled` for every compaction, the Chat List's and a turn's too. Send on it is unchanged | 2026-12-03 |
 | [D550](#d550) | A model on a switched-off account answers nothing, a conversation already on it included: Send in Chat is off with the reason, and the agent refuses `/chat`, `/api`, a scheduled task and an agent's ask (`account_disabled`). Replaces D496's "a chat already on it still sends" | 2026-12-03 |
+| [D551](#d551) | A subscription's ticks and effort are remembered per address: the same address signing in again (after Sign out, after agy signed out by itself, or straight over another) gets its own back; another address gets the defaults | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30081,3 +30082,33 @@ Checked:
 - `ask-agent.test.js`: an agent on it answers nothing and says why.
 - `chat-model-binding.test.js`: Send refused with the reason (D496's test
   turned round), Compact as before.
+
+## D551
+
+**Your own ticks, back when you sign in again.** 2026-12-03.
+
+Asked: "so if next logout/login will keep my own tick?" It didn't. Sign out
+cleared the ticks, `agy` found signed out made AIDA forget its record and
+the ticks with it, and a sign-in cleared them before ticking the defaults.
+That clearing is right for another account, which would otherwise inherit
+models it can't answer with, and wrong for the same one.
+
+- **Kept** (`rememberTicks` in `subs/store.js`): before an account's ticks
+  are dropped (`clearSubSelection`, `deleteSub`), its models and effort are
+  written to `.aida/subs-remembered.json` under `<type>:<address>`. No
+  token. Outside `subs/`, so nothing reads it as an account.
+- **Back** (`ensureDefaultSelection`): an account with no ticks yet whose
+  address has some remembered gets them, less any model it no longer lists,
+  with its effort; otherwise the defaults, as before.
+- **The sign-in's own order:** the token exchange writes the new address
+  before the ticks are cleared, so the callback remembers the record as it
+  was (`rememberSubTicks(account, before)`) and clears without remembering
+  again. `agy` reporting another address than its record keeps the old
+  ticks under the old address and starts the new one from its own.
+
+Checked:
+- `agy-subs.test.js`: ticks and effort back after Sign out and after agy
+  signed out by itself; another address gets the defaults; the first one
+  again, with no sign-out between, gets its own; no token in the file.
+- `subs.test.js`: the callback's order, and an exchange writing a new
+  address leaves the old ticks under the old one; any case of the address.

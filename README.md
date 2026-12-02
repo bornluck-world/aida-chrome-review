@@ -2729,6 +2729,10 @@ opens. The sign-in is AIDA's own, so it isn't shared with the Codex CLI or app.
   - the CLI's address can't be found out;
   - that account is already another `#mN`.
 
+  Signing out forgets the account's ticks only until that same address
+  signs in again: its own ticks and effort come back, and another address
+  starts from the defaults ([D551](SUMMARIZE.md#d551)).
+
   To switch accounts, sign out on the card first. Codex's address is read from
   the file's tokens. Claude's sign-in has none, so AIDA reads the address
   Claude Code keeps in `~/.claude.json` (`oauthAccount.emailAddress`, and

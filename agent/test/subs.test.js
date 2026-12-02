@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startTestAgent } from './helpers.js';
-import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection, subCatalog, isDisabledModel } from '../src/subs/store.js';
+import { saveSub, readSub, subStatus, deleteSub, isSubId, subSelection, setSubModels, setSubLimits, subLimits, hasSubSelection, clearSubSelection, subCatalog, isDisabledModel, rememberSubTicks, rememberedTicks } from '../src/subs/store.js';
 import { createSubs } from '../src/subs/index.js';
 import { subsExpanded, setSubExpanded } from '../src/panel-state.js';
 import { normaliseModels, normaliseQuota, normaliseLimits, fetchModels } from '../src/subs/antigravity/api.js';
@@ -1743,6 +1743,31 @@ test('signing in clears the ticks before it seeds them, and signing out clears t
   assert.equal(hasSubSelection('antigravity', { home }), false, 'the ticks went with the sign-out');
 });
 
+
+test("a sign-in keeps the old account's ticks under the old address, never the new one (D551)", (t) => {
+  // The exchange writes the new address before the ticks are cleared, so the
+  // callback remembers the record as it was before, and clears without
+  // remembering again.
+  const source = readFileSync(new URL('../src/routes/subs.js', import.meta.url), 'utf8');
+  const callback = source.slice(source.indexOf('const { email } = await sub.auth.exchangeCode('));
+  const body = callback.slice(0, callback.indexOf('ensureDefaultSelection('));
+  assert.match(body, /rememberSubTicks\(account, before, \{ home \}\);\s*clearSubSelection\(account, \{ home, remember: false \}\);/);
+
+  const home = mkdtempSync(join(tmpdir(), 'aida-remember-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  saveSub('codex', { refreshToken: 'r', email: 'first@example.com' }, { home });
+  setSubModels('codex', ['gpt-a', 'gpt-b'], { home });
+  const before = readSub('codex', { home });
+  saveSub('codex', { refreshToken: 'r2', email: 'second@example.com' }, { home }); // the exchange
+  rememberSubTicks('codex', before, { home });
+  clearSubSelection('codex', { home, remember: false });
+  const kept = JSON.parse(readFileSync(join(home, 'subs-remembered.json'), 'utf8'));
+  assert.deepEqual(Object.keys(kept), ['codex:first@example.com']);
+  assert.deepEqual(kept['codex:first@example.com'].models, ['gpt-a', 'gpt-b']);
+  assert.equal(rememberedTicks('codex', { home }), null, 'nothing for the second address');
+  saveSub('codex', { refreshToken: 'r3', email: 'First@Example.com' }, { home });
+  assert.deepEqual(rememberedTicks('codex', { home })?.models, ['gpt-a', 'gpt-b'], 'the first address again, in any case');
+});
 
 /* ---------- D275: the IDE's envelope, session and level ---------- */
 
