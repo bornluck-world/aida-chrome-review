@@ -758,4 +758,18 @@ Answered 2026-12-02 unless marked open.
   dead agent left ended at the next start; Try again asking `agy` to answer
   again.
 - **Still not checked live**: `agy`'s quota-exhausted wording, `agy`
-  condensing on its own, automatic compaction at 70%, macOS and Linux.
+  condensing on its own, automatic compaction at 70%, Linux. macOS was
+  checked in D519 and D522.
+
+## 8. Limits measured after (D524)
+
+- **One message**: `agy` keeps the first ~192,000 characters on stdin and
+  drops the rest with no error (whole at 190,000, cut from 200,000, the cut
+  always after line 3,428 of the probe). Not 30,000. AIDA sends a message
+  over 150,000 (`agy.messageChars`) as a handover file instead.
+- **One MCP result**: `agy` shows its model about 10,000 characters (9,900
+  shown, 10,600 and up saved to `brain/<id>/.system_generated/steps/…/
+  output.txt` and pointed to, which the `aida` agent cannot open). So
+  `read_handover` gives `agy` 9,000-character parts
+  (`agy.handoverPartChars`). A 300,000-character message: 34 parts, about a
+  minute, read whole.

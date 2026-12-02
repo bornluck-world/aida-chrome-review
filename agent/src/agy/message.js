@@ -61,13 +61,22 @@ export function newLines(messages) {
   return messages.map((m) => (m.role === 'user' ? textOf(m.content) : recapLine(m))).filter(Boolean).join('\n\n');
 }
 
+/** Where the messages since the last reply begin. */
+function lastReplyCut(messages) {
+  let cut = messages.length;
+  while (cut > 0 && messages[cut - 1].role !== 'assistant') cut -= 1;
+  return cut;
+}
+
+/** What is new since the last reply, as an opening message ends with it. */
+export const openingNow = (messages) => newLines(messages.slice(lastReplyCut(messages)));
+
 /**
  * The opening message of a new `agy` conversation: what came before, as a
  * recap, then what is new since the last reply.
  */
 export function openingMessage(messages) {
-  let cut = messages.length;
-  while (cut > 0 && messages[cut - 1].role !== 'assistant') cut -= 1;
+  const cut = lastReplyCut(messages);
   const before = messages.slice(0, cut);
   const now = newLines(messages.slice(cut));
   if (!before.length) return now;
@@ -98,7 +107,9 @@ export function planTurn({ sessionId, trajectoryId, system = '', agentTools = []
 
   const derived = sessionId ? trajectoryIdFor(sessionId) : null;
   const named = typeof trajectoryId === 'string' && trajectoryId && trajectoryId !== derived ? trajectoryId : null;
-  const start = (why) => ({ conversation: null, message: openingMessage(list), state: record, why, recap: list.some((m) => m.role === 'assistant') });
+  // `now`: what is new since the last reply, the part of an opening message
+  // that stays on stdin when the recap goes to a handover (D524).
+  const start = (why) => ({ conversation: null, message: openingMessage(list), now: openingNow(list), state: record, why, recap: list.some((m) => m.role === 'assistant') });
   if (!named) return start('none_yet');
   if (!saved || saved.conversationId !== named) return start('not_ours');
   if (saved.systemHash !== systemHash) return start('head_reset');

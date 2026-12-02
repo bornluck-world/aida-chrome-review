@@ -10,6 +10,8 @@ import { AGENT_NAME, MCP_SERVER, prepareWorkspace, readState, writeState } from 
 import { serveTurnTools, toolsGuide } from './tools.js';
 import { PICTURES_IN, drawnEvents, pickUpDrawn, picturesToFiles } from './pictures.js';
 import { DEFAULT_MAX_RUNS, streamAgy, takeSlot } from './run.js';
+import { AGY_PART_CHARS, MESSAGE_CHARS, fitMessage } from './fit.js';
+import { READ_HANDOVER, handoverText, readHandover, readHandoverTool } from '../chat/handover.js';
 import { AGY_ID } from './status.js';
 
 /**
@@ -112,10 +114,20 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     // allowed by name for this run only: `agy` asks before any MCP tool, and a
     // run with no one to ask refuses it.
     const offering = !req.oneOff && Array.isArray(req.tools) && req.tools.length > 0 && typeof req.executeTool === 'function';
+    const partChars = agentConfig.agy?.handoverPartChars ?? AGY_PART_CHARS;
+    const offeredNames = new Set(offering ? req.tools.map((t) => t?.name) : []);
+    // `read_handover` for a message too long for `agy` (D524), read from this
+    // run's folder; a handover of the turn's own (D525) is the turn's tool.
+    const runTool = async ({ name, input }) => {
+      if (name === READ_HANDOVER) {
+        const id = String(input?.id ?? '').trim().replace(/\.md$/i, '');
+        if (handoverText(dir, id) !== null || !offeredNames.has(READ_HANDOVER)) return readHandover(dir, input, { partChars });
+      }
+      return req.executeTool({ name, input });
+    };
+    const serve = (tools) => serveTurnTools({ tools, executeTool: runTool, ...(agentConfig.agy?.toolWaitMs ? { waitMs: agentConfig.agy.toolWaitMs } : {}) });
     let served = null;
     try {
-      if (offering) served = await serveTurnTools({ tools: req.tools, executeTool: req.executeTool, ...(agentConfig.agy?.toolWaitMs ? { waitMs: agentConfig.agy.toolWaitMs } : {}) });
-      const env = served ? { ...process.env, AIDA_AGY_URL: served.url, AIDA_AGY_TURN: served.token } : req.env;
       // Pictures in a message, as files `ready_images` reads (D516).
       const messages = picturesToFiles(req.messages, join(req.workdir, PICTURES_IN));
       // With the Image setting on Default the chat's own model draws (Q10):
@@ -137,10 +149,33 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       for (let attempt = 0; attempt < 2; attempt += 1) {
         // The agent is written before every run; `agy` reads its prompt only
         // when it starts a conversation, so a continued one keeps its own.
+        // Too long for one `agy` message: the recap, or the whole of it, as a
+        // handover `agy` reads with `read_handover` (D524).
+        const fitted = fitMessage(plan.message, { workdir: dir, now: plan.now ?? null, limit: agentConfig.agy?.messageChars ?? MESSAGE_CHARS, partChars });
+        // The turn's tools, and `read_handover` only for a run that has one,
+        // so a turn without is served exactly as before. Served again if a
+        // second attempt (a conversation gone) needs it and the first did not.
+        if (served && fitted.handover && !served.names.includes(READ_HANDOVER)) {
+          await served.close();
+          served = null;
+        }
+        if (!served && (offering || fitted.handover)) {
+          served = await serve([
+            ...(offering ? req.tools.filter((t) => !fitted.handover || t?.name !== READ_HANDOVER) : []),
+            ...(fitted.handover ? [readHandoverTool] : []),
+          ]);
+        }
+        if (fitted.handover) log.info('agy_handover', { sessionId: req.sessionId ?? null, chars: fitted.handover.chars, parts: fitted.handover.parts });
+        const env = served ? { ...process.env, AIDA_AGY_URL: served.url, AIDA_AGY_TURN: served.token } : req.env;
         prepareWorkspace(dir, { system: agentSystem, config: agentConfig, tools: agentTools, mcp: Boolean(served) });
         // A new conversation opened with a recap: what `agy` was given, shown
-        // folded on the turn, so it can be read (D516).
-        if (!plan.conversation && plan.recap) yield* contextSent(plan.message);
+        // folded on the turn, so it can be read (D516) — with a handover, the
+        // file it was pointed to rather than the whole of it.
+        if (!plan.conversation && plan.recap) {
+          yield* contextSent(fitted.handover
+            ? `${fitted.message}\n\n[${fitted.handover.path} · ${fitted.handover.chars.toLocaleString('en-US')} characters · ${fitted.handover.parts} part${fitted.handover.parts === 1 ? '' : 's'}]`
+            : plan.message);
+        }
         const startedAt = Date.now();
         const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME, '--model', model];
         if (plan.conversation) args.push('--conversation', plan.conversation);
@@ -154,7 +189,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         let exit = null;
         let spoke = false;
         let took = false;
-        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env, message: plan.message, signal: req.signal, home: home ?? aidaHome() })) {
+        for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, env, message: fitted.message, signal: req.signal, home: home ?? aidaHome() })) {
           if (item.exit) { exit = item.exit; break; }
           const ev = item.event;
           if (!ev) continue;

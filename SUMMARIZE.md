@@ -520,6 +520,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D521](#d521) | The start scripts give the agent at least a 4 GB heap: a smaller Node default is raised through `NODE_OPTIONS`, a larger one kept, a limit already set left alone | 2026-12-02 |
 | [D522](#d522) | Renew and memory with agy, checked live on macOS: Renew starts a new agy conversation with the recap, a memory line reaches agy on the next message, a new chat inherits nothing; held by a test | 2026-12-02 |
 | [D523](#d523) | The pre-installation scripts: the Visual C++ runtime on Windows (for the local llama models), and Google's Antigravity CLI (agy) on Windows and macOS, each only where missing | 2026-12-02 |
+| [D524](#d524) | A message over 150,000 characters goes to agy as a handover `.md` it reads with `read_handover` in 9,000-character parts: agy drops a message past ~192,000 silently, and shows an MCP result only to ~10,000 | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29101,4 +29102,63 @@ Checked:
 - On this Mac, `install-mac.sh --dry-run`: every tool already there, and
   "already installed: agy 1.5.21 (~/.gemini/bin/agy)". PowerShell was not
   run here (no `pwsh`).
+
+## D524
+
+**A message too long for agy, as a handover.** 2026-12-02.
+
+Asked: "cli cutoff 30k characters" and "handover using md", then "check on
+agy max input first". Measured first, with the real `agy` through AIDA's
+own path (a fresh conversation per size, a marker at each end):
+- **Whole** at 10,000 to 190,000 characters. **Cut** from 200,000: `agy`
+  keeps the first ~192,000 and drops the rest with no error, so the
+  question at the end is lost and `agy` asks what was wanted. No limit at
+  30,000.
+- **A tool result**: with a first build reading 100,000-character parts,
+  `agy` did not show the part to its model but saved it to a file in its
+  own `brain/` folder and pointed there, which the `aida` agent (no tools of
+  `agy`'s own) cannot open. Shown at 6,000, 8,000, 9,500 and 9,900; saved
+  at 10,600, 12,000, 25,000 and 50,000. About 10,000.
+
+Built:
+- **`chat/handover.js`** (shared with D525): a handover is a `.md` in the
+  conversation folder's `handover/`, its id a safe file stem (no `..`, no
+  `/`); `read_handover` (`id`, `part`) answers one part framed as
+  `[handover <id> · part 2 of 34 · characters …]` … `[end of part 2 of 34:
+  call read_handover with part 3 for the rest]`, the last `[… this was the
+  last part]`. Parts cut at a line end within 2,000 characters of the size.
+  Written only when the text differs.
+- **`agy/fit.js`, `fitMessage`**: a message over `MESSAGE_CHARS` (150,000;
+  `agy.messageChars`). An opening message whose recap makes it long keeps
+  what is new since the last reply on stdin and sends the recap to
+  `agy-recap-<hash>.md`: "The conversation so far is too long to send in one
+  message (N characters), so it is in a file. Before you answer, read all of
+  it with AIDA's read_handover tool (call_mcp_tool with ServerName "aida",
+  ToolName "read_handover", Arguments {"id": …, "part": 1}), then part 2
+  and on … Then answer my message below." A message long on its own goes
+  whole to `agy-message-<hash>.md`. The id is the text's hash, so a turn
+  asked again sends the same words. `planTurn` says what is new
+  (`openingNow`) beside the opening message.
+- **The provider**: `read_handover` is served (and allowed in `--settings`)
+  only for a run with a handover, beside the turn's own tools; a run with
+  no tools of its own serves it alone, a ping or the summary fallback
+  included. Parts of `AGY_PART_CHARS` (9,000; `agy.handoverPartChars`). A
+  `read_handover` for an id not in this folder goes to the turn's own tool
+  (D525's). The agent's prompt is untouched, so a long paste in a continued
+  conversation does not start a new one. "Context sent to agy" names the
+  file, its size and parts rather than holding the recap.
+
+Checked:
+- `agy-handover.test.js` (5): the limits; parts cut at line ends and whole,
+  framing, last part, bad parts, unknown and unsafe ids, not rewritten;
+  `fitMessage` within the limit, a long recap with the question on stdin, a
+  long message whole and the same twice; through the provider against the
+  fake, `agy` reading part 2 through the relay with only `read_handover`
+  allowed, a short message served exactly as before, and a long recap with
+  the turn's tool and `read_handover` allowed and the chip naming the file.
+- All agy tests: 47 passing. Mutants: 13 of 13 caught.
+- Live, the real `agy` (Hydrogen Low): a 300,051-character message, 34
+  parts, answered "ALPHA-1, BRAVO-2, CHARLIE-3, 005357" — the three words and
+  the last line — in 64 s; a 300,011-character conversation moved to `agy`,
+  "DELTA-4" from the recap's middle, in 60 s.
 

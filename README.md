@@ -2717,7 +2717,12 @@ numbered within its subscription.
   system with a Copy button — AIDA does not run it
   ([D519](SUMMARIZE.md#d519)). In the pickers an agy model reads
   `subs · antigravity-agy · <model>`, as a subscription
-  ([D520](SUMMARIZE.md#d520)).
+  ([D520](SUMMARIZE.md#d520)). agy keeps only the first ~192,000 characters
+  of a message and drops the rest silently, so a message over 150,000 — a
+  long chat moved to agy, or a very large paste — goes to agy as a file in
+  the conversation's `handover` folder, which agy reads part by part with
+  AIDA's `read_handover`; the question stays in the message. The "Context
+  sent to agy" chip names the file ([D524](SUMMARIZE.md#d524)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**
