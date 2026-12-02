@@ -2611,6 +2611,14 @@ is sent only when nothing is saved or configured, and it is never written to
 the file. The models list asks for `client_version` from whichever header is
 sent, so the catalog follows it.
 
+**A Codex or Claude card says which User-Agent it sends** and where it came
+from: the account's record (`.aida/subs/<id>.json`, written at sign-in and
+Refresh), `config.json` (`subs.<type>.userAgent`), the installed client, or
+AIDA's built-in default. Claude's card adds the sign-in one
+(`authUserAgent`). When the record has its own and `config.json` states a
+different one, an orange line says the config value is not sent and how to
+send it: remove the field from the record ([D535](SUMMARIZE.md#d535)).
+
 ## Subscription model lists
 
 Opening a subscription's card and both **Refresh** buttons ask the backend for

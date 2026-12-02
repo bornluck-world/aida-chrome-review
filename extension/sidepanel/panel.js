@@ -21231,6 +21231,51 @@ function subUpdateNote(done = {}) {
   return `Already up to date${done.after ? ` (${done.after})` : ''}`;
 }
 
+/**
+ * What a Codex or Claude card says of its User-Agent (D535): the header sent,
+ * where it came from, and, when the account's record outranks a value stated
+ * in config.json, that the stated one is not what goes out and why.
+ */
+function subUserAgentLines(sub) {
+  const ua = sub?.userAgent;
+  if (!ua || typeof ua !== 'object') return [];
+  const type = sub.type || sub.id;
+  const whence = (s) => ({
+    record: `from .aida/subs/${sub.id}.json, written at sign-in and Refresh`,
+    config: `from config.json (subs.${type}.${s.field})`,
+    client: 'worked out from the client installed on this PC',
+    floor: 'AIDA’s built-in default',
+  })[s.from] ?? '';
+  const lines = [];
+  for (const [leg, name] of [['api', 'User-Agent'], ['auth', 'Sign-in User-Agent']]) {
+    const s = ua[leg];
+    if (!s?.value) continue;
+    lines.push({ text: `${name}: ${s.value}`, from: whence(s) });
+    if (s.shadowed) {
+      lines.push({
+        text: `config.json’s subs.${type}.${s.field} (${s.shadowed}) is not sent: this account’s record has its own, which Refresh writes. Remove ${s.field} from .aida/subs/${sub.id}.json to send config’s.`,
+        tone: 'warn',
+      });
+    }
+  }
+  return lines;
+}
+
+/** The lines of `subUserAgentLines`, drawn under the card's state (D535). */
+function subUserAgentRow(sub) {
+  const lines = subUserAgentLines(sub);
+  if (!lines.length) return null;
+  const row = document.createElement('div');
+  row.className = 'sub-ua';
+  for (const line of lines) {
+    const div = document.createElement('div');
+    div.textContent = line.from ? `${line.text} · ${line.from}` : line.text;
+    if (line.tone) div.dataset.tone = line.tone;
+    row.append(div);
+  }
+  return row;
+}
+
 /** The installer line for a program that is not on this PC, with Copy (D519). */
 function subInstallHint(sub) {
   const row = document.createElement('div');
@@ -21603,6 +21648,9 @@ function subCard(sub, { saved = false, first = null } = {}) {
     subSwapNote = null;
   }
   bodyWrap.append(status, note);
+  // Which User-Agent goes out, and from where (D535).
+  const uaRow = subUserAgentRow(sub);
+  if (uaRow) bodyWrap.append(uaRow);
   // Not installed (D519): Google's installer line for this system, to copy and
   // run. AIDA never runs it.
   if (sub.install?.command) bodyWrap.append(subInstallHint(sub));

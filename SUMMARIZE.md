@@ -531,6 +531,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D532](#d532) | A Google key prices Gemini 4 Neon and Hydrogen, and Carbon and Argon at their 1 Dec price; each model offers the thinking rungs Google lists for it, `xhigh` on Hydrogen and Neon | 2026-12-02 |
 | [D533](#d533) | A first sign-in ticks agy's Hydrogen and Neon at xhigh and Carbon at high, Codex's 6.2 Astra, 6.1 Sol and 6 Luna, Claude's Opus, Sonnet and Haiku 5.5; Sol runs at high, Luna at max and Opus 5.5 at high unless the conversation chose a rung | 2026-12-02 |
 | [D534](#d534) | OpenAI's pricing and model pages read again: GPT-6.2 Astra and Sol added, GPT-5.6 Sol at its price after the promotion, the deprecated models dated, three picture models no longer listed left unpriced | 2026-12-02 |
+| [D535](#d535) | A Codex or Claude card says which User-Agent it sends and where it came from (the record, config.json, the installed client, the built-in default), and when the record outranks a different value in config.json | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29591,3 +29592,37 @@ shutdown note, a snapshot's note, the three picture models unpriced),
 `key-windows.test.js` (the 922K limits, the three new rows, the read day),
 `api-keys-ui.test.js` (the card's read day). Related files passing (96
 tests). Mutants: 14 of 14 caught.
+
+## D535
+
+**Subs: the User-Agent a Codex or Claude card sends, and from where.** 2026-12-02.
+
+Asked: "D537 apply in codex and claude" (the plan's number for the checklist
+item "A `userAgent` stated in `config.json` under `subs.<type>` is never
+sent while the account's record has its own").
+
+- **The order is unchanged** (D188): the record, then `config.subs.<type>`,
+  then the installed client, then the compiled floor. The fix is to show it.
+- `subUserAgentSource` (subs/user-agent.js) answers the value with `from`
+  (`record`, `config`, `client`, `floor`), its `field` (`userAgent`, or
+  Claude's `authUserAgent`), and `shadowed`, a usable config value that
+  differs from the record's. `subUserAgent` is now its `value`, so the two
+  cannot disagree.
+- `/subs` puts `userAgent: { api, auth? }` on each signed-in Codex and
+  Claude account (`#m2`, `#m3` each read their own record). Antigravity and
+  agy are left as they were.
+- The card draws it under the state line (`.sub-ua`): `User-Agent: … · from
+  …`, Claude's `Sign-in User-Agent` too, and in orange, when shadowed, that
+  config's value is not sent and that removing the field from the record
+  sends it.
+- On this Mac: all three Codex records differ from `config.json`'s, so each
+  Codex card shows the orange line; Claude's record and config agree.
+- Not done: the Antigravity part of the checklist item (records still on
+  `antigravity/ide/2.6.0` or the CLI's 1.4.7 floor); Antigravity is switched
+  off, and the item now names only it.
+
+Checked: `subs-user-agent-source.test.js` (the order, a shadowed and an
+equal config value, the floor, an `#m2` record, Claude's sign-in leg, the
+list on signed-in Codex and Claude only), `subs-ui.test.js` (the card's
+lines, their tone, under the state line, none when none said). Related files
+passing (250 tests). Mutants: 13 of 13 caught.

@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Codex and Claude cards say their User-Agent, D535 — 2026-12-02
+
+Asked 2026-12-02 to show, on Codex and Claude, which User-Agent goes out
+and whether config.json's is shadowed. Built: [D535](SUMMARIZE.md#d535);
+the Antigravity half stays on the checklist.
+
 ### OpenAI key prices read again, D534 — 2026-12-02
 
 Asked 2026-12-02 to re-read OpenAI's pricing and model pages, which were due

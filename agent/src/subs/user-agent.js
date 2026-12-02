@@ -120,7 +120,18 @@ export function deriveSubUserAgents(id, config = {}) {
  * `'api'` value rather than to nothing, because a request with no `User-Agent`
  * is the case these backends refuse hardest.
  */
-export function subUserAgent(id, { kind = 'api', config = {}, home = config.home, account = id } = {}) {
+export function subUserAgent(id, opts = {}) {
+  return subUserAgentSource(id, opts)?.value ?? null;
+}
+
+/**
+ * The same header with where it came from (D535), for a card to say: `from`
+ * is `record`, `config`, `client` or `floor`, the four rows of the table
+ * above. `field` is the key in the record and under `config.subs.<id>`.
+ * `shadowed` is a usable config value the record's own outranks, so a card
+ * can say why the config line is not what goes out. Null when nothing answers.
+ */
+export function subUserAgentSource(id, { kind = 'api', config = {}, home = config.home, account = id } = {}) {
   const field = kind === 'auth' && DERIVERS[id]?.auth ? 'authUserAgent' : 'userAgent';
   let stored = null;
   try {
@@ -128,7 +139,12 @@ export function subUserAgent(id, { kind = 'api', config = {}, home = config.home
     stored = usable(readSub(account, home ? { home } : {})?.[field]);
   } catch { /* Nothing signed in, or a record that will not parse: fall through. */ }
   const stated = usable(config.subs?.[id]?.[field]);
-  return stored ?? stated ?? deriveSubUserAgents(id, config)[field] ?? FLOORS[id]?.() ?? null;
+  if (stored) return { value: stored, from: 'record', field, ...(stated && stated !== stored ? { shadowed: stated } : {}) };
+  if (stated) return { value: stated, from: 'config', field };
+  const derived = deriveSubUserAgents(id, config)[field];
+  if (derived) return { value: derived, from: 'client', field };
+  const floor = FLOORS[id]?.() ?? null;
+  return floor ? { value: floor, from: 'floor', field } : null;
 }
 
 /**

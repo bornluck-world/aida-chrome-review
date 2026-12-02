@@ -571,7 +571,7 @@ function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads
   const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
     'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote', 'chrome',
-    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
+    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\n${slice('subUserAgentLines')}\n${slice('subUserAgentRow')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
       + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
   )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch', SUB_SET_ENABLED: 'aida/subSetEnabled', SUBS: 'aida/subs', SUB_RELOAD: 'aida/subReload' }, new Map(), () => false, () => {}, async () => {},
     (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
@@ -584,6 +584,26 @@ const buttonsOf = (card) => flatten(card).filter((n) => n.tag === 'button');
 const titleOf = (card) => flatten(card).find((n) => n.className === 'sub-title').textContent;
 
 const nodeOf = (card, className) => flatten(card).find((n) => n.className === className);
+
+test('a Codex or Claude card says its User-Agent under the state line, and a config value the record outranks (D535)', () => {
+  const subCard = liftCard();
+  const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', accounts: 1, cliFile: null, email: 'one@example.com', id: 'codex', handle: '#m1' };
+  const card = subCard({
+    ...base,
+    userAgent: { api: { value: 'codex_cli_rs/1.0.0', from: 'record', field: 'userAgent', shadowed: 'codex_cli_rs/9.9.9' } },
+  });
+  const row = nodeOf(card, 'sub-ua');
+  assert.ok(row, 'drawn');
+  assert.deepEqual(row.children.map((n) => n.textContent), [
+    'User-Agent: codex_cli_rs/1.0.0 · from .aida/subs/codex.json, written at sign-in and Refresh',
+    'config.json’s subs.codex.userAgent (codex_cli_rs/9.9.9) is not sent: this account’s record has its own, which Refresh writes. Remove userAgent from .aida/subs/codex.json to send config’s.',
+  ]);
+  assert.deepEqual(row.children.map((n) => n.dataset.tone ?? null), [null, 'warn']);
+  // It follows the state line and the note.
+  const body = nodeOf(card, 'sub-body');
+  assert.deepEqual(body.children.slice(0, 3).map((n) => n.className), ['sub-status', 'sub-note', 'sub-ua']);
+  assert.equal(nodeOf(subCard(base), 'sub-ua'), undefined, 'none said, none drawn');
+});
 
 test('a signed-in card has Enabled in its header; switched off it is grey and says why (D496)', () => {
   const subCard = liftCard();

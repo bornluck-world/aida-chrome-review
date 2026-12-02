@@ -2,6 +2,7 @@ import { subStatus, subEffort, subEnabled, subDisconnected, cliCredentialLabel, 
 import { findAgy } from '../agy/find.js';
 import { installCommand } from '../agy/update.js';
 import { subsExpanded } from '../panel-state.js';
+import { subUserAgentSource } from './user-agent.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount, nextAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
@@ -170,6 +171,18 @@ export function createSubs(config = {}) {
         };
       }
 
+      /**
+       * The header a Codex or Claude account sends, and where it came from
+       * (D535): Claude's sign-in leg too, which speaks as another client.
+       */
+      function userAgentFacts(type, id) {
+        const at = { config, account: id, ...(config.home ? { home: config.home } : {}) };
+        const api = subUserAgentSource(type, at);
+        const auth = type === 'claude' ? subUserAgentSource(type, { ...at, kind: 'auth' }) : null;
+        if (!api && !auth) return {};
+        return { userAgent: { ...(api ? { api } : {}), ...(auth ? { auth } : {}) } };
+      }
+
       function nextOf(type) {
         const id = nextAccount(type, opts);
         return id ? { id, handle: accountHandle(id) } : null;
@@ -209,6 +222,8 @@ export function createSubs(config = {}) {
           // PC signs in (D518): `agy 1.5.21`. And, signed out on the card,
           // that the program itself still is.
           ...(d.id === 'agy' ? agyFacts(status.connected) : {}),
+          // Codex and Claude, signed in: which User-Agent goes out (D535).
+          ...((d.id === 'codex' || d.id === 'claude') && status.connected ? userAgentFacts(d.id, id) : {}),
           // Every account of a subscription that has an appeal form (D510).
           ...(d.appealUrl ? { appealUrl: d.appealUrl } : {}),
           effort,
