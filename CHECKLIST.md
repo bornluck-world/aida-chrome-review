@@ -128,7 +128,6 @@ Difficulty, on each point:
 - **easy** · In an agy chat: attach a picture and ask what is in it — it answers from the picture; with Settings → Image on Default ask it to draw something — the picture shows as "Drawn by agy"; on the Scheduler, give a task an agy model in a non-agy chat — the warning shows under the model — D516
 - **easy** · In an agy chat with a few turns, press Compact: the summary in Memory (`#smf1`) is agy's, the compaction record is `kagy-…`, and the next message starts a new agy conversation (its context chip shows the summary in the instructions, the reply knows what was said) — D517
 - **easy** · The agy card reads "Connected · <address> · agy 1.5.21"; Sign out, and it reads "Not connected · agy 1.5.21 · agy itself is still signed in on this PC; Connect brings it back"; Connect brings it back — D518
-- **easy** · Look at a disabled model's row on a Subs card (light and dark, at the narrowest width): faded, its box off, the tooltip shown, and "N of M ticked" leaving it out — D407
 
 ## perf(cache)
 
