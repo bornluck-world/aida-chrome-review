@@ -38,8 +38,6 @@ Difficulty, on each point:
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 - **hard** · The Claude billing line's suffix: derived from the first user message (2.1.289 sent `81d`, `f4d` and `69e` in one capture, the same for the same message whatever the model); a fixed `81d` is sent for now — D275 (needs reverse engineering of the CLI first)
 
-- **easy** · On the Mac, `agy` is at `~/.gemini/bin/agy` (1.5.5), which `cliPaths` does not look in (`agent/src/subs/antigravity/cli.js`), so the CLI's User-Agent says the 1.4.7 floor. D406 found that `~/.gemini/bin/agy` is the copy IDE 2.6 installs and runs as its own backend, not the standalone CLI, and the IDE and the CLI are kept apart. So first check whether that Mac has a standalone CLI install, and where; add that path, not the IDE's. On Windows the standalone `%LOCALAPPDATA%\agy\bin\agy.exe` is found (1.5.8, 2026-11-14) — D378, D406
-
 ## fix(cache)
 
 - **medium** · An agent's task is stored without its framing (cache #2): saved as the short line (`check stock`) but sent with the parent's framing around it, so its next task's prompt does not extend the cached one. Store the text actually sent beside the line, as `update` is; the line still shows `check stock`, and the panel and the agent both send the framed text. One field, the same in both places, and a test.
@@ -52,7 +50,6 @@ Difficulty, on each point:
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414
-- **easy** · A compaction that fails after an agent's task (D365) is only logged (`agent_compact_failed`). Show it in the child conversation too, and, if wanted, a per-agent "compact after each task" tick — D365
 - **medium** · Attach mode on the model's own judgement. Since D350, `add_agent` creates a new conversation by default and attaches an existing one only when the user asks for it. For the model to pick a fitting existing conversation itself, it needs: a hint from what the conversation holds (its summary, `shortMemory`) instead of the first line of the default instruction, which most conversations share; a way to reach conversations past the 30 most recent (`AGENT_CHOICES`); and then the description changed to offer attach when one fits — D350
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
 - **hard** · `ask_agent` for an MCP peer, outside → AIDA: Claude Code or Codex, connected to AIDA's `/mcp` server, gets a tool to ask one of AIDA's conversations and get its answer back. Today a peer gets only shell and browser tools (`agent/src/mcp/server.js`), set per peer in `config.mcp.peers`, so it needs its own per-peer switch, and a say in which conversations a peer may ask — D265
@@ -81,7 +78,6 @@ Difficulty, on each point:
 - **easy** · Look at the picture cards' new facts (D417) at the narrowest width, light and dark: a made picture with a long model name, an old picture measured on load, a shown camera JPEG — D417
 - **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
-- **easy** · `generate_image` for a conversation running as another's agent (today `houseTools` offers no house tool when delegated) — D378
 - **easy** · Measure how many references each backend takes (Codex sign-in `/codex/images/edits`, OpenAI `/v1/images/edits`, Antigravity and a Google key on `gemini-3.1-flash-image`), and say each limit in the tool so the model doesn't learn it from a refusal — D409
 - **easy** · Try D411 live:
   - Antigravity with `resolution: "4K"` and `aspect_ratio: "21:9"`: does its backend honour `imageSize`? Check the saved picture's pixels.
@@ -128,10 +124,8 @@ Difficulty, on each point:
 - **easy** · After a restart, in a conversation with commands in it, ask for something that needs a listing then a change; the reply should run the listing rather than write one, and Overview should show `[record]` lines on the user side, none inside a reply. If a model still writes a `[ran]` block, its round's calls should not run and the reply should say "Made-up command results" — D456
 - **easy** · After a restart, press Compact in the conversation that said "conversation too large: 4479 KB … most of it is attached images"; it should compact, and the next turn go through — D455
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
-- **easy** · Run logs (`.aida/run-logs/`) are never removed: a conversation deleted is only hidden, and so are its logs; a command run outside a conversation (Exec, a Flow) leaves one too. A clean-up, by age or with a conversation removed for good — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
 - **easy** · Try `pack_files` live: a large folder (several GB, past 4 GB for ZIP64) opened in Finder/Archive Utility and Windows Explorer, a Download from the web panel on another computer, and Stop mid-pack. Tested with Python's `zipfile` and `unzip`, and ZIP64 forced on small files only — D390
-- **easy** · Downloads are kept until deleted by hand in Manage → Files → Downloads, with no limit on their total size; a clean-up by age, or a total shown on the Files tab, if they pile up — D390
 - **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
 - **easy** · Try `show_files` live: a picture, a long log, a PDF, an mp4, and a 50 MB video (Download only today); from the web panel on another computer; then move one and reopen the conversation — D392
 - **easy** · Look at the covered card in the panel (light and dark, narrowest width): the 👁 cover, its balloon, and Refresh on an unloaded card; reload a conversation with several shown files and press one — D393
@@ -144,9 +138,7 @@ Difficulty, on each point:
 - **easy** · Look at the key card balloons in the panel at its narrowest (345px) and widest, light and dark: none clipped at the list's edges, none covering the control below while it is used — D391
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter) — D379, D380
 - **hard** · Google AI plan credit status for a Google key: Developer Program grants with per-grant amount, currency and expiry, the linked billing account, AI Studio's billing state, and a "needs verification" state when the Benefits page and AI Studio disagree (seen on 2026-11-11). Needs Google OAuth with Cloud Billing scopes; an API key reads none of it. The handover's states and test scenarios are the spec — D380
-- **easy** · Picture sizes for a Google key: `generationConfig.imageConfig.imageSize` (`512`, `1K` default, `2K`, `4K`) and the shapes the reference lists beyond the tool's seven (`1:4`, `4:1`, `1:8`, `8:1`, `4:5`, `5:4`, `21:9`); `generate_image` would take a size and offer each backend its own shapes — D382
 - **medium** · Google's Interactions API (`POST /v1beta/interactions`): the AI Studio reference now calls `generateContent`/`streamGenerateContent` "Legacy" ("existing integrations remain supported") and points new projects there (`/docs/migrate-to-interactions`). Read it and decide whether a Google key moves — D382
-- **easy** · `v1` against `v1beta` for a Google key: Google's SDKs default to `v1` from November 2026; the generateContent pages still use `v1beta`, and Live, speech output and explicit caching are `v1beta` only. Check which features a key turn uses that `v1` lacks before switching `GEMINI_API` — D382
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
 - **medium** · A text fallback for more than a rate limit (spent credit, a refused key, a server down), if wanted: D386 moves a turn on a 429 only, as asked — D386
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
@@ -155,7 +147,6 @@ Difficulty, on each point:
 - **easy** · Re-read the two pricing pages and update `key-prices.js` (`PRICES_READ`, the rows, the announced changes), and OpenAI's model pages for `key-windows.js` (`WINDOWS_READ`). Due before 2026-11-30, when GPT-5.6 Sol's promotional price ends and the page does not say what follows; a card says "may be out of date" after 90 days — D384
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
 - **medium** · What a turn cost: tokens from a reply's usage (input, cached, output) times the key's price at the tier that ran, shown on the reply and summed per conversation — D384
-- **easy** · Per-key reasoning effort and a remembered model per key (today the turn's effort applies, and the first ticked model is the default) — D379
 
 ## feat(subs)
 
