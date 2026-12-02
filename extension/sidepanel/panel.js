@@ -4871,6 +4871,15 @@ async function continueWith(wrap, key) {
 }
 
 /** A line Continue sent, not the person (D364). */
+/** Why a reply was answered by the fallback, as its line says it (D385, D457, D542). */
+const FALLBACK_WHY = {
+  rate_limited: 'was rate-limited',
+  overloaded: 'was overloaded',
+  out_of_credit: 'was out of credit',
+  refused: 'refused the key or sign-in',
+  server_error: 'had a server error',
+};
+
 /**
  * "Answered by the fallback · gpt-5.5 was rate-limited" over a reply the
  * conversation's fallback answered (D385). The row above already names the
@@ -4880,7 +4889,7 @@ function markFallback(t, fallback) {
   if (!t?.wrap || !t.bubble || !fallback?.from?.model) return;
   const line = t.fallbackLine ?? document.createElement('div');
   line.className = 'turn-fallback';
-  const why = fallback.reason === 'overloaded' ? 'was overloaded' : 'was rate-limited';
+  const why = FALLBACK_WHY[fallback.reason] ?? 'was rate-limited';
   line.textContent = `Answered by the fallback · ${fallback.from.model} ${why}`;
   line.title = `${providerShown(fallback.from.provider)} · ${fallback.from.model} ${why}, so the rest of the turn ran on this chat’s fallback (Settings).`;
   if (!t.fallbackLine) {
@@ -16532,11 +16541,11 @@ function renderChatSettings() {
   fallbackSelect.value = fallbackValue;
   const own = selectedProvider && selectedModel ? `${selectedProvider}::${selectedModel}` : null;
   el('settingsFallbackNote').textContent = !fallback
-    ? 'Used when this chat’s model is rate-limited: the rest of that turn runs on it, at once.'
+    ? 'Used when this chat’s model is rate-limited, overloaded, out of credit, refused, or has a server error: the rest of that turn runs on it, at once.'
     : fallbackValue === own
       ? 'The same as this chat’s model, so it is never used.'
       : (offered.some((c) => choiceKey(c) === fallbackValue)
-        ? 'At this chat’s first rate limit, the rest of that turn runs on it. The next turn starts on the chat’s own model again.'
+        ? 'At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it. The next turn starts on the chat’s own model again.'
         : 'No longer offered in the Chat picker, so it is not used.');
 }
 

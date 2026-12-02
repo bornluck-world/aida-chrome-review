@@ -967,14 +967,28 @@ export function rateLimited(event) {
   return event?.type === 'rate_limited' || (event?.type === 'error' && event.code === 'rate_limited');
 }
 
+/** Spent credit (D542), as each adapter says it. */
+const OUT_OF_CREDIT = new Set(['credits_exhausted', 'out_of_credit']);
+/** A key or sign-in refused (D542): the fallback, with its own, still answers. */
+const REFUSED = new Set(['key_refused', 'unauthorized', 'forbidden', 'signin_expired']);
+
 /**
  * Why an event moves the turn to the conversation's fallback (D385), or null:
  * a rate limit at its first wait, or an overload once its own retries — 5 s,
- * 10 s, 15 s — are spent (D457).
+ * 10 s, 15 s — are spent (D457). And (D542) spent credit, a key or sign-in
+ * refused, or a server error after the adapter's own retries: a 5xx, or the
+ * connection lost. A request refused as it stands (a 400, a model not
+ * offered, a prompt too long) never moves: the fallback would be asked the
+ * same thing.
  */
 export function fallbackReason(event) {
   if (rateLimited(event)) return 'rate_limited';
-  if (event?.type === 'error' && event.code === 'overloaded') return 'overloaded';
+  if (event?.type !== 'error') return null;
+  if (event.code === 'overloaded') return 'overloaded';
+  if (OUT_OF_CREDIT.has(event.code)) return 'out_of_credit';
+  if (REFUSED.has(event.code)) return 'refused';
+  if (event.code === 'connection_failed') return 'server_error';
+  if (event.code === 'backend_error' && (event.retryable === true || /\bHTTP 5\d\d\b/.test(String(event.message ?? '')))) return 'server_error';
   return null;
 }
 

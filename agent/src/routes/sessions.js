@@ -16,6 +16,7 @@ import { stageSkills, commitSkills, removeSkill, InstallError } from '../skills/
 import { isTaskId } from '../chat/scheduler.js';
 import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
+import { FALLBACK_REASONS } from '../chat/fallback-reasons.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
 import { renewableAllFor } from '../sessions/keys.js';
@@ -244,8 +245,9 @@ function invalidPatch(body) {
       // it (D385), which the agent writes and a panel saves back unchanged.
       if (m.fallback !== undefined) {
         if (!m.fallback || typeof m.fallback !== 'object' || !isModelRef(m.fallback.from)) return 'message fallback needs the model it moved from';
-        // Overloaded past its retries moves too (D457).
-        if (m.fallback.reason !== 'rate_limited' && m.fallback.reason !== 'overloaded') return 'message fallback reason must be rate_limited or overloaded';
+        // Overloaded past its retries moves too (D457), and spent credit, a
+        // refused key or sign-in, and a server error (D542).
+        if (!FALLBACK_REASONS.includes(m.fallback.reason)) return `message fallback reason must be one of ${FALLBACK_REASONS.join(', ')}`;
       }
       // How many rounds of a reply wrote a command record themselves (D456),
       // which the agent writes and a panel saves back unchanged.

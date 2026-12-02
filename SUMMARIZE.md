@@ -538,6 +538,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D539](#d539) | A Codex or Claude card whose login Refetch copied from the app says it is shared and how to give AIDA its own; AIDA's own sign-in clears it | 2026-12-02 |
 | [D540](#d540) | A reply through an OpenAI or Google key says what it cost, priced call by call (cache reads, writes, the long-prompt and Fast rates), and the composer line sums the conversation's | 2026-12-02 |
 | [D541](#d541) | A turn through an OpenAI key budgets by its model's page, capped at 272K where the price doubles above it, instead of 128K for every model | 2026-12-02 |
+| [D542](#d542) | A turn moves to the conversation's fallback for spent credit, a refused key or sign-in, and a server error or lost connection, not only a rate limit or overload; a 400 still does not | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29840,3 +29841,38 @@ one; the provider's models and window; the card's field),
 `api-keys-ui.test.js` (the hover for a capped, a full and an unknown
 model), `api-keys.test.js` (two lists now carry the window). Related files
 passing (121 tests). Mutants: 9 of 9 caught.
+
+## D542
+
+**Fallback: more than a rate limit.** 2026-12-02.
+
+Asked: Phase B's third item, the checklist's "A text fallback for more than
+a rate limit (spent credit, a refused key, a server down), if wanted: D386
+moves a turn on a 429 only, as asked."
+
+- `fallbackReason` (routes/chat.js) also answers, for an `error` event:
+  - `out_of_credit`: `credits_exhausted` (OpenAI or Google key with no
+    credit) and `out_of_credit`;
+  - `refused`: `key_refused`, `unauthorized`, `forbidden`,
+    `signin_expired` (a subscription's sign-in gone);
+  - `server_error`: `backend_error` that says HTTP 5xx or is marked
+    retryable (the adapters' own retries have run by then), and
+    `connection_failed`.
+  A 400, a model not offered or unknown, a Stop, and anything else stays
+  the error it was. The rules from D385 and D457 are unchanged: once per
+  turn, not after the round has said anything, not to a fallback whose
+  window cannot hold the conversation. A thrown error (the OpenAI-compatible
+  adapter) moves the same way, through `asEvents`.
+- The reason rides on the `fallback` event and the reply, as before;
+  `FALLBACK_REASONS` (chat/fallback-reasons.js) lists the five, and
+  `routes/sessions.js` checks a saved reply's against it.
+- The panel: the reply's line names each ("was out of credit", "refused the
+  key or sign-in", "had a server error"), and Settings' note under Fallback
+  says when it is used.
+
+Checked: `chat-fallback.test.js` (each code moves the turn with its reason,
+stored on the reply; a thrown one; a 400 and others not; a saved reason
+checked; the panel's words; the D386 test's server error case now a 400),
+`chat-settings-ui.test.js` (Settings' two notes; the reasons lifted with
+the reply line). Related files passing (177 tests). Mutants: 12 of 12
+caught.

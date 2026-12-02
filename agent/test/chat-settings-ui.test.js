@@ -88,6 +88,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     'let chatMedia = null;',
     constLine('mediaKey'),
     constLine('choiceKey'),
+    // The reasons a fallback's line names (D542), an object over several lines.
+    panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
     ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
     'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
@@ -265,11 +267,11 @@ test('Fallback lists None and every model the Chat picker offers, and says when 
     ['google-studio::gemini-3.8-flash', 'key · Studio · gemini-3.8-flash'],
   ]);
   assert.equal(h.nodes.settingsFallback.value, '');
-  assert.equal(h.nodes.settingsFallbackNote.textContent, 'Used when this chat’s model is rate-limited: the rest of that turn runs on it, at once.');
+  assert.equal(h.nodes.settingsFallbackNote.textContent, 'Used when this chat’s model is rate-limited, overloaded, out of credit, refused, or has a server error: the rest of that turn runs on it, at once.');
   await h.chooseChatMedia('fallback', 'google-studio::gemini-3.8-flash');
   assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', fallback: { provider: 'google-studio', model: 'gemini-3.8-flash' } }]);
   assert.equal(h.nodes.settingsFallback.value, 'google-studio::gemini-3.8-flash');
-  assert.equal(h.nodes.settingsFallbackNote.textContent, 'At this chat’s first rate limit, the rest of that turn runs on it. The next turn starts on the chat’s own model again.');
+  assert.equal(h.nodes.settingsFallbackNote.textContent, 'At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it. The next turn starts on the chat’s own model again.');
   await h.chooseChatMedia('fallback', '');
   assert.deepEqual(h.sent.at(-2)[1], { id: 's1', fallback: null });
 });

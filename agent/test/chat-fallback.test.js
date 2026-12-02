@@ -163,11 +163,12 @@ test('no fallback set, a round that has spoken, or a fallback limited too: the l
   assert.equal(spare2.asked.length, 0, 'what was said is not said again by another model');
   assert.equal(cut.find((e) => e.type === 'error').code, 'rate_limited');
 
-  const other = scripted('main', 'main-1', [[errorEvent(new ProviderError('backend_error', 'HTTP 500'))]]);
+  // A request refused as it stands is not moved; a server error is, since D542.
+  const other = scripted('main', 'main-1', [[errorEvent(new ProviderError('backend_error', 'HTTP 400'))]]);
   const spare3 = scripted('spare', 'spare-1', [said('x')]);
   const third = await agentWith(t, other, spare3);
   await collect(third.agent, ask(await third.conversation({ provider: 'spare', model: 'spare-1' })));
-  assert.equal(spare3.asked.length, 0, 'only a rate limit moves a turn');
+  assert.equal(spare3.asked.length, 0, 'a 400 is not moved');
 });
 
 test('the fallback is the conversation\'s while its provider offers it; a reply\'s fallback note is checked on save', async (t) => {
@@ -228,4 +229,74 @@ test('an overload with no fallback set is said, once, whether yielded or thrown 
     assert.equal(errors.length, 1);
     assert.equal(errors[0].code, 'overloaded');
   }
+});
+
+/* ---------- more than a rate limit (D542) ---------- */
+
+import { fallbackReason } from '../src/routes/chat.js';
+import { readFileSync as readPanelFile } from 'node:fs';
+
+test('spent credit, a refused key or sign-in, and a server error move the turn too; a request refused as it stands does not (D542)', async (t) => {
+  const err = (code, message = code, opts = {}) => errorEvent(new ProviderError(code, message, opts));
+  const cases = [
+    [err('credits_exhausted', 'no credit left'), 'out_of_credit'],
+    [err('out_of_credit'), 'out_of_credit'],
+    [err('key_refused', 'refused (HTTP 401)'), 'refused'],
+    [err('unauthorized'), 'refused'],
+    [err('forbidden'), 'refused'],
+    [err('signin_expired'), 'refused'],
+    [err('backend_error', 'Main: HTTP 503 down'), 'server_error'],
+    [err('backend_error', 'Main: something', { retryable: true }), 'server_error'],
+    [err('connection_failed', 'socket hang up'), 'server_error'],
+  ];
+  for (const [event, reason] of cases) {
+    assert.equal(fallbackReason(event), reason, event.code);
+    const main = scripted('main', 'main-1', [[event]]);
+    const spare = scripted('spare', 'spare-1', [said('from the spare')]);
+    const { agent, conversation, reply } = await agentWith(t, main, spare);
+    const id = await conversation({ provider: 'spare', model: 'spare-1' });
+    const events = await collect(agent, ask(id));
+    assert.equal(spare.asked.length, 1, event.code);
+    assert.equal(events.find((e) => e.type === 'fallback').reason, reason);
+    assert.equal(events.some((e) => e.type === 'error'), false);
+    assert.deepEqual((await reply(id)).fallback, { from: { provider: 'main', model: 'main-1' }, reason });
+  }
+  for (const event of [err('backend_error', 'Main: HTTP 400 bad request'), err('invalid_model'), err('model_unavailable'), err('aborted'), { type: 'text', text: 'x' }]) {
+    assert.equal(fallbackReason(event), null, event.code ?? event.type);
+  }
+  // A thrown one, as the OpenAI-compatible adapter throws, the same way.
+  const main = scripted('main', 'main-1', [[new ProviderError('key_refused', 'refused')]]);
+  const spare = scripted('spare', 'spare-1', [said('ok')]);
+  const { agent, conversation } = await agentWith(t, main, spare);
+  const events = await collect(agent, ask(await conversation({ provider: 'spare', model: 'spare-1' })));
+  assert.equal(events.find((e) => e.type === 'fallback').reason, 'refused');
+});
+
+test('a 400 stays an error, with the fallback set (D542)', async (t) => {
+  const main = scripted('main', 'main-1', [[errorEvent(new ProviderError('backend_error', 'Main: HTTP 400 too long'))]]);
+  const spare = scripted('spare', 'spare-1', [said('x')]);
+  const { agent, conversation } = await agentWith(t, main, spare);
+  const events = await collect(agent, ask(await conversation({ provider: 'spare', model: 'spare-1' })));
+  assert.equal(spare.asked.length, 0);
+  assert.equal(events.find((e) => e.type === 'error').code, 'backend_error');
+});
+
+test('a saved reply may say any of the reasons, and the panel says each (D542)', async (t) => {
+  const { call, conversation } = await agentWith(t, scripted('main', 'main-1', [said('a')]));
+  const id = await conversation();
+  const line = (reason) => ({ messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: 'a', fallback: { from: { provider: 'main', model: 'main-1' }, reason } }] });
+  for (const reason of ['out_of_credit', 'refused', 'server_error']) assert.equal((await call('PATCH', `/sessions/${id}`, line(reason))).status, 200, reason);
+  assert.equal((await call('PATCH', `/sessions/${id}`, line('bored'))).status, 400);
+
+  const panelJs = readPanelFile(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const at = panelJs.indexOf('const FALLBACK_WHY = {');
+  const why = new Function(`${panelJs.slice(at, panelJs.indexOf('};', at) + 2)}\nreturn FALLBACK_WHY;`)();
+  assert.deepEqual(why, {
+    rate_limited: 'was rate-limited',
+    overloaded: 'was overloaded',
+    out_of_credit: 'was out of credit',
+    refused: 'refused the key or sign-in',
+    server_error: 'had a server error',
+  });
+  assert.match(panelJs, /const why = FALLBACK_WHY\[fallback\.reason\] \?\? 'was rate-limited';/);
 });

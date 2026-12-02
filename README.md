@@ -1551,9 +1551,12 @@ besides the one it chats with, kept on the conversation like its other settings
   rate-limited". An overload moves it too, but only once its own retries are
   spent, and the reply says "was overloaded" ([D457](SUMMARIZE.md#d457)).
   Once per turn; the next turn starts on the conversation's own model again.
-  A round that has already written something is not moved, and nothing else
-  (no credit, another server error, a refused key) moves a turn
-  ([D386](SUMMARIZE.md#d386)).
+  Spent credit ("was out of credit"), a refused key or expired sign-in
+  ("refused the key or sign-in") and a server error once the adapter's own
+  retries are spent, or the connection lost ("had a server error"), move it
+  too ([D542](SUMMARIZE.md#d542)). A round that has already written
+  something is not moved, and a request refused as it stands (a 400, a
+  model not offered) is not either: the fallback would be asked the same.
 
 A choice whose model has since been unticked stays shown as "no longer ticked",
 and the line under it says it isn't used.
