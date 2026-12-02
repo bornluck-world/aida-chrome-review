@@ -26,6 +26,7 @@ Difficulty, on each point:
 
 ## fix(subs)
 
+- **easy** · The agy card names no account on a PC without Gemini CLI: the address comes from `~/.gemini/google_accounts.json` (`agyAccount`, `agent/src/agy/status.js`), which Gemini CLI writes and agy does not. No `agy` command prints the account (checked 2026-12-02: every read-only subcommand, each one's help, and ACP `initialize`); agy writes it only to `~/.gemini/antigravity-cli/cli.log` ("OAuth: authenticated successfully as …") and its token file. Read the newest such log line first, falling back to the file; first check on Windows where agy keeps `cli.log`. On the Mac the old file happens to name the same account
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
 ## test(cdp)
@@ -128,14 +129,13 @@ Difficulty, on each point:
 
 ## feat(subs)
 
-- **easy** · Restart the agent and reload the extension. Subs shows **Google Antigravity (agy)**, signed in as your Google address; Connect on it reloads the card; its models are `agy`'s 20 with their windows, `gemini-4-hydrogen-medium` ticked; Add account does not list it — D512
+- **easy** · Restart the agent and reload the extension. Subs shows **Google Antigravity (agy)**, signed in as your Google address; Connect on it reloads the card; its models are `agy`'s list with their windows, `gemini-4-hydrogen-xhigh`, `gemini-4-neon-xhigh` and `gemini-4-carbon-high` ticked on a first sign-in (D533); Add account does not list it — D512
 - **easy** · On the agy card, the quota shows four bars — Gemini Models and Claude and GPT models, each Weekly and Five Hour — with their reset times, and Refresh reads them again — D513
 - **easy** · Pick an agy model (`subs · agy · gemini-4-hydrogen-medium`) in a new chat and send two messages: both answer, the second knows the first, and the reply says "Thought for N tokens"; Stop during a reply ends it at once — D514
 - **easy** · In an agy chat, ask it to remember something and to schedule a ping in two minutes: the memory line appears in the Memory tab, the task in the Scheduler, each call shown in the reply as with any model; with an agent attached, `ask_agent` works the same — D515
 - **easy** · In an agy chat: attach a picture and ask what is in it — it answers from the picture; with Settings → Image on Default ask it to draw something — the picture shows as "Drawn by agy"; on the Scheduler, give a task an agy model in a non-agy chat — the warning shows under the model — D516
 - **easy** · In an agy chat with a few turns, press Compact: the summary in Memory (`#smf1`) is agy's, the compaction record is `kagy-…`, and the next message starts a new agy conversation (its context chip shows the summary in the instructions, the reply knows what was said) — D517
 - **easy** · The agy card reads "Connected · <address> · agy 1.5.21"; Sign out, and it reads "Not connected · agy 1.5.21 · agy itself is still signed in on this PC; Connect brings it back"; Connect brings it back — D518
-- **easy** · Try D406 live: after a restart and Refresh on the IDE card, tick a Gemini 4 model and run a turn with a tool call. Check the `hub` header is answered for `streamGenerateContent` as well as the model list, and that the cached prefix is still read — D406
 - **easy** · Look at a disabled model's row on a Subs card (light and dark, at the narrowest width): faded, its box off, the tooltip shown, and "N of M ticked" leaving it out — D407
 
 ## perf(cache)
