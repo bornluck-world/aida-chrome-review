@@ -1244,6 +1244,30 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   // times running is, and that is what this watches for.
   const guard = createLoopGuard();
   let textChars = 0;
+  // For a turn you stop (D537): the words since the last tool ran, the rounds
+  // an adapter that runs its own has finished, and whether `done` already
+  // carried the rounds as sent.
+  let wordsSinceTool = '';
+  let ownRoundsSoFar = null;
+  let sentByDone = false;
+  /**
+   * A turn you stop gets no last `done`, so its rounds were never kept as
+   * sent (D477) and went back as prose: the cache missed from that turn on.
+   * The rounds that finished are kept, with the words since the last tool
+   * ran; a round cut mid-way is not one of them. Said by `stop` — the one
+   * way a turn is aborted, and only once — before `ended` closes the
+   * readers' streams.
+   */
+  const keepStoppedRounds = () => {
+    if (sentByDone || turn.aside) return;
+    let rounds = conversation.slice(body.messages.length);
+    if (ownRoundsSoFar) {
+      try { rounds = ownRoundsSoFar(); } catch { rounds = null; }
+    }
+    const sent = sentOf(rounds, null, wordsSinceTool);
+    if (sent) turn.emit({ type: 'kept', sent });
+  };
+  turn.onStop = keepStoppedRounds;
   /*
    * Rounds whose words wrote a command record themselves (D456): a `[ran]` …
    * `[output]` block for a command nobody ran. That round's calls are answered
@@ -1343,6 +1367,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     return { ...result, content };
   };
   const dispatchTool = async (call, round) => {
+    wordsSinceTool = '';
     const tool = canonicalToolName(call.name);
     if (tool === AGENT_TOOL_NAME) agentCallsRunning += 1;
     try {
@@ -1545,6 +1570,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         // The Image setting on Default, where the chat's own model draws and
         // AIDA has no picture model for it: `agy` draws itself (Q10, D516).
         drawsItself: provider?.type === 'agy' && session && !bare ? pictureRoute(ctx, session, provider).reason === 'cannot_draw' : false,
+        // An adapter that runs its own rounds hands a way to read the ones it
+        // has finished (D537), read only if the turn is stopped.
+        keepRounds: (read) => { if (typeof read === 'function') ownRoundsSoFar = read; },
         adoptTrajectory: session?.id
           ? (value) => {
             if (!ctx.sessions.adoptTrajectory?.(session.id, value)) log.warn('trajectory_not_adopted', { id: turn.id, sessionId: session.id });
@@ -1641,6 +1669,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
               ...(turn.aside ? { aside: turn.aside } : {}),
               ...(sent && !turn.aside ? { sent } : {}),
             };
+            if (finished.sent) sentByDone = true;
             turn.emit(spend.reported
               ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) } }
               : finished);
@@ -1650,6 +1679,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         if (event.type === 'text') {
           textChars += event.text.length;
           roundText += event.text;
+          wordsSinceTool += event.text;
         }
         turn.emit(event);
       }

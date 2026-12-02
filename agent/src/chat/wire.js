@@ -191,6 +191,12 @@ export const PICTURES_NOT_AGAIN = '(The pictures this showed are not sent again.
 
 export function sentOf(rounds, final = null, words = '') {
   if (!Array.isArray(rounds) || !rounds.length) return null;
+  // A round cut before any of its calls came back (a stopped turn, D537) is
+  // not one: calls with nothing after them cannot be sent again.
+  const lastLine = rounds.at(-1);
+  if (lastLine?.role === 'assistant' && Array.isArray(lastLine.content) && lastLine.content.some((b) => b?.type === 'tool_use')) {
+    return sentOf(rounds.slice(0, -1), final, words);
+  }
   // An adapter that handed back no blocks for a round left nothing to send
   // again: that reply goes back as its words and record, as before.
   const empty = (c) => (Array.isArray(c) ? c.length === 0 : !c);

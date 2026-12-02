@@ -688,7 +688,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * used — so the label and the wire agreed with each other and neither
    * agreed with the picker.
    */
-  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null, routerSessionId = null, conversationIds = null }) {
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null, routerSessionId = null, conversationIds = null, keepRounds = null }) {
     // Sending the tools and running them are separate decisions — the same
     // split as codex.js. A caller with no executor owns its tools itself.
     const sendTools = Boolean(tools?.length);
@@ -710,6 +710,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     const start = conversation.length;
     const pictures = new Map();
     const skip = new Set();
+    // And the rounds finished so far, for a turn stopped before `done` (D537).
+    keepRounds?.(() => roundsFromChat(conversation.slice(start), { pictures, skip }));
 
     // The same resolution the preview shows. One place decides `max_tokens`.
     const params = describe({ maxTokens, effort, model: reqModel });

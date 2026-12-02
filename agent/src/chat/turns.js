@@ -488,6 +488,9 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     if (!turn) return null;
     if (TERMINAL.has(turn.state)) return snapshot(turn);
     log.info('turn_stopped', { id: turn.id, by, rounds: turn.rounds, ms: Date.now() - turn.startedAt });
+    // What the turn keeps of itself (D537) is said before `ended`, which
+    // closes every reader's stream.
+    try { turn.onStop?.(); } catch (err) { log.warn('turn_on_stop_failed', { id: turn.id, message: err?.message }); }
     turn.controller.abort();
     finish(turn, TURN_STATE.STOPPED);
     return snapshot(turn);

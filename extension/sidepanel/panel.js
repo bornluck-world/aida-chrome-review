@@ -4423,6 +4423,10 @@ function runTurn({ followId = null } = {}) {
        * run had no way to say. Arrives after `done` on a clean turn, where it
        * changes nothing.
        */
+      case 'kept':
+        // A stopped turn's finished rounds (D537), written with it on `ended`.
+        if (Array.isArray(event.sent)) turnSent = event.sent;
+        break;
       case 'ended': {
         if (Number.isFinite(event.ms)) turnMs = event.ms;
         if (event.state === 'stopped' || event.state === 'failed') turnEnded = event.state;

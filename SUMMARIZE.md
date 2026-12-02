@@ -533,6 +533,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D534](#d534) | OpenAI's pricing and model pages read again: GPT-6.2 Astra and Sol added, GPT-5.6 Sol at its price after the promotion, the deprecated models dated, three picture models no longer listed left unpriced | 2026-12-02 |
 | [D535](#d535) | A Codex or Claude card says which User-Agent it sends and where it came from (the record, config.json, the installed client, the built-in default), and when the record outranks a different value in config.json | 2026-12-02 |
 | [D536](#d536) | An agent's task keeps the framed words it was sent as beside the line the screen shows, and every later turn sends those, so the next task's prompt extends the cached one (cache #2) | 2026-12-02 |
+| [D537](#d537) | A turn you stop keeps the tool rounds that finished, as sent, with its words since the last command, so the next turn still reads the cache from there (cache #4) | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29659,3 +29660,38 @@ edit). Related files: 195 of 196 pass; the one failure, "none of it reaches
 a provider" in `sessions.test.js`, fails the same without this change (it
 looks for a panel source line that has since changed). Mutants: 13 of 13
 caught.
+
+## D537
+
+**Cache: a stopped turn keeps the rounds that finished.** 2026-12-02.
+
+Asked: Phase A's second item, the checklist's cache #4. A turn you stop gets
+no last `done`, so its rounds were never kept as sent (D463, D477): the next
+turn sent it as prose, and the cache missed from there on.
+
+- **When Stop is pressed**, `turns.stop` calls the turn's `onStop` before it
+  aborts and sends `ended` (which closes every reader's stream). The route
+  works out the finished rounds and emits `kept` with them, as `done`
+  carries `sent`; the scribe and the panel store them on the reply.
+- **What counts as finished**: on the route's own loop, the rounds already
+  in `conversation` (a round goes in once its calls came back); on Codex and
+  OpenAI-compatible, which run their own rounds, the adapter hands a reader
+  over at the start (`keepRounds`) and the route calls it only on a stop.
+  The last line is the words since the last command ran. `sentOf` leaves out
+  a trailing round whose calls never came back; one with some answered has
+  the rest closed with "Not run: the turn was stopped first.", as before.
+- Nothing is kept when the turn's `done` already carried its rounds (a Stop
+  after the end), for a ping, or when no round finished: that reply goes
+  back as its words, as before.
+- Only `stop()` aborts a turn, and only once, so there is no second path or
+  guard for it.
+
+Checked: `cache-head.test.js` (the route's loop: stopped in round two, kept
+and stored, the next turn sends it as rounds; stopped before any round,
+nothing; a Stop after the last done leaves the done's; an adapter's own
+rounds with a cut call left out; `sentOf`; the panel's `kept`),
+`sent-openai.test.js` (Codex on the Responses wire and OpenAI-compatible,
+stopped in their second request). Related files passing (269 tests).
+Mutants: 15 of 16 caught; the one left is the ping guard (a ping's turn is
+the scheduler's, not reachable from a test's `/chat` call), kept to match
+`done`'s own rule.

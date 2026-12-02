@@ -36,10 +36,6 @@ Difficulty, on each point:
 - **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. Since D357 a record is copied only by Refetch, never by Connect or a first read, so only people who press it are affected. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
-## fix(cache)
-
-- **medium** · A stopped turn's rounds aren't kept (cache #4): a turn you stop gets no final `done`, so its tool rounds are not kept as sent (D477) and go back as prose, missing the cache from that turn on. Keep the rounds that finished when the turn is stopped.
-
 ## test(cdp)
 
 - **easy** · Try D370 on a real headed Chrome, which a headless one cannot show: a tab left in the background long enough to be frozen, and Chrome behind another app on macOS and Windows. Check that `cdp.mjs eval` and a relay poll go through without anyone clicking on Chrome, and that a tab already showing is not raised. On Windows, check whether the raised window comes to the front or only flashes in the taskbar — D370

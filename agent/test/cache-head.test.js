@@ -366,3 +366,123 @@ test('a full window shrinks only this turn\'s results; earlier turns\' stay as s
   assert.ok(shrunk.compacted > 0, 'past half the window, this turn\'s older results shrink');
   assert.equal(earlier.content[0].content, big, 'the earlier turn\'s result is as it was sent');
 });
+
+/** Stop the turn running in `sessionId`, from inside a model's stream. */
+function stopRunning(agent, sessionId) {
+  const running = agent.ctx.turns.list().find((t) => t.sessionId === sessionId && !t.finishedAt);
+  assert.ok(running, 'a turn is running');
+  agent.ctx.turns.stop(running.id);
+}
+
+test('a turn you stop keeps the rounds that finished, as sent, and the next turn grows from them (D537)', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  const calls = model.calls;
+  let n = 0;
+  model.stream = async function* ({ messages, system, tools, signal }) {
+    calls.push(JSON.parse(JSON.stringify({ system, tools: tools ?? [], messages })));
+    n += 1;
+    if (n === 1) {
+      yield { type: 'text', text: 'Looking.' };
+      yield { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} };
+      yield { type: 'done', stopReason: 'tool_use', content: [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} }] };
+      return;
+    }
+    if (n === 2) {
+      // The second round: some words, then Stop.
+      yield { type: 'text', text: 'Half an ans' };
+      stopRunning(agent, id);
+      await new Promise((r) => (signal?.aborted ? r() : signal?.addEventListener('abort', r, { once: true })));
+      return;
+    }
+    yield { type: 'text', text: `answer ${n}` };
+    yield { type: 'done', stopReason: 'end_turn', content: [{ type: 'text', text: `answer ${n}` }] };
+  };
+  const first = await ask('what do you remember?');
+  assert.equal(first.find((e) => e.type === 'done'), undefined, 'stopped: no last done');
+  const kept = first.find((e) => e.type === 'kept');
+  assert.ok(kept, 'the rounds are said on the stream');
+  assert.equal(kept.sent.length, 3, 'the call, its result, the words since');
+  assert.deepEqual(kept.sent[0], { role: 'assistant', content: [{ type: 'text', text: 'Looking.' }, { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} }] });
+  assert.equal(kept.sent[1].content[0].tool_use_id, 'tu-1');
+  assert.deepEqual(kept.sent[2], { role: 'assistant', content: [{ type: 'text', text: 'Half an ans' }] });
+  const reply = agent.ctx.sessions.get(id).messages.find((m) => m.role === 'assistant');
+  assert.deepEqual(reply.sent, kept.sent, 'kept with the reply');
+
+  const second = await ask('and now?');
+  assert.equal(second.find((e) => e.type === 'error')?.message, undefined);
+  const next = calls.at(-1).messages;
+  const at = next.findIndex((m) => m.role === 'assistant' && Array.isArray(m.content) && m.content.some((b) => b.type === 'tool_use'));
+  assert.ok(at > 0, 'the stopped turn goes back as its rounds, not prose');
+  assert.deepEqual(next.slice(at, at + 3).map((m) => m.role), ['assistant', 'user', 'assistant']);
+});
+
+test('a turn stopped before any round finished keeps nothing; one that ended keeps its done\'s (D537)', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  model.stream = async function* ({ signal }) {
+    yield { type: 'text', text: 'Thinking out lou' };
+    stopRunning(agent, id);
+    await new Promise((r) => (signal?.aborted ? r() : signal?.addEventListener('abort', r, { once: true })));
+  };
+  const events = await ask('hi');
+  assert.equal(events.find((e) => e.type === 'kept'), undefined, 'no round, nothing kept: it goes back as its words');
+  assert.equal(agent.ctx.sessions.get(id).messages.find((m) => m.role === 'assistant')?.sent, undefined);
+});
+
+test('an adapter that runs its own rounds hands them over, and a stop keeps the finished ones (D537)', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  model.stream = async function* ({ executeTool, keepRounds, signal }) {
+    const items = [];
+    keepRounds(() => items.map((x) => x));
+    yield { type: 'text', text: 'Checking.' };
+    const ran = await executeTool({ name: 'list_memory', input: {} });
+    items.push({ role: 'assistant', content: [{ type: 'text', text: 'Checking.' }, { type: 'tool_use', id: 'c-1', name: 'list_memory', input: {} }] });
+    items.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c-1', content: ran.content }] });
+    // The next round's call is cut before it comes back.
+    items.push({ role: 'assistant', content: [{ type: 'tool_use', id: 'c-2', name: 'list_memory', input: {} }] });
+    yield { type: 'text', text: 'And ' };
+    stopRunning(agent, id);
+    await new Promise((r) => (signal?.aborted ? r() : signal?.addEventListener('abort', r, { once: true })));
+  };
+  const events = await ask('remember?');
+  const kept = events.find((e) => e.type === 'kept');
+  assert.ok(kept);
+  assert.deepEqual(kept.sent.map((m) => m.role), ['assistant', 'user', 'assistant'], 'the cut call left out');
+  assert.equal(kept.sent[1].content[0].tool_use_id, 'c-1');
+  assert.deepEqual(kept.sent[2], { role: 'assistant', content: [{ type: 'text', text: 'And ' }] }, 'the words since the tool ran');
+});
+
+test('sentOf leaves out a round cut before any call came back (D537)', async () => {
+  const { sentOf } = await import('../src/chat/wire.js');
+  const call = { role: 'assistant', content: [{ type: 'tool_use', id: 'x', name: 'run_shell', input: {} }] };
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }] };
+  assert.equal(sentOf([call], null, 'w'), null);
+  assert.deepEqual(sentOf([call, result, { role: 'assistant', content: [{ type: 'tool_use', id: 'y', name: 'run_shell', input: {} }] }], null, 'w').map((m) => m.role), ['assistant', 'user', 'assistant']);
+});
+
+test('the panel and the scribe take a stopped turn\'s rounds from `kept` (D537)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  assert.match(panelJs, /case 'kept':\n[^\n]*\n\s+if \(Array\.isArray\(event\.sent\)\) turnSent = event\.sent;\n\s+break;\n\s+case 'ended': \{/);
+});
+
+test('a Stop that lands after the last done leaves the done\'s rounds as they are (D537)', async (t) => {
+  const { agent, model, id, ask } = await setup(t);
+  let n = 0;
+  model.stream = async function* () {
+    n += 1;
+    if (n === 1) {
+      yield { type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} };
+      yield { type: 'done', stopReason: 'tool_use', content: [{ type: 'tool_use', id: 'tu-1', name: 'list_memory', input: {} }] };
+      return;
+    }
+    yield { type: 'text', text: 'All done.' };
+    yield { type: 'done', stopReason: 'end_turn', content: [{ type: 'thinking', thinking: 'sure', signature: 's' }, { type: 'text', text: 'All done.' }] };
+    stopRunning(agent, id);
+  };
+  const events = await ask('remember?');
+  const done = events.find((e) => e.type === 'done' && e.sent);
+  assert.ok(done);
+  assert.equal(events.find((e) => e.type === 'kept'), undefined, 'nothing more to keep');
+  const reply = agent.ctx.sessions.get(id).messages.find((m) => m.role === 'assistant');
+  assert.deepEqual(reply.sent, done.sent, 'the done\'s, with its reasoning');
+});

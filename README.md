@@ -666,6 +666,9 @@ whole conversation is read from the cache ([D463](SUMMARIZE.md#d463)). On
 Codex and OpenAI-compatible keys too, which run their commands inside the
 adapter: each hands its rounds back, and they go back as the exact messages it
 sent ([D477](SUMMARIZE.md#d477)). Pictures a command showed are not sent again.
+A turn you stop keeps the rounds that finished before Stop, and the words
+after its last command, the same way; a round cut mid-way is left out
+([D537](SUMMARIZE.md#d537)).
 
 **Overview shows what the cache did.** Under the parameters, **last reply ·
 cache** lists each call the last reply made: how much of the prompt was read

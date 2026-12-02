@@ -226,7 +226,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     return estimateTokens(text);
   }
 
-  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, promptCacheKey = null, serviceTier = null } = {}) {
+  async function* stream({ messages = [], system, tools, toolChoice, executeTool, effort: turnEffort, signal, model: reqModel, maxTokens, temperature, thinkingBudget, sessionId = null, promptCacheKey = null, serviceTier = null, keepRounds = null } = {}) {
     if (!connected()) {
       yield errorEvent(platform
         ? new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`)
@@ -373,6 +373,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const pictures = new Map();
       const skip = new Set();
       let lastText = '';
+      // And the rounds finished so far, for a turn stopped before `done` (D537).
+      keepRounds?.(() => roundsFromResponses(inputItems.slice(start), { pictures, skip }));
 
       // A platform key sends its key and nothing that names a ChatGPT
       // account or client: it is an ordinary API call.
@@ -740,6 +742,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const start = conversation.length;
       const pictures = new Map();
       const skip = new Set();
+      // And the rounds finished so far, for a turn stopped before `done` (D537).
+      keepRounds?.(() => roundsFromChat(conversation.slice(start), { pictures, skip }));
 
       const guard = createLoopGuard(REPEAT_LIMIT);
 

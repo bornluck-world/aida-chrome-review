@@ -287,6 +287,11 @@ export function startScribe(ctx, turn, { client = null } = {}) {
         if (Number.isFinite(event.ms)) took = event.ms;
         schedule();
         break;
+      case 'kept':
+        // A stopped turn's finished rounds (D537), as `done` carries them.
+        if (Array.isArray(event.sent)) sent = event.sent;
+        schedule();
+        break;
       case 'ended':
         // How it ended, where that changes what the duration means: the panel
         // writes the same field from the same event.

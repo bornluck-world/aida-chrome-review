@@ -363,3 +363,82 @@ test('Codex: a result\'s pictures are kept beside it, the message that carried t
   assert.equal(outputs[0].call_id, 'c_0');
   assert.match(outputs[2].output, /characters not kept/, 'this turn\'s older ones shrink');
 });
+
+/* ---------- a turn you stop (D537) ---------- */
+
+/**
+ * The vendor answers the first request in full, and the second with some
+ * words, then nothing until the request is aborted; `stop` is called once
+ * those words are on their way.
+ */
+function stalls(t, match, first, words, stop) {
+  const real = globalThis.fetch;
+  const bodies = [];
+  const enc = new TextEncoder();
+  globalThis.fetch = async (url, init) => {
+    if (!match(String(url))) return real(url, init);
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return first();
+    const body = new ReadableStream({
+      start(c) {
+        c.enqueue(enc.encode(`data: ${JSON.stringify(words)}\n\n`));
+        init.signal?.addEventListener('abort', () => c.error(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+        setTimeout(stop, 40);
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  t.after(() => { globalThis.fetch = real; });
+  return bodies;
+}
+
+async function askStopped(agent, id, ask) {
+  const events = await ask('what do you remember?');
+  await new Promise((r) => setTimeout(r, 60));
+  await agent.ctx.sessions.flush(id);
+  return events;
+}
+
+const stopIn = (box) => () => {
+  const running = box.agent.ctx.turns.list().find((x) => x.sessionId === box.id && !x.finishedAt);
+  if (running) box.agent.ctx.turns.stop(running.id);
+};
+
+test('Codex: a turn stopped in its second request keeps the first request\'s round, as sent (D537)', async (t) => {
+  const codex = codexSignedIn(t);
+  const call = { type: 'function_call', id: 'fc_1', call_id: 'c_1', name: 'list_memory', arguments: '{}' };
+  const box = {};
+  stalls(t, (u) => u.startsWith('https://chatgpt.com'),
+    () => sse([{ type: 'response.output_item.added', item: call }, { type: 'response.output_item.done', item: call }, completed]),
+    { type: 'response.output_text.delta', delta: 'Half an ans' }, stopIn(box));
+  const { agent, id, ask } = await conversation(t, codex, 'gpt-6-luna');
+  Object.assign(box, { agent, id });
+  const events = await askStopped(agent, id, ask);
+  const kept = events.find((e) => e.type === 'kept');
+  assert.ok(kept, 'said before the stream closed');
+  assert.deepEqual(kept.sent[0].content, [{ type: 'tool_use', id: 'c_1', name: 'list_memory', input: {}, arguments: '{}', itemId: 'fc_1' }]);
+  assert.equal(kept.sent[1].content[0].tool_use_id, 'c_1');
+  assert.deepEqual(kept.sent.at(-1), { role: 'assistant', content: [{ type: 'text', text: 'Half an ans' }] });
+  const reply = agent.ctx.sessions.get(id).messages.find((m) => m.role === 'assistant');
+  assert.deepEqual(reply.sent, kept.sent, 'kept with the reply');
+});
+
+test('OpenAI-compatible: the same (D537)', async (t) => {
+  const provider = createOpenAICompatProvider({
+    name: 'oc',
+    apiKey: 'k',
+    config: { baseUrl: 'https://compat.test/v1', model: 'm', models: [{ id: 'm', tools: true }] },
+  });
+  const box = {};
+  stalls(t, (u) => u.startsWith('https://compat.test'),
+    () => sse([chunk({ tool_calls: [{ index: 0, id: 'call_1', function: { name: 'list_memory', arguments: '{}' } }] }), chunk({}, 'tool_calls')]),
+    chunk({ content: 'Half an ans' }), stopIn(box));
+  const { agent, id, ask } = await conversation(t, provider, 'm');
+  Object.assign(box, { agent, id });
+  const events = await askStopped(agent, id, ask);
+  const kept = events.find((e) => e.type === 'kept');
+  assert.ok(kept);
+  assert.deepEqual(kept.sent.map((m) => m.role), ['assistant', 'user', 'assistant']);
+  assert.equal(kept.sent[0].content.find((b) => b.type === 'tool_use').id, 'call_1');
+  assert.deepEqual(kept.sent.at(-1), { role: 'assistant', content: [{ type: 'text', text: 'Half an ans' }] });
+});
