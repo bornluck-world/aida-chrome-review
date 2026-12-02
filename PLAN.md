@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compacted before Send only past 70%, D529 — 2026-12-02
+
+Reported 2026-12-02: a parent compacted on Send well under 70%. A turn that
+ran its own tool loop was measured by every request's prompt added up.
+Fixed: [D529](SUMMARIZE.md#d529). D528 (queue during compaction) still next.
+
 ### Conversation ids in custom headers, D527 — 2026-12-02
 
 Agreed 2026-12-02: an endpoint's custom headers may send

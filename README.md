@@ -604,6 +604,9 @@ next Send compacts it before your message goes, in as many parts as that model
 needs; the Compact button shows `part 2/5` as it goes. If it cannot be
 compacted, your message stays in the box and the reason is shown. Scheduled
 prompts and agent tasks do the same ([D467](SUMMARIZE.md#d467)).
+"Too big" is past 70% of the model's window, measured on the last request the
+previous reply made, not on the sum of every tool round's request: a turn that
+called six tools at 30k each is 30k, not 180k ([D529](SUMMARIZE.md#d529)).
 A text-only message goes to the conversation's queue instead
 ([D490](SUMMARIZE.md#d490)): the box clears at once, the queue row says
 `compacting to fit, then sent`, and the agent compacts and sends it, so

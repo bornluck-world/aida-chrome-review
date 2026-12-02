@@ -8223,6 +8223,19 @@ function restoreHeldMessage(id) {
 }
 
 /**
+ * How full the window was after a kept call (D529), as the agent's
+ * `windowOfCall`: its prompt and reply, or for an entry standing for several
+ * calls (Codex, an endpoint, `agy` run their own tool loop) only the last
+ * one's prompt. `in` there is every call's added up: a six-call turn of 30k
+ * each read as 180k and compacted a conversation at 15% before Send.
+ */
+function callWindow(call) {
+  if (!call || !Number.isFinite(call.in)) return 0;
+  if (Number.isFinite(call.n) && call.n > 1) return Number.isFinite(call.last) ? call.last : 0;
+  return call.in + (Number.isFinite(call.out) ? call.out : 0);
+}
+
+/**
  * Whether the next request would not fit the model it goes to (D467), and
  * what that model holds. Past the auto-compact line of its window — as when
  * a conversation is moved from a 1M-window model to a 200k or 500k one — it
@@ -8241,8 +8254,7 @@ function needsFit() {
   const wire = forWire(tail);
   if (!wire.length) return null;
   const reply = [...tail].reverse().find((m) => m.role === 'assistant' && !m.aside && Array.isArray(m.spend?.calls) && m.spend.calls.length);
-  const last = reply?.spend.calls.at(-1);
-  const measured = last && Number.isFinite(last.in) ? last.in + (last.out ?? 0) : 0;
+  const measured = callWindow(reply?.spend.calls.at(-1));
   const pictures = wire.reduce((n, m) => n + (Array.isArray(m.content) ? m.content.filter((b) => b?.type === 'image').length : 0), 0);
   const chars = wire.reduce((n, m) => n + sentText(m.content).length, 0)
     + (conversationSummary?.length ?? 0) + (systemForTurn()?.length ?? 0) + (input?.value.length ?? 0);

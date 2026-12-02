@@ -524,6 +524,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D525](#d525) | Every `ask_agent` goes through a handover: the parent writes it with `write_handover` (a `.md` in its folder, shown in its turn as a file card), and the child reads it with `read_handover` or has it in its message | 2026-12-02 |
 | [D526](#d526) | A turn that fails on a closed connection is continued on the same model by the panel, three times (2, 5, 10 s), with Stop, before Try again and Continue with [model] | 2026-12-02 |
 | [D527](#d527) | An endpoint's custom headers can send the conversation's ids, as `{{ conversation.<key> }}` (`routerSessionId`, `trajectoryId`, `promptCacheKey`, `id`); a new conversation is made with its `routerSessionId`, the one OpenRouter gets; Renew renews what the headers send | 2026-12-02 |
+| [D529](#d529) | Send compacts first only past 70% of the window: a turn that ran its own tool loop (Codex, an endpoint, agy) is measured by its last request (`last`), not by every request's prompt added up | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29331,3 +29332,44 @@ Checked:
   "none of it reaches a provider", failing before D512. Mutants: 23 of 23
   caught.
 - Not tried against a real gateway.
+
+## D529
+
+**Compacted before Send only past 70%.** 2026-12-02.
+
+Reported: "parent will keep auto compact even the context not 70%", "when i
+Send; need fix only 70% context need to auto compact".
+
+Cause: before a turn, the panel (`needsFit`) and the agent
+(`nextPromptTokens`, for the queue, a schedule, an agent's task and the API)
+take the larger of the text and the previous reply's last kept call, `in +
+out`, and compact past 70% of the window (D467). Codex, an endpoint and
+`agy` run their own tool loop, and keep a turn as one entry standing for `n`
+calls whose `in` is **every call's prompt added up** (D461) — the bill, not
+the window. A parent's turn makes several calls (`list_agents`,
+`write_handover` since D525, `ask_agent`, the answer): six of 30k read as
+180k, past 140k of a 200k window, with the meter, which reads the last
+call's `prompt_tokens`, at about 15%.
+
+- **`last`** on such an entry (`callOf`, spend.js): the last call's prompt,
+  which all three adapters report as `prompt_tokens`. In `CALL_FIELDS`, so
+  a saved line keeps it.
+- **`windowOfCall`** (agent) and **`callWindow`** (panel): one call is `in +
+  out` as before; an entry for several is its `last`; one kept before D529
+  has none and measures nothing (0), so the text decides.
+- Unchanged: the meter and the panel's compaction after a turn
+  (`maybeAutoCompact`), the scheduler's and an agent's (`wantsCompact`),
+  which read the turn's `usage`, already the last call's.
+
+Checked:
+- `send-fit-loop.test.js` (3): `last` kept for a looped entry and not for
+  one call; both measures alike; a parent whose six-call turn summed 181k is
+  not compacted on a 200k model, nor one kept before D529; a last call of
+  150k is, and one call of 150k as before; the Send check and the agent
+  read the same way.
+- `cache-calls.test.js` updated for `last`. Related files (sessions,
+  chat-ui, cache-*, agent-queue, compact-fit, compact-lock, send-fit-ui,
+  chat-spend): passing but for `sessions.test.js` "none of it reaches a
+  provider", failing before D512. Mutants: 10 of 10 caught.
+- Not tried in the panel itself: to see after reloading the extension and
+  restarting the agent.

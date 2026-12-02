@@ -28,7 +28,7 @@ test('one call, read off each dialect the adapters report in', () => {
   // An adapter that ran its own loop: the loop's sums, and how many calls.
   assert.deepEqual(
     callOf({ prompt_tokens: 1100, cache_read_input_tokens: 900, turnPrompt: 2100, turnCompletion: 10, turnCalls: 2, turnCached: 900, turnCacheWrite: 900 }),
-    { in: 2100, read: 900, write: 900, out: 10, n: 2 },
+    { in: 2100, read: 900, write: 900, out: 10, n: 2, last: 1100 },
   );
   assert.equal(callOf(null), null);
   assert.equal(callOf({ contextUsed: 4 }), null, 'no prompt count, no call');

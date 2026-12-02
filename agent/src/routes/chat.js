@@ -33,7 +33,7 @@ import { tellParentTool } from '../chat/tell-parent.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
-import { callOf, MAX_CALLS } from '../chat/spend.js';
+import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
@@ -480,8 +480,8 @@ function withWorkdirOf(ctx, session) {
 export function nextPromptTokens(ctx, session) {
   const tail = liveTail(session).filter((m) => !m.aside);
   const reply = [...tail].reverse().find((m) => m.role === 'assistant' && Array.isArray(m.spend?.calls) && m.spend.calls.length);
-  const last = reply?.spend.calls.at(-1);
-  const measured = last && Number.isFinite(last.in) ? last.in + (last.out ?? 0) : 0;
+  // The last call's own size, not a looped turn's sum of every call (D529).
+  const measured = windowOfCall(reply?.spend.calls.at(-1));
   const memory = session?.id ? memoryParts(ctx, session.id) : { long: '', short: '' };
   const counted = estimateTokens(`${memory.long}\n${memory.short}`) + estimateVolume(wireMessages(session));
   return Math.max(measured, counted);

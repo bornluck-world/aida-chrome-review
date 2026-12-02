@@ -29,6 +29,7 @@ export function callOf(usage) {
     ?? count(usage.prompt_tokens)
     ?? (Number.isFinite(usage.input_tokens) ? count(usage.input_tokens + (read ?? 0) + (write ?? 0)) : undefined);
   if (whole === undefined) return null;
+  const lastPrompt = looped ? count(usage.prompt_tokens) ?? count(usage.input_tokens) : undefined;
   const out = count(looped ? usage.turnCompletion ?? usage.completion_tokens ?? usage.output_tokens : usage.completion_tokens ?? usage.output_tokens);
   return {
     in: whole,
@@ -37,6 +38,10 @@ export function callOf(usage) {
     ...(write1h ? { write1h } : {}),
     ...(out !== undefined ? { out } : {}),
     ...(looped && usage.turnCalls > 1 ? { n: Math.round(usage.turnCalls) } : {}),
+    // The last of those calls' prompt (D529): `in` is all of theirs added up,
+    // which is what was billed and not how full the window is. The adapters
+    // report the last one as `prompt_tokens`.
+    ...(looped && usage.turnCalls > 1 && lastPrompt !== undefined ? { last: lastPrompt } : {}),
   };
 }
 
@@ -44,4 +49,16 @@ export function callOf(usage) {
 export const MAX_CALLS = 200;
 
 /** The fields one kept call may have, each a count. */
-export const CALL_FIELDS = ['in', 'read', 'write', 'write1h', 'out', 'n'];
+export const CALL_FIELDS = ['in', 'read', 'write', 'write1h', 'out', 'n', 'last'];
+
+/**
+ * How full the window was after a kept call (D529): its prompt and reply.
+ * An entry standing for several calls (`n`) counts only its last prompt,
+ * `last`; one kept before D529 has none, and is not a measurement of the
+ * window at all (0), so the text decides.
+ */
+export function windowOfCall(call) {
+  if (!call || !Number.isFinite(call.in)) return 0;
+  if (Number.isFinite(call.n) && call.n > 1) return Number.isFinite(call.last) ? call.last : 0;
+  return call.in + (Number.isFinite(call.out) ? call.out : 0);
+}
