@@ -184,7 +184,7 @@ test("the Subs card: agy is one sign-in, Connect finds it or says where to make 
   assert.equal(readSub('agy', { home }), null, 'Sign out: AIDA forgets agy');
 });
 
-test('Connect opens agy in its own terminal window on Windows, and nowhere else', () => {
+test('Connect opens agy in its own terminal window on Windows and macOS, and nowhere else', () => {
   const calls = [];
   const launch = (file, args, opts) => { calls.push({ file, args, opts }); return { on() {}, unref() {} }; };
   const exe = join(userHome, 'agy-bin', 'agy.exe');
@@ -195,7 +195,13 @@ test('Connect opens agy in its own terminal window on Windows, and nowhere else'
   assert.deepEqual(calls[0].args, ['/c', 'start', '"Sign in to agy"', `"${exe}"`]);
   assert.equal(calls[0].opts.detached, true);
   assert.equal(calls[0].opts.windowsVerbatimArguments, true);
-  assert.equal(openSignInWindow({ config: { agy: { path: exe } }, platform: 'darwin', launch }), false);
+  // macOS (D519): Terminal runs the binary in a window of its own.
+  assert.equal(openSignInWindow({ config: { agy: { path: exe } }, platform: 'darwin', launch }), true);
+  assert.equal(calls[1].file, 'open');
+  assert.deepEqual(calls[1].args, ['-a', 'Terminal', exe]);
+  assert.equal(calls[1].opts.detached, true);
+  assert.equal(openSignInWindow({ config: { agy: { path: exe } }, platform: 'linux', launch }), false);
   assert.equal(openSignInWindow({ config: { agy: { path: FAKE } }, platform: 'win32', launch }), false, 'not for a script');
-  assert.equal(calls.length, 1);
+  assert.equal(openSignInWindow({ config: { agy: { path: FAKE } }, platform: 'darwin', launch }), false, 'not for a script');
+  assert.equal(calls.length, 2);
 });

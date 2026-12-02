@@ -271,6 +271,30 @@ export function subsRoutes(ctx) {
    * process could reach. Connection is not complete until the callback fires;
    * the panel polls `/subs` until `connected` flips.
    */
+  /**
+   * Update a subscription's own program on this PC (D519): `agy update`. Only
+   * a subscription whose program AIDA runs has one; refused while a turn runs
+   * on it, since Windows will not replace a program in use.
+   */
+  router.post('/subs/:id/update', async (req, res) => {
+    const id = req.params.id;
+    const sub = ctx.subs.get(id);
+    if (!sub?.built) return res.status(404).json({ error: 'unknown_subscription', detail: `No subscription "${id}".` });
+    if (typeof sub.auth?.update !== 'function') {
+      return res.status(404).json({ error: 'not_updatable', detail: `${sub.label} has no program on this PC to update.` });
+    }
+    try {
+      const done = await sub.auth.update({ config: ctx.config });
+      log.info('sub_program_updated', { id, before: done.before, after: done.after, updated: done.updated });
+      return res.json(done);
+    } catch (err) {
+      const code = err?.code ?? 'update_failed';
+      const status = code === 'agy_busy' ? 409 : code === 'agy_not_found' ? 404 : code === 'agy_timeout' ? 504 : 502;
+      log.warn('sub_program_update_failed', { id, code });
+      return res.status(status).json({ error: code, detail: err?.message ?? 'Update failed.' });
+    }
+  });
+
   router.post('/subs/:id/login', async (req, res) => {
     const id = req.params.id;
     const sub = ctx.subs.get(id);

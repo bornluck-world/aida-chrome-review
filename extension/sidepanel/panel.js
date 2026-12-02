@@ -21022,6 +21022,37 @@ function drawSubState(sub, state, dot) {
   dot.title = !sub.built || !sub.connected ? 'Not signed in' : (off ? 'Signed in, disabled' : 'Signed in');
 }
 
+/** What Update did (D519): the version before and after, or that it was current. */
+function subUpdateNote(done = {}) {
+  if (done.updated) return `Updated: ${done.before ?? 'unknown'} → ${done.after}`;
+  return `Already up to date${done.after ? ` (${done.after})` : ''}`;
+}
+
+/** The installer line for a program that is not on this PC, with Copy (D519). */
+function subInstallHint(sub) {
+  const row = document.createElement('div');
+  row.className = 'sub-install';
+  const label = document.createElement('span');
+  label.textContent = `Install in ${sub.install.shell ?? 'a terminal'}:`;
+  const code = document.createElement('code');
+  code.textContent = sub.install.command;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'secondary sub-btn sub-install-copy';
+  copy.textContent = 'Copy';
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(sub.install.command);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Copy failed';
+    }
+    setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+  });
+  row.append(label, code, copy);
+  return row;
+}
+
 /** One subscription's collapsible: connect/sign-out, and its models + quota. */
 function subCard(sub, { saved = false, first = null } = {}) {
   const card = document.createElement('details');
@@ -21250,6 +21281,39 @@ function subCard(sub, { saved = false, first = null } = {}) {
     // conversation that has never chosen.
     status.append(refresh);
 
+    // Update (D519): the program a subscription runs on this PC (`agy`),
+    // updated by its own updater. Signed in or not — an `agy` too old to
+    // sign in is one reason to press it.
+    if (sub.updatable) {
+      const update = document.createElement('button');
+      update.type = 'button';
+      update.className = 'secondary sub-btn sub-update';
+      update.textContent = 'Update';
+      update.title = `Update ${sub.version || 'the program'} with its own updater`;
+      update.addEventListener('click', async () => {
+        update.disabled = true;
+        update.textContent = 'Updating…';
+        showError(note, '');
+        note.textContent = '';
+        try {
+          const res = await send(MSG.SUB_UPDATE, { id: sub.id });
+          if (!res.ok) {
+            showError(note, `Could not update: ${explainReply(res)}`);
+            return;
+          }
+          note.textContent = subUpdateNote(res.data);
+          note.dataset.tone = 'ok';
+          const subsRes = await send(MSG.SUBS);
+          const freshSub = subsRes.ok ? subsRes.data?.subs?.find((s) => s.id === sub.id) : null;
+          if (freshSub) drawSubState(freshSub, state, dot);
+        } finally {
+          update.textContent = 'Update';
+          update.disabled = false;
+        }
+      });
+      status.append(update);
+    }
+
     // Refetch: the one way tokens come in from the CLI's own file now — the
     // saved file is the only source otherwise. On a Mac, Claude Code's is its
     // Keychain entry, and `cliFile` names that instead (D492). Then the Refresh above, so the
@@ -21336,6 +21400,9 @@ function subCard(sub, { saved = false, first = null } = {}) {
     subSwapNote = null;
   }
   bodyWrap.append(status, note);
+  // Not installed (D519): Google's installer line for this system, to copy and
+  // run. AIDA never runs it.
+  if (sub.install?.command) bodyWrap.append(subInstallHint(sub));
 
   const detail = document.createElement('div');
   detail.className = 'sub-detail';

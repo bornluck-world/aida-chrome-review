@@ -515,6 +515,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D516](#d516) | Pictures and agy: a message's picture saved in the conversation folder and looked at with `ready_images`; on the Default Image setting `agy` draws with its own `generate_image` and the picture becomes an AIDA download; a new `agy` conversation shows the context it was given; the task form warns when one of a task's model and the chat's is agy | 2026-12-02 |
 | [D517](#d517) | Compacting an agy conversation: `agy` writes the summary in its own conversation, the record is `kagy-<that conversation>`, the next turn starts a new `agy` conversation from the summary, and the old one is shrunk on disk; AIDA writes it from its record when `agy` cannot | 2026-12-02 |
 | [D518](#d518) | What D512–D517 left out: the agy version and a sign-out note on the card, ending `agy` runs a dead agent left, Try again asking `agy` to answer again, and a guide naming AIDA's tools' arguments in the agent's prompt, after live checks found `agy`'s model guessing them | 2026-12-02 |
+| [D519](#d519) | agy on macOS (Connect opens Terminal), Update on the card (`agy update`), and Google's installer line where there is no agy | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -28910,3 +28911,50 @@ Checked:
 - Full agent suite: 2,952 passing. Failing before and still: `sessions.test.js`
   "none of it reaches a provider", `sub-swap.test.js` Swap;
   `scheduler-queue.test.js` passes on its own (load).
+
+## D519
+
+**agy on macOS, Update, and the installer line.** 2026-12-02.
+
+Asked: "agy update, mac support", with Google's installer lines for macOS
+and PowerShell.
+
+- **Connect on macOS** (`openSignInWindow`): not signed in, `agy` opens in
+  Terminal (`open -a Terminal <agy>`) to sign in itself, as `cmd /c start`
+  does on Windows. Linux still says to run `agy` in a terminal. `findAgy`
+  already found `~/.gemini/bin/agy` on a Mac; nothing else was Windows-only.
+- **Update** (`agy/update.js`, `POST /subs/:id/update`, the card's
+  **Update** beside Refresh): `agy update`, Google's own updater (no flags,
+  measured), with the version beside the binary read before and after —
+  "Updated: 1.5.21 → 1.6.0" or "Already up to date". Refused while an `agy`
+  turn holds a run slot (409 `agy_busy`): Windows will not replace a program
+  in use. `agy`'s own words on a failure (502); 404 `not_updatable` for a
+  subscription with no program. `/subs` says `updatable: true` wherever
+  there is an `agy`.
+- **Not installed**: `/subs` adds `install: { shell, command }` beside the
+  note — `irm https://antigravity.google/cli/install.ps1 | iex` in
+  PowerShell on Windows, `curl -fsSL https://antigravity.google/cli/install.sh
+  | bash` in Terminal elsewhere — and the card shows it with **Copy**. AIDA
+  never runs it.
+- **The tests on macOS**: `agy-chat.test.js` compared the run's folder as
+  written, and a Mac names its temp folder `/var/…` to the agent and
+  `/private/var/…` to a process started in it; it compares real paths now.
+
+Checked:
+- `agy-update.test.js` (5): the installer line per system; `updateAgy`
+  before and after, up to date, a failure in `agy`'s words, refused while a
+  run slot is held (nothing run), no `agy`; through the routes, the card
+  `updatable`, Update 200 and the card's new version, a failure 502, busy
+  409, Codex 404 `not_updatable`, no `agy` anywhere — the note, the
+  installer line, no Update, 404; the panel's note and the Copy line.
+  `agy-subs.test.js`: the sign-in window on macOS (`open -a Terminal`), none
+  on Linux or for a script. The fake `agy` answers `agy update`.
+- All agy tests (39) pass on macOS, and the 68 files touching subs, the
+  card and the panel's messages.
+- Live on macOS, the real `agy` 1.5.21 in `~/.gemini/bin`: the card
+  connected and `updatable`, 20 models in 3.3 s, four quota bars in 4.6 s,
+  two turns calling AIDA's `add_memory`, and Compact in `agy`'s own
+  conversation (`kagy-…`, closed). Not tried live: `agy update` itself
+  (it would change the installed `agy`) and the Terminal window (signed in
+  already).
+

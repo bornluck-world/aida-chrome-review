@@ -269,6 +269,11 @@ export async function subRefetch(id) {
   return request(`/subs/${encodeURIComponent(id)}/refetch`, { method: 'POST' });
 }
 
+/** Update a subscription's own program on this PC: `agy update` (D519). */
+export async function subUpdate(id) {
+  return request(`/subs/${encodeURIComponent(id)}/update`, { method: 'POST' });
+}
+
 /** Exchange an account past the first with `#m1`, records and all (D491). */
 export async function subSwap(id) {
   return request(`/subs/${encodeURIComponent(id)}/swap`, { method: 'POST' });

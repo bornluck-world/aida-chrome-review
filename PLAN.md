@@ -16,6 +16,18 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### agy follow-ups, D519–D526 — 2026-12-02
+
+Agreed 2026-12-02 from the user's list: D519 agy on macOS, Update and the
+installer line; D520 `subs · antigravity-agy · <model>` in the picker; D521
+a 4 GB heap where Node's default is lower, set by the start scripts; D522
+Renew and memory with `agy`, checked live; D523 the VC++ runtime and `agy`
+in the pre-installation scripts; D524 a message over 150,000 characters to
+`agy` through a handover file (`agy` cuts one past ~192,000, measured);
+D525 every `ask_agent` through a handover `.md` the parent writes and the
+child reads; D526 a dropped connection continued three times on the same
+model before the model choice. Built: [D519](SUMMARIZE.md#d519).
+
 ### Google Antigravity (agy) as an AIDA model — 2026-12-02
 
 The plan is [docs/agy.md](docs/agy.md), items D512–D517, all agreed. Built:

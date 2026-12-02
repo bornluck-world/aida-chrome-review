@@ -2694,7 +2694,12 @@ numbered within its subscription.
   agent stopped in the middle of an agy turn, the agy it left running is
   ended the next time the agent starts. Try again after a failed agy turn
   asks agy to answer again rather than sending the question twice
-  ([D518](SUMMARIZE.md#d518)).
+  ([D518](SUMMARIZE.md#d518)). On a Mac, Connect opens agy in Terminal to
+  sign in. **Update** on the card runs agy's own updater (`agy update`) and
+  shows the version before and after; it waits until no agy turn is running.
+  With no agy on the PC, the card shows Google's installer line for your
+  system with a Copy button — AIDA does not run it
+  ([D519](SUMMARIZE.md#d519)).
 - **Files.** `#m1` is `.aida/subs/claude.json`, as before. `#m2` is
   `.aida/subs/claude-2.json`, and so on.
 - **Limits.**

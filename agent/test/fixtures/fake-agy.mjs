@@ -7,9 +7,13 @@
 //   { "signedOut": true }        every command says "authentication required"
 //   { "models": [[id, label]] }  what `agy models` lists
 //   { "log": "<path>" }          each run's argv appended, one JSON line each
+//   { "update": { version, fail } } `agy update`: writes that version beside
+//                                this file, or fails with `fail`'s words (D519)
 //
 // Nothing here reaches a network or a real account.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 let state = {};
@@ -34,6 +38,22 @@ if (args[0] === 'models') {
   if (state.signedOut) signedOut();
   process.stdout.write('Fetching available models...\n');
   for (const [id, label] of MODELS) process.stdout.write(`${id}\t${label}\n`);
+  process.exit(0);
+}
+
+// `agy update` (D519): the updater writes the new version beside the binary.
+if (args[0] === 'update') {
+  const asked = state.update ?? {};
+  if (asked.fail) {
+    process.stderr.write(`${asked.fail}\n`);
+    process.exit(1);
+  }
+  if (asked.version) {
+    writeFileSync(join(dirname(fileURLToPath(import.meta.url)), 'agy.version.json'), JSON.stringify({ schemaVersion: 1, version: asked.version }));
+    process.stdout.write(`Updated agy to ${asked.version}.\n`);
+  } else {
+    process.stdout.write('agy is up to date.\n');
+  }
   process.exit(0);
 }
 

@@ -1,6 +1,6 @@
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,6 +39,16 @@ const setState = (s = {}) => { writeFileSync(stateFile, JSON.stringify({ log: lo
 const turns = () => readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((r) => r.turn);
 const SID = 'c-mta0aq10-mzdj';
 const user = (content) => ({ role: 'user', content });
+/**
+ * A folder as the system names it: on macOS the temp folder is `/var/…` to
+ * the agent and `/private/var/…` to a process started in it, and Windows
+ * does not mind case (D519).
+ */
+const samePath = (p) => {
+  let real = p;
+  try { real = realpathSync(p); } catch { /* not there: as given */ }
+  return real.toLowerCase();
+};
 const said = (content) => ({ role: 'assistant', content });
 
 function tempDir(t, prefix = 'aida-agy-') {
@@ -136,7 +146,7 @@ test('the provider: a turn runs agy as the aida agent in the conversation folder
   assert.ok(isUuid(adopted, 4), 'agy\'s id, handed back to be kept');
   const [run1] = turns();
   assert.deepEqual(run1.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', 'aida', '--model', 'gemini-4-hydrogen-low']);
-  assert.equal(run1.cwd.toLowerCase(), workdir.toLowerCase());
+  assert.equal(samePath(run1.cwd), samePath(workdir));
   assert.equal(run1.content, 'hi', 'the message on stdin');
   assert.match(run1.agent, /^---\nname: aida\n[\s\S]*\ntools: \[\]\nmainAgent: true\nsubagent: false\n---\nYou are AIDA\.\n$/);
   assert.deepEqual(run1.plugins, { exclude: ['chemistry', 'firebase'] }, 'the person\'s plugins kept out');
@@ -170,7 +180,7 @@ test('the provider: a turn runs agy as the aida agent in the conversation folder
   await ask([user('ping')], adopted ?? readState(workdir).conversationId, { oneOff: true, system: '' });
   const [ping] = turns();
   assert.ok(!ping.args.includes('--conversation'));
-  assert.equal(ping.cwd.toLowerCase(), join(workdir, '.aida-ping').toLowerCase());
+  assert.equal(samePath(ping.cwd), samePath(join(workdir, '.aida-ping')));
   assert.equal(adopted, null);
   assert.equal(readState(workdir).conversationId !== null, true);
 });

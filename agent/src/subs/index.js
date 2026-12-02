@@ -1,5 +1,6 @@
 import { subStatus, subEffort, subEnabled, subDisconnected, cliCredentialLabel, cliCredentialFound } from './store.js';
 import { findAgy } from '../agy/find.js';
+import { installCommand } from '../agy/update.js';
 import { subsExpanded } from '../panel-state.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount, nextAccount } from './accounts.js';
 import * as antigravityAuth from './antigravity/auth.js';
@@ -160,7 +161,9 @@ export function createSubs(config = {}) {
           ...(!connected && subDisconnected('agy', opts)
             ? { note: 'agy itself is still signed in on this PC; Connect brings it back' }
             : {}),
-          ...(!found ? { note: 'agy is not installed on this PC' } : {}),
+          ...(!found ? { note: 'agy is not installed on this PC', install: installCommand() } : {}),
+          // Update (D519): Google's own updater, wherever there is an `agy`.
+          ...(found ? { updatable: true } : {}),
         };
       }
 

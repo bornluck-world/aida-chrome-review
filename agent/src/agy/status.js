@@ -66,22 +66,27 @@ export async function checkAgy({ config = {}, home, fetchModels = fetchAgyModels
  * `agy` has no sign-in the agent can finish for it: `agy acp --login`, the
  * only headless one, prints Google's link and then waits for the code to be
  * pasted back into it (measured 2026-12-02), and the panel has nowhere to
- * paste one. Its own window does the whole of it. Windows only; elsewhere the
- * card's message says what to run.
+ * paste one. Its own window does the whole of it: `cmd /c start` on Windows,
+ * Terminal on macOS (D519). Elsewhere the card's message says what to run.
  */
 export function openSignInWindow({ config = {}, platform = process.platform, launch = spawn } = {}) {
   const found = findAgy({ config });
-  if (!found || platform !== 'win32' || /\.m?js$/i.test(found.path)) return false;
-  try {
+  if (!found || /\.m?js$/i.test(found.path)) return false;
+  let command;
+  if (platform === 'win32') {
     // `start` takes its first quoted argument as the window's title, so the
     // title is given first and the path, quoted, after it; verbatim, so Node
     // does not escape those quotes into `\"`.
-    const child = launch('cmd.exe', ['/c', 'start', '"Sign in to agy"', `"${found.path}"`], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: false,
-      windowsVerbatimArguments: true,
-    });
+    command = ['cmd.exe', ['/c', 'start', '"Sign in to agy"', `"${found.path}"`], { windowsHide: false, windowsVerbatimArguments: true }];
+  } else if (platform === 'darwin') {
+    // Terminal runs an executable it is handed, in a window of its own.
+    command = ['open', ['-a', 'Terminal', found.path], {}];
+  } else {
+    return false;
+  }
+  const [file, args, extra] = command;
+  try {
+    const child = launch(file, args, { detached: true, stdio: 'ignore', ...extra });
     child.on?.('error', (err) => log.warn('agy_signin_window_failed', { message: err.message }));
     child.unref?.();
     return true;
