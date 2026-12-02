@@ -2304,6 +2304,13 @@ subscription, and it doesn't use up Codex limits.
   $10, GPT-5.6 Sol $5 / $0.50 / $30 now its promotion has ended. A model
   OpenAI has deprecated says when it shuts down in its price's hover
   ([D534](SUMMARIZE.md#d534)).
+- **What a turn cost**: a reply through an OpenAI or Google key says it after
+  its time ("Took 12s · $0.014"), priced call by call from the prompt, the
+  part read from the cache and the reply, at the long-prompt or Fast price
+  when that applied; the hover says how. The line above the composer adds
+  the conversation's total. "~" marks one that is about, where calls were
+  counted together. A subscription, a local model and OpenRouter show none
+  ([D540](SUMMARIZE.md#d540)).
 - **Fast**, per key: every turn through it is sent at the `priority` service
   tier, billed at the platform's higher priority rate. Overview shows the tier
   and who pays.

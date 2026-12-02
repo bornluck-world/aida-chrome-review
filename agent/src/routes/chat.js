@@ -34,6 +34,8 @@ import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
+import { keyVendorOf, turnCost } from '../chat/cost.js';
+import { readKey } from '../providers/api-keys.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
@@ -1670,9 +1672,23 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
               ...(sent && !turn.aside ? { sent } : {}),
             };
             if (finished.sent) sentByDone = true;
-            turn.emit(spend.reported
-              ? { ...finished, spend: { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) } }
-              : finished);
+            if (spend.reported) {
+              const counted = { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) };
+              // What it cost, for a turn through an API key (D540).
+              const vendor = keyVendorOf(provider);
+              let cost = null;
+              if (vendor) {
+                try {
+                  const fast = readKey(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})?.fast === true;
+                  cost = turnCost(counted, { vendor, model: model ?? provider.model, fast });
+                } catch (err) {
+                  log.warn('turn_cost_failed', { id: turn.id, message: err?.message });
+                }
+              }
+              turn.emit({ ...finished, spend: { ...counted, ...(cost ? { cost } : {}) } });
+            } else {
+              turn.emit(finished);
+            }
           }
           continue;
         }

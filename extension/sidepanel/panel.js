@@ -256,6 +256,36 @@ function turnTook(list, index) {
  * - `Not timed` — a transcript written before any of this existed. The turn
  *   finished; nobody was counting.
  */
+/**
+ * What a key's turn cost (D540), as the agent priced it: `$0.0123`, `~` in
+ * front when some calls were counted together. Empty for a turn nobody priced.
+ */
+function costLabel(cost) {
+  if (!cost || !Number.isFinite(cost.usd)) return '';
+  const usd = cost.usd;
+  const said = usd >= 1 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(3) : usd.toFixed(4);
+  return `${cost.approx ? '~' : ''}$${said}`;
+}
+
+/** The hover over a turn's cost (D540): what it was priced at, and from when. */
+function costTitle(cost) {
+  if (!cost || !Number.isFinite(cost.usd)) return '';
+  const who = cost.vendor === 'google' ? 'Google' : cost.vendor === 'openai' ? 'OpenAI' : cost.vendor;
+  const lines = [`This turn cost $${cost.usd.toFixed(6)} at ${who}’s ${cost.tier === 'fast' ? 'Fast' : 'standard'} price for ${cost.model}${cost.read ? `, as read on ${cost.read}` : ''}.`];
+  if (cost.long) lines.push('Its prompt passed the long-prompt line, so it is priced at the long rates.');
+  if (cost.noFastPrice) lines.push('Fast was on, but no Fast price is listed for this model, so it is priced at standard.');
+  if (cost.approx) lines.push('About: some calls were counted together, so the long-prompt line is judged by their average.');
+  if (cost.vendor === 'google' && cost.tier === 'fast') lines.push('Google may run a Fast turn at standard, which costs less.');
+  return lines.join('\n');
+}
+
+/** A reply's "Took …" line with its cost after it (D540), and the hover that explains it. */
+function drawTook(node, ms, ending, spend) {
+  const cost = costLabel(spend?.cost);
+  node.textContent = cost ? `${tookLabel(ms, ending)} · ${cost}` : tookLabel(ms, ending);
+  node.title = costTitle(spend?.cost);
+}
+
 function tookLabel(ms, ending = null) {
   if (ending === 'lost') return 'Never finished';
   const said = duration(ms);
@@ -638,7 +668,26 @@ function conversationSpend(list = messages) {
  */
 function spentTail() {
   const total = conversationSpend();
-  return total ? ` \u00b7 ${total.toLocaleString()} spent` : '';
+  const cost = conversationCost();
+  return `${total ? ` \u00b7 ${total.toLocaleString()} spent` : ''}${cost ? ` \u00b7 ${costLabel(cost)}` : ''}`;
+}
+
+/**
+ * What this conversation's key turns have cost (D540), summed like its tokens
+ * over every turn it has had; null when none was priced. About, when any was.
+ */
+function conversationCost(list = messages) {
+  let usd = 0;
+  let priced = false;
+  let approx = false;
+  for (const m of list) {
+    const cost = m?.spend?.cost;
+    if (!cost || !Number.isFinite(cost.usd)) continue;
+    usd += cost.usd;
+    priced = true;
+    approx ||= cost.approx === true;
+  }
+  return priced ? { usd, ...(approx ? { approx: true } : {}) } : null;
 }
 
 /**
@@ -3296,9 +3345,8 @@ function runTurn({ followId = null } = {}) {
     const t = [...bubbles].reverse().find((b) => b.wrap.isConnected && b.took);
     if (!t) return;
     const recorded = turnIndex !== null && own.messages[turnIndex]?.id === messageId;
-    t.took.textContent = recorded
-      ? tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex))
-      : tookLabel(turnMs, turnEnded);
+    if (recorded) drawTook(t.took, turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex), own.messages[turnIndex]?.spend);
+    else drawTook(t.took, turnMs, turnEnded, turnSpend);
   };
 
   /**
@@ -4280,7 +4328,7 @@ function runTurn({ followId = null } = {}) {
           // `own.messages`, not `messages`: this turn may be finishing into a
           // conversation you have since switched away from, and the module's
           // array is the other one by then.
-          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex));
+          drawTook(t.took, turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex), own.messages[turnIndex]?.spend);
           // Now, not at creation: the reply had no place in `messages` while it
           // was still being written, and Branch needs somewhere to cut.
           markTurn(t.wrap, turnIndex);
@@ -4435,7 +4483,7 @@ function runTurn({ followId = null } = {}) {
         recordTurn();
         const t = target();
         if (t?.took) {
-          t.took.textContent = tookLabel(turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex));
+          drawTook(t.took, turnTook(own.messages, turnIndex), turnEnding(own.messages, turnIndex), own.messages[turnIndex]?.spend);
         }
         break;
       }
@@ -10130,7 +10178,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     t.rounds.textContent = roundsLabel(m.rounds);
     // Derived from the two stamps rather than stored, so a conversation
     // recorded before this existed reports its durations too.
-    t.took.textContent = tookLabel(turnTook(messages, i), turnEnding(messages, i));
+    drawTook(t.took, turnTook(messages, i), turnEnding(messages, i), m.spend);
     // A turn that was cut before it said anything: the commands survived and
     // the words never existed. Said, rather than left as an empty bubble under
     // two tool cards, which reads as a reply that failed to render.

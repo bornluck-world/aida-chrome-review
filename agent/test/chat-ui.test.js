@@ -2069,7 +2069,8 @@ test('the line above the composer counts the send and totals the conversation', 
   // Nothing counted is nothing shown. Zero would be a measurement, and the
   // caller draws the tail only when there is one.
   assert.equal(sum([{ role: 'user' }, { role: 'assistant' }]), 0);
-  assert.match(panelJs, /return total \? ` \\u00b7 \$\{total\.toLocaleString\(\)\} spent` : '';/);
+  // And, after it, what the key turns cost (D540, turn-cost.test.js).
+  assert.match(panelJs, /return `\$\{total \? ` \\u00b7 \$\{total\.toLocaleString\(\)\} spent` : ''\}\$\{cost \? ` \\u00b7 \$\{costLabel\(cost\)\}` : ''\}`;/);
 
   // Summed over the archive rather than over what a turn sends: compaction
   // takes lines off the wire and leaves them on disk, and a total that fell

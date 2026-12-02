@@ -335,6 +335,22 @@ function invalidPatch(body) {
           if (n === undefined) continue;
           if (!Number.isFinite(n) || n < 0) return `message spend ${field} must be a count`;
         }
+        // What a key's turn cost (D540).
+        if (m.spend.cost !== undefined) {
+          const c = m.spend.cost;
+          if (!c || typeof c !== 'object' || Array.isArray(c)) return 'message spend cost must be an object';
+          if (!Number.isFinite(c.usd) || c.usd < 0) return 'message spend cost usd must be an amount';
+          for (const field of ['vendor', 'model', 'read']) {
+            if (c[field] !== undefined && (typeof c[field] !== 'string' || c[field].length > 200)) return `message spend cost ${field} must be text`;
+          }
+          if (c.tier !== undefined && c.tier !== 'standard' && c.tier !== 'fast') return 'message spend cost tier must be standard or fast';
+          for (const field of ['long', 'approx', 'noFastPrice']) {
+            if (c[field] !== undefined && typeof c[field] !== 'boolean') return `message spend cost ${field} must be true or false`;
+          }
+          const known = ['usd', 'vendor', 'model', 'tier', 'read', 'long', 'approx', 'noFastPrice'];
+          const extra = Object.keys(c).find((k) => !known.includes(k));
+          if (extra) return `spend cost field ${extra} is not one AIDA keeps`;
+        }
         // Each call's cache counts (D461), for Overview.
         if (m.spend.calls !== undefined) {
           if (!Array.isArray(m.spend.calls) || m.spend.calls.length > MAX_CALLS) {

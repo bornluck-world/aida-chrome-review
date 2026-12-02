@@ -536,6 +536,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D537](#d537) | A turn you stop keeps the tool rounds that finished, as sent, with its words since the last command, so the next turn still reads the cache from there (cache #4) | 2026-12-02 |
 | [D538](#d538) | The skill installer caps what an archive unpacks to (200 MB, 20,000 files) while unpacking, measures a folder before copying it, and stops reading a download with no length at 25 MB | 2026-12-02 |
 | [D539](#d539) | A Codex or Claude card whose login Refetch copied from the app says it is shared and how to give AIDA its own; AIDA's own sign-in clears it | 2026-12-02 |
+| [D540](#d540) | A reply through an OpenAI or Google key says what it cost, priced call by call (cache reads, writes, the long-prompt and Fast rates), and the composer line sums the conversation's | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29763,3 +29764,46 @@ own login or a signed-out card). `subs-user-agent-source.test.js`'s source
 check loosened, since the new line sits between; the drawn card still
 checks the order. Related files passing (246 tests). Mutants: 10 of 10
 caught.
+
+## D540
+
+**Keys: what a turn cost.** 2026-12-02.
+
+Asked: Phase B's first item, the checklist's "What a turn cost: tokens from a
+reply's usage (input, cached, output) times the key's price at the tier that
+ran, shown on the reply and summed per conversation" (D384). Built after
+Phase A; cache #9 needed no change, so this took D540.
+
+- **Priced by the agent** when the turn's `done` goes out (`chat/cost.js`,
+  `turnCost`), for a `codex-key` (OpenAI) or `gemini-key` (Google)
+  provider. Each kept call (`spend.calls`, D461): the uncached prompt at the
+  input price, cache reads at the cached price, cache writes at the
+  30-minute write price where there is one (else input), the reply at the
+  output price, per 1M tokens. A call past the vendor's long-prompt line
+  (272K OpenAI, 200K Google) at the long rates.
+- **The tier**: Fast when the key has Fast on and the model has a Fast
+  price; otherwise standard, saying so (`noFastPrice`). Google may run a
+  Fast turn at standard, which the hover says.
+- **About** (`approx`): an entry standing for several calls (an adapter's
+  own tool loop) is judged long by its average prompt; fewer calls kept
+  than rounds; or no calls at all, when the totals are priced with no cache
+  split.
+- **None** for an unlisted model, a picture model, a model with no output
+  price, a subscription, a local model, or OpenRouter (whose prices are its
+  own list's; not done yet). A rerouted id is named as the model it bills as.
+- **Stored** as `spend.cost` (`usd`, `vendor`, `model`, `tier`, `read`, and
+  `long`, `approx`, `noFastPrice` when true) on the reply, by the scribe
+  and the panel; `routes/sessions.js` checks each field.
+- **Shown**: the reply's "Took …" line ends with the cost (`$0.0123`, `~` in
+  front when about), its hover says the price, the day it was read and
+  why; the line above the composer adds the conversation's total after the
+  tokens spent.
+
+Checked: `turn-cost.test.js` (each part of a call, two calls on Google,
+long and the line itself, Fast and no Fast price, a loop by its average
+both ways, fewer calls kept, totals only, nothing to price, the vendor
+map; through the agent on done and on the stored reply, none for a
+subscription; a saved cost checked; the panel's label, hover and sum),
+`chat-ui.test.js`'s composer line updated. Related files: 782 of 785
+passed before the one update; the other failure is the known "none of it
+reaches a provider". Mutants: 21 of 21 caught, one after a test was added.
