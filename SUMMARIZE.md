@@ -543,6 +543,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D544](#d544) | Send says Loading… and is off while the first conversation arrives over a slow link, as D482 meant; D482 checked in a headless Chrome | 2026-12-02 |
 | [D545](#d545) | Overview's Refresh reads the conversation's agents again, so Agents shows one attached elsewhere; D470 checked in a headless Chrome | 2026-12-02 |
 | [D546](#d546) | A balloon is written as a sentence whatever it hangs on: on an uppercase heading it came out in capitals; D391 checked in a headless Chrome | 2026-12-02 |
+| [D547](#d547) | Settings → Image's parameter names fit their column whole at 360px; D411 checked in a headless Chrome | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29969,3 +29970,22 @@ nine balloons hovered, at 345px and 700px, light and dark.
 
 Checked: the four headless sheets after the fix, and `api-keys-ui.test.js`
 for the rule (101 tests passing with the other UI files that read `ui.css`).
+
+## D547
+
+**Image settings: the parameter column fits its names.** 2026-12-02.
+
+Found while checking D411 in a headless Chrome: a chat bound to a made-up
+OpenAI key's model, Settings → Image set to the key's `gpt-image-2`, at the
+panel's 360px minimum, light and dark.
+
+- **D411 passed otherwise**: the table was drawn with both families
+  (Gemini; Codex, marked "draws here" and tinted), readable in both
+  themes, and nothing scrolled sideways. At 345px the whole page scrolls
+  by 15px, as the panel means to below its 360px minimum (`body.panel`),
+  not the table.
+- **"Compression" broke mid-word** ("Compressio" / "n"): the first column
+  was 24%, about 70px of text at 360px. It is 27% now, and the name fits.
+
+Checked: the headless run before and after (screenshots), and
+`chat-settings-ui.test.js` for the width (17 tests passing).

@@ -69,7 +69,6 @@ Difficulty, on each point:
   - Antigravity with `resolution: "4K"` and `aspect_ratio: "21:9"`: does its backend honour `imageSize`? Check the saved picture's pixels.
   - The Codex sign-in with `quality: "high"`, `output_format: "webp"` and `output_compression: 70`: accepted, and a WebP back?
   - A Gemini cutout (a logo, a product, a person with hair): how clean the edge is, and whether the green prompt is followed. — D411
-- **easy** · Look at Settings → Image's parameter table in light and dark, at the narrowest panel width: both columns readable, the drawing one marked, nothing scrolling sideways — D411
 - **medium** · A Gemini cutout with a softer edge: key from the border's actual colour rather than fixed #00FF00, or ask for a second, white-background picture and difference-matte the two — D411
 - **easy** · Try D410 live on an OpenAI key: attach a photo and a mask PNG with a transparent hole, ask for something in the hole, and check only that part changed — D410
 - **medium** · A mask for the Codex sign-in: one test call to `/codex/images/edits` with a `mask` (`{ "image_url": "data:…" }`, as `images` takes), and offer `mask_image` there if it is honoured — D410

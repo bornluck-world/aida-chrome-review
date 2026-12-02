@@ -4677,7 +4677,8 @@ html[data-web] header.bar { position: relative; }
   vertical-align: top;
   overflow-wrap: anywhere;
 }
-.image-params-table tr > th:first-child { width: 24%; font-weight: 600; }
+/* Wide enough for its longest name ("Compression") at 360px, unbroken (D547). */
+.image-params-table tr > th:first-child { width: 27%; font-weight: 600; }
 .image-params-table tr:first-child th { font-weight: 650; }
 .image-params-table .is-drawing { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .image-params-who,

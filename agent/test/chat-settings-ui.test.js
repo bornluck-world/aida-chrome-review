@@ -388,3 +388,10 @@ test('Settings → Image gains an OpenRouter column, marked with the model that 
   assert.match(cell('transparent_background').textContent, /native/);
   assert.equal(h.nodes.settingsImageNote.textContent, 'Offered — draws with acme/draw-1 through OpenRouter key Main');
 });
+
+test('the Image table\'s parameter names fit their column whole at the panel\'s 360px (D547)', async () => {
+  // Seen in a headless Chrome: at 24%, "Compression" broke as "Compressio" / "n".
+  const { readFileSync: read } = await import('node:fs');
+  const css = read(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.image-params-table tr > th:first-child \{ width: 27%; font-weight: 600; \}/);
+});
