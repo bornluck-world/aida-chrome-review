@@ -1550,7 +1550,9 @@ test('a failed turn offers to run itself again, and only when that is honest', (
 
   // Offered by both endings a turn can have without a reply: a failure,
   // with Continue beside it (D364), and a dropped connection.
-  assert.match(panelJs, /offerRecovery\(turn\('error', explain\(event\)\)\.wrap, event, \{ provider: turnProvider, model: turnModel \}\)/);
+  // A dropped connection is continued on the same model first (D526).
+  assert.match(panelJs, /const failedOn = \{ provider: turnProvider, model: turnModel \};\n\s+const said = turn\('error', explain\(event\)\)\.wrap;/);
+  assert.match(panelJs, /offerRecovery\(said, event, failedOn\);/);
   assert.match(panelJs, /offerRetry\(turn\('note', 'The connection to the agent dropped/);
 
   // Not `.turn-actions`, which is hidden until its turn is hovered — right for

@@ -206,6 +206,6 @@ test('Continue refused by Apply, or offered a model gone since, sends nothing', 
 });
 
 test('a line Continue sent is drawn as Continue\'s, now and when the conversation is read again', () => {
-  assert.match(source('drawTurns'), /if \(m\.role === 'user' && m\.continued === true\) markContinued\(t\);/);
-  assert.match(panelJs, /\.\.\.\(m\.continued === true \? \{ continued: true \} : \{\}\),\n    \}\);/);
+  assert.match(source('drawTurns'), /if \(m\.role === 'user' && m\.continued === true\) markContinued\(t, \{ auto: m\.autoContinued === true \}\);/);
+  assert.match(panelJs, /\.\.\.\(m\.continued === true \? \{ continued: true \} : \{\}\),\n {6}\.\.\.\(m\.autoContinued === true \? \{ autoContinued: true \} : \{\}\),\n {4}\}\);/);
 });

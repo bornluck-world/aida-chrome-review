@@ -1173,6 +1173,18 @@ without the model that failed.
   sees everything so far, commands and their output included.
 - Not offered when the problem is the panel, the pairing or the agent itself.
 
+**A closed connection is continued on its own first**
+([D526](SUMMARIZE.md#d526)). When a turn fails because the connection to the
+model dropped ("Could not reach the provider."), the panel waits 2 s and
+continues on the **same** model — the question again if nothing was written
+yet, "Continue from where you stopped." if part of a reply was — then 5 s and
+10 s for a second and a third try. The failed turn says "Connection closed ·
+continuing on ‹model› (2 of 3) in 5 s", with **Stop** to end it there. After
+three, or after Stop, you get Try again and Continue with [model] as above. A
+turn that finishes, or a message of your own, ends the count. Limits,
+sign-ins and refusals are not retried this way; they would fail again. Only in
+the conversation on screen: scheduled tasks and agents' turns are not.
+
 ### Pictures
 
 A conversation can make pictures: its model is offered a `generate_image` tool,

@@ -522,6 +522,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D523](#d523) | The pre-installation scripts: the Visual C++ runtime on Windows (for the local llama models), and Google's Antigravity CLI (agy) on Windows and macOS, each only where missing | 2026-12-02 |
 | [D524](#d524) | A message over 150,000 characters goes to agy as a handover `.md` it reads with `read_handover` in 9,000-character parts: agy drops a message past ~192,000 silently, and shows an MCP result only to ~10,000 | 2026-12-02 |
 | [D525](#d525) | Every `ask_agent` goes through a handover: the parent writes it with `write_handover` (a `.md` in its folder, shown in its turn as a file card), and the child reads it with `read_handover` or has it in its message | 2026-12-02 |
+| [D526](#d526) | A turn that fails on a closed connection is continued on the same model by the panel, three times (2, 5, 10 s), with Stop, before Try again and Continue with [model] | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29222,4 +29223,48 @@ Checked:
   card "Handover for #a1 · 1,910 characters"), called `ask_agent` with it,
   the child called `read_handover` once and wrote the note with the
   codename, the date and the build number found only in the file.
+
+## D526
+
+**A closed connection, continued on the same model first.** 2026-12-02.
+
+Asked: "connection close, auto continue 3 tries with same model first, then
+only show model selection".
+
+Before: the agent asks again on its own only while a round has shown
+nothing (D457); a connection that dropped after part of a reply ended the
+turn at once with "Could not reach the provider.", Try again and Continue
+with [model] (D364).
+
+- **Which failures**: `connection_failed` only (`autoContinueWait`). A rate
+  limit, a quota, a sign-in or a refusal would fail the same way again, and
+  still offer the model choice at once.
+- **The chain** (`scheduleAutoContinue`): on the failed turn, "Connection
+  closed · continuing on ‹model› (1 of 3) in 2 s" and **Stop**; after the
+  wait the failed line makes way and the turn goes again on the
+  conversation's own model — the question again when it is the last line,
+  else "Continue from where you stopped." (`CONTINUE_TEXT`), kept as
+  `continued` and `autoContinued` and drawn as Continue's ("Sent
+  automatically on the same model, after the connection closed"). Then 5 s
+  and 10 s. The fourth failure, Stop, or the conversation no longer on
+  screen when the wait ends → Try again and Continue with [model], as any
+  failure.
+- **The count** is the conversation's and ends with a turn that finishes
+  (`done`) or a message you send, so each new drop gets three again.
+- Only the conversation on screen: a scheduled task's or an agent's turn
+  runs with no panel and is not continued.
+
+Checked:
+- `auto-continue-ui.test.js` (5), the panel's functions on a stand-in page
+  with manual timers: only `connection_failed`, the waits and the line;
+  asked again with no reply, the count kept; the continue line, marked, with
+  part of a reply; Stop and a conversation left both offer the choice and
+  run nothing; the error branch, `done` and Send wired, and three tries
+  then the choice.
+- `chat-ui.test.js` and `continue-ui.test.js` updated for the new branch
+  and the kept flag. The 94 files reading `panel.js`: 1,435 passing; the one
+  failing, `sessions.test.js` "none of it reaches a provider", failed before
+  D512. Mutants: 10 of 10 caught.
+- Not tried in the panel itself: a dropped connection is hard to cause on
+  demand; to see after a reload of the extension.
 

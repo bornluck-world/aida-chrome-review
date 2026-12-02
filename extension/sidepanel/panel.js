@@ -3012,6 +3012,8 @@ async function ask(text) {
    *
    * Busy from here, so a second Send cannot land in the gap.
    */
+  // Your own message ends a chain of continues waiting to run (D526).
+  endAutoContinue();
   setBusy(true);
   runTurn();
 }
@@ -4234,6 +4236,8 @@ function runTurn({ followId = null } = {}) {
       }
 
       case 'done': {
+        // A turn that finished ends a chain of continues (D526).
+        if (autoContinue?.sessionId === own.session?.id) endAutoContinue();
         // Before `recordTurn`, which is the next line: the message is
         // composed there, and a field set after it lands on the previous
         // version of a record that is rewritten in place.
@@ -4372,7 +4376,21 @@ function runTurn({ followId = null } = {}) {
         // What it managed before the error is still what it did. The last
         // round already wrote itself down; this keeps anything said since.
         recordTurn();
-        offerRecovery(turn('error', explain(event)).wrap, event, { provider: turnProvider, model: turnModel });
+        {
+          const failedOn = { provider: turnProvider, model: turnModel };
+          const said = turn('error', explain(event)).wrap;
+          // A dropped connection: the same model again, up to three times,
+          // before the model choice (D526).
+          const sessionId = own.session?.id ?? null;
+          const tries = autoContinueTries(sessionId);
+          const waitMs = sessionId && sessionId === session?.id ? autoContinueWait(event?.code, tries) : null;
+          if (waitMs !== null) {
+            scheduleAutoContinue(said, event, failedOn, { sessionId, attempt: tries + 1, waitMs });
+          } else {
+            if (autoContinue?.sessionId === sessionId) endAutoContinue();
+            offerRecovery(said, event, failedOn);
+          }
+        }
         finish();
         break;
       }
@@ -4616,6 +4634,95 @@ const NOT_THE_MODEL = new Set(['not_paired', 'agent_unreachable', 'extension_sta
 const CONTINUE_TEXT = 'Continue from where you stopped.';
 
 /**
+ * A dropped connection is continued on the same model before anything is
+ * asked of you (D526): up to three times, after these waits, then the usual
+ * Try again and Continue with [model]. Only `connection_failed`: a limit, a
+ * sign-in or a refusal would fail the same way again.
+ */
+const AUTO_CONTINUE_WAITS_MS = [2_000, 5_000, 10_000];
+
+/** The chain in progress: `{ sessionId, tries, timer, row }`, or null. */
+let autoContinue = null;
+
+/** How long to wait before try `tries + 1`, or null when this failure is not continued. */
+function autoContinueWait(code, tries) {
+  if (code !== 'connection_failed') return null;
+  return Number.isInteger(tries) && tries >= 0 && tries < AUTO_CONTINUE_WAITS_MS.length ? AUTO_CONTINUE_WAITS_MS[tries] : null;
+}
+
+/** The line on the failed turn while it waits to continue. */
+function autoContinueText(model, attempt, ms) {
+  return `Connection closed · continuing on ${model || 'the same model'} (${attempt} of ${AUTO_CONTINUE_WAITS_MS.length}) in ${Math.round(ms / 1000)} s`;
+}
+
+/** Tries spent in this conversation's chain so far. */
+const autoContinueTries = (sessionId) => (autoContinue && autoContinue.sessionId === sessionId ? autoContinue.tries : 0);
+
+/** End the chain: its timer, its line, and its count. */
+function endAutoContinue() {
+  if (!autoContinue) return;
+  clearTimeout(autoContinue.timer);
+  autoContinue.row?.remove();
+  autoContinue = null;
+}
+
+/**
+ * Wait, then continue the failed turn on the same model (D526). The line
+ * says which try it is and has Stop, which ends the chain and offers what a
+ * failure always offers.
+ */
+function scheduleAutoContinue(wrap, event, failed, { sessionId, attempt, waitMs }) {
+  if (autoContinue) clearTimeout(autoContinue.timer);
+  const row = document.createElement('div');
+  row.className = 'turn-retry turn-auto-continue';
+  const label = document.createElement('span');
+  label.className = 'turn-auto-label';
+  label.textContent = autoContinueText(failed.model, attempt, waitMs);
+  const stop = document.createElement('button');
+  stop.type = 'button';
+  stop.className = 'linky';
+  stop.textContent = 'Stop';
+  stop.title = 'Do not continue automatically';
+  stop.addEventListener('click', () => {
+    endAutoContinue();
+    offerRecovery(wrap, event, failed);
+  });
+  row.append(label, stop);
+  wrap.append(row);
+  const timer = setTimeout(() => {
+    const chain = autoContinue;
+    if (!chain || chain.timer !== timer) return;
+    chain.row?.remove();
+    chain.row = null;
+    // Not on screen any more, or something else began: ask, as any failure does.
+    if (turnInFlight || session?.id !== sessionId) {
+      autoContinue = null;
+      offerRecovery(wrap, event, failed);
+      return;
+    }
+    wrap.remove();
+    continueSameModel();
+  }, waitMs);
+  autoContinue = { sessionId, tries: attempt, timer, row };
+}
+
+/** Ask again on the conversation's own model, or carry on from a half-written reply (D526). */
+function continueSameModel() {
+  if (messages.at(-1)?.role === 'user') {
+    setBusy(true);
+    runTurn();
+    return;
+  }
+  messages.push({ id: newId('m'), role: 'user', content: CONTINUE_TEXT, at: Date.now(), continued: true, autoContinued: true });
+  const drawn = turn('user', CONTINUE_TEXT, '', messages.length - 1, messages.at(-1).at);
+  markContinued(drawn, { auto: true });
+  pendingAsk = { id: messages.at(-1).id, wrap: drawn.wrap, text: '', images: [] };
+  syncChatBar();
+  setBusy(true);
+  runTurn();
+}
+
+/**
  * What to do about a failed turn (D364): **Try again**, as before, when no
  * reply was written yet; and **Continue with [model]**, on any failure that
  * came from the model's side — a limit reached, a sign-in expired, the
@@ -4740,12 +4847,14 @@ function markMadeUp(t, rounds) {
   }
 }
 
-function markContinued(t) {
+function markContinued(t, { auto = false } = {}) {
   const label = t?.wrap?.querySelector('.who > span');
   if (!label) return;
   t.wrap.classList.add('is-continued');
   label.textContent = 'Continue';
-  label.title = 'Sent by Continue with another model, after a failed turn';
+  label.title = auto
+    ? 'Sent automatically on the same model, after the connection closed'
+    : 'Sent by Continue with another model, after a failed turn';
 }
 
 function explain(event) {
@@ -9181,8 +9290,10 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       // A scheduled ping's or command's line (D394). Kept for the same reason:
       // dropped, a save would put it back in what the model is sent.
       ...(m.aside === 'ping' || m.aside === 'command' ? { aside: m.aside } : {}),
-      // Sent by Continue after a failed turn (D364), drawn as Continue's.
+      // Sent by Continue after a failed turn (D364), drawn as Continue's;
+      // and by itself after a dropped connection (D526).
       ...(m.continued === true ? { continued: true } : {}),
+      ...(m.autoContinued === true ? { autoContinued: true } : {}),
     });
   }
   // Short-term memory travels with the conversation: a session compacted last
@@ -9963,7 +10074,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     if (m.role === 'assistant' && m.madeUp) markMadeUp(t, m.madeUp);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
     if (m.role === 'user' && m.answer?.sessionId) answeredBy(t, m.answer);
-    if (m.role === 'user' && m.continued === true) markContinued(t);
+    if (m.role === 'user' && m.continued === true) markContinued(t, { auto: m.autoContinued === true });
     const commandLine = userCommandLine(m);
     if (commandLine) markRerunLine(t, commandLine);
     // Shown, not sent (D394); its result can be put in the draft.
