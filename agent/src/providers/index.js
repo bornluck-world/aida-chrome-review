@@ -331,6 +331,8 @@ export function createRegistry(config) {
           ...(typeof p.connected === 'boolean' ? { connected: p.connected } : {}),
           // OpenRouter, by its key or an endpoint's address: what Renew renews (D501).
           ...(p.isOpenRouter === true ? { openRouter: true } : {}),
+          // The conversation ids its custom headers send (D527): Renew renews these too.
+          ...(p.headerKeys?.length ? { headerKeys: p.headerKeys } : {}),
           // Whether a key is set and where it came from. Never the key.
           ...(p.type === 'openai-compat' || p.type === 'anthropic'
             ? { key: keySource(p.name, p.type) }

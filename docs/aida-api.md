@@ -300,6 +300,13 @@ moves to `agy` from another model sends it the conversation so far; past
 150,000 characters that goes as a file `agy` reads in parts (D524), which
 can add about a minute to that one turn.
 
+### Conversation ids in an endpoint's headers
+
+An endpoint whose custom headers hold `{{ conversation.<key> }}` (D527)
+sends that conversation's id on an API turn too, as it does from the panel:
+`routerSessionId`, `trajectoryId`, `promptCacheKey` or `id` (the `chatId` in
+the path). Nothing in the request sets them.
+
 ---
 
 ## 6. Examples

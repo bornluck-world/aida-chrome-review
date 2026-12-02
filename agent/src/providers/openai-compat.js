@@ -14,6 +14,7 @@ import { parseSSE } from './sse.js';
 import { compactOpenAiTools } from '../chat/compact-tools.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { isRoundLine, chatMessagesOf, roundsFromChat, withRounds } from './openai-rounds.js';
+import { headersFor, headerKeysOf } from './header-ids.js';
 
 /**
  * From here on the panel says which round it is on, so a long agentic run is
@@ -164,13 +165,15 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    *
    * What is still raised is a request that never became a response at all.
    */
-  async function call(body, signal) {
+  async function call(body, signal, ids = null) {
     const headers = { 'content-type': 'application/json' };
     if (apiKey) headers.authorization = `Bearer ${apiKey}`;
     // Stated headers last, by their lower-cased name, so one replaces ours
     // rather than being sent beside it: `Authorization` and `authorization`
     // in one object reach the wire as one header joined with a comma (D377).
-    for (const [name, value] of Object.entries(config.headers ?? {})) headers[name.toLowerCase()] = value;
+    // `{{ conversation.<key> }}` in one is this conversation's id, and with
+    // no conversation that header is not sent (D527).
+    for (const [name, value] of Object.entries(headersFor(config.headers, ids))) headers[name.toLowerCase()] = value;
 
     try {
       return await fetch(`${baseUrl}/chat/completions`, {
@@ -228,12 +231,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * a key that will never be accepted costs 2.4 seconds of ceremony instead of
    * forty-five, and there is still only one rule.
    */
-  async function* callWithBackoff(body, signal) {
+  async function* callWithBackoff(body, signal, ids = null) {
     for (let attempt = 0; ; attempt += 1) {
       let res = null;
       let broke = null;
       try {
-        res = await call(body, signal);
+        res = await call(body, signal, ids);
         if (res.ok) return res;
       } catch (err) {
         // `aborted` is the user, and a missing base URL will not improve by
@@ -337,7 +340,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * Yields display events as they arrive and returns what the caller needs to
    * decide whether another round is owed.
    */
-  async function* round(body, signal, collected) {
+  async function* round(body, signal, collected, ids = null) {
     /*
      * Asked again after a failure inside the stream (D457) — an error chunk,
      * a page that is not a stream, an empty stream, a connection that broke —
@@ -348,7 +351,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     for (let streamTry = 0; ; streamTry += 1) {
       let spoke = false;
       try {
-        for await (const event of ask(body, signal, collected)) {
+        for await (const event of ask(body, signal, collected, ids)) {
           if (event.type === 'text' || event.type === 'thinking') spoke = true;
           yield event;
         }
@@ -379,8 +382,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
   }
 
   /** One ask of a round, consumed to the end. */
-  async function* ask(body, signal, collected) {
-    const res = yield* callWithBackoff(body, signal);
+  async function* ask(body, signal, collected, ids = null) {
+    const res = yield* callWithBackoff(body, signal, ids);
 
     /*
      * A 200 is not proof of an answer.
@@ -685,7 +688,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
    * used — so the label and the wire agreed with each other and neither
    * agreed with the picker.
    */
-  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null, routerSessionId = null }) {
+  async function* stream({ messages, system, maxTokens, signal, tools, toolChoice, executeTool, effort = null, model: reqModel = null, sessionId = null, routerSessionId = null, conversationIds = null }) {
     // Sending the tools and running them are separate decisions — the same
     // split as codex.js. A caller with no executor owns its tools itself.
     const sendTools = Boolean(tools?.length);
@@ -776,6 +779,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
         },
         signal,
         collected,
+        // For a custom header's `{{ conversation.<key> }}` (D527).
+        conversationIds,
       );
       bank(collected.usage);
 
@@ -944,6 +949,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
     // Whether this is OpenRouter (D274), which sends `session_id`: what Renew
     // renews for it (D501).
     isOpenRouter,
+    // The conversation ids its custom headers send (D527): Renew renews these too.
+    headerKeys: headerKeysOf(config.headers),
     // A getter, not a snapshot: `setModel` changes what this provider talks
     // to, and a plain property would have frozen the value taken at startup —
     // leaving `/providers` reporting the old model forever after a switch.

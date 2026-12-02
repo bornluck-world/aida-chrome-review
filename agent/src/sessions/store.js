@@ -5,7 +5,7 @@ import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
 import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
-import { conversationKeys, freshKey, isUuid } from './keys.js';
+import { conversationKeys, newConversationKeys, freshKey, isUuid } from './keys.js';
 import {
   CORE_ID, SUMMARY_ID, SHORT_LINE_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
@@ -151,9 +151,10 @@ function emptySession(id, now) {
      * Codex's `prompt_cache_key`, a UUIDv7 made from this id (D283), and
      * Antigravity's `labels.trajectory_id`, a UUIDv4 (D284). The agent's to
      * write: a patch never sets them, so a branch, which copies lines into a
-     * new conversation, gets its own rather than its source's.
+     * new conversation, gets its own rather than its source's. And
+     * OpenRouter's `session_id`, `routerSessionId` (D527), likewise.
      */
-    ...conversationKeys(id, now),
+    ...newConversationKeys(id, now),
     /** The transcript's timecode: a new one on every write that changed what was said (D233). */
     at: nextStamp(),
     /** The settings' timecode: a new one on every rename or model pick (D233). */

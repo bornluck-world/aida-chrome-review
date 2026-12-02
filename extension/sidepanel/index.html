@@ -320,7 +320,7 @@
         </label>
         <label>Custom headers
           <textarea id="endpointHeaders" class="endpoint-headers" rows="3" spellcheck="false" placeholder='Optional JSON, e.g. {"X-Tenant": "acme"}'></textarea>
-          <span class="endpoint-id">Added to every request. One named like AIDA's own (Authorization, Content-Type) replaces it.</span>
+          <span class="endpoint-id">Added to every request. One named like AIDA's own (Authorization, Content-Type) replaces it. <code>{{ conversation.&lt;key&gt; }}</code> in a value sends this conversation's id: routerSessionId (the one OpenRouter gets), trajectoryId, promptCacheKey or id.</span>
         </label>
         <div class="endpoint-pair">
           <label>Max tokens

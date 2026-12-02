@@ -18,7 +18,7 @@ import { rerunCommand, RerunError } from '../chat/rerun.js';
 import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
-import { renewableFor } from '../sessions/keys.js';
+import { renewableAllFor } from '../sessions/keys.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -724,8 +724,9 @@ export function sessionRoutes(ctx) {
   /**
    * Renew (D500): a new upstream id for this conversation, chosen by the type
    * of the provider named — `trajectoryId` for Antigravity, `promptCacheKey`
-   * for Codex and an OpenAI key, `routerSessionId` for OpenRouter (D501). One
-   * whose provider sends none is refused, saying so.
+   * for Codex and an OpenAI key, `routerSessionId` for OpenRouter (D501),
+   * and every id the provider's custom headers send (D527). One whose
+   * provider sends none is refused, saying so.
    */
   router.post('/sessions/:id/renew', async (req, res) => {
     if (!isSessionId(req.params.id)) {
@@ -741,15 +742,18 @@ export function sessionRoutes(ctx) {
     } catch {
       return res.status(400).json({ error: 'unknown_provider', detail: `No provider named "${name}".` });
     }
-    const field = renewableFor(provider);
-    if (!field) {
+    // The one its type sends, and each its custom headers send (D527).
+    const fields = renewableAllFor(provider);
+    if (!fields.length) {
       return res.status(409).json({ error: 'not_renewable', detail: `${name} sends no conversation id, so there is nothing to renew.` });
     }
-    const session = ctx.sessions.renewKey(req.params.id, field);
+    let session = null;
+    for (const field of fields) session = ctx.sessions.renewKey(req.params.id, field);
     if (!session) return res.status(404).json({ error: 'not_found', detail: 'No conversation by that id.' });
     await ctx.sessions.flush(session.id);
-    log.info('session_key_renewed', { sessionId: session.id, provider: name, field });
-    return res.json({ renewed: field, value: session[field] });
+    log.info('session_key_renewed', { sessionId: session.id, provider: name, field: fields.join(',') });
+    // `renewed` and `value` name the first, as before D527; `fields` names them all.
+    return res.json({ renewed: fields[0], value: session[fields[0]], fields });
   });
 
   router.post('/sessions/:id/rerun', (req, res) => {

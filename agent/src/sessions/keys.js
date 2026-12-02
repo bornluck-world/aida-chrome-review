@@ -65,6 +65,17 @@ export function trajectoryIdFor(id) {
   return stamp(bytesFor(id, 'trajectory'), 4);
 }
 
+/**
+ * OpenRouter's `session_id` (D501), made from the id like the two above, for
+ * a conversation made from D527 on: sent from its first turn, and the same
+ * value a custom header's `{{ conversation.routerSessionId }}` sends. One made
+ * before has none until Renew, and sends its id.
+ */
+export function routerSessionIdFor(id) {
+  if (typeof id !== 'string' || !id) return null;
+  return stamp(bytesFor(id, 'router-session'), 4);
+}
+
 /** Whether a stored value is a UUID of this version. */
 export function isUuid(value, version) {
   return typeof value === 'string' && UUID.exec(value)?.[1] === String(version);
@@ -102,6 +113,42 @@ export function renewableFor(provider) {
 }
 
 /**
+ * Every id Renew draws for this provider (D527): the one its type sends, as
+ * `renewableFor`, and each a custom header of its names with
+ * `{{ conversation.<key> }}`. Never `id`, which is the conversation itself.
+ */
+export function renewableAllFor(provider) {
+  const all = new Set();
+  const own = renewableFor(provider);
+  if (own) all.add(own);
+  for (const key of provider?.headerKeys ?? []) if (RENEWABLE_HEADER_KEYS.has(key)) all.add(key);
+  return [...all];
+}
+
+/**
+ * The conversation's ids a custom header can send (D527), as
+ * `{{ conversation.<key> }}`. Only these: the record also holds the title,
+ * the instruction and what was said, none of which belongs in a header.
+ */
+export const HEADER_KEYS = Object.freeze(['id', 'routerSessionId', 'trajectoryId', 'promptCacheKey']);
+const RENEWABLE_HEADER_KEYS = new Set(['routerSessionId', 'trajectoryId', 'promptCacheKey']);
+
+/**
+ * What each `{{ conversation.<key> }}` is for this conversation, or null with
+ * none. `routerSessionId` is the one OpenRouter sends: its own, else the id.
+ */
+export function conversationIdsOf(session) {
+  if (!session || typeof session.id !== 'string' || !session.id) return null;
+  const text = (v) => (typeof v === 'string' && v ? v : null);
+  return {
+    id: session.id,
+    routerSessionId: text(session.routerSessionId) ?? session.id,
+    trajectoryId: text(session.trajectoryId),
+    promptCacheKey: text(session.promptCacheKey),
+  };
+}
+
+/**
  * A new id for `field`, drawn rather than derived (D500): what Renew stores.
  * The same shape as the derived one — a UUIDv4 trajectory, a UUIDv7 cache
  * key stamped now — so `ensureKeys` keeps it.
@@ -121,4 +168,13 @@ export function freshKey(field, now = Date.now()) {
 /** What a record carries, for a conversation with this id. */
 export function conversationKeys(id, createdAt = null) {
   return { promptCacheKey: promptCacheKeyFor(id, createdAt), trajectoryId: trajectoryIdFor(id) };
+}
+
+/**
+ * What a new conversation is made with (D527): the two above and its
+ * `routerSessionId`. Not `ensureKeys`'s: one made before keeps sending its id
+ * to OpenRouter, the `session_id` OpenRouter has always had for it.
+ */
+export function newConversationKeys(id, createdAt = null) {
+  return { ...conversationKeys(id, createdAt), routerSessionId: routerSessionIdFor(id) };
 }

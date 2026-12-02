@@ -1512,8 +1512,9 @@ every turn, long-term first:
   id upstream: a new trajectory on Antigravity, a new prompt cache key on
   Codex or an OpenAI key (the next turn then pays full price for its input
   once), a new session id on OpenRouter, by its key or an API endpoint at
-  openrouter.ai ([D501](SUMMARIZE.md#d501)). Greyed out for a model whose
-  provider sends none ([D500](SUMMARIZE.md#d500)).
+  openrouter.ai ([D501](SUMMARIZE.md#d501)), and new ids for those an
+  endpoint's custom headers send ([D527](SUMMARIZE.md#d527)). Greyed out for a
+  model whose provider sends none ([D500](SUMMARIZE.md#d500)).
 
 ### Chat Settings
 
@@ -2172,6 +2173,16 @@ in `.aida/endpoints.json` and the key in `.aida/keys/<id>`, never in
   the other connection headers are refused. Values have to be printable ASCII
   on one line; at most 20 headers and 8 KB. They are stored beside the URL and
   shown in the edit form, but `/providers` and the logs only say how many.
+- **The conversation's ids in a header** ([D527](SUMMARIZE.md#d527)). A value
+  may hold `{{ conversation.<key> }}`, for example
+  `{"X-Session-Id": "{{ conversation.routerSessionId }}"}`. The keys are
+  `routerSessionId` (the session id OpenRouter gets: made for every new
+  conversation, and the conversation's id for one made before), `trajectoryId`,
+  `promptCacheKey` and `id` (the conversation's own). It is filled in on every
+  request of the conversation, compactions included; with no conversation
+  (Test, a gateway call) that header is not sent. Any other key is refused on
+  Save. **Renew** gives the conversation new ones of those its headers send,
+  `id` aside, and the endpoint's row says "sends conversation ids".
 
 ### API keys (Model → Keys)
 

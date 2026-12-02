@@ -7780,9 +7780,10 @@ function endpointRow(name, item) {
   row.className = 'weights-row endpoint-row';
   const state = document.createElement('span');
   state.className = 'weights-state';
-  // How many custom headers it sends, never which (D377).
+  // How many custom headers it sends, never which (D377), and whether they carry the conversation's ids (D527).
   const headers = item.endpoint.headers ? `${item.endpoint.headers} custom header${item.endpoint.headers === 1 ? '' : 's'}` : null;
-  state.textContent = ['Endpoint', item.endpoint.host, headers].filter(Boolean).join(' · ');
+  const ids = item.headerKeys?.length ? 'sends conversation ids' : null;
+  state.textContent = ['Endpoint', item.endpoint.host, headers, ids].filter(Boolean).join(' · ');
 
   const button = document.createElement('button');
   button.type = 'button';
@@ -11641,21 +11642,33 @@ const RENEW_WORDS = {
 };
 let renewing = false;
 
-function renewField() {
+/** The ids Renew draws for the chosen provider: its type's, and each its custom headers send (D527). */
+function renewFields() {
   const item = providerCache.find((p) => p.name === selectedProvider);
-  if (Object.hasOwn(RENEWED_BY_TYPE, item?.type ?? '')) return RENEWED_BY_TYPE[item.type];
-  return item?.openRouter === true ? 'routerSessionId' : null;
+  const fields = new Set();
+  if (Object.hasOwn(RENEWED_BY_TYPE, item?.type ?? '')) fields.add(RENEWED_BY_TYPE[item.type]);
+  else if (item?.openRouter === true) fields.add('routerSessionId');
+  for (const key of item?.headerKeys ?? []) if (Object.hasOwn(RENEW_WORDS, key)) fields.add(key);
+  return [...fields];
+}
+
+const renewField = () => renewFields()[0] ?? null;
+
+/** What Renew does here: its type's sentence, or the ids its custom headers send. */
+function renewWords(fields) {
+  if (fields.length === 1 && !providerCache.find((p) => p.name === selectedProvider)?.headerKeys?.length) return RENEW_WORDS[fields[0]];
+  return `Give this conversation a new ${fields.join(', ')}: sent from the next turn, in its custom headers${fields.length > 1 ? ' and wherever else they go' : ''}.`;
 }
 
 function syncRenew() {
   const button = el('sessionRenew');
   if (!button) return;
-  const field = renewField();
-  button.disabled = renewing || !session || !field;
+  const fields = renewFields();
+  button.disabled = renewing || !session || !fields.length;
   button.title = !session ? ''
     : !selectedProvider ? 'Pick a model first: Renew gives a new id to the one its provider sends.'
-      : !field ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id), Codex or an OpenAI key (a new prompt cache key), and OpenRouter (a new session id).`
-        : RENEW_WORDS[field];
+      : !fields.length ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id), Codex or an OpenAI key (a new prompt cache key), OpenRouter (a new session id), and an endpoint whose custom headers send one.`
+        : renewWords(fields);
 }
 
 el('sessionRenew')?.addEventListener('click', async () => {

@@ -16,6 +16,17 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Conversation ids in custom headers, D527 — 2026-12-02
+
+Agreed 2026-12-02: an endpoint's custom headers may send
+`{{ conversation.<key> }}` — `routerSessionId`, `trajectoryId`,
+`promptCacheKey`, `id` — and a new conversation is made with its
+`routerSessionId`, which OpenRouter's `session_id` sends too. Built:
+[D527](SUMMARIZE.md#d527). Next, agreed: D528, messages queued during a
+compaction (yours and a parent's), and a parent's `ask_agent` waiting in
+the child's line instead of `busy`, with a guard against waiting in a
+circle.
+
 ### agy follow-ups, D519–D526 — 2026-12-02
 
 Agreed 2026-12-02 from the user's list: D519 agy on macOS, Update and the

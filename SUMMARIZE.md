@@ -523,6 +523,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D524](#d524) | A message over 150,000 characters goes to agy as a handover `.md` it reads with `read_handover` in 9,000-character parts: agy drops a message past ~192,000 silently, and shows an MCP result only to ~10,000 | 2026-12-02 |
 | [D525](#d525) | Every `ask_agent` goes through a handover: the parent writes it with `write_handover` (a `.md` in its folder, shown in its turn as a file card), and the child reads it with `read_handover` or has it in its message | 2026-12-02 |
 | [D526](#d526) | A turn that fails on a closed connection is continued on the same model by the panel, three times (2, 5, 10 s), with Stop, before Try again and Continue with [model] | 2026-12-02 |
+| [D527](#d527) | An endpoint's custom headers can send the conversation's ids, as `{{ conversation.<key> }}` (`routerSessionId`, `trajectoryId`, `promptCacheKey`, `id`); a new conversation is made with its `routerSessionId`, the one OpenRouter gets; Renew renews what the headers send | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29268,3 +29269,65 @@ Checked:
 - Not tried in the panel itself: a dropped connection is hard to cause on
   demand; to see after a reload of the extension.
 
+## D527
+
+**Custom headers carry the conversation's ids.** 2026-12-02.
+
+Asked: "for models -> api header, need to map a custom header X-Session-Id
+to conversation id (optional); it can be using generator to map", then
+`"X-Session-Id": "{{ conversation.routerSessionId }}"`, "when New, openrouter
+also using this routerSessionId", and "it also can support trajectoryId /
+promptCacheKey as long as {{ conversation.<key> }} for placeholder".
+
+Before: an endpoint's custom headers (D377) were fixed text. The
+conversation's ids went only where a vendor reads them: `prompt_cache_key`
+(D283), `labels.trajectory_id` (D284), OpenRouter's `session_id` — the
+conversation's id until Renew gave it a `routerSessionId` (D501).
+
+- **The placeholder**: `{{ conversation.<key> }}` in a header's value,
+  spaces inside the braces optional, alone or inside other text. The keys
+  are `HEADER_KEYS` (keys.js): `routerSessionId`, `trajectoryId`,
+  `promptCacheKey`, `id`. Anything else in braces is refused on Save
+  (`parseHeaders`): the record also holds the title, the instruction and
+  what was said, and none of that belongs in a header.
+- **Filled per request** (`headersFor`, header-ids.js) from
+  `conversationIdsOf(session)`, in `call()` of openai-compat, so every
+  round of a turn's tool loop, a fallback onto the endpoint and the
+  conversation's compactions carry it. A request for no conversation (Test,
+  a gateway call naming none) leaves such a header out: never empty, never
+  the braces. One whose id is missing or not printable is left out too.
+- **`routerSessionId` from New**: `newConversationKeys` makes a new
+  conversation with a UUIDv4 from its id under its own label
+  (`routerSessionIdFor`), like the trajectory and the cache key, so the
+  same on every device and new for a branch. OpenRouter's `session_id` sends
+  it from the first turn, and a header's `{{ conversation.routerSessionId }}`
+  is the same value. `ensureKeys` does not add one to an older conversation:
+  OpenRouter keeps the `session_id` it has seen for it, its id, and the
+  header sends that id too, so the two never differ.
+- **Renew** (`renewableAllFor`): its type's id as before, and every id the
+  provider's headers send, never `id`. `/providers` lists an endpoint's
+  `headerKeys`; the panel offers Renew for them ("Give this conversation a
+  new routerSessionId, …: sent from the next turn, in its custom headers").
+  The route answers `renewed` and `value` for the first, as before, and
+  `fields` for all.
+- **Panel**: the form's help says what the placeholder sends; the endpoint's
+  row adds "sends conversation ids". Header values are still never listed.
+
+Checked:
+- `header-ids.test.js` (7): the four keys with and without spaces and in
+  text, the refusals (`title`, `instruction`, `messages`, a bare key, a
+  wrong case, empty braces); filled per request, left out with no
+  conversation or a missing id, never a line break; an older conversation
+  sends its id; New makes a stable `routerSessionId` distinct from the
+  other two, `ensureKeys` adds none; on the wire with a turn, every tool
+  round, not with Test, and OpenRouter's `session_id` equal to the header;
+  `POST /chat` and a compaction in parts hand the provider the ids;
+  Renew of both header keys, `id` kept and refused alone; the panel's
+  Renew fields, words, row and help.
+- `session-renew.test.js` updated: a new conversation now has its
+  `routerSessionId`; the panel's OpenRouter branch moved.
+- Related files (keys, endpoints, OpenRouter, openai-tools, compaction,
+  sessions, chat-ui, subs-ui, api-keys): passing but for `sessions.test.js`
+  "none of it reaches a provider", failing before D512. Mutants: 23 of 23
+  caught.
+- Not tried against a real gateway.

@@ -3,6 +3,8 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 
 import { API_CATALOG } from './api-catalog.js';
+import { placeholdersIn } from './header-ids.js';
+import { HEADER_KEYS } from '../sessions/keys.js';
 
 /**
  * OpenAI-compatible endpoints a person added from Models → API (D251).
@@ -197,6 +199,11 @@ export function parseHeaders(raw) {
     }
     const text = String(v);
     if (!/^[\x20-\x7E]*$/.test(text)) throw bad(`${name} must be printable ASCII on one line.`);
+    // The conversation's ids (D527): `{{ conversation.<key> }}`, of these keys only.
+    const found = placeholdersIn(text);
+    if (found.bad !== undefined) {
+      throw bad(`{{${found.bad}}} in ${name} is not a placeholder; use {{conversation.<key>}} with one of ${HEADER_KEYS.join(', ')}.`);
+    }
     out[name] = text;
     bytes += name.length + text.length;
   }

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
-import { RENEWED_BY_TYPE, freshKey, isUuid, renewableFor, renewableKey } from '../src/sessions/keys.js';
+import { RENEWED_BY_TYPE, freshKey, isUuid, renewableFor, renewableKey, routerSessionIdFor } from '../src/sessions/keys.js';
 
 /**
  * Renew (D500): a new trajectory id for an Antigravity chat, a new prompt
@@ -81,7 +81,8 @@ test('the route renews the id the chat\'s provider sends, keeps the other, and r
   assert.equal(now.trajectoryId, got.value);
 
   // OpenRouter (D501): by its key, and an endpoint at its address.
-  assert.equal(now.routerSessionId, undefined, 'none until renewed: the conversation id is sent');
+  // Made with one from D527, the same one every time; Renew draws another.
+  assert.equal(now.routerSessionId, routerSessionIdFor(s.id), 'a new conversation is made with its OpenRouter session id (D527)');
   const or1 = await (await renew('my-openrouter')).json();
   assert.equal(or1.renewed, 'routerSessionId');
   assert.equal(agent.ctx.sessions.get(s.id).routerSessionId, or1.value);
@@ -111,7 +112,7 @@ test('the panel: Renew between the name and the arrow, its map the agent\'s, wir
   const at = panelJs.indexOf('const RENEWED_BY_TYPE = {');
   const map = new Function(`return ${panelJs.slice(at + 'const RENEWED_BY_TYPE = '.length, panelJs.indexOf('};', at) + 1)};`)();
   assert.deepEqual(map, { ...RENEWED_BY_TYPE });
-  assert.match(panelJs, /return item\?\.openRouter === true \? 'routerSessionId' : null;/, 'an OpenRouter endpoint too (D501)');
+  assert.match(panelJs, /else if \(item\?\.openRouter === true\) fields\.add\('routerSessionId'\);/, 'an OpenRouter endpoint too (D501)');
   assert.match(panelJs, /send\(MSG\.SESSION_RENEW, \{ id: session\.id, provider: selectedProvider \}\)/);
   assert.match(panelJs, /syncRenew\(\);\n\n {2}const del = el\('sessionDelete'\);/, 'kept in step with the picker');
 

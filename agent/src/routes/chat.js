@@ -12,7 +12,7 @@ import { sessionWorkdir } from '../sessions/workdir.js';
 import { pictureRoute } from '../chat/images.js';
 import { readState as readAgyState } from '../agy/workspace.js';
 import { runAgy } from '../agy/cli.js';
-import { trajectoryIdFor } from '../sessions/keys.js';
+import { trajectoryIdFor, conversationIdsOf } from '../sessions/keys.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
@@ -815,7 +815,7 @@ function outputCeilingFor(provider, model) {
     ?? 8_192;
 }
 
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null }) {
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null, conversationIds = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
@@ -851,6 +851,8 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // chat's own (D517): AIDA's summary from its record, when `agy` could
       // not write it in its conversation.
       ...(workdir ? { workdir, oneOff: true } : {}),
+      // The conversation's ids, for a custom header that sends them (D527).
+      ...(conversationIds ? { conversationIds } : {}),
       /**
        * The least reasoning the model offers, with the caller's output budget.
        *
@@ -1529,6 +1531,8 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
         trajectoryId: session?.trajectoryId ?? null,
         // OpenRouter's `session_id`, once Renew has given it one (D501).
         routerSessionId: session?.routerSessionId ?? null,
+        // For a custom header's `{{ conversation.<key> }}` (D527).
+        conversationIds: conversationIdsOf(session),
         // For `agy` (D514): the folder it runs in, a ping kept apart, and
         // where the id of the conversation `agy` makes is kept.
         workdir: cwd,
@@ -2026,6 +2030,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         model,
         maxTokens,
         workdir: provider.type === 'agy' && sessionId ? sessionWorkdir(ctx.config, sessionId) : null,
+        conversationIds: sessionId ? conversationIdsOf(ctx.sessions?.get?.(sessionId)) : null,
       });
       if (asked.error) {
         // Ended early with nothing written (D451): the model reached for a
