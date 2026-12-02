@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Add agent past the first, D548 — 2026-12-03
+
+Reported 2026-12-03: Add agent stopped at one row. Fixed:
+[D548](SUMMARIZE.md#d548), Add reads the held rows. Planned, waiting for a
+go: Add opens a list to tick several conversations at once.
+
 ### Phase A: cache, skills, subs fixes, D536– — 2026-12-02
 
 Asked 2026-12-02 to do the checklist's buildable items through D544,

@@ -35,6 +35,7 @@ Difficulty, on each point:
 
 ## feat(subagents)
 
+- **easy** · After a reload, in a conversation that has sent a message, press Add agent three times on the Agents tab: three rows, each a different conversation, the held note showing; Apply in Overview, and all three are offered — D548
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414
 - **medium** · Attach mode on the model's own judgement. Since D350, `add_agent` creates a new conversation by default and attaches an existing one only when the user asks for it. For the model to pick a fitting existing conversation itself, it needs: a hint from what the conversation holds (its summary, `shortMemory`) instead of the first line of the default instruction, which most conversations share; a way to reach conversations past the 30 most recent (`AGENT_CHOICES`); and then the description changed to offer attach when one fits — D350
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265

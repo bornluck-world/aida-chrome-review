@@ -544,6 +544,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D545](#d545) | Overview's Refresh reads the conversation's agents again, so Agents shows one attached elsewhere; D470 checked in a headless Chrome | 2026-12-02 |
 | [D546](#d546) | A balloon is written as a sentence whatever it hangs on: on an uppercase heading it came out in capitals; D391 checked in a headless Chrome | 2026-12-02 |
 | [D547](#d547) | Settings → Image's parameter names fit their column whole at 360px; D411 checked in a headless Chrome | 2026-12-02 |
+| [D548](#d548) | Add agent adds a new conversation on each press while a cache run holds the Agents tab's changes: it read the applied rows, so the second press added the held first one again and the tab never grew past one | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29989,3 +29990,27 @@ panel's 360px minimum, light and dark.
 
 Checked: the headless run before and after (screenshots), and
 `chat-settings-ui.test.js` for the width (17 tests passing).
+
+## D548
+
+**Add agent past the first, while changes are held.** 2026-12-03.
+
+Reported: "i cannot add agent more than 1". In a conversation that has sent
+a message, a cache run holds the Agents tab's changes until Apply (D471):
+the row the first press added sits in `pending`, and `session.agents` stays
+as applied. The tab draws the rows as they will be (`ticked()`), but Add read
+the applied rows, so its first free conversation was the one already held,
+and each later press saved the same one-row list again.
+
+- **Add** (`addAgentRow`): from the rows as the tab shows them, held ones
+  included, so each press adds the next conversation not yet taken. Still
+  held until Apply, one reset of the cache however many are added.
+- **The count line's clock** (`tickAgentCount`, D458) counts the same rows,
+  so it no longer swaps between the applied and the held count each second.
+- Overview's Agents line still reads the applied rows: those are what the
+  model is offered until Apply.
+
+Checked:
+- `agents-ui.test.js`: three presses while held save `[b]`, `[b, c]`,
+  `[b, c, d]`, nothing applied, all three held; the count line's clock reads
+  the shown rows.

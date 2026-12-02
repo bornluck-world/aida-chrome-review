@@ -351,6 +351,47 @@ test('Add is off at eight, and when no conversation is left to add', () => {
   assert.equal(some.ids.agentCount.textContent, 'None yet');
 });
 
+test('Add adds a new conversation each press while the changes are held until Apply (D548)', async () => {
+  // A cache run holds the tab's changes (D471): the applied rows stay empty
+  // and the agent answers with them under `pending`. Add read the applied
+  // rows, so each press added the first conversation again.
+  const sent = [];
+  const fn = new Function('scope', `
+    let session = scope.session;
+    let sessionList = scope.sessionList;
+    const { notice, explainReply, overviewOpen, refreshSentBody, MSG } = scope;
+    const send = async (type, body) => {
+      scope.sent.push(body);
+      return { ok: true, data: { agents: session.agents ?? null, pending: { agents: body.agents } } };
+    };
+    const renderAgents = () => {};
+    const afterTick = () => {};
+    ${source('ticked')}
+    ${source('withoutHeld')}
+    ${source('agentChoices')}
+    ${source('saveAgents')}
+    ${source('addAgentRow')}
+    return { add: async () => { addAgentRow(); await new Promise((r) => setTimeout(r, 0)); }, now: () => session };
+  `)({
+    session: { id: 'c-a', agents: null }, sessionList: list, sent,
+    notice() {}, explainReply() {}, overviewOpen: () => false, refreshSentBody() {},
+    MSG: { SESSION_PATCH: 'patch' },
+  });
+  await fn.add();
+  await fn.add();
+  await fn.add();
+  assert.deepEqual(sent.map((b) => b.agents.map((a) => a.id)), [['c-b'], ['c-b', 'c-c'], ['c-b', 'c-c', 'c-d']]);
+  assert.equal(fn.now().agents, null, 'still not applied: held until Apply');
+  assert.deepEqual(fn.now().pending.agents.map((a) => a.id), ['c-b', 'c-c', 'c-d']);
+  assert.match(panelJs, /el\('agentAdd'\)\?\.addEventListener\('click', \(\) => addAgentRow\(\)\);/);
+});
+
+test('the count line\'s clock counts the rows the tab shows, held ones included (D548)', () => {
+  const body = source('tickAgentCount');
+  assert.doesNotMatch(body, /session\?\.agents/);
+  assert.match(body, /ticked\(\)/);
+});
+
 test('the ceiling is the agent\'s config.json, not a number in the panel', () => {
   // `agents.maxAttached` reaches the panel through /health; it was a fixed 8,
   // so raising the setting changed nothing on screen.

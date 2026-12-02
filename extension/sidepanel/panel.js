@@ -14035,8 +14035,14 @@ function agentCountText(rows, list = [], now = Date.now()) {
  */
 let agentCountTimer = null;
 function tickAgentCount() {
+  // The rows as the tab draws them, held ones included (D471, D548), so the
+  // count line does not swap between the two lists each second.
+  const shownRows = () => {
+    const shown = ticked();
+    return Array.isArray(shown?.agents) ? shown.agents : [];
+  };
   const showing = () => activeView === 'chat' && chatSection === 'agents'
-    && (Array.isArray(session?.agents) ? session.agents : [])
+    && shownRows()
       .some((row) => Number.isFinite((sessionList ?? []).find((s) => s.id === row.id)?.compactInMs));
   if (agentCountTimer || !showing()) return;
   agentCountTimer = setInterval(() => {
@@ -14046,7 +14052,7 @@ function tickAgentCount() {
       return;
     }
     const line = el('agentCount');
-    if (line) line.textContent = agentCountText(Array.isArray(session?.agents) ? session.agents : [], sessionList);
+    if (line) line.textContent = agentCountText(shownRows(), sessionList);
   }, 1000);
 }
 
@@ -14301,11 +14307,20 @@ async function refreshAgentLinks() {
   if (chatSection === 'overview') refreshOverviewNow();
 }
 
-el('agentAdd')?.addEventListener('click', () => {
-  const rows = Array.isArray(session?.agents) ? session.agents : [];
+/**
+ * Add one row, on the first conversation not yet taken. From the rows as the
+ * tab shows them, held ones included (D471, D548): it read the applied rows,
+ * so while a cache run held the first add, the next press added that same
+ * conversation again and the tab never grew past one.
+ */
+function addAgentRow() {
+  const shown = ticked();
+  const rows = Array.isArray(shown?.agents) ? shown.agents : [];
   const first = agentChoices(rows)[0];
   if (first) saveAgents([...rows, { id: first.id, provider: null, model: null }]);
-});
+}
+
+el('agentAdd')?.addEventListener('click', () => addAgentRow());
 
 /* ---------- Chat: the queue (D459) ---------- */
 
