@@ -534,6 +534,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D535](#d535) | A Codex or Claude card says which User-Agent it sends and where it came from (the record, config.json, the installed client, the built-in default), and when the record outranks a different value in config.json | 2026-12-02 |
 | [D536](#d536) | An agent's task keeps the framed words it was sent as beside the line the screen shows, and every later turn sends those, so the next task's prompt extends the cached one (cache #2) | 2026-12-02 |
 | [D537](#d537) | A turn you stop keeps the tool rounds that finished, as sent, with its words since the last command, so the next turn still reads the cache from there (cache #4) | 2026-12-02 |
+| [D538](#d538) | The skill installer caps what an archive unpacks to (200 MB, 20,000 files) while unpacking, measures a folder before copying it, and stops reading a download with no length at 25 MB | 2026-12-02 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -29695,3 +29696,36 @@ stopped in their second request). Related files passing (269 tests).
 Mutants: 15 of 16 caught; the one left is the ping guard (a ping's turn is
 the scheduler's, not reachable from a test's `/chat` call), kept to match
 `done`'s own rule.
+
+## D538
+
+**Skills: the installer's size limits.** 2026-12-02.
+
+Asked: Phase A's third item, the checklist's "The installer's size problems
+(D273)", checked on 2026-10-30.
+
+- **Unpacking** (`LIMITS.unpackedBytes` 200 MB, `unpackedFiles` 20,000): a
+  zip's deflated entry is inflated with `maxOutputLength` set to what is left
+  of the limit, and the running total counts stored entries too; a zip
+  listing more files than the limit is refused before any is read. A
+  GitHub tarball is gunzipped through `gunzipCapped` with the same cap, and
+  `writeFiles` refuses more files than the limit, so a tar of many small
+  files is caught. Before, a 25 MB zip could inflate to about 25 GB.
+- **A local folder** is walked by `folderWithin` before `cpSync`: the same
+  folders the copy skips (`.git`, `node_modules`, …) are skipped, a link is
+  counted but never followed, and the walk stops at the first file past
+  either limit, with nothing copied.
+- **A download** is read as a stream by `readCapped`, and cancelled the
+  moment it passes 25 MB; a `content-length` over the limit is still
+  refused before reading. A body with no stream falls back to reading it
+  whole and checking, as before.
+
+Checked: `skills-install.test.js` (a 1 MB zip of zeros under 4 KB refused
+while inflating, entries adding up, stored entries, too many files in a zip
+and a tarball, a tarball inflating past the cap, a bad gzip, a big folder
+and one with too many files refused with nothing copied, `node_modules` not
+counted, a download with no length stopped after a few chunks, a stated one
+refused). Related file passing (18 tests). Mutants: 12 of 13 caught; the
+one left is the inflate cap itself, which the check after it backs up, so a
+test sees the same refusal either way (the cap is what keeps memory to the
+limit).

@@ -399,3 +399,79 @@ test('the panel draws each shelf into its own list, with Read on every row and R
   assert.equal(ids.skillShelf.hidden, false);
   assert.equal(ids.skillCount.textContent, '0 of 2 on by default');
 });
+
+/* ---------- size limits (D538) ---------- */
+
+import { LIMITS, gunzipCapped, folderWithin } from '../src/skills/install.js';
+
+/** Lower limits for one test, put back after it. */
+function limits(t, lower) {
+  const before = { ...LIMITS };
+  Object.assign(LIMITS, lower);
+  t.after(() => Object.assign(LIMITS, before));
+}
+
+test('a zip that would unpack past the limit is refused while inflating, not after (D538)', async (t) => {
+  limits(t, { unpackedBytes: 64 * 1024 });
+  // 1 MB of zeros deflates to about a kilobyte: small to send, big to open.
+  const bomb = zip({ 'SKILL.md': 'x', 'zeros.bin': '\0'.repeat(1024 * 1024) });
+  assert.ok(bomb.length < 4096);
+  assert.throws(() => unzip(bomb), (err) => err.code === 'too_large' && /over 0\.1 MB/.test(err.message));
+  await assert.rejects(stageSkills({ zip: bomb.toString('base64') }), (err) => err.code === 'too_large');
+  // Several entries add up: each under the limit, together over it.
+  const many = zip({ 'a.txt': 'a'.repeat(40 * 1024), 'b.txt': 'b'.repeat(40 * 1024) });
+  assert.throws(() => unzip(many), (err) => err.code === 'too_large');
+  // Stored entries count too.
+  assert.throws(() => unzip(zip({ 'a.txt': 'a'.repeat(70 * 1024) }, { deflate: false })), (err) => err.code === 'too_large');
+  // Under the limit, as before.
+  assert.equal(unzip(zip({ 'SKILL.md': 'x', 'small.txt': 'y'.repeat(1024) })).length, 2);
+});
+
+test('a zip or tar with too many files is refused (D538)', async (t) => {
+  limits(t, { unpackedFiles: 3 });
+  const four = Object.fromEntries(['a', 'b', 'c', 'd'].map((n) => [`${n}/SKILL.md`, n]));
+  assert.throws(() => unzip(zip(four)), (err) => err.code === 'too_large' && /4 files; the limit is 3/.test(err.message));
+  const { fetchImpl } = github(four);
+  await assert.rejects(stageSkills({ url: 'https://github.com/o/r' }, { fetchImpl }), (err) => err.code === 'too_large');
+});
+
+test('a GitHub tarball that inflates past the limit is refused while inflating (D538)', async (t) => {
+  limits(t, { unpackedBytes: 64 * 1024 });
+  assert.throws(() => gunzipCapped(gzipSync(Buffer.alloc(1024 * 1024))), (err) => err.code === 'too_large');
+  assert.equal(gunzipCapped(gzipSync(Buffer.alloc(1024))).length, 1024);
+  assert.throws(() => gunzipCapped(Buffer.from('not a gzip')), (err) => err.code === 'bad_archive');
+  const { fetchImpl } = github({ 'SKILL.md': 'x', 'big.bin': '\0'.repeat(1024 * 1024) });
+  await assert.rejects(stageSkills({ url: 'https://github.com/o/r' }, { fetchImpl }), (err) => err.code === 'too_large');
+});
+
+test('a folder is measured before it is copied, and too big a one copies nothing (D538)', async (t) => {
+  limits(t, { unpackedBytes: 10 * 1024, unpackedFiles: 5 });
+  const into = scratch(t);
+  const big = put(join(scratch(t), 'big'), { 'SKILL.md': NOTES, 'data.bin': 'x'.repeat(20 * 1024) });
+  await assert.rejects(stageSkills({ path: big }, { skillsDir: into }), (err) => err.code === 'too_large' && /nothing was copied/.test(err.message));
+  const many = put(join(scratch(t), 'many'), Object.fromEntries([1, 2, 3, 4, 5, 6].map((n) => [`f${n}.txt`, 'x'])));
+  assert.throws(() => folderWithin(many), (err) => err.code === 'too_large' && /over 5 files/.test(err.message));
+  // What the copy leaves out is left out of the count.
+  const skipped = put(join(scratch(t), 'skipped'), { 'SKILL.md': NOTES, 'node_modules/huge.bin': 'x'.repeat(50 * 1024) });
+  assert.equal(folderWithin(skipped).files, 1);
+  const ok = await stageSkills({ path: skipped }, { skillsDir: into });
+  assert.equal(ok.skills.length, 1);
+});
+
+test('a download with no length is read only up to the limit (D538)', async (t) => {
+  limits(t, { archiveBytes: 8 * 1024 });
+  let pulled = 0;
+  const endless = new ReadableStream({
+    pull(c) {
+      pulled += 1;
+      if (pulled > 1000) { c.close(); return; }
+      c.enqueue(new Uint8Array(1024));
+    },
+  });
+  const fetchImpl = async () => new Response(endless, { status: 200 });
+  await assert.rejects(stageSkills({ url: 'https://github.com/o/r' }, { fetchImpl }), (err) => err.code === 'too_large' && /not read further/.test(err.message));
+  assert.ok(pulled < 20, `stopped early (read ${pulled} chunks)`);
+  // A length said over the limit is refused before reading, as before.
+  const said = async () => new Response('x', { status: 200, headers: { 'content-length': String(9 * 1024 * 1024) } });
+  await assert.rejects(stageSkills({ url: 'https://github.com/o/r' }, { fetchImpl: said }), (err) => err.code === 'too_large');
+});

@@ -1040,7 +1040,10 @@ copies exactly what was previewed — it never fetches again. An installed skill
 - cannot take a capability's name, and is the only kind **Remove** deletes.
 
 Limits: 25 MB per download, 5 MB and 500 files per skill, and the 64,000-character
-prompt backstop. Installed folders are git-ignored.
+prompt backstop. Unpacked, an archive may be at most 200 MB and 20,000 files,
+checked while it is unpacked, and a folder is measured against the same before
+anything is copied; a download with no stated size stops being read at 25 MB
+([D538](SUMMARIZE.md#d538)). Installed folders are git-ignored.
 
 ```json
 { "name": "machine-facts", "surfaces": ["chat"],

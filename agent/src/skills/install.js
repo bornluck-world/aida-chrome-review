@@ -30,6 +30,12 @@ import { loadSkills, SKILL_CHAR_BUDGET, SOURCE_FILE } from './index.js';
 export const LIMITS = {
   /** The download or upload, before unpacking. */
   archiveBytes: 25 * 1024 * 1024,
+  /**
+   * Everything unpacked, or a folder before it is copied (D538): a 25 MB zip
+   * of zeros inflates to gigabytes, and a folder can be a whole disk.
+   */
+  unpackedBytes: 200 * 1024 * 1024,
+  unpackedFiles: 20_000,
   /** One skill folder, unpacked. A skill is instructions and a few scripts. */
   skillBytes: 5 * 1024 * 1024,
   skillFiles: 500,
@@ -97,15 +103,77 @@ async function fetchGitHub({ owner, repo, ref }, fetchImpl) {
   if (!res.ok) throw new InstallError('fetch_failed', `GitHub answered ${res.status}.`);
   const declared = Number(res.headers?.get?.('content-length'));
   if (Number.isFinite(declared) && declared > LIMITS.archiveBytes) tooBig(declared);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > LIMITS.archiveBytes) tooBig(bytes.length);
-  return bytes;
+  return readCapped(res);
+}
+
+/**
+ * The body, read as it comes and refused the moment it passes the limit
+ * (D538): a download that says no length was read whole before it was checked.
+ */
+async function readCapped(res) {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > LIMITS.archiveBytes) tooBig(bytes.length);
+    return bytes;
+  }
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > LIMITS.archiveBytes) {
+      await reader.cancel().catch(() => {});
+      throw new InstallError('too_large', `The archive is over ${mb(LIMITS.archiveBytes)}, the limit; it was not read further.`);
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.length)));
+}
+
+function unpackedTooBig() {
+  throw new InstallError('too_large', `Unpacked, it is over ${mb(LIMITS.unpackedBytes)}, the limit.`);
+}
+
+/** A gzip, inflated no further than the unpacked limit (D538). */
+export function gunzipCapped(buffer) {
+  try {
+    return gunzipSync(buffer, { maxOutputLength: LIMITS.unpackedBytes });
+  } catch (err) {
+    if (err?.code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError) unpackedTooBig();
+    throw new InstallError('bad_archive', `The archive could not be unpacked: ${err?.message ?? err}`);
+  }
 }
 
 function tooBig(bytes) {
   throw new InstallError('too_large', `The archive is ${mb(bytes)}; the limit is ${mb(LIMITS.archiveBytes)}.`);
 }
 const mb = (n) => `${(n / 1024 / 1024).toFixed(1)} MB`;
+
+/**
+ * A folder about to be copied, walked first and refused as soon as it passes
+ * the unpacked limits (D538). The same folders are left out as the copy
+ * leaves out, and a link is counted, never followed.
+ */
+export function folderWithin(path) {
+  let bytes = 0;
+  let files = 0;
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      if (SKIP_DIRS.has(name)) continue;
+      const full = join(dir, name);
+      const stat = lstatSync(full);
+      if (stat.isDirectory()) { walk(full); continue; }
+      files += 1;
+      bytes += stat.isFile() ? stat.size : 0;
+      if (files > LIMITS.unpackedFiles) throw new InstallError('too_large', `The folder has over ${LIMITS.unpackedFiles} files, the limit; nothing was copied.`);
+      if (bytes > LIMITS.unpackedBytes) throw new InstallError('too_large', `The folder is over ${mb(LIMITS.unpackedBytes)}, the limit; nothing was copied.`);
+    }
+  };
+  walk(path);
+  return { bytes, files };
+}
 
 /* ---------- unpacking ---------- */
 
@@ -165,6 +233,9 @@ export function unzip(buffer) {
   if (count === 0xffff || at === 0xffffffff) throw new InstallError('bad_archive', 'Zip64 archives are not supported.');
 
   const files = [];
+  // Everything inflated so far, against the unpacked limit (D538).
+  let total = 0;
+  if (count > LIMITS.unpackedFiles) throw new InstallError('too_large', `${count} files; the limit is ${LIMITS.unpackedFiles}.`);
   for (let n = 0; n < count; n += 1) {
     if (buffer.readUInt32LE(at) !== 0x02014b50) throw new InstallError('bad_archive', 'The zip directory is damaged.');
     const flags = buffer.readUInt16LE(at + 8);
@@ -184,9 +255,19 @@ export function unzip(buffer) {
     const dataAt = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const raw = buffer.subarray(dataAt, dataAt + compressed);
     let data;
+    const room = LIMITS.unpackedBytes - total;
     if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = inflateRawSync(raw);
-    else throw new InstallError('bad_archive', `"${name}" uses a compression this cannot read (${method}).`);
+    else if (method === 8) {
+      // Never past what is left of the limit, whatever the entry says it holds.
+      try {
+        data = inflateRawSync(raw, { maxOutputLength: Math.max(1, room) });
+      } catch (err) {
+        if (err?.code === 'ERR_BUFFER_TOO_LARGE' || err instanceof RangeError) unpackedTooBig();
+        throw new InstallError('bad_archive', `"${name}" could not be unpacked: ${err?.message ?? err}`);
+      }
+    } else throw new InstallError('bad_archive', `"${name}" uses a compression this cannot read (${method}).`);
+    total += data.length;
+    if (total > LIMITS.unpackedBytes) unpackedTooBig();
     files.push({ path: name.replace(/\\/g, '/'), data });
   }
   return files;
@@ -199,6 +280,7 @@ export function unzip(buffer) {
  */
 function writeFiles(files, root, { strip = 0 } = {}) {
   let written = 0;
+  if (files.length > LIMITS.unpackedFiles) throw new InstallError('too_large', `${files.length} files; the limit is ${LIMITS.unpackedFiles}.`);
   for (const file of files) {
     const parts = file.path.split('/').filter((p) => p && p !== '.').slice(strip);
     if (parts.length === 0) continue;
@@ -303,7 +385,7 @@ export async function stageSkills(source, { fetchImpl = globalThis.fetch, skills
     if (typeof source?.url === 'string' && source.url.trim()) {
       const gh = parseGitHubUrl(source.url);
       if (!gh) throw new InstallError('bad_source', 'Only GitHub links are fetched: github.com/<owner>/<repo>, or a folder in one.');
-      writeFiles(untar(gunzipSync(await fetchGitHub(gh, fetchImpl))), root, { strip: 1 });
+      writeFiles(untar(gunzipCapped(await fetchGitHub(gh, fetchImpl))), root, { strip: 1 });
       base = gh.path ? join(root, ...gh.path.split('/')) : root;
       if (!existsSync(base)) throw new InstallError('not_found', `${gh.owner}/${gh.repo} has no folder ${gh.path}.`);
       label = { type: 'github', url: source.url.trim(), owner: gh.owner, repo: gh.repo, ref: gh.ref, path: gh.path || null };
@@ -317,6 +399,8 @@ export async function stageSkills(source, { fetchImpl = globalThis.fetch, skills
         throw new InstallError('not_found', `Nothing at ${path}.`);
       }
       if (stat.isDirectory()) {
+        // Measured before anything is copied (D538), and copied as measured.
+        folderWithin(path);
         cpSync(path, root, { recursive: true, filter: (src) => !SKIP_DIRS.has(basename(src)) });
         label = { type: 'folder', path };
       } else if (/\.zip$/i.test(path)) {

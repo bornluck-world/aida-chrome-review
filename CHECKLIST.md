@@ -24,13 +24,6 @@ Difficulty, on each point:
 - **hard** · Full typesetting of maths in replies (KaTeX: about 1 MB with fonts, vendored, its own markup) — worth it only if the Unicode drawing of D301 falls short on real replies. If yes: `feat(chat)`.
 - **hard** · Pictures in a tool round (cache #7): each picture is replaced by a "not sent again" note on the turn after, so the prompt from there is written to the cache once more. Suggested B: keep pictures as sent until the next compaction, capped at about 20% of the window. If yes: `perf(cache)`.
 
-## fix(skills)
-
-- **medium** · The installer's size problems (D273), in `agent/src/skills/install.js` (checked 2026-10-30):
-  - unbounded unpacking: a 25 MB zip can inflate to about 25 GB (`inflateRawSync` with no output cap)
-  - a local folder copied whole before it is checked (`cpSync`)
-  - a GitHub download with no `content-length` read whole before the 25 MB check (`arrayBuffer()`); a declared length over the limit is already refused before reading
-
 ## fix(subs)
 
 - **medium** · A record copied from the CLI's file (auto-discovery or Refetch) shares its refresh token with the Codex/Claude app. Each refresh replaces the refresh token, so whichever refreshes first breaks the other's copy: AIDA gets stuck on 401 until Refetch, or the app gets signed out. Say on the card when the login is shared, and recommend AIDA's own sign-in. Since D357 a record is copied only by Refetch, never by Connect or a first read, so only people who press it are affected. A different user in each app is not affected: AIDA refreshes only from `.aida/subs/<id>.json`
