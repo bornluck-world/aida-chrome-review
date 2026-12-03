@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction in N + 1 parts, agy in several messages a run — D558, 2026-12-03
+
+[D558](SUMMARIZE.md#d558): a compaction in parts takes about (conversation ÷
+window) + 1 requests, 2M on 1M is 3; agy reads each part as several messages
+in one run. Not yet run through AIDA on the real agy.
+
 ### Compaction on agy in one-message parts — D557, 2026-12-03
 
 [D557](SUMMARIZE.md#d557): a compaction on agy is done in parts that each go

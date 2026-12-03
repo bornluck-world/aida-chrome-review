@@ -38,7 +38,7 @@ import { keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
 import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
 import {
-  SUMMARY_PARTS_MAX, entriesChars, entriesText, entriesTokens, fitChars, fitParts, inputBudget, messagePartChars, MIN_PART_CHARS, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
+  SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, summaryTokens, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
 import { log } from '../logger.js';
 
@@ -2043,7 +2043,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   // names the model that wrote the summary, not whatever the shared provider
   // points at now.
   const model = namedModel(body, provider) ?? null;
-  const maxTokens = Math.max(Math.floor(outputCeilingFor(provider, model) * 0.8), 1_024);
+  // The summary's room (D558): 5% of the window, within the model's ceiling.
+  const maxTokens = summaryTokens({ window: contextWindowFor(provider, model), ceiling: outputCeilingFor(provider, model) });
   /*
    * In parts when it is too big for one request (D434): divided in two at the
    * turn nearest the middle, the first part compacted, then its summary with
@@ -2058,19 +2059,9 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
    */
   const window = contextWindowFor(provider, model);
   const earlierTokens = earlier ? estimateTokens(earlier) : 0;
-  let parts = earlierTokens + entriesTokens(entries) <= inputBudget({ window, maxTokens })
+  const parts = earlierTokens + entriesTokens(entries) <= inputBudget({ window, maxTokens })
     ? [entries]
     : fitParts(entries, partLimit({ window, maxTokens, earlierTokens }));
-  /*
-   * And no longer than one message the model takes whole (D557): `agy` drops
-   * what is past ~192,000 characters of a message, and AIDA sends a longer one
-   * as a file to read in 9,000-character pieces, which a summary written with
-   * no tools does not read. So the parts are cut to go in as one message each.
-   */
-  const cap = Number.isFinite(provider.messageChars) && provider.messageChars > 0 ? provider.messageChars : null;
-  if (cap && transcriptOf(earlier, entries).length > cap) {
-    parts = fitChars(parts, messagePartChars({ cap, earlierChars: earlier.length }));
-  }
   let answer;
   let written = earlier;
   let done = 0;
@@ -2114,20 +2105,19 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
     }
     while (parts.length) {
       const part = parts[0];
-      // A running summary that grew past the room left for it (D557): this
-      // part is cut again rather than sent past the cap.
-      if (cap && transcriptOf(written, part).length > cap && entriesChars(part) > MIN_PART_CHARS
-        && done + parts.length + 1 <= SUMMARY_PARTS_MAX) {
-        const halves = splitInTwo(part);
-        if (halves) {
-          parts.splice(0, 1, ...halves);
-          log.info('compact_part_split', { provider: provider.name, model, done, left: parts.length, why: 'message_cap' });
-          continue;
-        }
-      }
       // Which part, for every device watching (D467): "part 2 of 5".
       if (sessionId && done + parts.length > 1) ctx.live?.announceCompacting?.(sessionId, true, { part: done + 1, parts: done + parts.length });
-      const asked = await askForSummary(ctx, provider, {
+      // `agy` reads a part as several messages in one run (D558): one
+      // message would be cut at ~192,000 characters.
+      const asked = typeof provider.summariseText === 'function' && sessionId
+        ? await provider.summariseText({
+          text: transcriptOf(written, part),
+          instruction: systemFor(written),
+          model,
+          workdir: sessionWorkdir(ctx.config, sessionId),
+          signal: control.signal,
+        })
+        : await askForSummary(ctx, provider, {
         text: transcriptOf(written, part),
         system: systemFor(written),
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',

@@ -554,6 +554,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D555](#d555) | The viewer's bottom bar shows the app PC's clipboard as text and sets it, so Ctrl+C and Ctrl+V in the screencast reach the other PC, in any language | 2026-12-03 |
 | [D556](#d556) | Compact on agy uses agy's own conversation only when agy answered last; after another model's reply (a fallback's included) the summary is written from the record, which has that model's turns | 2026-12-03 |
 | [D557](#d557) | A compaction on agy is done in parts that each go in as one agy message (150,000 characters), so none is sent as a file a summary with no tools would not read | 2026-12-03 |
+| [D558](#d558) | A compaction in parts takes about (conversation ÷ window) + 1 requests: 2M on 1M is 3, 1M on 200k is 6; agy reads each part as several messages in one run | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30359,3 +30360,55 @@ cut or the per-part guard removed, the getter removed, no room for the
 carried summary, and parts measured, joined or halved by tokens.
 `agy-compact`, `compact-split`, `session-compact`, `compact-lock` and
 `agy-chat`: 48 passing.
+
+## D558
+
+**Compaction in parts: about N + 1 requests for a conversation N windows long.** 2026-12-03.
+
+Asked: "2m -> 1m max 3 times only", then "2m -> 1m = (2m/1m) +1 = 3;
+1m -> 200k = (1m/200k) +1 = 6", and "proceed with D558 and measure agy".
+
+What it took before: 2M on a 1M model about 4-5 requests, 1M on 200k about
+14, and on agy about 60 (D557's one-message parts).
+
+- **The room kept for the summary** is 5% of the window, at least 4,096
+  and never more than 80% of the model's output ceiling (`summaryTokens`):
+  about 52k on 1M and 10k on 200k. It was 80% of the ceiling, 210k tokens on
+  a 1M Gemini, for a summary of a few thousand.
+- **The room for the summary carried into the next part** is one such
+  summary (`partLimit`), no longer half the budget.
+- **The margin** on the estimate is 5% (was 15%), and 2,048 tokens for the
+  instruction (was 4,096). A part a model refuses as too long all the same is
+  divided and asked again, as before.
+- **Parts are filled in order** (`fitParts`), not halved: halving made 4 of
+  500k where 3 of 667k fit. A part ends where a turn starts when one starts
+  in its last fifth, otherwise at a message. A message too big for any part
+  has its first piece fill what is left of the part it starts in, so a short
+  question goes with the start of its answer.
+- **agy reads a part as several messages in one run** (`summariseText`,
+  `streamAgy`'s `messages`): one stdin line per ~150,000 characters, each a
+  turn of the same run, every one but the last answered "OK", the last with
+  the summary. Measured on agy 1.5.22, gemini-4-hydrogen-low, in throwaway
+  folders: two small lines read and answered in turn; two lines of 150,000
+  characters read whole, a fact from the start of the first and the end of
+  the second both returned; one message of two 150,000-character text blocks
+  cut at ~192,000, the second block's fact "UNKNOWN (truncated)". So a part
+  sized to the window goes to agy whole, and D557's one-message parts are no
+  longer used.
+- **agy condensing what it read** (a `checkpoint` step in that run) is
+  answered as too long (`tooLong`), and the part is divided and asked again,
+  as a model's refusal is. When agy condenses is not measured (Q4); this
+  keeps a summary from being written from what agy kept of it.
+
+Checked: `compact-split.test.js` (the sizes; 2M on 1M in 3 parts and 1M on
+200k in 6, every message once, each part opening on a question; a turn early
+in a full part not ending it), `agy-compact.test.js` (a 400,000-character
+conversation in one run of several messages under 150,000 each, the summary
+the last turn's reply; a condensed run divided and asked again; `textPieces`),
+and `compact-fit.test.js`, which measures its parts in tokens now. The older
+part tests use twice as much text a turn, as a part holds twice as much.
+Mutants killed: the margin, the share, the instruction room, the cut at a
+turn and its fifth, the first piece filling the part, `summariseText` not
+used, the condensed check, the reply kept across turns, the `tooLong` flag,
+one stdin line only, pieces cut at the limit, and one message per part.
+Related files: 120 passing. Not yet run through AIDA on the real agy.

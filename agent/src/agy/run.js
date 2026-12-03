@@ -144,11 +144,12 @@ export function killTree(child, { platform = process.platform, run = spawnSync }
 }
 
 /**
- * Start `agy` with `args` in `cwd`, write `message` on stdin, and yield each
+ * Start `agy` with `args` in `cwd`, write `message` on stdin (or each of
+ * `messages`, one line each: one turn each in the same run, D558), and yield each
  * stdout line parsed (`{ line }` for one that is not JSON). Ends with
  * `{ exit: { code, stderr } }`. Throws `agy_not_found` with no `agy`.
  */
-export async function* streamAgy(args, { config = {}, cwd, env, message, signal, home = null, find = findAgy } = {}) {
+export async function* streamAgy(args, { config = {}, cwd, env, message, messages = null, signal, home = null, find = findAgy } = {}) {
   const found = find({ config });
   if (!found) throw agyError('agy_not_found', 'Google Antigravity CLI (agy) is not installed on this machine.');
   const { file, pre } = commandFor(found.path);
@@ -189,7 +190,8 @@ export async function* streamAgy(args, { config = {}, cwd, env, message, signal,
   const onAbort = () => killTree(child);
   signal?.addEventListener('abort', onAbort, { once: true });
   child.stdin.on('error', () => { /* agy closed its stdin first: its own error follows on stdout */ });
-  child.stdin.end(`${JSON.stringify({ event: 'user', message: { content: message } })}\n`);
+  const lines = Array.isArray(messages) && messages.length ? messages : [message];
+  child.stdin.end(lines.map((content) => `${JSON.stringify({ event: 'user', message: { content } })}\n`).join(''));
   try {
     for (;;) {
       if (!queue.length) await new Promise((resolve) => { wake = resolve; });

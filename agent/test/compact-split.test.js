@@ -8,7 +8,7 @@ import { ProviderError } from '../src/providers/base.js';
 import { saveSub } from '../src/subs/store.js';
 import { createCodexProvider } from '../src/providers/codex.js';
 import {
-  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
+  SUMMARY_PARTS_MAX, entriesTokens, fitParts, inputBudget, partLimit, summaryTokens, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../src/chat/compact-split.js';
 
 /**
@@ -25,7 +25,7 @@ const words = (n) => Array.from({ length: n }, () => 'word').join(' ');
 /* ---------- the pieces ---------- */
 
 test('D434: the budget is the window less the reply and the instruction, with a margin', () => {
-  assert.equal(inputBudget({ window: 1_048_576, maxTokens: 52_428 }), Math.floor((1_048_576 - 52_428 - 4_096) * 0.85));
+  assert.equal(inputBudget({ window: 1_048_576, maxTokens: 52_428 }), Math.floor((1_048_576 - 52_428 - 2_048) * 0.95));
   assert.equal(inputBudget({ window: 2_000, maxTokens: 1_024 }), 1_000, 'never below a floor');
   // A part leaves room for the summary it is written from: the earlier one, or a reply's worth.
   const input = inputBudget({ window: 20_000, maxTokens: 2_000 });
@@ -70,11 +70,12 @@ test('D434: divided at the turn nearest the middle, a turn kept whole; one messa
   assert.equal(splitInTwo([tail])[1][0].speaker, 'User (continued)');
   assert.equal(splitInTwo(transcriptEntries([{ role: 'user', content: 'x' }])), null, 'nothing left to cut');
 
-  // Halved until each part fits, in order, nothing lost; neighbours that fit together joined.
+  // Filled in order, nothing lost (D558); a part ends where a turn starts.
   const parts = fitParts(entries, 350);
   assert.ok(parts.every((p) => entriesTokens(p) <= 350));
   assert.deepEqual(parts.flat().map((e) => e.text), entries.map((e) => e.text));
   assert.deepEqual(parts.map((p) => p.length), [1, 1, 2, 1], 'the 300-token reply alone; the two short turns together');
+  assert.ok(parts.slice(1).every((p) => p[0].turn || p[0].speaker === 'Assistant'), 'each part opens on a question where one fits');
   // A short question before a huge reply goes with its first half.
   const lopsided = transcriptEntries([{ role: 'user', content: 'read it' }, { role: 'assistant', content: Array.from({ length: 40 }, () => words(20)).join('\n') }]);
   const [opening] = fitParts(lopsided, 500);
@@ -177,11 +178,11 @@ test('D434: too big for one request, it is done in parts, in order, each from th
   t.after(() => agent.close());
   const { provider, seen } = summariser();
   withProvider(agent, provider);
-  // Eight turns of about 3,000 tokens: about 24,000, in a 20,000-token window.
-  const s = conversation(agent, 8, 3_000);
+  // Eight turns of about 6,000 tokens: about 48,000; a part holds about 13,000 (D558), two turns.
+  const s = conversation(agent, 8, 6_000);
   const res = await compact(agent, s.id);
   assert.equal(res.status, 200, JSON.stringify(res.body));
-  assert.equal(seen.length, 4, 'halved, and each half halved again');
+  assert.equal(seen.length, 4, 'two turns a part');
   // The first part on its own; each after it opens with the summary before it.
   assert.doesNotMatch(seen[0].text, /Summary of earlier conversation/);
   assert.doesNotMatch(seen[0].system, /opens with a summary/);
@@ -240,7 +241,7 @@ test('D468: a part that fails, or a stop partway, keeps the parts done, and the 
   t.after(() => agent.close());
   const { provider, seen } = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
   withProvider(agent, provider);
-  const s = conversation(agent, 8, 3_000);
+  const s = conversation(agent, 8, 6_000);
   const res = await compact(agent, s.id);
   // Answered with the record it kept (D489), and why the rest was not done, saying what was kept.
   assert.equal(res.status, 200);
@@ -273,7 +274,7 @@ test('D468: a part that fails, or a stop partway, keeps the parts done, and the 
   // Stopped while the second part is written: the first is kept.
   const held = summariser({ hold: (n) => n === 2 });
   withProvider(agent, held.provider);
-  const s2 = conversation(agent, 8, 3_000);
+  const s2 = conversation(agent, 8, 6_000);
   const running = compact(agent, s2.id, { id: 'c-split' });
   for (let i = 0; i < 200 && held.seen.length < 2; i += 1) await new Promise((r) => setTimeout(r, 10));
   // Saved before the second part is asked (D489): an agent stopped here keeps it.
@@ -294,7 +295,7 @@ test('D468: a failure on the first part keeps nothing, and half of one message i
   t.after(() => agent.close());
   const { provider, seen } = summariser({ fail: (n) => (n === 1 ? 'sum-1: HTTP 500 overloaded' : null) });
   withProvider(agent, provider);
-  const s = conversation(agent, 8, 3_000);
+  const s = conversation(agent, 8, 6_000);
   const res = await compact(agent, s.id);
   assert.equal(res.status, 502);
   assert.equal(res.body.detail, 'Part 1 of 4: sum-1: sum-1: HTTP 500 overloaded');
@@ -329,7 +330,7 @@ test('D472: stopped on a whole line, the record holds nothing in part; finished,
   t.after(() => agent.close());
   const { provider } = summariser({ fail: (n) => (n === 2 ? 'sum-1: HTTP 500 overloaded' : null) });
   withProvider(agent, provider);
-  const s = conversation(agent, 8, 3_000);
+  const s = conversation(agent, 8, 6_000);
   await compact(agent, s.id);
   const [group] = agent.ctx.sessions.get(s.id).compactions;
   assert.deepEqual([group.parts, group.of, 'partly' in group], [1, 4, false]);
@@ -349,7 +350,7 @@ test('D468: /chat/compact answers the parts done to a caller that keeps them, an
   const messages = [];
   for (let k = 0; k < 8; k += 1) {
     messages.push({ role: 'user', content: `question ${k}` });
-    messages.push({ role: 'assistant', content: `answer ${k}: ${words(3_000, `t${k}x`)}` });
+    messages.push({ role: 'assistant', content: `answer ${k}: ${words(6_000, `t${k}x`)}` });
   }
   const post = (body) => agent.fetch('/chat/compact', { method: 'POST', headers: auth(agent), body: JSON.stringify(body) })
     .then(async (r) => ({ status: r.status, body: await r.json() }));
@@ -524,18 +525,27 @@ test('D451: one that keeps ending early stops after three divisions and says why
   assert.equal(agent.ctx.sessions.get(s.id).compactions?.length ?? 0, 0, 'nothing kept');
 });
 
-test('D557: parts sized to a message cap, in characters', async () => {
-  const { messagePartChars, fitChars, entriesChars, transcriptEntries, FRAME_CHARS, MIN_PART_CHARS } = await import('../src/chat/compact-split.js');
-  const room = 150_000 - FRAME_CHARS;
-  assert.equal(messagePartChars({ cap: 150_000 }), room - Math.floor(room / 3), 'a third of the room for the summary carried');
-  assert.equal(messagePartChars({ cap: 150_000, earlierChars: 80_000 }), room - 80_000, 'or the earlier summary, when longer');
-  assert.equal(messagePartChars({ cap: 150_000, earlierChars: 149_000 }), MIN_PART_CHARS, 'never below the floor');
-  const entries = transcriptEntries(Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i}${'x'.repeat(29)} `.repeat(1_000) })));
-  // Long words: a quarter as many tokens as characters, so a cut by tokens would leave parts too long.
-  assert.ok(entries[0].tokens * 3 < entries[0].text.length);
-  const parts = fitChars([entries], 50_000);
-  assert.ok(parts.length >= 3);
-  for (const part of parts) assert.ok(entriesChars(part) <= 50_000, String(entriesChars(part)));
-  assert.equal(parts.flat().filter((e) => e.whole !== false).length, 10, 'every message, in order');
-  assert.deepEqual(fitChars([entries.slice(0, 1)], 50_000), [entries.slice(0, 1)], 'one that fits is left alone');
+test('D558: a conversation N windows long takes about N + 1 parts: 2M on 1M is 3, 1M on 200k is 6', () => {
+  // The summary's room: 5% of the window, within 80% of the ceiling, at least 4,096.
+  assert.equal(summaryTokens({ window: 1_048_576, ceiling: 262_144 }), 52_428);
+  assert.equal(summaryTokens({ window: 200_000, ceiling: 64_000 }), 10_000);
+  assert.equal(summaryTokens({ window: 32_000, ceiling: 8_192 }), 4_096, 'the floor');
+  assert.equal(summaryTokens({ window: 1_048_576, ceiling: 8_192 }), 6_553, 'never past what the model may write');
+  // A part leaves room for one summary carried, not half the budget.
+  const input = inputBudget({ window: 1_048_576, maxTokens: 52_428 });
+  assert.equal(partLimit({ window: 1_048_576, maxTokens: 52_428 }), input - 52_428);
+  // Entries of 1,000 tokens, a question every other one.
+  const entries = (tokens) => Array.from({ length: tokens / 1_000 }, (_, i) => ({ speaker: i % 2 ? 'Assistant' : 'User', text: `m${i}`, turn: i % 2 === 0, tokens: 1_000, line: i, whole: true }));
+  const sized = (window, ceiling, tokens) => fitParts(entries(tokens), partLimit({ window, maxTokens: summaryTokens({ window, ceiling }) }));
+  const twoOnOne = sized(1_048_576, 262_144, 2_000_000);
+  assert.equal(twoOnOne.length, 3);
+  const oneOnTwoHundred = sized(200_000, 64_000, 1_000_000);
+  assert.equal(oneOnTwoHundred.length, 6);
+  // A turn that starts early in a full part does not end it there: only one in its last fifth.
+  const early = ['q', 'a', 'a', 'a', 'q', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a'].map((kind, i) => ({ speaker: kind === 'q' ? 'User' : 'Assistant', text: `m${i}`, turn: kind === 'q', tokens: 1_000, line: i, whole: true }));
+  assert.deepEqual(fitParts(early, 10_000).map((p) => p.length), [10, 4]);
+  for (const parts of [twoOnOne, oneOnTwoHundred]) {
+    assert.deepEqual(parts.flat().map((e) => e.line), parts.flat().map((_, i) => i), 'every message once, in order');
+    assert.ok(parts.slice(1).every((p) => p[0].turn), 'each part opens on a question');
+  }
 });

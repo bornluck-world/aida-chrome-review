@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { startTestAgent } from './helpers.js';
 import { ProviderError } from '../src/providers/base.js';
+import { estimateTokens } from '../src/providers/tokenizer.js';
 import { fitForModel, nextPromptTokens } from '../src/routes/chat.js';
 
 /**
@@ -27,7 +28,8 @@ function summariser(name, window, { maxOutputTokens = 2_000 } = {}) {
     async *stream({ messages }) {
       seen.parts += 1;
       const text = JSON.stringify(messages);
-      seen.longest = Math.max(seen.longest, text.length);
+      // In tokens as the estimate counts them: parts are filled to the window now (D558).
+      seen.longest = Math.max(seen.longest, estimateTokens(text));
       yield { type: 'text', text: `Summary of part ${seen.parts}.` };
       yield { type: 'done', stopReason: 'end_turn' };
     },
@@ -73,7 +75,7 @@ test('moved onto a 50k-window model, a ~150k conversation is compacted in parts,
 
   const after = await fitForModel(agent.ctx, before, small, 'small-1');
   assert.ok(small.seen.parts > 2, `in parts: ${small.seen.parts}`);
-  assert.ok(small.seen.longest / 4 < 50_000, 'each part fits the window');
+  assert.ok(small.seen.longest < 50_000, `each part fits the window: ${small.seen.longest}`);
   // Each part said, in order, while it ran.
   const parts = told.filter((x) => x.on && x.part);
   assert.deepEqual(parts.map((x) => x.part), parts.map((_, i) => i + 1));

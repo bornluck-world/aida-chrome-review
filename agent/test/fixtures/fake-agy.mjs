@@ -112,13 +112,15 @@ if (flag('--input-format') === 'stream-json') {
   let input = '';
   process.stdin.setEncoding('utf8');
   for await (const chunk of process.stdin) input += chunk;
-  const line = JSON.parse(input.trim().split('\n')[0]);
-  const content = line?.message?.content ?? '';
+  // Each stdin line is a turn of its own in this run, as agy does (D558).
+  const lines = input.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const contents = lines.map((l) => l?.message?.content ?? '');
+  const content = contents[0] ?? '';
   const agentPath = join(process.cwd(), '.agents', 'agents', `${flag('--agent')}.md`);
   const agentText = existsSync(agentPath) ? readFileSync(agentPath, 'utf8') : null;
   const pluginsPath = join(process.cwd(), '.agents', 'plugins.json');
   if (state.log) {
-    appendFileSync(state.log, `${JSON.stringify({ turn: true, args, cwd: process.cwd(), content, agent: agentText, plugins: existsSync(pluginsPath) ? JSON.parse(readFileSync(pluginsPath, 'utf8')) : null })}\n`);
+    appendFileSync(state.log, `${JSON.stringify({ turn: true, args, cwd: process.cwd(), content, contents, agent: agentText, plugins: existsSync(pluginsPath) ? JSON.parse(readFileSync(pluginsPath, 'utf8')) : null })}\n`);
   }
   const out = (o) => process.stdout.write(`${JSON.stringify(o)}\n`);
   const asked = flag('--conversation');
@@ -134,6 +136,13 @@ if (flag('--input-format') === 'stream-json') {
   }
   const id = asked ?? randomUUID();
   out({ event: 'init', conversation_id: id, init: { model: flag('--model'), cwd: process.cwd(), tools: [], permission_mode: 'request-review' } });
+  // Every line but the last: its turn, answered "OK" (D558); `state.condenseAt`
+  // marks a `checkpoint` after that line, as agy condensing what it read.
+  for (let k = 0; k < contents.length - 1; k += 1) {
+    out({ event: 'step_update', step_update: { conversation_id: id, step_index: 10 + 3 * k, state: 'DONE', step_type: 'user_input' } });
+    out({ event: 'step_update', step_update: { conversation_id: id, step_index: 11 + 3 * k, state: 'DONE', step_type: 'agent_response', text_delta: 'OK' } });
+    if (state.condenseAt === k) out({ event: 'step_update', step_update: { conversation_id: id, step_index: 12 + 3 * k, state: 'DONE', step_type: 'checkpoint', text_delta: 'Condensed.' } });
+  }
   out({ event: 'step_update', step_update: { conversation_id: id, step_index: 0, state: 'DONE', step_type: 'user_input' } });
   if (state.holdMs) await new Promise((r) => setTimeout(r, state.holdMs));
   if (state.error) {

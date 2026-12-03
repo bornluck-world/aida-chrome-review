@@ -39,6 +39,26 @@ const RATE_LIMITED = /quota|rate.?limit|resource.?exhausted|\b429\b|limit (?:has
 const SIGNED_OUT = /authentication required|not (?:logged|signed) in|unauthenticated/i;
 const NOT_FOUND = /conversation "[^"]+" not found/i;
 
+/** Room in each message for the line saying which part it is (D558). */
+const PIECE_ROOM = 400;
+
+/**
+ * Text in pieces of at most `limit` characters, each ending at a line break
+ * where one falls in its second half (D558), in order, nothing left out.
+ */
+export function textPieces(text, limit) {
+  const pieces = [];
+  let rest = text;
+  while (rest.length > limit) {
+    const at = rest.lastIndexOf('\n', limit);
+    const cut = at > limit / 2 ? at + 1 : limit;
+    pieces.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  pieces.push(rest);
+  return pieces;
+}
+
 /** The usage of one finished model step, as AIDA counts a call. */
 function addStep(sum, usage) {
   if (!usage) return;
@@ -316,6 +336,60 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     return active;
   }
 
+  /**
+   * A summary from AIDA's record (D558): the transcript fed to `agy` as one
+   * message per ~150,000 characters, all in one run, so a part as big as the
+   * window goes in whole. One message would be cut at ~192,000 characters
+   * without a word, and several text blocks in one message are cut the same
+   * way (measured 2026-12-03: two lines of 150,000 read whole, start to end;
+   * two blocks of 150,000 in one message cut at ~192,000). Each line is a turn
+   * in the same run: every one but the last is answered "OK", the last with
+   * the summary. In a folder apart (`.aida-ping`), with AIDA's instruction as
+   * the agent's prompt and no tools. A `checkpoint` step means `agy` condensed
+   * what it had read, so the summary may miss some: answered as too long, and
+   * the part is divided and asked again.
+   */
+  async function summariseText({ text, instruction, model = null, workdir, signal }) {
+    if (!connected()) return { status: 409, error: 'not_connected', detail: 'agy is not signed in.' };
+    if (!workdir) return { status: 409, error: 'no_workdir', detail: 'agy runs in the conversation\'s own folder, and none is set up.' };
+    const dir = join(workdir, '.aida-ping');
+    const pieces = textPieces(String(text ?? ''), Math.max(1_000, (agentConfig.agy?.messageChars ?? MESSAGE_CHARS) - PIECE_ROOM));
+    const messages = pieces.length === 1 ? pieces : pieces.map((piece, i) => (i < pieces.length - 1
+      ? `Part ${i + 1} of ${pieces.length} of what to summarise. Read it and reply only with OK; the summary is asked for after part ${pieces.length}.\n\n${piece}`
+      : `Part ${pieces.length} of ${pieces.length}, the last.\n\n${piece}\n\nThat was all of it. Now answer as your instructions say.`));
+    const release = await takeSlot(agentConfig.agy?.maxRuns ?? DEFAULT_MAX_RUNS, { signal });
+    try {
+      prepareWorkspace(dir, { system: instruction ?? '', config: agentConfig, tools: [], mcp: false });
+      const args = ['--input-format', 'stream-json', '--output-format', 'stream-json', '--agent', AGENT_NAME, '--model', model || currentModel()];
+      let reply = '';
+      let result = null;
+      let stderr = '';
+      let condensed = false;
+      for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, messages, signal, home: home ?? aidaHome() })) {
+        if (item.exit) { stderr = item.exit.stderr ?? ''; break; }
+        const ev = item.event;
+        const step = ev?.event === 'step_update' ? ev.step_update ?? {} : null;
+        // Each line's turn starts with its own `user_input`: the reply kept is the last turn's.
+        if (step?.step_type === 'user_input') reply = '';
+        else if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') reply += step.text_delta;
+        else if (step?.step_type === 'checkpoint' && step.state === 'DONE') condensed = true;
+        else if (ev?.event === 'result') result = ev.result;
+        else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
+      }
+      if (signal?.aborted) return { status: 409, error: 'compact_stopped', detail: 'Stopped.' };
+      if (condensed) return { status: 502, error: 'agy_condensed', tooLong: true, detail: 'agy condensed its context while it read this part, so the summary could miss some of it.' };
+      const said = result?.error || stderr.trim().split(/\r?\n/).pop() || '';
+      if (!result || result.status !== 'SUCCESS') {
+        return { status: 502, error: RATE_LIMITED.test(said) ? 'rate_limited' : 'agy_failed', detail: said || 'agy stopped without an answer.' };
+      }
+      if (!reply.trim()) return { status: 502, error: 'empty_summary', endedEarly: true, detail: 'agy wrote nothing.' };
+      log.info('agy_summarised_text', { chars: text.length, messages: messages.length, summary: reply.length });
+      return { summary: reply.trim() };
+    } finally {
+      release();
+    }
+  }
+
   return {
     name,
     type: AGY_ID,
@@ -346,6 +420,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     setModel,
     stream,
     summarise,
+    summariseText,
     test,
   };
 }

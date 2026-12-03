@@ -25,11 +25,37 @@ import { flatten } from '../providers/content.js';
  */
 export const SUMMARY_PARTS_MAX = 1_000;
 
-/** Room for the instruction and the request's own wrapping, in tokens. */
-const SYSTEM_ROOM = 4_096;
+/** Room for the instruction and the request's own wrapping, in tokens (the instruction is ~250). */
+const SYSTEM_ROOM = 2_048;
 
-/** The estimate is a count of the text, not the model's own: a margin for the difference. */
-const SAFETY = 0.85;
+/**
+ * The estimate is a count of the text, not the model's own: a margin for the
+ * difference. Small (D558): a part a model refuses as too long all the same is
+ * divided and asked again, so a miss costs one more request, not the compaction.
+ */
+const SAFETY = 0.95;
+
+/**
+ * A summary's own length, as a share of the window it is written in (D558).
+ * The room kept for the reply, and for the summary carried into the next
+ * part, which is one reply long: it was 80% of the model's output ceiling,
+ * 210k tokens on a 1M Gemini, for a summary of a few thousand, and a 2M
+ * conversation took 4-5 parts on 1M instead of 3.
+ */
+const SUMMARY_SHARE = 0.05;
+
+/** A summary is never given less room than this, nor more than the model's output ceiling. */
+const SUMMARY_FLOOR = 4_096;
+
+/**
+ * The reply a summarising request allows: 5% of the window, at least 4,096,
+ * and never more than the model may write (80% of its ceiling, as before).
+ * About 52k tokens on a 1M window and 10k on 200k.
+ */
+export function summaryTokens({ window, ceiling }) {
+  const most = Math.max(1_024, Math.floor(ceiling * 0.8));
+  return Math.min(most, Math.max(SUMMARY_FLOOR, Math.floor(window * SUMMARY_SHARE)));
+}
 
 /** No part is made smaller than this; a model that cannot take it says so. */
 const MIN_PART = 1_000;
@@ -45,11 +71,13 @@ export function inputBudget({ window, maxTokens }) {
 /**
  * How big one part may be when it has to be split: the budget, less room for
  * the summary it is written from — the earlier one, or a part's summary,
- * which is at most a reply long.
+ * which is at most a reply long (D558: one reply, no longer half the budget).
+ * So a conversation N windows long takes about N + 1 parts: 2M on 1M is 3,
+ * 1M on 200k is 6.
  */
 export function partLimit({ window, maxTokens, earlierTokens = 0 }) {
   const input = inputBudget({ window, maxTokens });
-  const carry = Math.max(earlierTokens, Math.min(maxTokens, Math.floor(input / 2)));
+  const carry = Math.max(earlierTokens, maxTokens);
   return Math.max(MIN_PART, input - carry);
 }
 
@@ -102,8 +130,9 @@ export function entriesTokens(entries) {
  * nearest its middle (or at the middle, with none), each half saying it is
  * one piece of a message.
  */
-function cutMessage(entry) {
-  const middle = Math.floor(entry.text.length / 2);
+function cutMessage(entry, share = 0.5) {
+  // At `share` of it (D558: what is left of a part), else the middle.
+  const middle = Math.max(1, Math.floor(entry.text.length * share));
   const before = entry.text.lastIndexOf('\n', middle);
   const after = entry.text.indexOf('\n', middle);
   const near = [before, after].filter((i) => i > 0 && i < entry.text.length - 1)
@@ -147,63 +176,68 @@ export function splitInTwo(entries) {
   return [entries.slice(0, best.at), entries.slice(best.at)];
 }
 
-/** The entries' length as one transcript, in characters (D557). */
-export function entriesChars(entries) {
-  return entriesText(entries).length;
-}
-
-/** Halved until each part fits; one that cannot be cut further is kept as it is. */
-function halveToFit(entries, limit, size = entriesTokens) {
-  if (size(entries) <= limit) return [entries];
-  const halves = splitInTwo(entries);
-  if (!halves) return [entries];
-  return [...halveToFit(halves[0], limit, size), ...halveToFit(halves[1], limit, size)];
-}
+/** A part this full or more may end at the last turn that starts in it rather than mid-turn (D558). */
+const TURN_CUT_SHARE = 0.8;
 
 /**
- * The entries in parts no bigger than `limit`, in order: halved until each
- * fits, then neighbours that fit together joined again, so a short question
- * before one huge reply is not a request of its own. A part that cannot be
- * cut further is kept as it is, for the model to take or refuse.
+ * The entries in parts no bigger than `limit`, in order, each filled as far as
+ * it goes (D558): halving made 4 parts of 500k where 3 of 667k fit. A part
+ * ends where a turn starts when one starts in its last fifth, so a question
+ * and its answer stay together; otherwise at a message. One message bigger
+ * than a part on its own is cut in two until its pieces fit. A piece that
+ * cannot be cut further is kept as it is, for the model to take or refuse.
  */
-export function fitParts(entries, limit, size = entriesTokens) {
+export function fitParts(entries, limit) {
   const parts = [];
-  for (const part of halveToFit(entries, limit, size)) {
-    const last = parts.at(-1);
-    if (last && size([...last, ...part]) <= limit) parts[parts.length - 1] = [...last, ...part];
-    else parts.push(part);
+  let current = [];
+  let size = 0;
+  const queue = [...entries];
+  while (queue.length) {
+    const entry = queue.shift();
+    if (size + entry.tokens <= limit) {
+      current.push(entry);
+      size += entry.tokens;
+      continue;
+    }
+    // A message too big for any part: its first piece fills what is left of
+    // this one, so a short question goes with the start of its answer.
+    if (entry.tokens > limit && current.length && entry.text.length >= 2) {
+      const room = limit - size;
+      const [first, second] = cutMessage(entry, (room / entry.tokens) * 0.95);
+      if (first.tokens <= room && first.text.length < entry.text.length) {
+        parts.push([...current, first]);
+        queue.unshift(second);
+        current = [];
+        size = 0;
+        continue;
+      }
+    }
+    if (current.length) {
+      // Back to the last turn that starts in the part's last fifth, if any.
+      let cut = current.length;
+      if (!entry.turn) {
+        let before = size;
+        for (let k = current.length - 1; k > 0; k -= 1) {
+          before -= current[k].tokens;
+          if (before < limit * TURN_CUT_SHARE) break;
+          if (current[k].turn) { cut = k; break; }
+        }
+      }
+      parts.push(current.slice(0, cut));
+      queue.unshift(...current.slice(cut), entry);
+      current = [];
+      size = 0;
+      continue;
+    }
+    // Alone and too big: cut in two, and each piece goes round again.
+    if (entry.text.length < 2) {
+      parts.push([entry]);
+      continue;
+    }
+    queue.unshift(...cutMessage(entry));
   }
+  if (current.length) parts.push(current);
   return parts;
-}
-
-/*
- * A model that takes one message of at most so many characters (D557):
- * `agy` keeps the first ~192,000 of a message and drops the rest unsaid, so
- * AIDA sends one over 150,000 as a file to read 9,000 at a time (D524). A
- * summarising request sized for a 1M window is millions of characters, so
- * hundreds of reads, under an instruction that says to call no tool. Parts
- * are sized to go in as one message instead.
- */
-/** Room in one message for the transcript's framing and the instruction's lines around it. */
-export const FRAME_CHARS = 1_000;
-
-/** No part is cut smaller than this by the message cap. */
-export const MIN_PART_CHARS = 4_000;
-
-/**
- * How long one part may be, in characters, when a message cap divides the
- * conversation: the cap less the framing, less room for the summary carried
- * from the part before (the earlier one, or a third of the room, whichever is
- * more). A running summary longer than that is caught as each part is sent.
- */
-export function messagePartChars({ cap, earlierChars = 0 }) {
-  const room = cap - FRAME_CHARS;
-  return Math.max(MIN_PART_CHARS, room - Math.max(earlierChars, Math.floor(room / 3)));
-}
-
-/** Parts already sized by tokens, each divided again until it is no longer than `limit` characters. */
-export function fitChars(parts, limit) {
-  return parts.flatMap((part) => fitParts(part, limit, entriesChars));
 }
 
 /**
@@ -227,5 +261,5 @@ const TOO_LONG = new RegExp([
 ].join('|'), 'i');
 
 export function tooLongForModel(answer) {
-  return Boolean(answer?.error) && TOO_LONG.test(`${answer.error} ${answer.detail ?? ''}`);
+  return Boolean(answer?.error) && (answer.tooLong === true || TOO_LONG.test(`${answer.error} ${answer.detail ?? ''}`));
 }

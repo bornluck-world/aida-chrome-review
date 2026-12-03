@@ -319,10 +319,13 @@ AIDA conversation (one id, one transcript)
 - **Only when `agy` answered last (D556).** After another model's reply (a
   fallback's included), A holds none of its turns, so the summary is written
   from the record by the agy model, and A is still closed.
-- **In parts of one message each (D557).** The summary from the record goes
-  to `agy` as one message per part, so each part is at most `messageChars`
-  (150,000 characters) with the summary carried from the part before: never
-  a handover file, which a summary written with no tools would not read.
+- **A part as several messages in one run (D558, replacing D557's
+  one-message parts).** The summary from the record goes to `agy` as one
+  stdin line per ~150,000 characters, each a turn of the same run, the last
+  answered with the summary, so a part sized to the window goes in whole
+  (measured: two lines of 150,000 read whole; two text blocks in one message
+  cut at ~192,000). A `checkpoint` in that run divides the part and asks
+  again.
 - **A is kept, and shrunk (Q2; built, D517).** Once the summary is saved,
   `agy conversations compact --yes <A>` shrinks A on disk — the flag before
   the id, measured — and `agy` keeps the original as a backup in its
