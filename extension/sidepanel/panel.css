@@ -1131,6 +1131,14 @@ body.panel { min-width: 360px; }
 .overview-now .now-line.is-sub { padding-left: 12px; color: var(--muted); }
 .overview-now .now-line.is-idle { color: var(--muted); }
 .overview-now .now-line.is-wait { color: var(--warn); }
+/* Now holds at most five lines and scrolls the rest (D561): a long prompt or
+   command running wrapped down over Agents and what was sent. */
+#overviewNow {
+  line-height: 1.35;
+  max-height: calc(5lh + 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 
 .sent-tools {
   margin-top: 4px;

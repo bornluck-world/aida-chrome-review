@@ -557,6 +557,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D558](#d558) | A compaction in parts takes about (conversation ÷ window) + 1 requests: 2M on 1M is 3, 1M on 200k is 6; agy reads each part as several messages in one run | 2026-12-03 |
 | [D559](#d559) | Subs: on agy's card Update comes before Refresh, so Refresh is last on every card | 2026-12-03 |
 | [D560](#d560) | Renew on agy puts back the conversation's own trajectory id, "no agy conversation yet", as a finished compaction does, not a random one | 2026-12-03 |
+| [D561](#d561) | Overview's Now holds at most five lines and scrolls the rest, so a long prompt or command running no longer pushes Agents and what was sent down | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30467,3 +30468,25 @@ turn a new conversation with the recap, a second Renew `already`) and
 `header-ids.test.js` (agy's hover; Antigravity's as before). Mutants killed:
 the agy case removed, `already` always false, the agy hover removed.
 21 passing with `conversation-keys` and `agy-chat`.
+
+## D561
+
+**Overview: Now at most five lines, scrolling.** 2026-12-03.
+
+Asked: "overview part long prompt running blocks other view; running portion
+max 5 lines height scrollable".
+
+Now (`#overviewNow`) drew every line of what is running in full: an agent
+asked a long prompt, or a long command, wrapped down over Agents and Sent to
+the model while it ran.
+
+- **`#overviewNow`** is at most five lines high (`max-height: calc(5lh +
+  8px)`, the four 2px gaps included, at `line-height: 1.35`) and scrolls the
+  rest; the wheel stays in it at its ends (`overscroll-behavior: contain`).
+  Agents is not capped.
+
+Checked in a headless Chrome at 360px (a throwaway profile, no port): with a
+turn line and a long agent prompt, Now was 89px high (five 16.2px lines and
+the gaps) over 180px of lines, scrolling, and what follows stayed in place.
+`overview-now.test.js` for the rule (12 passing). Mutants killed: the height
+cap removed, the scroll removed.

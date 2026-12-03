@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Overview's Now: five lines, scrolling — D561, 2026-12-03
+
+[D561](SUMMARIZE.md#d561): Overview's Now holds at most five lines and
+scrolls the rest.
+
 ### Renew on agy: the conversation's own id — D560, 2026-12-03
 
 [D560](SUMMARIZE.md#d560): Renew on agy puts back the conversation's own

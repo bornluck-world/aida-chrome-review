@@ -202,3 +202,11 @@ test('Now: this conversation\'s idle countdown as someone\'s agent, or its idle 
   assert.equal(read.ids.overviewNow.children[0].children[0].className, 'idle-countdown');
   assert.match(panelJs, /if \(chatSection === 'overview'\) refreshOverviewNow\(\);/, 'redrawn when the list is read again');
 });
+
+test('D561: Now holds at most five lines and scrolls the rest', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const rule = /#overviewNow \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(rule, /max-height: calc\(5lh \+ 8px\);/, 'five lines and the four gaps between them');
+  assert.match(rule, /overflow-y: auto;/);
+  assert.match(rule, /overscroll-behavior: contain;/, 'the wheel stays in it at its ends');
+});
