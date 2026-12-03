@@ -99,6 +99,33 @@ test('streams text deltas then done', async (t) => {
   assert.equal(events.find((e) => e.type === 'done').stopReason, 'end_turn');
 });
 
+test('chat_finished names the model the turn ran, not the card\'s pick (D562)', async (t) => {
+  // A conversation bound to a model other than the provider's current pick
+  // was logged under the pick: agy's log said one model while agy ran another.
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  withProvider(agent, stubProvider([
+    { type: 'text', text: 'ok' },
+    { type: 'done', stopReason: 'end_turn' },
+  ]));
+  const lines = [];
+  const original = process.stdout.write;
+  process.stdout.write = function write(chunk, ...rest) {
+    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() ?? '';
+    for (const line of text.split('\n')) if (line.includes('"chat_finished"')) lines.push(JSON.parse(line));
+    return original.call(process.stdout, chunk, ...rest);
+  };
+  t.after(() => { process.stdout.write = original; });
+
+  const { events } = await collect(agent, { model: 'stub-2', messages: [{ role: 'user', content: 'hi' }] });
+  process.stdout.write = original;
+
+  assert.equal(events[0].model, 'stub-2', 'the turn ran on the model the chat named');
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].model, 'stub-2');
+  assert.equal(lines[0].provider, 'stub');
+});
+
 test('a skill reaches the model as instructions, and cannot grant itself a tool', async (t) => {
   // The whole safety story of skills is here. A skill may *ask* for a tool;
   // whether it gets one is still decided by shellMode, a resolved PowerShell,
@@ -347,7 +374,9 @@ test('compacting asks for the least reasoning the model offers, and a real budge
   assert.equal(status, 200);
   assert.equal(body.summary, 'notes');
   assert.equal(asked.effort, 'none', 'the cheapest rung, not the stored one');
-  assert.equal(asked.maxTokens, 6_553);
+  // A real budget: 80% of the 8,192 assumed ceiling is 6,553, held to a
+  // twentieth of the 128,000 assumed window, 6,400 (D558).
+  assert.equal(asked.maxTokens, 6_400);
   assert.deepEqual(asked.tools, [], 'summarising is not a turn that reaches for a shell');
 });
 
@@ -1160,18 +1189,19 @@ for (const [label, metadata, expected] of [
   ['unstated ceiling fallback', { models: [{ id: 'chosen' }] }, 6553],
   ['absurdly small ceiling floors at 1024', { models: [{ id: 'chosen', maxOutputTokens: 1 }] }, 1024],
   ['invalid ceiling falls through', { models: [{ id: 'chosen', maxOutputTokens: -1 }], maxOutputTokens: 0 }, 6553],
+  ['a window caps it at a twentieth (D558)', { models: [{ id: 'chosen', maxOutputTokens: 65536 }], contextTokens: 200_000 }, 10000],
+  ['the window cap is floored at 4,096 (D558)', { models: [{ id: 'chosen', maxOutputTokens: 65536 }], contextTokens: 50_000 }, 4096],
 ]) {
   test('compaction output budget: ' + label, async (t) => {
     const agent = await startTestAgent();
     t.after(() => agent.close());
     let asked;
     withProvider(agent, {
-      ...stubProvider([]), ...metadata,
-      // The reply's budget is the output ceiling's, whatever the window (D192):
-      // the window is read since D434, to tell whether the transcript needs
-      // parts, and a small one changes nothing about the budget. The
-      // provider's own tokenizer is still never asked.
-      contextTokens: 50_000,
+      // The reply's budget is 80% of the output ceiling (D192), held to a
+      // twentieth of the window, never under 4,096 (D558). A window this
+      // large leaves the ceiling to decide; the rows that name a smaller one
+      // test the cap. The provider's own tokenizer is still never asked.
+      ...stubProvider([]), contextTokens: 10_000_000, ...metadata,
       count() { throw Error('compaction tokenized transcript'); },
       async *stream(request) {
         asked = request;

@@ -558,6 +558,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D559](#d559) | Subs: on agy's card Update comes before Refresh, so Refresh is last on every card | 2026-12-03 |
 | [D560](#d560) | Renew on agy puts back the conversation's own trajectory id, "no agy conversation yet", as a finished compaction does, not a random one | 2026-12-03 |
 | [D561](#d561) | Overview's Now holds at most five lines and scrolls the rest, so a long prompt or command running no longer pushes Agents and what was sent down | 2026-12-03 |
+| [D562](#d562) | `chat_finished` logs the model the turn ran, not the provider's current pick; chat.test.js's compaction budgets follow D558 | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30490,3 +30491,28 @@ turn line and a long agent prompt, Now was 89px high (five 16.2px lines and
 the gaps) over 180px of lines, scrolling, and what follows stayed in place.
 `overview-now.test.js` for the rule (12 passing). Mutants killed: the height
 cap removed, the scroll removed.
+
+## D562
+
+**`chat_finished` names the turn's model.** 2026-12-03.
+
+Found while timing `agy` on the Mac: AIDA's log said a turn ran on
+`gemini-4-hydrogen-xhigh` while `agy`'s own log showed
+`gemini-4-neon-xhigh`, the conversation's model.
+
+- **`chat_finished`** logged `provider.model`, the provider's current pick,
+  shared by every conversation. It now logs the turn's `model`, the one the
+  conversation named (or the fallback a rate limit moved it to, D385), as
+  the transcript and the `start` event already did (D189, whose note said
+  `chat_finished` used it too). Every provider, not only `agy`; the log
+  line alone was wrong, never the model a turn ran on.
+- **chat.test.js** still held the compaction budget before D558 (80% of the
+  output ceiling whatever the window), and nine tests failed there: D558
+  was checked against the compaction test files only. The ceiling rows now
+  give a 10,000,000-token window, so the ceiling decides them; two rows test
+  the window cap (200,000 → 10,000; 50,000 → the 4,096 floor); the
+  least-reasoning test expects 6,400 (the 128,000 assumed window's twentieth).
+
+`chat.test.js` 47 passing (a test with a conversation on `stub-2` and the
+pick on `stub-1`); the other compaction tests (12 files, 202) passing.
+Mutant killed: `model: provider.model` put back.

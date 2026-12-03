@@ -1820,7 +1820,10 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     log.info('chat_finished', {
       id: turn.id,
       provider: provider.name,
-      model: provider.model,
+      // The turn's model, as the transcript records it (D189), not the
+      // card's current pick: a conversation bound to another model was
+      // logged under the pick (D562).
+      model,
       ms: Date.now() - started,
       chars: textChars,
       toolIterations: guard.rounds,

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### chat_finished: the turn's model — D562, 2026-12-03
+
+[D562](SUMMARIZE.md#d562): the `chat_finished` log line names the model the
+turn ran, not the provider's current pick.
+
 ### Overview's Now: five lines, scrolling — D561, 2026-12-03
 
 [D561](SUMMARIZE.md#d561): Overview's Now holds at most five lines and
