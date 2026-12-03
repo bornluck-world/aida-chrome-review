@@ -2078,15 +2078,20 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
      */
     if (provider.type === 'agy' && sessionId && typeof provider.summarise === 'function') {
       const s = ctx.sessions.get(sessionId);
-      const byAgy = await provider.summarise({
-        sessionId,
-        trajectoryId: s?.trajectoryId ?? null,
-        workdir: sessionWorkdir(ctx.config, sessionId),
-        model,
-        signal: control.signal,
-        instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
-          + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
-      });
+      // Only when `agy` answered last (D556): after another model's reply its
+      // conversation holds none of that model's turns, and the record would
+      // still say the summary covers them.
+      const byAgy = !agyAnsweredLast(s, provider.name)
+        ? { error: 'another_model', detail: 'Another model answered after agy last did.' }
+        : await provider.summarise({
+            sessionId,
+            trajectoryId: s?.trajectoryId ?? null,
+            workdir: sessionWorkdir(ctx.config, sessionId),
+            model,
+            signal: control.signal,
+            instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
+              + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
+          });
       if (byAgy.summary) {
         answer = { summary: byAgy.summary, parts: 1, agyClosed: byAgy.conversationId };
         parts.length = 0;
@@ -2205,6 +2210,20 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
  * the one record is rewritten as the next finishes: an agent stopped partway
  * leaves what a Stop would have (D468), and the next compaction carries on.
  */
+/**
+ * Whether `agy`'s own conversation holds everything a compaction covers
+ * (D556): the newest reply since the last compaction is `agy`'s. Another
+ * model's reply after it, a fallback's included (a fallback turn is recorded
+ * under the model that finished it), is one `agy` never saw: switched back
+ * to `agy` and compacted before a turn, its conversation would be summarised
+ * without it. A turn would start a new one (`another_model`, agy/message.js);
+ * this sends the compaction to the summary from the record instead.
+ */
+export function agyAnsweredLast(session, name) {
+  const last = liveTail(session).filter((m) => m?.role === 'assistant' && !m.aside).at(-1);
+  return Boolean(name) && last?.provider === name;
+}
+
 /**
  * After a finished compaction (D517): when the conversation is in an `agy`
  * conversation — its `trajectoryId` the one its folder's `.aida-agy.json`

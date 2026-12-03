@@ -316,6 +316,9 @@ AIDA conversation (one id, one transcript)
 - **Fallback: AIDA's own compaction** from its record, as today, split into
   parts when too big (D434), when that turn fails (too long, refused,
   signed out).
+- **Only when `agy` answered last (D556).** After another model's reply (a
+  fallback's included), A holds none of its turns, so the summary is written
+  from the record by the agy model, and A is still closed.
 - **A is kept, and shrunk (Q2; built, D517).** Once the summary is saved,
   `agy conversations compact --yes <A>` shrinks A on disk — the flag before
   the id, measured — and `agy` keeps the original as a backup in its

@@ -552,6 +552,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D553](#d553) | The agy card's address is agy's own, from its log (`applyAuthResult: email=…`, or on a Mac `OAuth: authenticated successfully as …`), before Gemini CLI's `google_accounts.json` | 2026-12-03 |
 | [D554](#d554) | A page that does not answer is waited on, then named busy or idle from the renderers' CPU; only an idle one is called a likely dialog | 2026-12-03 |
 | [D555](#d555) | The viewer's bottom bar shows the app PC's clipboard as text and sets it, so Ctrl+C and Ctrl+V in the screencast reach the other PC, in any language | 2026-12-03 |
+| [D556](#d556) | Compact on agy uses agy's own conversation only when agy answered last; after another model's reply (a fallback's included) the summary is written from the record, which has that model's turns | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30279,3 +30280,40 @@ Checked:
   pasted the newer text; after Ctrl+C in the app the box showed it; a real
   click on Copy said "✓ Copied to this PC". This PC's clipboard was used for
   the check and put back.
+
+## D556
+
+**Compact on agy: its own conversation only when agy answered last.** 2026-12-03.
+
+Asked: "when openrouter 2m context switch to agy 1m context, click on
+compact, what will happen?"
+
+Found while answering it: D517 has `agy` write a compaction's summary in its
+own conversation, and `summarise` checked only that the conversation's folder
+still holds that conversation. A conversation that went agy → another model
+(OpenRouter, Codex, the chat's fallback) → agy and was compacted before `agy`
+answered again had its summary written in `agy`'s old conversation, which
+never saw the other model's turns, while the record said it covered them.
+A turn does not have this: `planTurn` starts a new `agy` conversation when
+another model has answered since (`another_model`), so the id only changes
+once `agy` answers. The size of either window plays no part.
+
+- **`agyAnsweredLast(session, name)`** (`routes/chat.js`): the newest reply
+  since the last compaction is the agy provider's. Only then is `agy` asked
+  in its own conversation. Otherwise the summary is written from the record
+  by the agy model, as when `agy` holds no conversation (one-off, in parts
+  when too big), and the old `agy` conversation is still closed and shrunk.
+- **A fallback** is recorded under the model that finished the turn
+  (`chat-fallback.test.js`), so a turn agy started and the fallback finished
+  goes the same way.
+- **Left as they were** (agreed): a question after agy's reply that failed
+  before agy had it, a ping's or command's lines after it, and an earlier
+  line edited or deleted since. agy's conversation still writes those.
+
+Checked: `agy-compact.test.js` (an OpenRouter reply and a fallback reply
+after agy's, each compacted from the record with every line covered and the
+old conversation closed; `agyAnsweredLast` on its own). Both compaction
+tests fail on the code before (the check removed). Mutants killed: the check
+removed or inverted, the oldest reply in place of the newest, the whole
+transcript in place of the live part, the empty-name guard removed.
+`agy-compact`, `session-compact`, `compact-split` and `compact-lock`: 39 passing.

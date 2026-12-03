@@ -164,3 +164,53 @@ test('summarise: only in the conversation the folder holds, and a Stop ends it; 
   setTimeout(() => control.abort(), 300);
   assert.equal((await asked).error, 'compact_stopped');
 });
+
+/*
+ * D556: after another model answered, `agy`'s own conversation holds none of
+ * its turns. Switched back to `agy` and compacted before a turn, the summary
+ * is written from the record, which has them, and the old `agy` conversation
+ * is still closed.
+ */
+for (const [name, reply] of [
+  ['another model answered after agy (OpenRouter)', { provider: 'openrouter', model: 'some/model-2m' }],
+  ['the fallback finished a turn agy started', { provider: 'spare', model: 'spare-1', fallback: { from: { provider: 'agy', model: 'gemini-4-hydrogen-low' }, reason: 'rate_limited' } }],
+]) {
+  test(`Compact on agy after ${name}: from the record, not agy's own conversation`, async (t) => {
+    const { agent, session, say, compact } = await agentWithAgy(t);
+    setState({ reply: 'Noted: green tea.' });
+    await say('I like green tea.');
+    const first = agent.ctx.sessions.get(session.id).trajectoryId;
+    assert.ok(isUuid(first, 4) && first !== trajectoryIdFor(session.id));
+    const before = agent.ctx.sessions.get(session.id).messages;
+    agent.ctx.sessions.update(session.id, { messages: [...before,
+      { id: 'm-q-other', role: 'user', content: 'And the deploy target is eu-west-9.' },
+      { id: 'm-r-other', role: 'assistant', content: 'Noted: eu-west-9.', ...reply },
+    ] });
+
+    setState({ reply: '- Green tea. Deploys to eu-west-9.' });
+    const done = await compact();
+    assert.ok(done.compaction, JSON.stringify(done));
+    assert.match(done.compaction.id, /^k-[0-9a-f-]{36}$/, 'an ordinary record, not agy\'s own summary');
+    const turns = runs().filter((r) => r.turn);
+    assert.equal(turns.length, 1, 'agy\'s old conversation is not asked');
+    assert.ok(!turns[0].args.includes('--conversation'), 'a one-off');
+    assert.match(turns[0].content, /<transcript>[\s\S]*green tea[\s\S]*eu-west-9[\s\S]*<\/transcript>/, 'the other model\'s turn is in what is summarised');
+    assert.deepEqual(done.compaction.covers, agent.ctx.sessions.get(session.id).messages.map((m) => m.id), 'and the record covers every line');
+    assert.equal(agent.ctx.sessions.get(session.id).trajectoryId, trajectoryIdFor(session.id), 'the old agy conversation is closed');
+    assert.ok(await shrunk(first));
+  });
+}
+
+test('agyAnsweredLast: the newest reply since the last compaction, by provider name', async () => {
+  const { agyAnsweredLast } = await import('../src/routes/chat.js');
+  const said = (id, provider) => ({ id, role: 'assistant', content: 'x', ...(provider ? { provider } : {}) });
+  const asked = (id) => ({ id, role: 'user', content: 'q' });
+  assert.equal(agyAnsweredLast({ messages: [asked('a'), said('b', 'agy')] }, 'agy'), true);
+  assert.equal(agyAnsweredLast({ messages: [asked('a'), said('b', 'agy'), asked('c')] }, 'agy'), true, 'a question after it is not a reply');
+  assert.equal(agyAnsweredLast({ messages: [said('b', 'agy'), said('d', 'openrouter')] }, 'agy'), false);
+  assert.equal(agyAnsweredLast({ messages: [said('d', 'openrouter'), said('b', 'agy')] }, 'agy'), true, 'agy answered again since');
+  assert.equal(agyAnsweredLast({ messages: [said('b', 'agy'), said('d', 'openrouter')], compactions: [{ id: 'k', covers: ['d'] }] }, 'agy'), true, 'only what is not compacted');
+  assert.equal(agyAnsweredLast({ messages: [asked('a')] }, 'agy'), false, 'no reply at all');
+  assert.equal(agyAnsweredLast({ messages: [said('b')] }, 'agy'), false, 'a reply with no provider');
+  assert.equal(agyAnsweredLast({ messages: [said('b')] }, undefined), false, 'no name matches no provider');
+});

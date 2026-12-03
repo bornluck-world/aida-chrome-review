@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compact on agy after another model — D556, 2026-12-03
+
+[D556](SUMMARIZE.md#d556): Compact on agy uses agy's own conversation only
+when agy answered last; after another model's reply the summary is written
+from the record.
+
 ### The viewer's clipboard bridge — D555, 2026-12-03
 
 [D555](SUMMARIZE.md#d555): a bar at the bottom of `/electron/<port>/inspect/<id>`
