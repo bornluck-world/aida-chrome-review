@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Renew on agy: the conversation's own id — D560, 2026-12-03
+
+[D560](SUMMARIZE.md#d560): Renew on agy puts back the conversation's own
+trajectory id, as a finished compaction does, not a random one.
+
 ### agy card: Update before Refresh — D559, 2026-12-03
 
 [D559](SUMMARIZE.md#d559): on agy's Subs card Update comes before Refresh.

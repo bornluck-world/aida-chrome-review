@@ -556,6 +556,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D557](#d557) | A compaction on agy is done in parts that each go in as one agy message (150,000 characters), so none is sent as a file a summary with no tools would not read | 2026-12-03 |
 | [D558](#d558) | A compaction in parts takes about (conversation ÷ window) + 1 requests: 2M on 1M is 3, 1M on 200k is 6; agy reads each part as several messages in one run | 2026-12-03 |
 | [D559](#d559) | Subs: on agy's card Update comes before Refresh, so Refresh is last on every card | 2026-12-03 |
+| [D560](#d560) | Renew on agy puts back the conversation's own trajectory id, "no agy conversation yet", as a finished compaction does, not a random one | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30432,3 +30433,37 @@ Checked: `subs-ui.test.js` (agy's card draws Refetch, Update, Refresh in that
 order; a card with no Update draws Refresh alone) and `agy-update.test.js`
 (the order and the rule in the source). Mutants killed: Update appended
 after Refresh, Refetch put before Refresh, the old margin rule. 79 passing.
+
+## D560
+
+**Renew on agy: the conversation's own id, not a random one.** 2026-12-03.
+
+Asked: "so when clicking renew for agy suppose not giving a random id".
+
+A conversation's `trajectoryId` on agy is either `agy`'s own conversation id
+(D514) or the one derived from the conversation's id (`trajectoryIdFor`),
+which means "no agy conversation yet" and is what a finished compaction puts
+back (D517). Renew drew a random UUID, as it does for Antigravity's HTTP
+accounts: it matched no `agy` conversation, so the next turn started a new
+one all the same, but it named a conversation that does not exist.
+
+- **`/sessions/:id/renew`** on agy puts the derived id back
+  (`adoptTrajectory`). The next turn starts a new `agy` conversation with a
+  recap, and `agy`'s id for it is kept, as before. Every other provider, and
+  Antigravity's HTTP accounts, still draw a random id.
+- **`already: true`** in the answer when the conversation held no `agy`
+  conversation, so there was nothing to leave.
+- **No record** is added: Renew is not a summary. The old `agy`
+  conversation is left on disk, not shrunk; only a compaction shrinks it.
+- **The panel's Renew hover on agy** says "Start a new agy conversation from
+  the next turn: agy reads this conversation from a recap, and the old agy
+  conversation is left as it is."
+
+So the conversation's id runs: agy's id (B) → Renew → its own id → the next
+turn → agy's new id (C).
+
+Checked: `agy-renew-memory.test.js` (Renew gives the derived id, the next
+turn a new conversation with the recap, a second Renew `already`) and
+`header-ids.test.js` (agy's hover; Antigravity's as before). Mutants killed:
+the agy case removed, `already` always false, the agy hover removed.
+21 passing with `conversation-keys` and `agy-chat`.

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { startTestAgent } from './helpers.js';
 import { saveSignedInElsewhere, setSubModels } from '../src/subs/store.js';
+import { trajectoryIdFor } from '../src/sessions/keys.js';
 
 /**
  * D522: Renew and memory with `agy`, as checked live on 2026-12-02, held
@@ -73,7 +74,14 @@ test('Renew starts a new agy conversation with the recap; memory rides on the ne
   // Renew: the next turn starts a new agy conversation, opened with the recap.
   const renew = await agent.fetch(`/sessions/${a.session.id}/renew`, { method: 'POST', headers: auth, body: JSON.stringify({ provider: 'agy' }) });
   assert.equal(renew.status, 200);
-  assert.equal((await renew.json()).renewed, 'trajectoryId');
+  const renewed = await renew.json();
+  assert.equal(renewed.renewed, 'trajectoryId');
+  // Not a random id (D560): the conversation's own, "no agy conversation yet".
+  assert.equal(renewed.value, trajectoryIdFor(a.session.id));
+  assert.equal(agent.ctx.sessions.get(a.session.id).trajectoryId, trajectoryIdFor(a.session.id));
+  assert.equal(renewed.already, undefined);
+  const again = await (await agent.fetch(`/sessions/${a.session.id}/renew`, { method: 'POST', headers: auth, body: JSON.stringify({ provider: 'agy' }) })).json();
+  assert.equal(again.already, true, 'nothing to leave the second time');
   const third = await a.say('After the renew: what is the code word?');
   assert.equal(conversationOf(third.run), null, 'not the old conversation');
   assert.notEqual(third.trajectory, first.trajectory);

@@ -11749,6 +11749,8 @@ const RENEW_WORDS = {
   promptCacheKey: 'Give this conversation a new prompt cache key: the next turn starts a new cache, so it pays full price for its input once.',
   routerSessionId: 'Give this conversation a new OpenRouter session id: the next turn may go to another upstream, starting a new cache there.',
 };
+/** What Renew does on agy (D560). */
+const RENEW_AGY_WORDS = 'Start a new agy conversation from the next turn: agy reads this conversation from a recap, and the old agy conversation is left as it is.';
 let renewing = false;
 
 /** The ids Renew draws for the chosen provider: its type's, and each its custom headers send (D527). */
@@ -11765,6 +11767,8 @@ const renewField = () => renewFields()[0] ?? null;
 
 /** What Renew does here: its type's sentence, or the ids its custom headers send. */
 function renewWords(fields) {
+  // agy (D560): no new id, a new agy conversation.
+  if (providerCache.find((p) => p.name === selectedProvider)?.type === 'agy') return RENEW_AGY_WORDS;
   if (fields.length === 1 && !providerCache.find((p) => p.name === selectedProvider)?.headerKeys?.length) return RENEW_WORDS[fields[0]];
   return `Give this conversation a new ${fields.join(', ')}: sent from the next turn, in its custom headers${fields.length > 1 ? ' and wherever else they go' : ''}.`;
 }

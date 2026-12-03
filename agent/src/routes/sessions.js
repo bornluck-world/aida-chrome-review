@@ -19,7 +19,7 @@ import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { FALLBACK_REASONS } from '../chat/fallback-reasons.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
-import { renewableAllFor } from '../sessions/keys.js';
+import { renewableAllFor, trajectoryIdFor } from '../sessions/keys.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -766,12 +766,28 @@ export function sessionRoutes(ctx) {
       return res.status(409).json({ error: 'not_renewable', detail: `${name} sends no conversation id, so there is nothing to renew.` });
     }
     let session = null;
-    for (const field of fields) session = ctx.sessions.renewKey(req.params.id, field);
+    let already = false;
+    for (const field of fields) {
+      /*
+       * `agy` (D560): its trajectory is `agy`'s own conversation id or the
+       * conversation's derived one, "none yet", which a finished compaction
+       * also puts back. Renew puts that back rather than a random id that
+       * names no conversation at all; the next turn starts one either way.
+       */
+      if (provider?.type === 'agy' && field === 'trajectoryId') {
+        const before = ctx.sessions.get(req.params.id)?.trajectoryId;
+        session = ctx.sessions.adoptTrajectory(req.params.id, trajectoryIdFor(req.params.id));
+        already = Boolean(session) && before === session.trajectoryId;
+      } else {
+        session = ctx.sessions.renewKey(req.params.id, field);
+      }
+    }
     if (!session) return res.status(404).json({ error: 'not_found', detail: 'No conversation by that id.' });
     await ctx.sessions.flush(session.id);
     log.info('session_key_renewed', { sessionId: session.id, provider: name, field: fields.join(',') });
     // `renewed` and `value` name the first, as before D527; `fields` names them all.
-    return res.json({ renewed: fields[0], value: session[fields[0]], fields });
+    // `already` (D560): agy held no conversation for it, so there was nothing to leave.
+    return res.json({ renewed: fields[0], value: session[fields[0]], fields, ...(already ? { already: true } : {}) });
   });
 
   router.post('/sessions/:id/rerun', (req, res) => {

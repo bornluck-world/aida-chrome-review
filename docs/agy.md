@@ -316,6 +316,9 @@ AIDA conversation (one id, one transcript)
 - **Fallback: AIDA's own compaction** from its record, as today, split into
   parts when too big (D434), when that turn fails (too long, refused,
   signed out).
+- **Renew (D560)** puts the derived id back, as a finished compaction does,
+  not a random one: the next turn starts a new `agy` conversation with a
+  recap; A is left on disk, not shrunk, and no record is added.
 - **Only when `agy` answered last (D556).** After another model's reply (a
   fallback's included), A holds none of its turns, so the summary is written
   from the record by the agy model, and A is still closed.

@@ -275,6 +275,12 @@ test('the panel: Renew offered for the ids an endpoint\'s headers send, the row 
   const or = make([{ name: 'or', type: 'openai-compat', openRouter: true }], 'or');
   assert.deepEqual(or.renewFields(), ['routerSessionId']);
   assert.match(or.renewWords(or.renewFields()), /new OpenRouter session id/, 'its own sentence, as before');
+  // agy (D560): a new agy conversation, not a new id.
+  const agy = make([{ name: 'agy', type: 'agy' }], 'agy');
+  assert.deepEqual(agy.renewFields(), ['trajectoryId']);
+  assert.match(agy.renewWords(agy.renewFields()), /^Start a new agy conversation from the next turn/);
+  const ag = make([{ name: 'ag', type: 'antigravity' }], 'ag');
+  assert.match(ag.renewWords(ag.renewFields()), /new trajectory id/, 'Antigravity\'s own, as before');
 
   assert.match(panelJs, /const ids = item\.headerKeys\?\.length \? 'sends conversation ids' : null;\n\s+state\.textContent = \['Endpoint', item\.endpoint\.host, headers, ids\]/);
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
