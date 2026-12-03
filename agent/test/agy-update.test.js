@@ -233,3 +233,14 @@ test('subCard draws Update only when the agent says the program can be updated',
   assert.match(card, /send\(MSG\.SUB_UPDATE, \{ id: sub\.id \}\)/);
   assert.match(card, /if \(sub\.install\?\.command\) bodyWrap\.append\(subInstallHint\(sub\)\);/);
 });
+
+test('D559: the card puts Update before Refresh, and the first button takes the push to the edge', () => {
+  const card = fromPanel('subCard');
+  assert.match(card, /status\.insertBefore\(update, refresh\);\n\s*lead = update;/);
+  assert.match(card, /status\.insertBefore\(refetch, lead\);/);
+  assert.match(card, /status\.insertBefore\(swap, lead\);/);
+  assert.doesNotMatch(card, /status\.append\(update\)/);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.sub-status > button:first-of-type \{ margin-left: auto; \}/);
+  assert.doesNotMatch(css, /\.sub-refresh \{ margin-left: auto; \}/);
+});

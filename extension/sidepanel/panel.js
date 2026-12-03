@@ -21667,6 +21667,8 @@ function subCard(sub, { saved = false, first = null } = {}) {
     // typing. Effort is chosen in Chat now; what is stored here still seeds a
     // conversation that has never chosen.
     status.append(refresh);
+    // The button the others go before: Update when there is one (D559), so it sits left of Refresh.
+    let lead = refresh;
 
     // Update (D519): the program a subscription runs on this PC (`agy`),
     // updated by its own updater. Signed in or not — an `agy` too old to
@@ -21698,7 +21700,9 @@ function subCard(sub, { saved = false, first = null } = {}) {
           update.disabled = false;
         }
       });
-      status.append(update);
+      // Before Refresh (D559): [Update] [Refresh], Refresh at the end as on every card.
+      status.insertBefore(update, refresh);
+      lead = update;
     }
 
     // Refetch: the one way tokens come in from the CLI's own file now — the
@@ -21732,7 +21736,7 @@ function subCard(sub, { saved = false, first = null } = {}) {
           refetch.disabled = false;
         }
       });
-      status.insertBefore(refetch, refresh);
+      status.insertBefore(refetch, lead);
     } else if (sub.connected && sub.type && sub.id !== sub.type && first?.connected) {
       // Swap (D491): where Refetch sits on `#m1`. Refetch copies into `#m1`
       // alone, so this is how another account becomes the one it copies into.
@@ -21775,7 +21779,7 @@ function subCard(sub, { saved = false, first = null } = {}) {
           swap.disabled = false;
         }
       });
-      status.insertBefore(swap, refresh);
+      status.insertBefore(swap, lead);
     }
   }
   const note = document.createElement('div');

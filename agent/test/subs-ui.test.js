@@ -995,3 +995,12 @@ test('Add account is one button in the Subscriptions head, hidden in the web pan
   const accounts = readFileSync(new URL('../src/subs/accounts.js', import.meta.url), 'utf8');
   assert.equal(Number(/MAX_ACCOUNTS = (\d+)/.exec(accounts)[1]), Number(/const SUB_MAX_ACCOUNTS = (\d+);/.exec(panelJs)[1]));
 });
+
+test('D559: on a card that can be updated, Update comes before Refresh, Refetch before both', () => {
+  const card = liftCard();
+  const drawn = card({ id: 'agy', type: 'agy', label: 'Google Antigravity CLI', built: true, connected: true, enabled: true, email: 'one@example.com', updatable: true, version: 'agy 1.5.22', cliFile: '~/.gemini/agy.json' });
+  const buttons = (row) => row.children.filter((c) => /sub-btn/.test(c.className ?? '')).map((c) => c.textContent);
+  assert.deepEqual(buttons(nodeOf(drawn, 'sub-status')), ['Refetch', 'Update', 'Refresh']);
+  const plain = card({ id: 'codex', type: 'codex', label: 'OpenAI Codex', built: true, connected: true, enabled: true, email: 'one@example.com', cliFile: null });
+  assert.deepEqual(buttons(nodeOf(plain, 'sub-status')), ['Refresh'], 'no Update: Refresh alone, as before');
+});

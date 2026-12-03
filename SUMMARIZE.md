@@ -555,6 +555,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D556](#d556) | Compact on agy uses agy's own conversation only when agy answered last; after another model's reply (a fallback's included) the summary is written from the record, which has that model's turns | 2026-12-03 |
 | [D557](#d557) | A compaction on agy is done in parts that each go in as one agy message (150,000 characters), so none is sent as a file a summary with no tools would not read | 2026-12-03 |
 | [D558](#d558) | A compaction in parts takes about (conversation ÷ window) + 1 requests: 2M on 1M is 3, 1M on 200k is 6; agy reads each part as several messages in one run | 2026-12-03 |
+| [D559](#d559) | Subs: on agy's card Update comes before Refresh, so Refresh is last on every card | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30412,3 +30413,22 @@ turn and its fifth, the first piece filling the part, `summariseText` not
 used, the condensed check, the reply kept across turns, the `tooLong` flag,
 one stdin line only, pieces cut at the limit, and one message per part.
 Related files: 120 passing. Not yet run through AIDA on the real agy.
+
+## D559
+
+**Subs: Update before Refresh on agy's card.** 2026-12-03.
+
+Asked: "model -> subs -> agy [Refresh] [Update] button swap position".
+
+- `subCard` puts Update before Refresh (`status.insertBefore(update,
+  refresh)`), and Refetch and Swap go before whichever comes first, so a
+  card reads [Refetch] [Swap] [Update] [Refresh]: Refresh last on every
+  card, where it was.
+- The push to the card's right edge goes to the row's first button
+  (`.sub-status > button:first-of-type`), in place of three rules that named
+  Refresh and Refetch.
+
+Checked: `subs-ui.test.js` (agy's card draws Refetch, Update, Refresh in that
+order; a card with no Update draws Refresh alone) and `agy-update.test.js`
+(the order and the rule in the source). Mutants killed: Update appended
+after Refresh, Refetch put before Refresh, the old margin rule. 79 passing.
