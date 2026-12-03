@@ -553,6 +553,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D554](#d554) | A page that does not answer is waited on, then named busy or idle from the renderers' CPU; only an idle one is called a likely dialog | 2026-12-03 |
 | [D555](#d555) | The viewer's bottom bar shows the app PC's clipboard as text and sets it, so Ctrl+C and Ctrl+V in the screencast reach the other PC, in any language | 2026-12-03 |
 | [D556](#d556) | Compact on agy uses agy's own conversation only when agy answered last; after another model's reply (a fallback's included) the summary is written from the record, which has that model's turns | 2026-12-03 |
+| [D557](#d557) | A compaction on agy is done in parts that each go in as one agy message (150,000 characters), so none is sent as a file a summary with no tools would not read | 2026-12-03 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30317,3 +30318,44 @@ tests fail on the code before (the check removed). Mutants killed: the check
 removed or inverted, the oldest reply in place of the newest, the whole
 transcript in place of the live part, the empty-name guard removed.
 `agy-compact`, `session-compact`, `compact-split` and `compact-lock`: 39 passing.
+
+## D557
+
+**Compaction on agy: parts that go in as one message.** 2026-12-03.
+
+Found with D556, asked "for over context fail, does it handle?": `agy`
+keeps the first ~192,000 characters of one message and drops the rest
+unsaid, so AIDA sends a message over 150,000 characters as a file `agy`
+reads with `read_handover`, 9,000 characters at a time (D524). A summary
+from the record goes to `agy` as one such message, and its parts were sized
+only to the model's window: about a million tokens, millions of
+characters, so hundreds of reads, under an instruction that says to call no
+tool. The summary could be written from the start of the transcript only,
+with nothing failing.
+
+- **`messageChars`** on the agy provider: the longest message `agy` takes
+  whole (`agy.messageChars`, else 150,000).
+- **Parts sized to it** (`compactTranscript`, `compact-split.js`): when the
+  transcript and the earlier summary do not fit one message, the parts made
+  for the window are cut again by characters (`fitChars`), each at most the
+  cap less 1,000 for the framing and less room for the summary carried from
+  the part before: the earlier summary, or a third of the room, whichever is
+  more (`messagePartChars`, about 99,000 characters).
+- **A running summary that outgrows that room** is caught as each part is
+  sent: the part is cut in two rather than sent past the cap.
+- **The cost**: more parts. A conversation of 2M tokens is about 80 parts on
+  agy, each shown on the button and kept when it finishes (D468). Every other
+  model is sized as before; `agy`'s own conversation (D517) sends one short
+  instruction and is not affected.
+- **The fake `agy`** now exits once its output has been written: a long
+  reply to a pipe was cut short by the exit straight after.
+
+Checked: `agy-compact.test.js` (a 400,000-character conversation in parts,
+each the transcript itself and under 150,000 characters, the count known
+before the first; a 63,000-character running summary, every part still under
+the cap) and `compact-split.test.js` (the sizes, and a cut by characters
+where tokens are a quarter of them). Mutants killed: no cap, the up-front
+cut or the per-part guard removed, the getter removed, no room for the
+carried summary, and parts measured, joined or halved by tokens.
+`agy-compact`, `compact-split`, `session-compact`, `compact-lock` and
+`agy-chat`: 48 passing.

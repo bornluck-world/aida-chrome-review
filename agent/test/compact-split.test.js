@@ -523,3 +523,19 @@ test('D451: one that keeps ending early stops after three divisions and says why
   assert.doesNotMatch(res.body.detail, /spent the whole reply thinking|too long/);
   assert.equal(agent.ctx.sessions.get(s.id).compactions?.length ?? 0, 0, 'nothing kept');
 });
+
+test('D557: parts sized to a message cap, in characters', async () => {
+  const { messagePartChars, fitChars, entriesChars, transcriptEntries, FRAME_CHARS, MIN_PART_CHARS } = await import('../src/chat/compact-split.js');
+  const room = 150_000 - FRAME_CHARS;
+  assert.equal(messagePartChars({ cap: 150_000 }), room - Math.floor(room / 3), 'a third of the room for the summary carried');
+  assert.equal(messagePartChars({ cap: 150_000, earlierChars: 80_000 }), room - 80_000, 'or the earlier summary, when longer');
+  assert.equal(messagePartChars({ cap: 150_000, earlierChars: 149_000 }), MIN_PART_CHARS, 'never below the floor');
+  const entries = transcriptEntries(Array.from({ length: 10 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `${i}${'x'.repeat(29)} `.repeat(1_000) })));
+  // Long words: a quarter as many tokens as characters, so a cut by tokens would leave parts too long.
+  assert.ok(entries[0].tokens * 3 < entries[0].text.length);
+  const parts = fitChars([entries], 50_000);
+  assert.ok(parts.length >= 3);
+  for (const part of parts) assert.ok(entriesChars(part) <= 50_000, String(entriesChars(part)));
+  assert.equal(parts.flat().filter((e) => e.whole !== false).length, 10, 'every message, in order');
+  assert.deepEqual(fitChars([entries.slice(0, 1)], 50_000), [entries.slice(0, 1)], 'one that fits is left alone');
+});

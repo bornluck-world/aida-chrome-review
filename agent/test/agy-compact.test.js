@@ -214,3 +214,53 @@ test('agyAnsweredLast: the newest reply since the last compaction, by provider n
   assert.equal(agyAnsweredLast({ messages: [said('b')] }, 'agy'), false, 'a reply with no provider');
   assert.equal(agyAnsweredLast({ messages: [said('b')] }, undefined), false, 'no name matches no provider');
 });
+
+/*
+ * D557: a compaction on agy is done in parts that each go in as one message.
+ * `agy` drops what is past ~192,000 characters of one message, and AIDA sends
+ * one over 150,000 as a file to read 9,000 at a time, which a summary written
+ * with no tools does not read.
+ */
+function longLines(count, chars) {
+  const messages = [];
+  for (let i = 0; i < count; i += 1) {
+    const body = Array.from({ length: Math.ceil(chars / 60) }, (_, k) => `Line ${i}.${k}: the build notes say step ${k} passed.`).join('\n').slice(0, chars);
+    messages.push({ id: `m-l${i}`, role: i % 2 ? 'assistant' : 'user', content: body, ...(i % 2 ? { provider: 'openrouter', model: 'some/model-2m' } : {}) });
+  }
+  return messages;
+}
+
+test('Compact on agy, a 400,000-character conversation: parts that each go in as one message, no handover', async (t) => {
+  const { agent, session, compact } = await agentWithAgy(t);
+  agent.ctx.sessions.update(session.id, { messages: longLines(20, 20_000) });
+  setState({ reply: '- Build notes: every step passed.' });
+  // "part 1 of N" from the start: sized before the first is sent, not found out part by part.
+  const announced = [];
+  const announce = agent.ctx.live.announceCompacting.bind(agent.ctx.live);
+  agent.ctx.live.announceCompacting = (id, on, at) => { if (at) announced.push(at); return announce(id, on, at); };
+  const done = await compact();
+  assert.ok(done.compaction, JSON.stringify(done));
+  const turns = runs().filter((r) => r.turn);
+  assert.ok(turns.length >= 3, `in parts: ${turns.length}`);
+  for (const [i, r] of turns.entries()) {
+    assert.ok(r.content.length <= 150_000, `part ${i + 1} is ${r.content.length} characters`);
+    assert.match(r.content, /^<transcript>/, `part ${i + 1} is the transcript itself, not a pointer to a file`);
+    assert.doesNotMatch(r.content, /read_handover/);
+  }
+  assert.equal(done.compaction.parts, turns.length);
+  assert.deepEqual(announced[0], { part: 1, parts: turns.length }, 'the count is known before the first part');
+  assert.deepEqual(done.compaction.covers, agent.ctx.sessions.get(session.id).messages.map((m) => m.id), 'every line covered');
+});
+
+test('Compact on agy with a long running summary: a part is cut again rather than sent past the cap', async (t) => {
+  const { agent, session, compact } = await agentWithAgy(t);
+  agent.ctx.sessions.update(session.id, { messages: longLines(20, 20_000) });
+  setState({ reply: `- ${'A long summary line.\n'.repeat(3_000)}` });
+  const done = await compact();
+  assert.ok(done.compaction, JSON.stringify(done));
+  const turns = runs().filter((r) => r.turn);
+  for (const [i, r] of turns.entries()) {
+    assert.ok(r.content.length <= 150_000, `part ${i + 1} is ${r.content.length} characters`);
+    assert.match(r.content, /^<transcript>/, `part ${i + 1} is the transcript itself`);
+  }
+});

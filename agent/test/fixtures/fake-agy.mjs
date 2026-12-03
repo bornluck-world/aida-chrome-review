@@ -216,7 +216,8 @@ if (flag('--input-format') === 'stream-json') {
   out({ event: 'step_update', step_update: { conversation_id: id, step_index: 1, state: 'DONE', step_type: 'agent_response', text_delta: `${reply.slice(half)}\n`, usage } });
   out({ event: 'some_new_event', x: 1 });
   out({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response: `${reply}\n`, num_turns: 3, usage: { input_tokens: 99999, output_tokens: 99999 } } });
-  process.exit(0);
+  // Once what it wrote has gone: a long reply to a pipe is cut short by an exit straight after.
+  process.stdout.write('', () => process.exit(0));
 }
 
 process.stderr.write(`fake agy: no answer for ${JSON.stringify(args)}\n`);

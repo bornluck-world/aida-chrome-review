@@ -147,12 +147,17 @@ export function splitInTwo(entries) {
   return [entries.slice(0, best.at), entries.slice(best.at)];
 }
 
+/** The entries' length as one transcript, in characters (D557). */
+export function entriesChars(entries) {
+  return entriesText(entries).length;
+}
+
 /** Halved until each part fits; one that cannot be cut further is kept as it is. */
-function halveToFit(entries, limit) {
-  if (entriesTokens(entries) <= limit) return [entries];
+function halveToFit(entries, limit, size = entriesTokens) {
+  if (size(entries) <= limit) return [entries];
   const halves = splitInTwo(entries);
   if (!halves) return [entries];
-  return [...halveToFit(halves[0], limit), ...halveToFit(halves[1], limit)];
+  return [...halveToFit(halves[0], limit, size), ...halveToFit(halves[1], limit, size)];
 }
 
 /**
@@ -161,14 +166,44 @@ function halveToFit(entries, limit) {
  * before one huge reply is not a request of its own. A part that cannot be
  * cut further is kept as it is, for the model to take or refuse.
  */
-export function fitParts(entries, limit) {
+export function fitParts(entries, limit, size = entriesTokens) {
   const parts = [];
-  for (const part of halveToFit(entries, limit)) {
+  for (const part of halveToFit(entries, limit, size)) {
     const last = parts.at(-1);
-    if (last && entriesTokens(last) + entriesTokens(part) <= limit) parts[parts.length - 1] = [...last, ...part];
+    if (last && size([...last, ...part]) <= limit) parts[parts.length - 1] = [...last, ...part];
     else parts.push(part);
   }
   return parts;
+}
+
+/*
+ * A model that takes one message of at most so many characters (D557):
+ * `agy` keeps the first ~192,000 of a message and drops the rest unsaid, so
+ * AIDA sends one over 150,000 as a file to read 9,000 at a time (D524). A
+ * summarising request sized for a 1M window is millions of characters, so
+ * hundreds of reads, under an instruction that says to call no tool. Parts
+ * are sized to go in as one message instead.
+ */
+/** Room in one message for the transcript's framing and the instruction's lines around it. */
+export const FRAME_CHARS = 1_000;
+
+/** No part is cut smaller than this by the message cap. */
+export const MIN_PART_CHARS = 4_000;
+
+/**
+ * How long one part may be, in characters, when a message cap divides the
+ * conversation: the cap less the framing, less room for the summary carried
+ * from the part before (the earlier one, or a third of the room, whichever is
+ * more). A running summary longer than that is caught as each part is sent.
+ */
+export function messagePartChars({ cap, earlierChars = 0 }) {
+  const room = cap - FRAME_CHARS;
+  return Math.max(MIN_PART_CHARS, room - Math.max(earlierChars, Math.floor(room / 3)));
+}
+
+/** Parts already sized by tokens, each divided again until it is no longer than `limit` characters. */
+export function fitChars(parts, limit) {
+  return parts.flatMap((part) => fitParts(part, limit, entriesChars));
 }
 
 /**

@@ -322,6 +322,8 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
     count(text) { return estimateTokens(text); },
     get model() { return currentModel(); },
     get contextTokens() { return limitsFor(currentModel()).contextTokens ?? null; },
+    // The longest message `agy` takes whole (D524), which a compaction's parts are sized to (D557).
+    get messageChars() { return agentConfig.agy?.messageChars ?? MESSAGE_CHARS; },
     // One per ticked model, each with the window AIDA stored for it (Q3), so
     // the Chat picker offers them and the context line has a denominator.
     get models() {

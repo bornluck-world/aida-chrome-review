@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction on agy in one-message parts — D557, 2026-12-03
+
+[D557](SUMMARIZE.md#d557): a compaction on agy is done in parts that each go
+in as one agy message (150,000 characters), never as a file to read.
+
 ### Compact on agy after another model — D556, 2026-12-03
 
 [D556](SUMMARIZE.md#d556): Compact on agy uses agy's own conversation only
