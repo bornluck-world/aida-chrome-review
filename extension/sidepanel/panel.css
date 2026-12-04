@@ -4235,7 +4235,26 @@ html[data-web] header.bar { position: relative; }
 .scheduler-head .icon-button { flex: none; white-space: nowrap; }
 .scheduler-head .icon-button:disabled { opacity: 0.4; cursor: default; border-color: transparent; color: var(--muted); }
 /* The help, under the row: it scrolls away, and may be narrower than its diagram. */
-.scheduler-about { display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-bottom: 4px; }
+.scheduler-about { min-width: 0; margin-bottom: 4px; color: var(--muted); font-size: 11px; }
+/* Folded (D565), behind a caret like the panel's other reference text. */
+.scheduler-about > summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+}
+.scheduler-about > summary::-webkit-details-marker { display: none; }
+.scheduler-about > summary::before {
+  content: '\25B8';
+  font-size: 9px;
+  transition: transform 120ms ease;
+}
+.scheduler-about[open] > summary::before { transform: rotate(90deg); }
+.scheduler-about > summary:hover,
+.scheduler-about > summary:focus-visible { color: var(--fg); outline: none; }
+.scheduler-about-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-top: 4px; }
 .scheduler-about .models-caption { line-height: 1.45; }
 /*
  * The five cron fields, drawn as the classic diagram: monospace, so the lines

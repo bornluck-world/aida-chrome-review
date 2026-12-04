@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Scheduler's help folds — D565, 2026-12-04
+
+[D565](SUMMARIZE.md#d565): the Scheduler's help and cron diagram are under
+a fold, "How tasks work · cron", shut until opened.
+
 ### Scrolling up keeps its place — D564, 2026-12-04
 
 [D564](SUMMARIZE.md#d564): reaching the top of a conversation loads earlier

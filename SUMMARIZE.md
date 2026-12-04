@@ -561,6 +561,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D562](#d562) | `chat_finished` logs the model the turn ran, not the provider's current pick; chat.test.js's compaction budgets follow D558 | 2026-12-03 |
 | [D563](#d563) | A compaction shows in the chat while it runs: a card at the foot with the model, the part, the reasoning (or agy's token count), its steps and the summary as it is written, on every device with the conversation open; sent by the agent as `compact_progress` snapshots and on the sync answer; nothing saved | 2026-12-04 |
 | [D564](#d564) | Scrolling up to the top of a conversation no longer throws the view down when earlier turns load: the line being read is put back where it was on screen, instead of adding the height drawn on top of Chrome's own scroll anchoring | 2026-12-04 |
+| [D565](#d565) | The Scheduler's help (what tasks are, and the cron diagram) is a fold, shut until opened, under "How tasks work · cron" | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30600,3 +30601,22 @@ the view back down to the end instead of staying there to scroll on up.
 239px with a scroller that anchors as Chrome does and one that does not;
 `chat-ui.test.js` passing. Mutant killed: the old height-based line put back
 fails 8 of them.
+
+## D565
+
+**The Scheduler's help folds.** 2026-12-04.
+
+Asked for: `.scheduler-about`, the paragraph on what tasks are and the
+cron diagram (D289) under the Scheduler's head, made foldable. It is read
+once to learn the form and was taller than a short task list.
+
+- Now a `<details>` (`#schedulerAbout`), shut until opened, its summary
+  "How tasks work · cron" behind the same caret as the panel's other
+  reference text (`.relay-launcher-note`). The text and the diagram are
+  inside it unchanged; the diagram still scrolls sideways rather than
+  widening the panel (`.scheduler-about-body` keeps `min-width: 0`). The
+  open state is not remembered: each panel load starts shut.
+
+`scheduler-ui.test.js` 41 passing (a test that it is a fold, shut, with the
+text and diagram inside and the task list outside). Mutant killed: `open`
+on it.

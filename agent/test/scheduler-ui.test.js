@@ -710,6 +710,16 @@ test('Add task is on a row of its own that stays at the top, and the cron help c
   assert.match(rule('.scheduler-about .cron-help'), /overflow-x: auto;/);
   assert.match(rule('.scheduler-about .cron-help'), /max-width: 100%;/);
   assert.match(css, /\.scheduler-about \{[^}]*min-width: 0;/, 'the help may be narrower than its diagram');
+  assert.match(css, /\.scheduler-about-body \{[^}]*min-width: 0;/, 'and so may what it folds');
+});
+
+test('the scheduler help is a fold, shut until opened, with the text and the cron diagram inside it (D565)', () => {
+  const fold = /<details class="scheduler-about" id="schedulerAbout">([\s\S]*?)<\/details>/.exec(panelHtml);
+  assert.ok(fold, 'a details, without open');
+  assert.match(fold[1], /^\s*<summary>How tasks work · cron<\/summary>/);
+  assert.match(fold[1], /Prompts sent into this conversation/);
+  assert.match(fold[1], /class="models-caption cron-help"/);
+  assert.ok(panelHtml.indexOf('</details>', fold.index) < panelHtml.indexOf('id="schedulerList"'), 'the task list is outside it');
 });
 
 test('a prompt whose time has passed is still saved, and the row says it will not send', async () => {

@@ -1296,7 +1296,10 @@
           <span>Let the model manage tasks
             <span class="models-caption">— add, read, change and remove them; prompts fire on their time; a command it adds or changes stays off until you turn it on</span></span>
         </label>
-        <div class="scheduler-about">
+        <!-- Folded (D565): read once to learn the form, and taller than the list it explains. -->
+        <details class="scheduler-about" id="schedulerAbout">
+          <summary>How tasks work · cron</summary>
+          <div class="scheduler-about-body">
           <span class="models-caption">
             Prompts sent into this conversation, answered by its own model, or commands run in
             a window under your shell approval settings — at a time, or every so often (cron, this
@@ -1314,7 +1317,8 @@
 = every 15 min, 09:00-18:45, Monday to Friday
 * any   1,15 list   9-17 range   */15 step
 @hourly @daily @weekly @monthly @yearly</pre>
-        </div>
+          </div>
+        </details>
         <div class="section-list" id="schedulerList"></div>
       </section>
 
