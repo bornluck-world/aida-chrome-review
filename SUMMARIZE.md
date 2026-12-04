@@ -571,6 +571,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D572](#d572) | The status line under a running turn ("● Running … · 12s · this turn 1m 2s") folds, open unless you fold it (kept), and under it is the latest run's result: the newest command's output, three lines, following the end unless you scroll up, with how it ended at the right; an agent call's progress; an approval opens it. Every command keeps its card in the box above | 2026-12-04 |
 | [D573](#d573) | A ▲/▼ button at the top right of the conversation, across from the zoom, hides and shows the rows above it — the bar, the workspace tabs, the conversation and model rows, the chat tabs — in Chat only, kept across reloads | 2026-12-04 |
 | [D574](#d574) | The live result line (D572) and the compaction box's reasoning, steps and summary (D563, D571) follow their end only while you are at it, behind the house auto-scroll guard; the agent call lines go back to `setAgentLine` with the result read from the card. Three panel tests that broke since D563 pass again | 2026-12-04 |
+| [D575](#d575) | `sessions.test.js` "none of it reaches a provider" passes again: its compaction check follows compaction to the agent (D489) — the panel asks by id and sends no lines, and the agent summarises the live portion with reasoning | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30951,3 +30952,25 @@ four failed that the D563–D573 runs had not included.
 
 All 101 panel test files: 1,546 of 1,547 passing, the one above apart. 5
 mutants killed (each guard, the end test itself, the result line's own).
+
+## D575
+
+**A test that had followed nothing since D489.** 2026-12-04.
+
+`sessions.test.js`, "none of it reaches a provider", failed since aed701b
+(2026-11-26, D489): it looked for the panel sending
+`forWire(tail, { thinking: true, ends, owners })` to compact, and since D489
+the panel sends no lines — the agent compacts the stored conversation.
+
+- The rule it guards still holds, where it now lives: the panel's
+  `askCompaction` asks by the conversation's id and sends no `messages`;
+  the agent's `compactStoredSession` builds the transcript with
+  `wireMessages(session, { thinking: true, ends, owners })`, and
+  `wireMessages` starts from `liveTail(session)`, the live portion, never
+  the archive. The rest of the test (a turn sends `forWire(liveView().tail)`,
+  nothing sends `forWire(messages)`, no bookkeeping field on the wire) is
+  unchanged. Test only; no code changed.
+
+`sessions.test.js` 28 passing; all 101 panel test files with no failure.
+3 mutants killed (the archive instead of the live portion, no reasoning,
+lines sent by the panel).

@@ -446,7 +446,18 @@ test('none of it reaches a provider', () => {
   // live portion: a turn sends what no compaction covers, and compaction sends
   // what it is about to cover.
   assert.match(panelJs, /messages: forWire\(liveView\(\)\.tail\)/, 'a turn sends the live portion');
-  assert.match(panelJs, /messages: forWire\(tail, \{ thinking: true, ends, owners \}\)/, 'compaction summarises the live portion');
+  // Compaction is the agent's since D489: the panel asks for it by the
+  // conversation's id and sends no lines, and the agent summarises the live
+  // portion of the stored conversation, reasoning included.
+  const ask = panelJs.slice(panelJs.indexOf('async function askCompaction('));
+  const asked = ask.slice(0, ask.indexOf('\n}\n'));
+  assert.match(asked, /send\(MSG\.SESSION_COMPACT, \{ id: sessionId, compactId: id, provider, \.\.\.\(model \? \{ model \} : \{\}\) \}\)/, 'the panel asks by id');
+  assert.doesNotMatch(asked, /messages/, 'and sends no lines');
+  const agentSrc = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
+  assert.match(agentSrc('routes/chat.js'), /const messages = wireMessages\(session, \{ thinking: true, ends, owners \}\);/, 'compaction summarises the live portion');
+  const wire = agentSrc('chat/wire.js');
+  const wired = wire.slice(wire.indexOf('export function wireMessages('));
+  assert.match(wired.slice(0, wired.indexOf('\n}\n')), /const sent = liveTail\(session\)/, 'the live portion, not the archive');
   assert.ok(
     !/forWire\(messages\)/.test(panelJs),
     'nothing sends the archive — it is kept, not transmitted',

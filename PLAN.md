@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A stale test follows compaction to the agent — D575, 2026-12-04
+
+[D575](SUMMARIZE.md#d575): `sessions.test.js` checks compaction where it has
+run since D489, on the agent, and passes again.
+
 ### Every new auto-scroll behind the guard — D574, 2026-12-04
 
 [D574](SUMMARIZE.md#d574): the result line and the compaction box follow
