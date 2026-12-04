@@ -1182,7 +1182,10 @@ test('a long transcript is drawn from its end, and says there is more above', ()
   // than not loading at all.
   const earlier = panelJs.slice(panelJs.indexOf('function loadEarlier()'));
   const fn = earlier.slice(0, earlier.indexOf('\n}\n'));
-  assert.match(fn, /log\.scrollTop \+= log\.scrollHeight - was/);
+  // By the line on screen, not the height added (D564): Chrome's own scroll
+  // anchoring had already kept the view, and adding the height again moved it.
+  assert.match(fn, /log\.scrollTop \+= anchor\.getBoundingClientRect\(\)\.top - was/);
+  assert.doesNotMatch(fn, /log\.scrollHeight - was/);
   assert.match(fn, /loadingEarlier/, 'and the prepend cannot re-enter it');
   assert.match(panelJs, /renderRails\(\);/);
 });

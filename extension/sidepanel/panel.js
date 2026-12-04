@@ -10453,25 +10453,33 @@ function renderEarlierControl() {
 /**
  * Draw the previous window, keeping the reader exactly where they are.
  *
- * Prepending changes `scrollHeight`, so without the compensation below the
- * view jumps by the height of everything just added — which lands you further
- * from what you were reading than not loading at all.
+ * By the line, not by the height added (D564). It used to add the growth of
+ * `scrollHeight` to `scrollTop`, but Chrome already keeps the view on what
+ * is in it when lines are added above (scroll anchoring) whenever the view
+ * is not at the very top — and the top is where this runs, anywhere in its
+ * first 240px. Measured in Chrome: 100px down, ten rows added above, the
+ * view moved ten rows on, past what was being read and, in a short
+ * conversation, to the end. So the first line already drawn is found on
+ * screen before and put back where it was after, the button above it
+ * included: right whether the browser moved the view or not, as
+ * `rebuildInPlace` does.
  */
 function loadEarlier() {
   if (loadingEarlier || renderedFrom <= 0) return;
   loadingEarlier = true;
   try {
     const from = turnsFrom(messages, renderedFrom);
+    // The first line already drawn, and where it is on screen now.
+    const anchor = [...log.children].find((node) => !node.classList?.contains('load-earlier')) ?? null;
+    const was = anchor ? anchor.getBoundingClientRect().top : 0;
     log.querySelector('.load-earlier')?.remove();
-    const anchor = log.firstElementChild;
-    const was = log.scrollHeight;
     drawTurns(messages.slice(from, renderedFrom), from, { before: anchor });
     renderedFrom = from;
-    log.scrollTop += log.scrollHeight - was;
+    renderEarlierControl();
+    if (anchor) log.scrollTop += anchor.getBoundingClientRect().top - was;
     // A transcript too short to fill the panel loads more the moment it is
     // drawn, with the view still at the end; that is not reading history.
     readingEarlier = !atLogEnd();
-    renderEarlierControl();
     renderRails();
   } finally {
     loadingEarlier = false;

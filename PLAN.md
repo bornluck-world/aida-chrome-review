@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Scrolling up keeps its place — D564, 2026-12-04
+
+[D564](SUMMARIZE.md#d564): reaching the top of a conversation loads earlier
+turns and leaves the line being read where it was, instead of throwing the
+view to the end.
+
 ### Compaction in the chat while it runs — D563, 2026-12-04
 
 [D563](SUMMARIZE.md#d563): a card at the foot of the chat shows a running

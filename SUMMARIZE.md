@@ -560,6 +560,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D561](#d561) | Overview's Now holds at most five lines and scrolls the rest, so a long prompt or command running no longer pushes Agents and what was sent down | 2026-12-03 |
 | [D562](#d562) | `chat_finished` logs the model the turn ran, not the provider's current pick; chat.test.js's compaction budgets follow D558 | 2026-12-03 |
 | [D563](#d563) | A compaction shows in the chat while it runs: a card at the foot with the model, the part, the reasoning (or agy's token count), its steps and the summary as it is written, on every device with the conversation open; sent by the agent as `compact_progress` snapshots and on the sync answer; nothing saved | 2026-12-04 |
+| [D564](#d564) | Scrolling up to the top of a conversation no longer throws the view down when earlier turns load: the line being read is put back where it was on screen, instead of adding the height drawn on top of Chrome's own scroll anchoring | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30572,3 +30573,30 @@ small DOM. Related files passing: compaction, compact-*, agy-*, live-*,
 ws-*, session-sync, chat.test, ask-agent (33 files). 15 mutants killed,
 among them dropping `close()`, the text and reasoning forwarding, the part
 sent at once, the sync field, `agy`'s steps, and the card's re-append.
+
+## D564
+
+**Loading earlier turns keeps the line being read.** 2026-12-04.
+
+Reported: in a conversation with nothing running, scrolling to the top sent
+the view back down to the end instead of staying there to scroll on up.
+
+- **Why.** Reaching the top 240px draws the ten turns before (D419), and
+  `loadEarlier` then added the growth of `scrollHeight` to `scrollTop`. But
+  Chrome already keeps the view on what is in it when lines are added above
+  (scroll anchoring, on by default) whenever the view is not at exactly 0 —
+  so the height was added twice. Measured in headless Chrome: 100px down, ten
+  rows of 120px added above, the view ended ten rows on ("late 10" in view
+  instead of "late 0"); at 0px, where Chrome does not anchor, it was right.
+  In a conversation not much longer than what was drawn, ten rows on is the
+  end, and at the end nothing more loads.
+- **Now** the first line already drawn is found on screen before, and put
+  back at the same height after — the new turns and the Show earlier button
+  above them included — as `rebuildInPlace` already did. Right whether the
+  browser moved the view or not: measured in headless Chrome at 0, 1, 100
+  and 239px, anchoring on and off, the line stayed at the same pixel.
+
+`transcript-window.test.js` 14 passing: loading earlier at 0, 1, 100 and
+239px with a scroller that anchors as Chrome does and one that does not;
+`chat-ui.test.js` passing. Mutant killed: the old height-based line put back
+fails 8 of them.

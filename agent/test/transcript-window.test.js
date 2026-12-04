@@ -203,3 +203,68 @@ test('loading earlier marks the reader as up there only when they are', () => {
   assert.match(redraw, /if \(!previous\) return renderTranscript\(\);/);
   assert.equal((redraw.match(/return rebuildInPlace\(previous\);/g) ?? []).length, 2);
 });
+
+/**
+ * Loading earlier with the reader near the top (D564). A log of nodes of
+ * their own heights, with a scroller that clamps; `anchoring` does what
+ * Chrome does when lines are added or taken away above the view while it is
+ * not at the very top: moves the view by as much, so what is on screen stays.
+ */
+function earlierWorld({ anchoring, scrollTop, drawnFrom = 20 }) {
+  const messages = conversation(30);
+  const node = (name, height) => ({ name, height, classList: { contains: (c) => name === 'button' && c === 'load-earlier' } });
+  const log = {
+    children: [],
+    clientHeight: 400,
+    _top: 0,
+    get scrollHeight() { return this.children.reduce((sum, n) => sum + n.height, 0); },
+    get scrollTop() { return this._top; },
+    set scrollTop(v) { this._top = Math.max(0, Math.min(v, this.scrollHeight - this.clientHeight)); },
+    topOf(n) { let at = 0; for (const c of this.children) { if (c === n) return at - this._top; at += c.height; } return null; },
+    // What the browser does on its own, at the next layout.
+    moved(delta) { if (anchoring && this._top > 0) this.scrollTop = this._top + delta; },
+    insertBefore(n, before) { this.children.splice(this.children.indexOf(before), 0, n); this.moved(n.height); },
+    prepend(n) { this.children.unshift(n); this.moved(n.height); },
+    querySelector(sel) {
+      const n = this.children.find((c) => c.classList.contains(sel.slice(1)));
+      return n ? { remove: () => { this.children.splice(this.children.indexOf(n), 1); this.moved(-n.height); } } : null;
+    },
+  };
+  const withBox = (n) => Object.assign(n, { getBoundingClientRect: () => ({ top: log.topOf(n) }) });
+  log.children = [withBox(node('button', 30)), ...messages.slice(drawnFrom).map((m) => withBox(node(m.id, 100)))];
+  log.scrollTop = scrollTop;
+  const state = { rails: 0 };
+  const run = new Function('log', 'messages', 'state', 'node', `
+    let renderedFrom = ${drawnFrom};
+    let loadingEarlier = false;
+    let readingEarlier = false;
+    const AT_BOTTOM_PX = 4;
+    const RENDER_TURNS = 10;
+    ${LINES_MAX}
+    ${source('turnsFrom')}
+    ${source('atLogEnd')}
+    const renderRails = () => { state.rails += 1; };
+    // As the real ones do: each line put above \`before\`, in order; the button at the top.
+    const drawTurns = (list, from, { before }) => { for (const m of list) log.insertBefore(node(m.id, 160), before); };
+    const renderEarlierControl = () => { if (renderedFrom > 0) log.prepend(node('button', 30)); };
+    ${source('loadEarlier')}
+    loadEarlier();
+    return { renderedFrom, readingEarlier };
+  `);
+  return { log, after: () => run(log, messages, state, (name, height) => withBox(node(name, height))) };
+}
+
+for (const anchoring of [true, false]) {
+  for (const scrollTop of [0, 1, 100, 239]) {
+    test(`loading earlier keeps the line being read where it was (D564): ${anchoring ? 'Chrome keeping the view itself' : 'no scroll anchoring'}, ${scrollTop}px down`, () => {
+      const { log, after } = earlierWorld({ anchoring, scrollTop });
+      const reading = log.children.find((n) => log.topOf(n) + n.height > 0 && n.name !== 'button');
+      const at = log.topOf(reading);
+      const { renderedFrom, readingEarlier } = after();
+      assert.equal(renderedFrom, 0, 'the earlier turns were drawn');
+      assert.equal(log.topOf(reading), at, `"${reading.name}" stays at ${at}px, not moved on by the lines added`);
+      assert.equal(readingEarlier, true, 'up in history, not at the end');
+      assert.ok(log.scrollTop + log.clientHeight < log.scrollHeight - 4, 'not at the end');
+    });
+  }
+}
