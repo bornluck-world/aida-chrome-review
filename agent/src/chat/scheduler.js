@@ -82,6 +82,13 @@ import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
  *     a card that ends on the exit code (D321), so a command waits for the
  *     conversation to be free, as a prompt does, but does not hold it.
  *
+ * Chains (D567): any task may name one task to run after it, `then`, and
+ * that task is set to `when: "next"`. When a run of the first ends — its
+ * turn answered or failed, its command exited — the next is fired, as a time
+ * would fire it, into the same line. Not after a Stop, a time missed or a
+ * next task switched off. A chain never holds the same task twice: one next
+ * per task, one task before each, and no loop (`checkThen`).
+ *
  * Only a prompt is part of the chat (D394). A ping's question and reply, and
  * a command's line, are written with `aside: 'ping' | 'command'`: shown in the
  * conversation, but never sent to its model, summarised by a compaction or
@@ -137,7 +144,11 @@ export function isTaskId(id) {
 export const KINDS = ['prompt', 'ping', 'command'];
 /** What an empty ping sends. */
 export const PING_TEXT = 'ping';
-export const WHENS = ['at', 'every'];
+/**
+ * `next` (D567): no time of its own; it runs when the task before it in its
+ * chain ends, done or failed.
+ */
+export const WHENS = ['at', 'every', 'next'];
 
 /**
  * Who added a task, when it was not a person: `{ by: 'model', turnId }` for
@@ -176,6 +187,8 @@ function stored(task) {
     when: task.when,
     at: task.when === 'at' ? task.at : null,
     cron: task.when === 'every' ? task.cron : null,
+    // The task that runs when this one ends (D567).
+    then: isTaskId(task.then) ? task.then : null,
     enabled: task.enabled !== false,
     description: typeof task.description === 'string' ? task.description : '',
     createdBy: createdByOf(task.createdBy),
@@ -279,6 +292,37 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       if (task) tasks.set(task.id, task);
       else log.warn('scheduler_task_skipped', { id: typeof raw?.id === 'string' ? raw.id.slice(0, 40) : null });
     }
+    tidyChains();
+  }
+
+  /**
+   * Chains as read from disk, held to `checkThen`'s rules (D567): a link to a
+   * task that is gone, in another conversation, not a next task, already
+   * after another, or back into its own chain is dropped, and logged.
+   */
+  function tidyChains() {
+    const taken = new Set();
+    for (const task of tasks.values()) {
+      if (!task.then) continue;
+      const next = tasks.get(task.then);
+      if (!next || next.sessionId !== task.sessionId || next.when !== 'next' || next.id === task.id || taken.has(next.id)) {
+        log.warn('scheduler_then_dropped', { id: task.id });
+        task.then = null;
+      } else {
+        taken.add(next.id);
+      }
+    }
+    for (const task of tasks.values()) {
+      const seen = new Set([task.id]);
+      for (let at = task; at?.then; at = tasks.get(at.then)) {
+        if (seen.has(at.then)) {
+          log.warn('scheduler_then_dropped', { id: at.id });
+          at.then = null;
+          break;
+        }
+        seen.add(at.then);
+      }
+    }
   }
 
   /** Written whole, atomically, at 0600: a prompt is the user's own words. */
@@ -307,9 +351,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     return spec;
   }
 
-  /** When it fires next, or null: an `at` not yet fired and ahead, or the cron line's next minute; never while it is off. */
+  /** When it fires next, or null: an `at` not yet fired and ahead, or the cron line's next minute; never while it is off, nor a next task's. */
   function nextFire(task, t = now()) {
-    if (task.enabled === false) return null;
+    if (task.enabled === false || task.when === 'next') return null;
     if (task.when === 'every') return nextAfter(specOf(task.cron), t);
     return task.firedFor !== task.at && task.at > t ? task.at : null;
   }
@@ -323,6 +367,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     const entry = runningFor(task) ? running.get(task.sessionId) : null;
     return {
       ...stored(task),
+      // The task it runs after (D567), or null.
+      after: parentOf(task.id)?.id ?? null,
       state: entry ? 'running' : (waitingFor(task) ? 'queued' : null),
       next: nextFire(task),
       approval: entry?.approval ?? null,
@@ -368,6 +414,39 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     log.info('scheduler_fired', { id: task.id, sessionId: task.sessionId, how });
     save();
     announce(task.sessionId);
+  }
+
+  /** The task whose `then` is this one, or null (D567). */
+  function parentOf(id) {
+    for (const t of tasks.values()) if (t.then === id) return t;
+    return null;
+  }
+
+  /**
+   * A run of `entry` has ended (D567): its next task, if it has one that is
+   * still a next task and switched on, fires now. Done or failed alike; the
+   * caller leaves out a Stop.
+   */
+  function fireThen(entry) {
+    const parent = tasks.get(entry.taskId);
+    const next = parent?.then ? tasks.get(parent.then) : null;
+    if (!next || next.when !== 'next' || next.enabled === false) return;
+    if (!ctx.sessions?.get(next.sessionId)) return;
+    log.info('scheduler_then', { id: parent.id, next: next.id, sessionId: next.sessionId });
+    fire(next, 'after');
+  }
+
+  /**
+   * When the run is over: a prompt's turn at once, a command's when its
+   * process exits. Stopped by the person — the turn's Stop, a command
+   * killed — the chain ends there.
+   */
+  function afterRun(entry) {
+    if (entry.exit) {
+      entry.exit.then((snap) => { if (!(snap?.killed && !snap?.timedOut)) fireThen(entry); }, () => fireThen(entry));
+    } else if (!entry.stopped) {
+      fireThen(entry);
+    }
   }
 
   /** Write down why a fire failed, on the task if it is still there. */
@@ -449,7 +528,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       ...(chosen ? { cacheTtl: entry.cacheTtl ?? null } : {}),
       onTurn: (t) => {
         turn = t;
-        t.events.once('end', (snap) => { if (snap?.state === ctx.turns.STATE.STOPPED) stoppedNow(); });
+        t.events.once('end', (snap) => {
+          if (snap?.state !== ctx.turns.STATE.STOPPED) return;
+          // Stopped: its chain goes no further (D567).
+          entry.stopped = true;
+          stoppedNow();
+        });
         // The last round's usage, which is what says how full the window is.
         t.events.on('event', (event) => { if (event?.type === 'done' && event.usage) usage = event.usage; });
       },
@@ -553,8 +637,10 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
 
     // A window that could not open says so at once; one that opened is the
     // command's from here, and its line is finished when the command ends.
+    // Its end, for the task that runs after it (D567).
+    entry.exit = ctx.jobs.awaitCommandExit(job);
     const opened = await Promise.race([
-      ctx.jobs.awaitCommandExit(job),
+      entry.exit,
       new Promise((resolve) => { setTimeout(resolve, WINDOW_GRACE_MS, null).unref?.(); }),
     ]);
     if (opened?.error) return failed(entry, `It could not run: ${opened.error}.`);
@@ -601,6 +687,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         if (entry.compactWith && compact) compactAfter(entry);
         running.delete(sessionId);
         announce(sessionId);
+        afterRun(entry);
       });
   }
 
@@ -618,6 +705,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     for (const task of tasks.values()) {
       // Off: its time passes unfired, and stays passed once it is back on.
       if (task.enabled === false) continue;
+      // A next task has no time: the task before it fires it (D567).
+      if (task.when === 'next') continue;
       const dueAt = task.when === 'every' ? minute : task.at;
       if (task.firedFor === dueAt || !(previousTick < dueAt && dueAt <= t)) continue;
       if (task.when === 'every') {
@@ -741,10 +830,33 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     }
   }
 
-  /** `when` and its time: an `at` in the future, or a cron line that parses. */
+  /** `when` and its time: an `at` in the future, a cron line that parses, or none for a next task. */
   function checkWhen(when, { at, cron }) {
-    if (!WHENS.includes(when)) throw new SchedulerError('invalid_when', 'A task runs at a time or every so often.');
+    if (!WHENS.includes(when)) throw new SchedulerError('invalid_when', 'A task runs at a time, every so often, or next after another.');
+    if (when === 'next') return { when, at: null, cron: null };
     return when === 'at' ? { when, at: checkAt(at), cron: null } : { when, at: null, cron: checkCron(cron) };
+  }
+
+  /**
+   * What runs when `task` ends (D567): null for nothing, or a task of the
+   * same conversation set to next, not already after another, and not
+   * already in this chain — one chain never holds a task twice.
+   */
+  function checkThen(task, then) {
+    if (then === null || then === undefined || then === '') return null;
+    const next = isTaskId(then) ? tasks.get(then) : null;
+    if (!next || next.sessionId !== task.sessionId) throw new SchedulerError('then_not_found', 'No such task in this conversation.');
+    if (next.id === task.id) throw new SchedulerError('then_loop', 'A task cannot run after itself.');
+    if (next.when !== 'next') throw new SchedulerError('then_not_next', 'Only a task set to Next can run after another.');
+    const before = parentOf(next.id);
+    if (before && before.id !== task.id) throw new SchedulerError('then_taken', 'That task already runs after another task.');
+    // Down the chain from it: reaching this task means it is already in it.
+    const seen = new Set();
+    for (let at = next; at?.then && !seen.has(at.id); at = tasks.get(at.then)) {
+      seen.add(at.id);
+      if (at.then === task.id) throw new SchedulerError('then_loop', 'That task is already in this chain.');
+    }
+    return next.id;
   }
 
   /**
@@ -808,8 +920,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
      * the default, or every) with `at` or `cron`. `createdBy` and `armedBy`
      * are the agent's own to set (D313, D479): the route never passes them.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null, after = null } = {}) {
       checkConversation(sessionId);
+      // The task it runs after (D567): this conversation's, with no next yet.
+      const before = after === null || after === undefined || after === '' ? null : (isTaskId(after) ? tasks.get(after) : null);
+      if (after && (!before || before.sessionId !== sessionId)) throw new SchedulerError('after_not_found', 'No such task to run after in this conversation.');
+      if (before && when !== 'next') throw new SchedulerError('then_not_next', 'Only a task set to Next can run after another.');
+      if (before?.then) throw new SchedulerError('after_taken', 'That task already has a task that runs after it.');
       checkKind(kind);
       const words = checkText(text ?? prompt, kind);
       const timing = checkWhen(when, { at, cron });
@@ -819,7 +936,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      return created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
+      const made = created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
+      if (!before) return made;
+      before.then = made.id;
+      before.updatedAt = now();
+      save();
+      announce(sessionId);
+      return view(tasks.get(made.id));
     },
 
     /**
@@ -835,7 +958,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     update(id, patch = {}, { by = 'user', armedBy = null } = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description'];
+      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then'];
       if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
       const kind = has('kind') ? checkKind(patch.kind) : task.kind;
       const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
@@ -846,6 +969,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         : { when: task.when, at: task.at, cron: task.cron };
       const enabled = has('enabled') ? checkEnabled(patch.enabled) : task.enabled !== false;
       const description = has('description') ? checkDescription(patch.description) : (task.description ?? '');
+      const then = has('then') ? checkThen(task, patch.then) : (task.then ?? null);
       // Another provider without a model is that provider's default.
       const chosen = kind === 'command'
         ? { provider: null, model: null }
@@ -860,7 +984,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         has('effort') ? patch.effort : (sameModel ? task.effort : null),
         has('cacheTtl') ? patch.cacheTtl : (sameModel ? task.cacheTtl : null),
       );
-      Object.assign(task, { kind, text, shell, ...chosen, ...tuning, ...timing, enabled, description });
+      Object.assign(task, { kind, text, shell, ...chosen, ...tuning, ...timing, enabled, description, then });
+      // No longer a next task: the one before it lets it go (D567).
+      if (task.when !== 'next') {
+        const before = parentOf(task.id);
+        if (before) before.then = null;
+      }
       if (by === 'model') task.armedBy = armedByOf(armedBy);
       else if ((has('enabled') && patch.enabled === true) || has('text') || has('prompt') || has('shell') || has('kind')) task.armedBy = null;
       task.armedBy = stored(task).armedBy;
@@ -901,6 +1030,10 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     /** Remove it, and anything of it still waiting. An entry already running finishes. */
     remove(id) {
       const task = find(id);
+      // The task before it runs nothing next now (D567); the one after it
+      // has nothing before it, and runs only with Send now.
+      const before = parentOf(task.id);
+      if (before) before.then = null;
       tasks.delete(task.id);
       ctx.agentQueue?.dropScheduled?.(task.id);
       save();

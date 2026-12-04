@@ -68,6 +68,7 @@ function makeDocument() {
         return kids[kids.indexOf(n) + 1] ?? null;
       },
       append(...kids) { for (const k of kids) n.insertBefore(k, null); },
+      replaceChildren(...kids) { for (const k of [...n.children]) k.remove(); n.append(...kids); },
       insertBefore(kid, before) {
         if (kid.parentNode) kid.remove();
         // Moving a node out of the tree takes its focus, as a browser does.
@@ -113,7 +114,7 @@ const LIFTED = [
   'effortOptionsFor', 'taskTuning', 'paintTaskTuning', 'taskTuningFields',
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
-  'renderScheduler', 'foldSchedulerAbout', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
+  'renderScheduler', 'foldSchedulerAbout', 'taskChainName', 'paintTaskLinks', 'showTaskParent', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
   'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks', 'ticked', 'renderHeldNotes',
 ];
 
@@ -251,9 +252,10 @@ test('each row: kind, shell, when; the text; the time or cron line; chip, Send n
   const head = row.querySelector('.task-head').children.map((c) => c.className);
   assert.deepEqual(head, ['task-handle', 'task-enabled', 'task-kind', 'task-shell', 'task-when', 'linky task-up', 'linky task-down']);
   const timing = row.querySelector('.task-timing').children.map((c) => c.className);
-  assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next']);
-  assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-sendwith', 'task-desc', 'task-timing', 'task-prompt', 'task-actions'],
-    'the head, the model line, the description, the timing, the text, the actions; nothing else');
+  // A next task's "After" line stands where the time would (D567).
+  assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next', 'task-after']);
+  assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-sendwith', 'task-desc', 'task-timing', 'task-prompt', 'task-then', 'task-actions'],
+    'the head, the model line, the description, the timing, the text, what runs next, the actions; nothing else');
 });
 
 test('a task the model added says so beside its fire-time chip (D313)', () => {
@@ -1001,4 +1003,105 @@ test('another conversation decides the fold again, once its tasks are read, not 
   t.api.tasks = [task({ id: 't-c-0003', sessionId: 'c-open-0003' })];
   t.api.renderScheduler();
   assert.equal(fold.open, false, 'decided for this conversation, not carried over');
+});
+
+/* ---------- chains (D567) ---------- */
+
+test('Next is a when, with no time box; its row says what it runs after, and Show parent goes there', () => {
+  const first = task({ id: 't-a-0001', description: 'Morning inbox', then: 't-b-0002' });
+  const second = task({ id: 't-b-0002', when: 'next', at: null, text: 'Draft the replies to the three most urgent', after: 't-a-0001' });
+  const lonely = task({ id: 't-c-0003', when: 'next', at: null, text: 'orphan' });
+  const t = tab({ tasks: [first, second, lonely] });
+  t.api.renderScheduler();
+  const [a, b, c] = t.rows();
+  assert.deepEqual(b.querySelector('.task-when').children.map((o) => o.value), ['at', 'every', 'next']);
+  assert.equal(b.querySelector('.task-time').hidden, true, 'no time');
+  assert.equal(b.querySelector('.task-cron').hidden, true);
+  assert.equal(b.querySelector('.task-after').hidden, false);
+  assert.equal(a.querySelector('.task-after').hidden, true, 'only on a next task');
+  assert.equal(b.querySelector('.task-after-text').textContent, 'After #t1 · Morning inbox');
+  assert.equal(c.querySelector('.task-after-text').textContent, 'After — no task leads here; it runs only with Send now');
+  assert.equal(c.querySelector('.task-after-show').hidden, true);
+
+  let scrolled = null;
+  a.scrollIntoView = (o) => { scrolled = o; };
+  b.querySelector('.task-after-show').handlers.click();
+  assert.deepEqual({ ...scrolled }, { block: 'center', behavior: 'smooth' });
+  assert.equal(a.classList.contains('is-flash'), true, 'marked for a moment');
+});
+
+test('Then offers none and the next tasks free to follow it, never itself or one before it in its chain', () => {
+  // #t1 → #t2 → #t3; #t4 and #t5 are next tasks with nothing before them; #t6 has a time.
+  const tasks = [
+    task({ id: 't-a-0001', description: 'one', then: 't-b-0002' }),
+    task({ id: 't-b-0002', when: 'next', at: null, description: 'two', after: 't-a-0001', then: 't-c-0003' }),
+    task({ id: 't-c-0003', when: 'next', at: null, description: 'three', after: 't-b-0002' }),
+    task({ id: 't-d-0004', when: 'next', at: null, description: 'four' }),
+    task({ id: 't-e-0005', when: 'next', at: null, text: 'a very long text that goes on past forty characters for sure' }),
+    task({ id: 't-f-0006', description: 'six' }),
+  ];
+  const t = tab({ tasks });
+  t.api.renderScheduler();
+  const offered = (row) => row.querySelector('.task-then-pick').children.map((o) => o.textContent);
+  const [one, two, three, four] = t.rows();
+  assert.deepEqual(offered(one), ['— none —', '#t2 · two', '#t4 · four', '#t5 · a very long text that goes on past fort…']);
+  assert.equal(one.querySelector('.task-then-pick').value, 't-b-0002', 'its own next, chosen');
+  assert.deepEqual(offered(two), ['— none —', '#t3 · three', '#t4 · four', '#t5 · a very long text that goes on past fort…'], 'not #t1, which is before it');
+  assert.deepEqual(offered(three), ['— none —', '#t4 · four', '#t5 · a very long text that goes on past fort…'], 'not #t1 or #t2');
+  assert.deepEqual(offered(four), ['— none —', '#t5 · a very long text that goes on past fort…'], 'not itself, nor #t2 and #t3, which follow others');
+  assert.equal(three.querySelector('.task-then-pick').value, '');
+});
+
+test('a chain that starts with a next task (run with Send now) is not offered back to its own end', () => {
+  // #t1 (next, nothing before it) → #t2 → #t3.
+  const tasks = [
+    task({ id: 't-a-0001', when: 'next', at: null, description: 'head', then: 't-b-0002' }),
+    task({ id: 't-b-0002', when: 'next', at: null, description: 'mid', after: 't-a-0001', then: 't-c-0003' }),
+    task({ id: 't-c-0003', when: 'next', at: null, description: 'end', after: 't-b-0002' }),
+  ];
+  const t = tab({ tasks });
+  t.api.renderScheduler();
+  const end = t.rows()[2];
+  assert.deepEqual(end.querySelector('.task-then-pick').children.map((o) => o.textContent), ['— none —'], 'not #t1, the head of its own chain');
+});
+
+test('choosing Then saves at once; a refusal puts it back and says why; an unsaved row cannot choose', async () => {
+  const tasks = [
+    task({ id: 't-a-0001', description: 'one' }),
+    task({ id: 't-b-0002', when: 'next', at: null, description: 'two' }),
+  ];
+  let answer = (body) => ({ ok: true, data: { ...tasks[0], ...body, id: body.id } });
+  const t = tab({ tasks, replies: { patch: (body) => answer(body) } });
+  t.api.renderScheduler();
+  const [one] = t.rows();
+  const pick = one.querySelector('.task-then-pick');
+  // The change handler saves without handing back its promise: let the save land.
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  pick.value = 't-b-0002';
+  pick.handlers.change();
+  await settled();
+  assert.deepEqual(t.sent.filter((m) => m.type === 'patch').map((m) => ({ ...m.body })), [{ id: 't-a-0001', then: 't-b-0002' }], 'only what changed, at once');
+
+  answer = () => ({ ok: false, error: 'then_loop', detail: 'That task is already in this chain.' });
+  pick.value = '';
+  pick.handlers.change();
+  await settled();
+  assert.equal(pick.value, 't-b-0002', 'put back');
+  assert.match(one.querySelector('.task-error')?.textContent ?? '', /already in this chain/);
+
+  t.api.draft = task({ id: null, sessionId: 'c-open-0001', text: '' });
+  t.api.renderScheduler();
+  const draft = t.rows().at(-1);
+  assert.equal(draft.querySelector('.task-then-pick').disabled, true);
+});
+
+test('a row set to Next saves as next, with no time', async () => {
+  const t = tab({ tasks: [task()], replies: { patch: (body) => ({ ok: true, data: { ...task(), ...body } }) } });
+  t.api.renderScheduler();
+  const [row] = t.rows();
+  row.querySelector('.task-when').value = 'next';
+  row.querySelector('.task-when').handlers.change();
+  await t.quiet();
+  assert.deepEqual(t.sent.filter((m) => m.type === 'patch').map((m) => ({ ...m.body })), [{ id: 't-a-0001', when: 'next' }]);
+  assert.equal(row.querySelector('.task-time').hidden, true);
 });

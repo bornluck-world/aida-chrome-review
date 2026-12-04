@@ -15213,6 +15213,7 @@ function paintTaskShape(row, { kind, when }) {
   row.querySelector('.task-time').hidden = when !== 'at';
   row.querySelector('.task-cron').hidden = when !== 'every';
   row.querySelector('.task-next').hidden = when !== 'every';
+  row.querySelector('.task-after').hidden = when !== 'next';
   row.querySelector('.task-prompt').placeholder = kind === 'command' ? 'Command to run' : (kind === 'ping' ? PING_TEXT : 'What to send');
   row.querySelector('.task-prompt').setAttribute('aria-label', kind === 'command' ? 'Command' : (kind === 'ping' ? 'Ping' : 'Prompt'));
 }
@@ -15460,7 +15461,8 @@ function taskRow(task) {
     ['', schedulerShells.defaultId ? `Default (${schedulerShells.options.find((o) => o.id === schedulerShells.defaultId)?.label ?? schedulerShells.defaultId})` : 'Default'],
     ...schedulerShells.options.map((o) => [o.id, o.label]),
   ], task.shell ?? '');
-  const whenKind = taskSelect('task-when', 'At a time or every so often', [['at', 'At'], ['every', 'Every']], task.when ?? 'at');
+  // Next (D567): no time; it runs when the task before it ends.
+  const whenKind = taskSelect('task-when', 'At a time, every so often, or next after another task', [['at', 'At'], ['every', 'Every'], ['next', 'Next']], task.when ?? 'at');
   // `#tN`, and the grip a row is dragged by (D290). Numbered by `numberTasks`.
   const handle = document.createElement('button');
   handle.type = 'button';
@@ -15556,6 +15558,34 @@ function taskRow(task) {
   const next = document.createElement('span');
   next.className = 'task-next';
 
+  // A next task's place in its chain (D567): the task it runs after, which
+  // `paintTaskLinks` names, and a way to it.
+  const after = document.createElement('div');
+  after.className = 'task-after';
+  const afterText = document.createElement('span');
+  afterText.className = 'task-after-text';
+  const afterShow = document.createElement('button');
+  afterShow.type = 'button';
+  afterShow.className = 'linky task-after-show';
+  afterShow.textContent = 'Show parent';
+  afterShow.title = 'Go to the task this one runs after';
+  afterShow.addEventListener('click', () => showTaskParent(row));
+  after.append(afterText, afterShow);
+
+  // What runs when this one ends: one task set to Next, or none (D567).
+  const then = document.createElement('label');
+  then.className = 'task-then';
+  const thenWord = document.createElement('span');
+  thenWord.className = 'task-then-word';
+  thenWord.textContent = 'Then';
+  const thenPick = document.createElement('select');
+  thenPick.className = 'task-then-pick';
+  thenPick.setAttribute('aria-label', 'The task that runs when this one ends');
+  const thenNote = document.createElement('span');
+  thenNote.className = 'task-then-note models-caption';
+  thenNote.textContent = 'done or failed';
+  then.append(thenWord, thenPick, thenNote);
+
   const chip = document.createElement('span');
   chip.className = 'task-chip';
 
@@ -15605,6 +15635,7 @@ function taskRow(task) {
     paintTaskShape(row, { kind: kind.value, when: whenKind.value });
     edited();
   });
+  thenPick.addEventListener('change', chosen);
   whenKind.addEventListener('change', () => {
     // Switching gives the new box something to start from: a minute ahead,
     // or the top of every hour.
@@ -15619,12 +15650,12 @@ function taskRow(task) {
 
   const timing = document.createElement('div');
   timing.className = 'task-timing';
-  timing.append(when, cron, next);
+  timing.append(when, cron, next, after);
   const actions = document.createElement('span');
   actions.className = 'task-actions';
   actions.append(by, chip, now, copy, remove);
   // When before what: the timing sits under the head, above the text.
-  row.append(head, sendWith, desc, timing, prompt, actions);
+  row.append(head, sendWith, desc, timing, prompt, then, actions);
   paintTaskTuning(row, task);
   paintTaskShape(row, { kind: task.kind ?? 'prompt', when: task.when ?? 'at' });
   paintTaskStatus(row, task);
@@ -15680,6 +15711,7 @@ function renderScheduler() {
   }
   for (const gone of existing.values()) gone.remove();
   numberTasks();
+  paintTaskLinks(tasks);
 
   const count = tasks.length;
   el('schedulerCount').textContent = count ? `${count} task${count === 1 ? '' : 's'}` : 'None yet';
@@ -15690,6 +15722,66 @@ function renderScheduler() {
     add.disabled = !session || Boolean(draftTask) || count >= schedulerLimit;
     add.title = count >= schedulerLimit ? `At most ${schedulerLimit} tasks in a conversation` : '';
   }
+}
+
+/** A task as a chain names it (D567): its `#tN` and its description, or the start of its text. */
+function taskChainName(task, number) {
+  const words = (task.description || String(task.text ?? '').replace(/\s+/g, ' ')).trim();
+  const cut = words.length > 40 ? `${words.slice(0, 39)}…` : words;
+  return `${Number.isInteger(number) ? `#t${number}` : '#t?'}${cut ? ` · ${cut}` : ''}`;
+}
+
+/**
+ * Each row's place in its chain (D567): the Then list — none, or a task set
+ * to Next that runs after nothing yet (or after this one), never this task
+ * or one before it in its chain, so a chain cannot hold a task twice — and,
+ * on a next task, the one it runs after. Numbered as the rows stand.
+ */
+function paintTaskLinks(tasks) {
+  const rows = [...(el('schedulerList')?.querySelectorAll(':scope > .task-row') ?? [])];
+  const numbers = new Map(rows.map((r, i) => [r.dataset.task, i + 1]));
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  for (const row of rows) {
+    const task = byId.get(row.dataset.task) ?? null;
+    const pick = row.querySelector('.task-then-pick');
+    if (pick) {
+      // Before it in its chain: what it runs after, and what that runs after.
+      const before = new Set();
+      for (let at = task?.after ? byId.get(task.after) : null; at && !before.has(at.id); at = at.after ? byId.get(at.after) : null) before.add(at.id);
+      const offered = task
+        ? tasks.filter((t) => t.id !== task.id && t.when === 'next' && (!t.after || t.after === task.id) && !before.has(t.id))
+        : [];
+      const options = [['', '— none —'], ...offered.map((t) => [t.id, taskChainName(t, numbers.get(t.id))])];
+      const drawn = options.map(([v, l]) => `${v}=${l}`).join('\n');
+      // Not while it is open in someone's hand.
+      if (pick.dataset.drawn !== drawn && document.activeElement !== pick) {
+        pick.dataset.drawn = drawn;
+        pick.replaceChildren(...options.map(([value, label]) => new Option(label, value)));
+      }
+      if (document.activeElement !== pick) pick.value = task?.then ?? '';
+      pick.disabled = !task;
+      pick.title = task ? '' : 'Save this task first';
+    }
+    const afterText = row.querySelector('.task-after-text');
+    if (afterText) {
+      const parent = task?.after ? byId.get(task.after) : null;
+      afterText.textContent = parent
+        ? `After ${taskChainName(parent, numbers.get(parent.id))}`
+        : 'After — no task leads here; it runs only with Send now';
+      row.querySelector('.task-after-show').hidden = !parent;
+      row.dataset.after = parent?.id ?? '';
+    }
+  }
+}
+
+/** Go to the task a next task runs after, and mark it for a moment (D567). */
+function showTaskParent(row) {
+  const id = row.dataset.after;
+  const parent = id ? [...(el('schedulerList')?.querySelectorAll(':scope > .task-row') ?? [])].find((r) => r.dataset.task === id) : null;
+  if (!parent) return;
+  parent.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  parent.classList.add('is-flash');
+  setTimeout(() => parent.classList.remove('is-flash'), 1_500);
 }
 
 /**
@@ -15750,7 +15842,8 @@ async function saveTaskRow(row) {
   const text = row.querySelector('.task-prompt').value;
   const at = fromLocalInput(row.querySelector('.task-time').value);
   const cron = row.querySelector('.task-cron').value.trim();
-  const timing = when === 'every' ? { when, cron } : { when, at };
+  const timing = when === 'every' ? { when, cron } : (when === 'next' ? { when } : { when, at });
+  const then = row.querySelector('.task-then-pick')?.value || null;
 
   if (key === 'draft') {
     if (!draftTask || !text.trim() || draftSaving) return;
@@ -15763,7 +15856,7 @@ async function saveTaskRow(row) {
       kind,
       text,
       ...(kind === 'command' ? { shell } : { ...sendWith, ...taskTuningFields(row) }),
-      ...(when === 'every' ? timing : { when, at: at ?? draftTask.at }),
+      ...(when === 'at' ? { when, at: at ?? draftTask.at } : timing),
     });
     draftSaving = false;
     if (!res.ok) {
@@ -15797,6 +15890,7 @@ async function saveTaskRow(row) {
   // Compared to the second, which is all the time box shows: a stored time
   // carrying milliseconds would otherwise read as changed on every save.
   else if (when === 'at' && at !== null && Math.floor(at / 1_000) !== Math.floor(task.at / 1_000)) fields.at = at;
+  if (then !== (task.then ?? null)) fields.then = then;
   if (Object.keys(fields).length === 0) {
     taskProblem(row, text.trim() ? '' : `A task needs ${kind === 'command' ? 'a command' : 'a prompt'}; this one is not saved until it has one.`);
     return;
@@ -15806,6 +15900,8 @@ async function saveTaskRow(row) {
     taskProblem(row, explainReply(res));
     // A refused time is put back; a cron line being typed is left alone to fix.
     if (fields.at !== undefined && fields.when === undefined) row.querySelector('.task-time').value = toLocalInput(task.at);
+    // A refused next is put back to what it is (D567).
+    if (fields.then !== undefined) row.querySelector('.task-then-pick').value = task.then ?? '';
     return;
   }
   taskProblem(row, '');
@@ -19494,7 +19590,7 @@ function manageSpentLine(spent) {
  * it does, a chip to the conversation, when, and Run now. A dot first: green
  * while it runs, grey otherwise.
  */
-function manageTaskRow(task, number = null) {
+function manageTaskRow(task, number = null, afterNumber = null) {
   const row = document.createElement('div');
   row.className = 'manage-task';
   row.dataset.task = task.id;
@@ -19523,7 +19619,11 @@ function manageTaskRow(task, number = null) {
   const tuned = `${task.effort ? ` · ${task.effort}` : ''}${task.cacheTtl === '1h' ? ' · 1h cache' : ''}`;
   const sendWith = !command && task.provider ? ` · ${modelTitle(task.provider, task.model)}${tuned}` : '';
   const kindName = command ? 'Command' : (task.kind === 'ping' ? 'Ping' : 'Prompt');
-  kind.textContent = `${kindName} · ${task.when === 'every' ? `every ${task.cron}` : 'once'}${sendWith}`;
+  // A next task says what it runs after (D567).
+  const timing = task.when === 'every' ? `every ${task.cron}`
+    : task.when === 'next' ? (task.after ? `next after ${Number.isInteger(afterNumber) ? `#t${afterNumber}` : 'another task'}` : 'next after nothing')
+      : 'once';
+  kind.textContent = `${kindName} · ${timing}${sendWith}`;
   kind.title = kind.textContent;
 
   const what = document.createElement('div');
@@ -19540,7 +19640,8 @@ function manageTaskRow(task, number = null) {
 
   const next = document.createElement('span');
   next.className = 'manage-task-next';
-  next.textContent = task.enabled === false ? 'off' : (Number.isFinite(task.next) ? `next ${firedLabel(task.next)}` : 'nothing ahead');
+  next.textContent = task.enabled === false ? 'off'
+    : (Number.isFinite(task.next) ? `next ${firedLabel(task.next)}` : (task.when === 'next' && task.after ? 'when the one before ends' : 'nothing ahead'));
 
   const last = document.createElement('span');
   last.className = 'task-chip';
@@ -19621,8 +19722,8 @@ function renderManage() {
   if (list) {
     if (list.classList.contains('has-error')) showError(list, '');
     list.replaceChildren(...(queue
-      ? shown.map((t) => manageTaskRow(t, numbers.get(t.id)))
-      : manageGrouped(shown).flatMap((group) => [manageGroupHead(group), ...group.map((t) => manageTaskRow(t, numbers.get(t.id)))])));
+      ? shown.map((t) => manageTaskRow(t, numbers.get(t.id), numbers.get(t.after)))
+      : manageGrouped(shown).flatMap((group) => [manageGroupHead(group), ...group.map((t) => manageTaskRow(t, numbers.get(t.id), numbers.get(t.after)))])));
     if (!listed.length) list.textContent = queue ? 'Nothing is due: no task is on with a time ahead.' : 'No scheduled tasks.';
     else if (!shown.length) list.textContent = `No task matches “${manageSearch.tasks.trim()}”.`;
   }

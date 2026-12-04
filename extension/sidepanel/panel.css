@@ -4333,6 +4333,15 @@ html[data-web] header.bar { position: relative; }
 .task-cron { min-width: 0; width: 16ch; font-family: var(--mono); font-size: 12px; }
 .task-next { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 .task-head [hidden], .task-timing [hidden] { display: none; }
+/* A chain (D567): what a next task runs after, and what runs when a task ends. */
+.task-after { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+.task-after-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-after-show { flex: none; }
+.task-then { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.task-then-word { flex: none; color: var(--muted); }
+.task-then-pick { flex: 0 1 auto; min-width: 0; font: inherit; font-size: 12px; text-overflow: ellipsis; }
+.task-then-note { flex: none; }
+.task-row.is-flash { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; transition: outline-color 0.3s; }
 /* A scheduled command waiting on the shell approval settings. */
 .task-approval {
   grid-column: 1 / -1;

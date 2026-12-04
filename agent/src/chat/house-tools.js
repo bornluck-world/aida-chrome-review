@@ -330,13 +330,20 @@ function taskModelWords(task) {
   return task.provider ? `${task.model ?? 'its default model'} via ${task.provider}` : 'this conversation\'s model';
 }
 
+/** When a task runs, in words (D567: a next task runs after another). */
+function taskWhenWords(task) {
+  if (task.when === 'next') return task.after ? `next after ${task.after}` : 'next after nothing (runs only when the user presses Send now)';
+  return task.when === 'every' ? `every \`${task.cron}\`` : `at ${localStamp(task.at)}`;
+}
+
 function taskLine(task) {
-  const when = task.when === 'every' ? `every \`${task.cron}\`` : `at ${localStamp(task.at)}`;
+  const when = taskWhenWords(task);
   const what = task.kind;
   const label = task.description ? `${task.description}: ` : '';
   // Only a model the task chose: the rest go with this conversation's.
   const model = task.provider ? ` with ${taskModelWords(task)}` : '';
-  return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}"${model} (${task.enabled === false ? 'off' : 'on'})`;
+  const then = task.then ? `, then ${task.then}` : '';
+  return `- ${task.id}: ${when} — ${what} ${label}"${oneLine(task.text, TEXT_IN_LIST)}"${model} (${task.enabled === false ? 'off' : 'on'}${then})`;
 }
 
 /** A task as `list_tasks` and `update_task` hand it to the model: times local, text whole. */
@@ -366,7 +373,9 @@ function taskRead(task) {
     text: text.length > TEXT_IN_READ ? `${text.slice(0, TEXT_IN_READ - 1)}…` : text,
     ...(task.kind === 'command' ? { shell: task.shell ?? null } : { model: taskModelWords(task) }),
     when: task.when,
-    ...(task.when === 'at' ? { at: localStamp(task.at) } : { cron: task.cron }),
+    ...(task.when === 'at' ? { at: localStamp(task.at) } : task.when === 'every' ? { cron: task.cron } : { after: task.after ?? null }),
+    // What runs when it ends (D567).
+    then: task.then ?? null,
     next: Number.isFinite(task.next) ? localStamp(task.next) : null,
     enabled: task.enabled !== false,
     ...(task.kind === 'command' && task.enabled !== false ? { switchedOnBy: task.armedBy?.by === 'model' ? 'model' : 'user' } : {}),
@@ -397,7 +406,9 @@ function scheduleTool(ctx, session) {
         : '')
       + '`when: "at"` runs once at `at`, a local time like 2026-10-14T09:00 (call current_time for '
       + 'the time now); `when: "every"` repeats on a five-field cron line in local time, like '
-      + `"0 9 * * 1-5". A time already past is refused. At most ${TASKS_PER_TURN} per turn. `
+      + `"0 9 * * 1-5"; \`when: "next"\` has no time and runs when the task \`after\` names ends, done or failed `
+      + '(not after a Stop). A task has at most one next, and a chain never holds a task twice. '
+      + `A time already past is refused. At most ${TASKS_PER_TURN} per turn. `
       + 'Check the list below, or a newer one in an [update], first rather than adding the same task twice; to change one, use '
       + 'update_task.\n\nTasks here now:\n'
       + listed,
@@ -413,9 +424,10 @@ function scheduleTool(ctx, session) {
         ...(shells.length
           ? { shell: { type: 'string', enum: shells, description: `For a command: which shell. Defaults to ${ctx.shells?.defaultId ?? shells[0]}.` } }
           : {}),
-        when: { type: 'string', enum: ['at', 'every'], description: 'Once at a time, or repeating.' },
+        when: { type: 'string', enum: ['at', 'every', 'next'], description: 'Once at a time, repeating, or next after another task.' },
         at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
         cron: { type: 'string', description: 'For "every": minute hour day-of-month month day-of-week.' },
+        after: { type: 'string', description: 'For "next": the task it runs after, by its id; that task must have no next yet.' },
         description: { type: 'string', description: 'A short label the user sees on the task.' },
       },
       required: ['text', 'when'],
@@ -454,7 +466,8 @@ function updateTool(ctx, session) {
     description:
       'Change a scheduled task in this conversation, by its id. Pass only what changes; the rest is '
       + 'kept. Times are as for schedule_task, and a time already past is refused. A prompt task can '
-      + 'be switched on or off. '
+      + 'be switched on or off. `then` names the task (set to "next") that runs when this one ends, '
+      + 'or "" for none; a chain never holds a task twice. '
       + (shells.length
         ? 'A command task can be switched on only where the shell settings let that command run '
           + 'without asking, as for schedule_task; otherwise only the user can turn it on. Changing a '
@@ -470,9 +483,10 @@ function updateTool(ctx, session) {
         kind: { type: 'string', enum: shells.length ? ['prompt', 'ping', 'command'] : ['prompt', 'ping'], description: 'prompt, ping or command.' },
         text: { type: 'string', description: 'The new prompt or ping, or the new command.' },
         ...(shells.length ? { shell: { type: 'string', enum: shells, description: 'For a command: which shell.' } } : {}),
-        when: { type: 'string', enum: ['at', 'every'], description: 'Once at a time, or repeating.' },
+        when: { type: 'string', enum: ['at', 'every', 'next'], description: 'Once at a time, repeating, or next after another task.' },
         at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
         cron: { type: 'string', description: 'For "every": minute hour day-of-month month day-of-week.' },
+        then: { type: 'string', description: 'The task that runs when this one ends, by its id, or "" for none.' },
         description: { type: 'string', description: 'A short label the user sees on the task.' },
         enabled: { type: 'boolean', description: 'On or off.' },
       },
@@ -688,8 +702,10 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         return done({ status: 'limit', detail: `At most ${TASKS_PER_TURN} tasks may be added in one turn.` }, 'Not scheduled: too many this turn');
       }
       const kind = input?.kind === 'command' || input?.kind === 'ping' ? input.kind : 'prompt';
-      const when = input?.when === 'every' ? 'every' : (input?.when === 'at' ? 'at' : null);
-      if (!when) return done({ status: 'refused', detail: '`when` must be "at" or "every".' }, 'Not scheduled');
+      const when = ['at', 'every', 'next'].includes(input?.when) ? input.when : null;
+      if (!when) return done({ status: 'refused', detail: '`when` must be "at", "every" or "next".' }, 'Not scheduled');
+      const after = typeof input?.after === 'string' ? input.after.trim() : '';
+      if (when === 'next' && !after) return done({ status: 'refused', detail: 'A "next" task needs `after`: the id of the task it runs after.' }, 'Not scheduled: after what?');
       let at;
       if (when === 'at') {
         at = parseTaskTime(input?.at);
@@ -711,6 +727,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
           when,
           at,
           cron: when === 'every' ? input?.cron : undefined,
+          after: when === 'next' ? after : null,
           // A command the model adds runs only where its run_shell would
           // run it unattended (D479); anywhere else it waits for the user.
           enabled: kind !== 'command' || verdict.unattended,
@@ -725,13 +742,13 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       added += 1;
       refresh();
       const next = Number.isFinite(task.next) ? localStamp(task.next) : null;
-      const where = task.when === 'every' ? `every ${task.cron}` : `at ${localStamp(task.at)}`;
+      const where = taskWhenWords(task);
       return done({
         status: 'scheduled',
         id: task.id,
         kind: task.kind,
         when: task.when,
-        ...(task.when === 'at' ? { at: localStamp(task.at) } : { cron: task.cron }),
+        ...(task.when === 'at' ? { at: localStamp(task.at) } : task.when === 'every' ? { cron: task.cron } : { after: task.after }),
         next,
         enabled: task.enabled,
         ...(task.kind === 'command'
@@ -810,8 +827,12 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         patch.enabled = input.enabled;
       }
       if (given('when')) {
-        if (input.when !== 'at' && input.when !== 'every') return done({ status: 'refused', detail: '`when` must be "at" or "every".' }, 'Not changed');
+        if (!['at', 'every', 'next'].includes(input.when)) return done({ status: 'refused', detail: '`when` must be "at", "every" or "next".' }, 'Not changed');
         patch.when = input.when;
+      }
+      if (given('then')) {
+        if (typeof input.then !== 'string') return done({ status: 'refused', detail: '`then` must be a task id, or "" for none.' }, 'Not changed');
+        patch.then = input.then.trim() || null;
       }
       if (given('at')) {
         const at = parseTaskTime(input.at);
@@ -872,7 +893,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         throw err;
       }
       refresh();
-      const where = fresh.when === 'every' ? `every ${fresh.cron}` : `at ${localStamp(fresh.at)}`;
+      const where = taskWhenWords(fresh);
       return done({
         status: 'updated',
         ...taskRead(fresh),

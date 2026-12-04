@@ -1419,3 +1419,24 @@ test('Chat List\'s Models ticks line up at the narrowest width: each box its own
   assert.match(panelCss, /\.manage-model-tick input\[type="checkbox"\] \{ width: auto; flex: 0 0 auto; margin: 0; align-self: center; \}/);
   assert.match(panelCss, /\.manage-model-tick > span:not\(\.section-count\) \{ flex: 1 1 auto; min-width: 0; text-align: left; \}/);
 });
+
+test('the Scheduler List says what a next task runs after, by its number there (D567)', async () => {
+  const t = tab({
+    data: {
+      sessions: [chat({ id: 'c-a', title: 'A' })],
+      tasks: [
+        task({ id: 't-1', at: T0 + HOUR, next: T0 + HOUR, provider: null, model: null, then: 't-2' }),
+        task({ id: 't-2', when: 'next', at: null, next: null, provider: null, model: null, after: 't-1' }),
+        task({ id: 't-3', when: 'next', at: null, next: null, provider: null, model: null, after: null }),
+      ],
+    },
+  });
+  await t.api.loadManage();
+  // Queue lists what has a time to fire at: a next task has none of its own.
+  assert.deepEqual(t.tasks().map((r) => r.dataset.task), ['t-1']);
+  t.api.setManageTaskView('bychat');
+  const rows = t.tasks().map((r) => [r.dataset.task, r.querySelector('.manage-task-kind').textContent, r.querySelector('.manage-task-next').textContent]);
+  assert.deepEqual(rows.map(([id, kind]) => [id, kind]), [['t-1', 'Prompt · once'], ['t-2', 'Prompt · next after #t1'], ['t-3', 'Prompt · next after nothing']]);
+  assert.equal(rows[1][2], 'when the one before ends');
+  assert.equal(rows[2][2], 'nothing ahead');
+});

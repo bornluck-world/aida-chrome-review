@@ -563,6 +563,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D564](#d564) | Scrolling up to the top of a conversation no longer throws the view down when earlier turns load: the line being read is put back where it was on screen, instead of adding the height drawn on top of Chrome's own scroll anchoring | 2026-12-04 |
 | [D565](#d565) | The Scheduler's help (what tasks are, and the cron diagram) is a fold, shut until opened, under "How tasks work · cron" | 2026-12-04 |
 | [D566](#d566) | The Scheduler's help is open while the conversation has no tasks and folded once it has; decided when the conversation or that answer changes, and left as you set it in between | 2026-12-04 |
+| [D567](#d567) | Task chains: a task names one task to run when it ends, done or failed ("Then"); that task is set to Next, a third When beside At and Every, and shows what it runs after ("Show parent"). Not after a Stop or to a task switched off; a chain never holds a task twice. The model's tools have `when: "next"`, `after` and `then` | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30646,3 +30647,58 @@ and after its read, and two conversations that both have tasks). 5 mutants
 killed: the guard dropped, the guard on the answer alone (caught only by
 the two-conversations-with-tasks case, added for it), deciding before the
 read, the draft counted, the fold inverted.
+
+## D567
+
+**Task chains: Then and Next.** 2026-12-04.
+
+Asked for: a Next in the Scheduler; on any task a Next list of the other
+tasks, one choosable, run when it ends whether it succeeded or failed; a
+Next task shows its parent and can have a Next of its own. Decided with the
+user: Next is a *when* (At, Every, Next), not a fourth kind, since a next
+task still has to send a prompt or a ping or run a command; and one chain
+never holds the same task twice.
+
+- **Stored** ([chat/scheduler.js](agent/src/chat/scheduler.js)): `then`, the
+  task that runs when this one ends, or null. `when: "next"` has no `at` or
+  `cron` and never fires on a tick. A task's view adds `after`, the task
+  whose `then` it is. (`next` was taken: it is the next fire time.)
+- **Rules** (`checkThen`, and `add`'s `after`): the next task is in the
+  same conversation and set to Next; it runs after no other task (one
+  before each, one next per task); and it is not already in this chain —
+  itself, a loop of two, a loop of three are refused (`then_loop`). A
+  chain read from disk is held to the same rules (`tidyChains`), a loop
+  with one task before each included.
+- **Fired** when a run ends (`afterRun` → `fireThen` → `fire(next,
+  'after')`, into the conversation's one line like a timed fire): a prompt
+  or ping when its turn is done or failed — a failure before the turn, a
+  model gone, say, too — and a command when its process exits, by any
+  code or a timeout. Not after a Stop (the turn's, or a command killed by
+  hand), not to a next task switched off (the chain stops there), and a
+  next command the model switched on is checked against the shell mode as
+  any is. Send now on a task runs its chain too.
+- **Let go**: removing a task clears the link to it; a next task given a
+  time leaves its chain; a duplicate carries no `then`. A next task with
+  nothing before it runs only with Send now.
+- **The model's tools**: `schedule_task` takes `when: "next"` with `after`
+  (required for it), `update_task` takes `then` (an id, or "" for none) and
+  `when: "next"`; `list_tasks` and the list in `schedule_task` show
+  `after` and `then`. The same refusals reach the model by their codes.
+- **Panel**: When has Next; a next row has no time box but "After #t1 ·
+  Morning inbox" with Show parent (scrolls there and marks it for 1.5 s),
+  or "After — no task leads here; it runs only with Send now". Every saved
+  row has "Then [— none — / #tN · …]  done or failed", offering only next
+  tasks with nothing before them (or this one), never itself or one before
+  it in its chain, numbered as the rows stand; chosen, it saves at once, and
+  a refusal is said and put back. Manage's Scheduler List says "Prompt ·
+  next after #t1" and "when the one before ends"; its Queue lists only what
+  has a time, so a next task is in By chat.
+
+`scheduler-next.test.js` 13 passing (links, every refusal, add after,
+letting go, from disk, a chain of three in order and by Send now, a failed
+run, Stop and off, a command that exits, times out or is stopped, the
+model's tools); `scheduler-ui.test.js` 48 and `manage-ui.test.js` 57
+passing; the other scheduler tests and `house-tools.test.js` passing. 22
+mutants killed, one by hanging (the loop pass on load dropped). Two
+survived the first round and got cases: a pure loop on disk, and a chain
+headed by a next task offered back to its own end.

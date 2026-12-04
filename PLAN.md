@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Task chains: Then and Next — D567, 2026-12-04
+
+[D567](SUMMARIZE.md#d567): a task names one task to run when it ends, done
+or failed; that task is set to Next and shows what it runs after. A chain
+never holds a task twice.
+
 ### The Scheduler's help: open with no tasks — D566, 2026-12-04
 
 [D566](SUMMARIZE.md#d566): the Scheduler's help is open while the
