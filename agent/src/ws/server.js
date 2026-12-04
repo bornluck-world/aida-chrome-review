@@ -452,6 +452,24 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
     },
 
     /**
+     * What a compaction is doing (D563): its reasoning, the summary as it is
+     * written, its steps, as one snapshot for the chat's card. Everyone in
+     * the room, the device that started it too. Not logged: it comes four
+     * times a second.
+     */
+    announceCompactProgress(sessionId, progress) {
+      if (!sessionId || !progress) return 0;
+      const frame = JSON.stringify({ type: 'compact_progress', id: sessionId, progress });
+      let told = 0;
+      for (const member of rooms.others(sessionId)) {
+        if (member.readyState !== 1) continue;
+        member.send(frame);
+        told += 1;
+      }
+      return told;
+    },
+
+    /**
      * Tell the room a conversation's scheduled tasks changed: one was added,
      * edited, copied or removed, or one fired, started or finished.
      *

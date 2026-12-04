@@ -1061,6 +1061,9 @@ export function sessionRoutes(ctx) {
       // it arrives, and the lock has to hold for a panel that was not
       // connected when the compaction started.
       compacting: ctx.compactions?.busy?.(session.id) === true,
+      // What it is doing (D563), for a panel that arrives or polls while it
+      // runs: a few kilobytes at most, and only then.
+      ...(ctx.compactions?.progressFor?.(session.id) ? { compactProgress: ctx.compactions.progressFor(session.id) } : {}),
       updatedAt: session.updatedAt,
       count: messages.length,
       lastId: last?.id ?? null,

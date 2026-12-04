@@ -27,7 +27,7 @@
 export const COMPACT_LOCK_MS = 10 * 60_000;
 
 export function createCompactions() {
-  /** id → { control, sessionId, startedAt } */
+  /** id → { control, sessionId, startedAt, progress } */
   const running = new Map();
 
   /** Anything older than the expiry is not a lock, whatever the map says. */
@@ -54,6 +54,20 @@ export function createCompactions() {
 
     done(key) {
       return running.delete(key);
+    },
+
+    /** What it is doing now (D563), for a device that arrives while it runs. */
+    progress(key, snapshot) {
+      const entry = running.get(key);
+      if (entry) entry.progress = snapshot ?? null;
+    },
+
+    /** The newest snapshot of the compaction running against this conversation, or null. */
+    progressFor(sessionId) {
+      if (!sessionId) return null;
+      sweep();
+      for (const entry of running.values()) if (entry.sessionId === sessionId && entry.progress) return entry.progress;
+      return null;
     },
 
     /** The controller to abort, for a stop that names one. */

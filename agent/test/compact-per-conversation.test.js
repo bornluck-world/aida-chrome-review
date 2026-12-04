@@ -81,6 +81,10 @@ function harness({ pending = false, saveOk = true } = {}) {
     turn: (kind, text) => { calls.notes.push(text); },
     notice: (text) => calls.notices.push(text),
     noteCompacting: () => {},
+    // The card in the chat while it runs (D563): drawn at the start and the end.
+    compactingElsewhere: new Set(),
+    renderCompactCard: () => { calls.cards = (calls.cards ?? 0) + 1; },
+    forgetCompactProgress: (id) => { (calls.forgot ??= []).push(id); },
     syncChatBar: () => {},
     renderContextUsage: () => {},
     overviewOpen: () => false,

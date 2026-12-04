@@ -8110,6 +8110,8 @@ async function compactChat({ auto = null, fit = null } = {}) {
   const id = newId('c');
   compactingHere.set(sessionId, id);
   const since = Date.now();
+  // In the chat while it runs (D563).
+  renderCompactCard();
   // The clock is this conversation's, so it is only drawn while it is shown:
   // on any other the same button is that conversation's Compact.
   const tick = () => {
@@ -8142,6 +8144,8 @@ async function compactChat({ auto = null, fit = null } = {}) {
   compactingHere.delete(sessionId);
   compactParts.delete(sessionId);
   compactStopsAsked.delete(id);
+  if (!compactingElsewhere.has(sessionId)) forgetCompactProgress(sessionId);
+  renderCompactCard();
   if (onScreen()) {
     button.textContent = 'Compact';
     button.title = '';
@@ -8429,7 +8433,135 @@ function noteCompacting(id, on, progress = null) {
   const was = compactingElsewhere.has(id);
   if (on) compactingElsewhere.add(id);
   else compactingElsewhere.delete(id);
+  // What it was doing goes with it (D563), unless this panel's own is still running.
+  if (!on && !compactingHere.has(id)) forgetCompactProgress(id);
   if (was !== Boolean(on) && id === session?.id) syncChatBar();
+  if (id === session?.id) renderCompactCard();
+}
+
+/*
+ * ---------- The compaction, in the chat (D563) ----------
+ *
+ * A compaction said nothing while it ran but "Stop · part 2/5 · 34s" on its
+ * button: the model's reasoning, the summary as it was written and what `agy`
+ * did with each message were read by the agent and dropped. Now the agent
+ * sends a snapshot of them to every device on the conversation, at most four
+ * times a second (`compact_progress`), and the sync answer carries the newest
+ * for a panel that arrives halfway. This card, at the foot of the chat, draws
+ * it while the conversation on screen is being compacted, here or elsewhere,
+ * and goes when that ends; the compacted block and the notice then say what
+ * happened, as before. Nothing in it is saved.
+ */
+
+/** The newest snapshot of each conversation's compaction, from the agent. */
+const compactProgress = new Map();
+/** When this panel first knew of each, for the card's clock. */
+const compactSince = new Map();
+/** The card: made once, put at the foot of the chat while it is needed. */
+let compactCard = null;
+let compactCardTimer = null;
+
+/** A snapshot from the socket or the sync answer: kept, and drawn if it is this conversation's. */
+function noteCompactProgress(id, progress) {
+  if (!id || !progress || typeof progress !== 'object') return;
+  compactProgress.set(id, progress);
+  if (!compactSince.has(id)) compactSince.set(id, Date.now());
+  if (id === session?.id) renderCompactCard();
+}
+
+function forgetCompactProgress(id) {
+  compactProgress.delete(id);
+  compactSince.delete(id);
+}
+
+/** The card's elements, kept on it so filling it needs no lookups. */
+function compactCardElement() {
+  const make = (tag, className, text = null) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (text !== null) node.textContent = text;
+    return node;
+  };
+  const card = make('div', 'compact-live');
+  card.setAttribute('role', 'status');
+  const head = make('div', 'compact-live-head');
+  const title = make('span', 'compact-live-title', 'Compacting');
+  const clock = make('span', 'compact-live-clock', '');
+  const stop = make('button', 'compact-live-stop', 'Stop');
+  stop.type = 'button';
+  stop.title = 'Stop compacting';
+  stop.addEventListener('click', () => {
+    if (ownCompaction()) stopCompacting();
+    else if (conversationLocked()) stopCompacting({ sessionId: session?.id });
+  });
+  head.append(make('span', 'turn-working-dot'), title, clock, stop);
+  const thinking = make('details', 'thinking compact-live-thinking');
+  thinking.open = true;
+  const thought = make('div', 'compact-live-thought', '');
+  thinking.append(make('summary', '', 'Thinking'), thought);
+  const steps = make('ol', 'compact-live-steps');
+  const label = make('div', 'compact-live-label', 'Summary so far');
+  const text = make('div', 'compact-live-text', '');
+  card.append(head, thinking, steps, label, text);
+  card.parts = { title, clock, thinking, thought, steps, label, text };
+  return card;
+}
+
+/** Fill the card from a snapshot (null before the first), `ms` after it started. */
+function fillCompactCard(card, progress, ms) {
+  const p = progress ?? {};
+  const { title, clock, thinking, thought, steps, label, text } = card.parts;
+  const part = Number.isInteger(p.parts) && p.parts > 1 && Number.isInteger(p.part) ? ` · part ${p.part} of ${p.parts}` : '';
+  title.textContent = `Compacting${p.model ? ` · ${p.model}` : ''}${part}`;
+  clock.textContent = ms >= 2_000 ? `${Math.round(ms / 1_000)}s` : '';
+  // The reasoning, or how much of it there was from a model that shows none (`agy`).
+  const reasoning = typeof p.thinking === 'string' && p.thinking
+    ? p.thinking
+    : Number.isFinite(p.thought) && p.thought > 0 ? `Thought for ${p.thought.toLocaleString('en-US')} tokens; agy does not show its reasoning.` : '';
+  thinking.hidden = !reasoning;
+  if (thought.textContent !== reasoning) {
+    thought.textContent = reasoning;
+    thought.scrollTop = thought.scrollHeight;
+  }
+  const list = Array.isArray(p.steps) ? p.steps.filter((x) => typeof x === 'string') : [];
+  steps.hidden = list.length === 0;
+  if (steps.dataset.drawn !== list.join('\n')) {
+    steps.dataset.drawn = list.join('\n');
+    steps.replaceChildren(...list.map((line) => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      return li;
+    }));
+  }
+  const written = typeof p.text === 'string' ? p.text : '';
+  label.hidden = !written;
+  text.hidden = !written;
+  if (text.textContent !== written) {
+    text.textContent = written;
+    // At the end, where it is being written.
+    text.scrollTop = text.scrollHeight;
+  }
+}
+
+/**
+ * The card at the foot of the chat while the conversation on screen is being
+ * compacted, and gone otherwise. Its own clock while it shows.
+ */
+function renderCompactCard() {
+  const id = session?.id ?? null;
+  const on = Boolean(id) && (compactingHere.has(id) || compactingElsewhere.has(id));
+  if (!on) {
+    compactCard?.remove();
+    if (compactCardTimer) clearInterval(compactCardTimer);
+    compactCardTimer = null;
+    return;
+  }
+  if (!compactSince.has(id)) compactSince.set(id, Date.now());
+  if (!compactCard) compactCard = compactCardElement();
+  fillCompactCard(compactCard, compactProgress.get(id) ?? null, Date.now() - compactSince.get(id));
+  if (log.lastElementChild !== compactCard) log.append(compactCard);
+  scroll();
+  if (!compactCardTimer) compactCardTimer = setInterval(renderCompactCard, 1_000);
 }
 
 /**
@@ -9274,6 +9406,7 @@ async function openSessionNow(id, { inPlace = false } = {}) {
   const opened = session.id;
   send(MSG.SESSION_SYNC, { id: opened }).then((r) => {
     if (r?.ok) noteCompacting(opened, r.data?.compacting === true);
+    if (r?.ok && r.data?.compactProgress) noteCompactProgress(opened, r.data.compactProgress);
   }).catch(() => {});
   // The model comes with the conversation. This is the whole of "switch session,
   // switch model": everything downstream reads these two, and the picker is
@@ -10381,6 +10514,7 @@ function renderTranscript({ from = null, keep = false } = {}) {
     // An emptied log has no prompts, and `turn()` — which is what normally
     // redraws the rail — is never called on this path.
     renderRails();
+    renderCompactCard();
     return;
   }
   /*
@@ -10411,6 +10545,8 @@ function renderTranscript({ from = null, keep = false } = {}) {
   // at all.
   // A rebuild in place leaves the scrolling to `rebuildInPlace` (D419).
   const grew = messages.length > 0 && !keep;
+  // A compaction running in it is drawn at the foot again (D563): the log was emptied above.
+  renderCompactCard();
   if (grew) log.scrollTop = log.scrollHeight;
   renderRails();
 }
@@ -10967,6 +11103,8 @@ async function syncOpenSession({ now = false } = {}) {
     if (typeof res.data?.title === 'string') applySessionMeta(res.data);
     // The lock, for a panel on the poll or one that arrived after it started.
     noteCompacting(id, res.data?.compacting === true);
+    // And what the compaction is doing, for the chat's card (D563).
+    if (res.data?.compactProgress) noteCompactProgress(id, res.data.compactProgress);
     const known = transcriptStamps.get(id);
     if (res.data?.at === known && !staleScreens.has(id)) return;
     /*
@@ -11224,6 +11362,11 @@ function startLive() {
     if (event?.type === 'session_compacting') {
       liveNote(`${event.compacting ? 'Compacting' : 'Finished compacting'} ${liveWhich(event.id)}`);
       noteCompacting(event.id, event.compacting, event);
+      return;
+    }
+    // What it is doing (D563): not noted in the log, it comes four times a second.
+    if (event?.type === 'compact_progress') {
+      noteCompactProgress(event.id, event.progress);
       return;
     }
     if (event?.type === 'sessions_changed') {

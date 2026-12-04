@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction in the chat while it runs — D563, 2026-12-04
+
+[D563](SUMMARIZE.md#d563): a card at the foot of the chat shows a running
+compaction's model, part, reasoning (or `agy`'s token count), steps and the
+summary as it is written, on every device with the conversation open.
+
 ### chat_finished: the turn's model — D562, 2026-12-03
 
 [D562](SUMMARIZE.md#d562): the `chat_finished` log line names the model the

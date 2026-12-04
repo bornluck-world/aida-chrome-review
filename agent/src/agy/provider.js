@@ -287,7 +287,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
    * Answers `{ summary, conversationId }`, or `{ error, detail }` when there
    * is no `agy` conversation this folder holds, or the turn fails.
    */
-  async function summarise({ sessionId = null, trajectoryId, workdir, model = null, signal, instruction }) {
+  async function summarise({ sessionId = null, trajectoryId, workdir, model = null, signal, instruction, progress = null }) {
     const saved = workdir ? readState(workdir) : null;
     if (!connected()) return { error: 'not_connected', detail: 'agy is not signed in.' };
     if (!trajectoryId || !saved || saved.conversationId !== trajectoryId) return { error: 'no_agy_conversation', detail: 'agy holds no conversation for it.' };
@@ -300,10 +300,15 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       let text = '';
       let result = null;
       let stderr = '';
+      const sum = { calls: 0, prompt: 0, cached: 0, out: 0, thinking: 0, last: 0 };
       for await (const item of streamAgy(args, { config: agentConfig, cwd: workdir, message: instruction, signal, home: home ?? aidaHome() })) {
         if (item.exit) { stderr = item.exit.stderr ?? ''; break; }
         const ev = item.event;
-        if (ev?.event === 'step_update' && ev.step_update?.step_type === 'agent_response' && typeof ev.step_update.text_delta === 'string') text += ev.step_update.text_delta;
+        const step = ev?.event === 'step_update' ? ev.step_update ?? {} : null;
+        // Shown in the chat as it is written (D563); of its reasoning, only how much.
+        if (step?.state === 'DONE' && step.usage) { addStep(sum, step.usage); progress?.thought(sum.thinking); }
+        if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') { text += step.text_delta; progress?.text(step.text_delta); }
+        else if (step?.step_type === 'checkpoint' && step.state === 'DONE') progress?.step('agy condensed its own context');
         else if (ev?.event === 'result') result = ev.result;
         else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
       }
@@ -349,7 +354,7 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
    * what it had read, so the summary may miss some: answered as too long, and
    * the part is divided and asked again.
    */
-  async function summariseText({ text, instruction, model = null, workdir, signal }) {
+  async function summariseText({ text, instruction, model = null, workdir, signal, progress = null }) {
     if (!connected()) return { status: 409, error: 'not_connected', detail: 'agy is not signed in.' };
     if (!workdir) return { status: 409, error: 'no_workdir', detail: 'agy runs in the conversation\'s own folder, and none is set up.' };
     const dir = join(workdir, '.aida-ping');
@@ -365,14 +370,26 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
       let result = null;
       let stderr = '';
       let condensed = false;
+      const read = new Set();
+      const sum = { calls: 0, prompt: 0, cached: 0, out: 0, thinking: 0, last: 0 };
       for await (const item of streamAgy(args, { config: agentConfig, cwd: dir, messages, signal, home: home ?? aidaHome() })) {
         if (item.exit) { stderr = item.exit.stderr ?? ''; break; }
         const ev = item.event;
         const step = ev?.event === 'step_update' ? ev.step_update ?? {} : null;
+        // Shown in the chat (D563): which message `agy` is on, its reply, how much it thought.
+        if (step?.state === 'DONE' && step.usage) { addStep(sum, step.usage); progress?.thought(sum.thinking); }
         // Each line's turn starts with its own `user_input`: the reply kept is the last turn's.
-        if (step?.step_type === 'user_input') reply = '';
-        else if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') reply += step.text_delta;
-        else if (step?.step_type === 'checkpoint' && step.state === 'DONE') condensed = true;
+        if (step?.step_type === 'user_input') {
+          reply = '';
+          // Once per message, by its step: a step may be told more than once as its state moves.
+          const at = Number.isInteger(step.step_index) ? step.step_index : `n${read.size}`;
+          if (!read.has(at)) {
+            read.add(at);
+            progress?.restart();
+            if (messages.length > 1) progress?.step(`agy is reading message ${Math.min(read.size, messages.length)} of ${messages.length}`);
+          }
+        } else if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string') { reply += step.text_delta; progress?.text(step.text_delta); }
+        else if (step?.step_type === 'checkpoint' && step.state === 'DONE') { condensed = true; progress?.step('agy condensed its context while reading'); }
         else if (ev?.event === 'result') result = ev.result;
         else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
       }

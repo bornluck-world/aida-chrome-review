@@ -329,6 +329,11 @@ AIDA conversation (one id, one transcript)
   (measured: two lines of 150,000 read whole; two text blocks in one message
   cut at ~192,000). A `checkpoint` in that run divides the part and asks
   again.
+- **Shown in the chat while it runs (D563).** `agy` gives no reasoning text,
+  so the card says how many tokens it thought (from its steps' `usage`), its
+  steps say which message it is reading ("agy is reading message 2 of 3")
+  and when it condensed its context, and its reply is shown as it is
+  written (the "OK"s, then the summary).
 - **A is kept, and shrunk (Q2; built, D517).** Once the summary is saved,
   `agy conversations compact --yes <A>` shrinks A on disk — the flag before
   the id, measured — and `agy` keeps the original as a backup in its

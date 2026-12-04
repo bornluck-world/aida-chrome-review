@@ -559,6 +559,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D560](#d560) | Renew on agy puts back the conversation's own trajectory id, "no agy conversation yet", as a finished compaction does, not a random one | 2026-12-03 |
 | [D561](#d561) | Overview's Now holds at most five lines and scrolls the rest, so a long prompt or command running no longer pushes Agents and what was sent down | 2026-12-03 |
 | [D562](#d562) | `chat_finished` logs the model the turn ran, not the provider's current pick; chat.test.js's compaction budgets follow D558 | 2026-12-03 |
+| [D563](#d563) | A compaction shows in the chat while it runs: a card at the foot with the model, the part, the reasoning (or agy's token count), its steps and the summary as it is written, on every device with the conversation open; sent by the agent as `compact_progress` snapshots and on the sync answer; nothing saved | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30516,3 +30517,58 @@ Found while timing `agy` on the Mac: AIDA's log said a turn ran on
 `chat.test.js` 47 passing (a test with a conversation on `stub-2` and the
 pick on `stub-1`); the other compaction tests (12 files, 202) passing.
 Mutant killed: `model: provider.model` put back.
+
+## D563
+
+**A compaction shows in the chat while it runs.** 2026-12-04.
+
+Asked for: Compact showed no thinking and no progress in the chat. It never
+had: the agent compacts the stored conversation (D489) while the panel waits
+on one request, and the only sign of life was the button, "Stop · part 2/5 ·
+34s". The agent read the model's stream and kept only the summary and how
+many characters of reasoning there were; `agy`'s two summary runs kept only
+the final reply.
+
+- **The agent keeps what it used to drop**
+  ([chat/compact-progress.js](agent/src/chat/compact-progress.js)): one
+  snapshot per compaction — provider, model, part of parts, the last 4,000
+  characters of the reasoning and of the text being written, the newest 40
+  steps, and for `agy` the tokens it thought. `askForSummary`, `agy`'s
+  `summarise` (its own conversation) and `summariseText` (from the record)
+  each feed it.
+- **Steps:** each part as it finishes ("Part 1 of 5 done: 3,210
+  characters"), a part divided (too long, or ended early with nothing
+  written), `agy` writing in its own conversation or why it did not, which
+  message `agy` is reading when a part goes in several, and `agy` condensing
+  its context. A model that shows no reasoning says how much, as a step
+  (`askForSummary` with `agy` one-off) or as the card's thinking line.
+- **Sent** to everyone with the conversation open as `compact_progress`
+  (ws/server.js `announceCompactProgress`), the whole snapshot each time: at
+  once for a new part or a step, and for reasoning and text at most every
+  250 ms. Not logged. The registry keeps the newest
+  (`compactions.progressFor`), and `GET /sessions/:id/sync` carries it as
+  `compactProgress` while it runs, for a panel that arrives halfway or is on
+  the poll. Closed with the lock: a tick still waiting (a part that failed
+  or was stopped after writing some) is dropped.
+- **The panel** draws a card at the foot of the chat while the conversation
+  on screen is being compacted, here or on another device: "Compacting ·
+  model · part 2 of 5 · 34s" with Stop, a Thinking fold, the steps, and
+  "Summary so far" for the current part; the reasoning and the text hold
+  about eight lines each and follow the end. It goes back at the foot after
+  a redraw empties the log, keeps its own clock, and goes when the
+  compaction ends; the compacted block and the notice then say what
+  happened, as before. A lock frame that ends before this panel's own
+  answer does not take the card away.
+- **Nothing is saved**: the summary and the record are as before.
+- **Limits:** compaction asks for the least reasoning (D105), so most models
+  show little; `agy` shows none, only its count. A part answered within 250
+  ms shows its steps but may not show its text.
+
+`compact-progress.test.js` 13 passing: the snapshot's batching, caps and
+close; a compaction through the agent (frames, the sync answer while it
+runs, nothing after the end, a failed part too); in parts; `agy` from the
+record (messages read, reply, tokens; condensing); the card run against a
+small DOM. Related files passing: compaction, compact-*, agy-*, live-*,
+ws-*, session-sync, chat.test, ask-agent (33 files). 15 mutants killed,
+among them dropping `close()`, the text and reasoning forwarding, the part
+sent at once, the sync field, `agy`'s steps, and the card's re-append.

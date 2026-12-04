@@ -16,6 +16,7 @@ import { trajectoryIdFor, conversationIdsOf } from '../sessions/keys.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
+import { createCompactProgress } from '../chat/compact-progress.js';
 import { estimateTokens } from '../providers/tokenizer.js';
 // Imported, not re-declared. There were two of these — one here and one in the
 // store — with the same value and nothing keeping them equal. `contentProblem`
@@ -819,7 +820,7 @@ function outputCeilingFor(provider, model) {
     ?? 8_192;
 }
 
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null, conversationIds = null }) {
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null, conversationIds = null, progress = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
@@ -874,8 +875,14 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       effort: lowestEffort(provider.options?.efforts),
       maxTokens,
     })) {
-      if (event.type === 'text') summary += event.text;
-      if (event.type === 'thinking') thought += event.text?.length ?? 0;
+      // Shown in the chat as it comes (D563): the reasoning, and the summary
+      // being written; a model that shows no reasoning says how much, as a step.
+      if (event.type === 'text') { summary += event.text; progress?.text(event.text); }
+      if (event.type === 'thinking') {
+        thought += event.text?.length ?? 0;
+        progress?.thinking(event.text);
+        if (event.stated) progress?.step(event.stated);
+      }
       // Both of these were being dropped, which is why every failure here read
       // as "returned nothing" — a sentence that is true of the text and says
       // nothing about the cause. A 400, a refusal and a genuinely empty reply
@@ -2046,6 +2053,21 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   // names the model that wrote the summary, not whatever the shared provider
   // points at now.
   const model = namedModel(body, provider) ?? null;
+  /*
+   * What it is doing, for the chat (D563): every device on this conversation
+   * is sent a snapshot at most four times a second, and the registry keeps
+   * the newest for one that arrives while it runs.
+   */
+  const progress = sessionId
+    ? createCompactProgress({
+      provider: provider.name,
+      model,
+      send: (snapshot) => {
+        ctx.compactions.progress?.(held, snapshot);
+        ctx.live?.announceCompactProgress?.(sessionId, snapshot);
+      },
+    })
+    : null;
   // The summary's room (D558): 5% of the window, within the model's ceiling.
   const maxTokens = summaryTokens({ window: contextWindowFor(provider, model), ceiling: outputCeilingFor(provider, model) });
   /*
@@ -2085,17 +2107,22 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       // Only when `agy` answered last (D556): after another model's reply its
       // conversation holds none of that model's turns, and the record would
       // still say the summary covers them.
-      const byAgy = !agyAnsweredLast(s, provider.name)
-        ? { error: 'another_model', detail: 'Another model answered after agy last did.' }
-        : await provider.summarise({
-            sessionId,
-            trajectoryId: s?.trajectoryId ?? null,
-            workdir: sessionWorkdir(ctx.config, sessionId),
-            model,
-            signal: control.signal,
-            instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
-              + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
-          });
+      let byAgy;
+      if (!agyAnsweredLast(s, provider.name)) {
+        byAgy = { error: 'another_model', detail: 'Another model answered after agy last did.' };
+      } else {
+        progress?.step('agy is writing the summary in its own conversation');
+        byAgy = await provider.summarise({
+          sessionId,
+          trajectoryId: s?.trajectoryId ?? null,
+          workdir: sessionWorkdir(ctx.config, sessionId),
+          model,
+          signal: control.signal,
+          instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
+            + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
+          progress,
+        });
+      }
       if (byAgy.summary) {
         answer = { summary: byAgy.summary, parts: 1, agyClosed: byAgy.conversationId };
         parts.length = 0;
@@ -2104,12 +2131,14 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         parts.length = 0;
       } else {
         log.info('agy_summary_fell_back', { sessionId, error: byAgy.error, detail: byAgy.detail });
+        progress?.step(`agy's own conversation was not used (${byAgy.detail ?? byAgy.error}); summarising from the record`);
       }
     }
     while (parts.length) {
       const part = parts[0];
       // Which part, for every device watching (D467): "part 2 of 5".
       if (sessionId && done + parts.length > 1) ctx.live?.announceCompacting?.(sessionId, true, { part: done + 1, parts: done + parts.length });
+      progress?.part(done + 1, done + parts.length);
       // `agy` reads a part as several messages in one run (D558): one
       // message would be cut at ~192,000 characters.
       const asked = typeof provider.summariseText === 'function' && sessionId
@@ -2119,6 +2148,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
           model,
           workdir: sessionWorkdir(ctx.config, sessionId),
           signal: control.signal,
+          progress,
         })
         : await askForSummary(ctx, provider, {
         text: transcriptOf(written, part),
@@ -2129,6 +2159,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         maxTokens,
         workdir: provider.type === 'agy' && sessionId ? sessionWorkdir(ctx.config, sessionId) : null,
         conversationIds: sessionId ? conversationIdsOf(ctx.sessions?.get?.(sessionId)) : null,
+        progress,
       });
       if (asked.error) {
         // Ended early with nothing written (D451): the model reached for a
@@ -2140,6 +2171,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
           if (derailed) derailedSplits += 1;
           parts.splice(0, 1, ...halves);
           log.info('compact_part_split', { provider: provider.name, model, done, left: parts.length, why: derailed ? 'ended_early' : 'too_long' });
+          progress?.step(`Part ${done + 1} ${derailed ? 'ended early with nothing written' : `was too long for ${model ?? provider.name}`}: divided in two, ${done + parts.length} parts now`);
           continue;
         }
         const more = done + parts.length > 1;
@@ -2158,6 +2190,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       covered = wholeLines(part, covered);
       reached = reachedLine(part, reached);
       parts.shift();
+      progress?.step(`Part ${done} of ${done + parts.length} done: ${written.length.toLocaleString('en-US')} characters`);
       // Saved before the next part is asked (D489): an agent stopped there keeps these.
       if (onPart && parts.length && covered > 0) {
         try {
@@ -2175,6 +2208,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
     // controller nothing is listening to. The lock goes with it, in the same
     // breath: a conversation nobody can send to because of a compaction
     // nobody is running is worse than the race this prevents.
+    progress?.close();
     ctx.compactions.done(held);
     if (sessionId && !ctx.compactions.busy(sessionId)) {
       ctx.live?.announceCompacting?.(sessionId, false);
