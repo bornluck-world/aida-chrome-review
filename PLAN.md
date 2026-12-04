@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction folds the model's memory lines into #smf1 — D568, 2026-12-04
+
+[D568](SUMMARIZE.md#d568): the model's own short-term lines, on and never
+edited by you, are written into the summary and ticked off, not removed.
+
 ### Task chains: Then and Next — D567, 2026-12-04
 
 [D567](SUMMARIZE.md#d567): a task names one task to run when it ends, done

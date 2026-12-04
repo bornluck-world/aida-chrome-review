@@ -564,6 +564,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D565](#d565) | The Scheduler's help (what tasks are, and the cron diagram) is a fold, shut until opened, under "How tasks work · cron" | 2026-12-04 |
 | [D566](#d566) | The Scheduler's help is open while the conversation has no tasks and folded once it has; decided when the conversation or that answer changes, and left as you set it in between | 2026-12-04 |
 | [D567](#d567) | Task chains: a task names one task to run when it ends, done or failed ("Then"); that task is set to Next, a third When beside At and Every, and shows what it runs after ("Show parent"). Not after a Stop or to a task switched off; a chain never holds a task twice. The model's tools have `when: "next"`, `after` and `then` | 2026-12-04 |
+| [D568](#d568) | A compaction folds the model's own short-term memory lines (added by it, ticked on, never edited by you) into the #smf1 summary, then ticks them off — never removed — marked "in summary"; your lines, lines you edited, off lines and long-term ones are left alone | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30702,3 +30703,47 @@ passing; the other scheduler tests and `house-tools.test.js` passing. 22
 mutants killed, one by hanging (the loop pass on load dropped). Two
 survived the first round and got cases: a pure loop on disk, and a chain
 headed by a next task offered back to its own end.
+
+## D568
+
+**Compaction folds the model's memory lines into #smf1.** 2026-12-04.
+
+Asked for: compaction to take in the memory lines the model added and that
+are on, not those the person edited, write them into #smf1 without
+repeating, and tick them off rather than delete them.
+
+- **Which lines** (`compactStoredSession`): short-term, `by: 'model'`, on,
+  not `edited`, not empty. The person's lines, lines already off, and
+  long-term lines (shared by every conversation, so not one summary's) are
+  left alone.
+- **`edited`**, new on a short-term line: set when the person changes its
+  words in the Memory tab (`PATCH /sessions/:id/memory/:fid`, `by: 'you'`).
+  The model's `update_memory` and anyone's tick do not set it. A line edited
+  before this change cannot be told apart and counts as unedited.
+- **To the summariser** (`compactTranscript`, `body.memory`): a
+  `<memory>` block of `#smfN text` lines before the first part's
+  `<transcript>`, and one sentence in the instruction: fold each in once,
+  do not repeat what the conversation already says. Only the first part:
+  each part after is written from the one before. Counted with the earlier
+  summary for the part size. `agy` writing in its own conversation gets the
+  block at the end of its instruction; `agy` from the record gets it in its
+  text. The compaction's live card says "Folding N memory lines into #smf1".
+- **Ticked off** (`sessions.foldShort`) by the first save of a summary
+  written with them — whole, or the first parts of one stopped partway —
+  each `on: false, folded: <time>`, never removed. Only a line still as it
+  was given: one whose words changed while the summary was written, or
+  that was edited or switched off meanwhile, is left. Nothing saved,
+  nothing folded.
+- **Ticked on again** (by either), `folded` is cleared and the next
+  compaction folds it again.
+- **Memory tab**: "by model, edited by you", and "in summary <time>" on a
+  folded line.
+
+`compact-memory.test.js` 9 passing (only those lines, in the block, first;
+off and marked, none removed, the rest as they were; changed meanwhile
+left on; stopped partway still folds; nothing saved nothing folded; edits
+and ticks; `agy` in its own conversation and from the record). Related
+compaction, memory, session and chat tests passing (21 files). 15 mutants
+killed (each condition of which lines, the fold, the block only with the
+first part — on both paths, the instruction, the `edited` mark and who sets
+it, the unfold on a tick).

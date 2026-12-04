@@ -1224,7 +1224,8 @@ export function sessionRoutes(ctx) {
     if (fid === SUMMARY_ID && req.body?.text !== undefined) {
       return answer(res, { error: `${memoryLabel('short', 1)} is the summary Compact writes; ask the model to rewrite it with Refine.`, code: 'first_line' });
     }
-    const result = ctx.sessions.updateShort(id, fid, { text: req.body?.text, on: req.body?.on });
+    // The person's edit (D568): new words make the line theirs.
+    const result = ctx.sessions.updateShort(id, fid, { text: req.body?.text, on: req.body?.on, by: 'you' });
     if (!result.error) {
       await ctx.sessions.flush(id);
       memoryChanged(id);

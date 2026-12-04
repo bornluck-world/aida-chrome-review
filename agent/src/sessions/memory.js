@@ -95,7 +95,13 @@ function kept(raw, { long }) {
     by: by(raw.by),
     ...(long
       ? (typeof raw.from === 'string' && raw.from ? { from: raw.from } : {})
-      : { on: raw.on !== false }),
+      : {
+        on: raw.on !== false,
+        // The person changed its words (D568): a compaction leaves it as theirs.
+        ...(raw.edited === true ? { edited: true } : {}),
+        // When a compaction folded it into the summary and ticked it off (D568).
+        ...(Number.isFinite(raw.folded) && raw.folded > 0 ? { folded: raw.folded } : {}),
+      }),
   };
 }
 

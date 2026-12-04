@@ -963,8 +963,12 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * text only — it is always sent, and has no length limit (D488); the
      * route refuses the person's edit of it, so Compact and Refine are what
      * write it. Codes: `missing`, `invalid`, `first_line`.
+     *
+     * `by: 'you'` is the person's edit (D568): new words mark the line
+     * `edited`, so a compaction leaves it as theirs. Ticked on, a line is no
+     * longer folded into the summary.
      */
-    updateShort(id, fid, { text, on } = {}) {
+    updateShort(id, fid, { text, on, by = null } = {}) {
       const session = visible(id);
       if (!session) return { error: `No conversation ${id}.`, code: 'missing' };
       if (text === undefined && on === undefined) return { error: 'Nothing to change.', code: 'invalid' };
@@ -986,14 +990,41 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (text !== undefined) {
         const checked = fragmentText(text, SHORT_LINE_MAX);
         if (checked.error) return { error: checked.error, code: 'invalid' };
+        if (by === 'you' && checked.text !== list[at].text) next.edited = true;
         next.text = checked.text;
         next.at = Date.now();
       }
       if (on !== undefined) next.on = on;
+      if (on === true) delete next.folded;
       list[at] = next;
       session.shortFragments = list;
       touchMeta(session, metaBefore);
       return { fragment: { ...next } };
+    },
+
+    /**
+     * Tick off the lines a compaction folded into the summary (D568), each
+     * marked `folded: at`, never removed. Only a line still as it was given:
+     * the same words, on, the model's, not edited by the person — one changed
+     * while the summary was written is left on. Answers how many.
+     */
+    foldShort(id, lines, at = Date.now()) {
+      const session = visible(id);
+      if (!session || !Array.isArray(lines) || !lines.length) return 0;
+      const list = readShort(session);
+      const metaBefore = metaOf(session);
+      let folded = 0;
+      for (const { id: fid, text } of lines) {
+        const i = list.findIndex((f) => f.id === fid);
+        const f = list[i];
+        if (!f || f.text !== text || f.on === false || f.by !== 'model' || f.edited) continue;
+        list[i] = { ...f, on: false, folded: at };
+        folded += 1;
+      }
+      if (!folded) return 0;
+      session.shortFragments = list;
+      touchMeta(session, metaBefore);
+      return folded;
     },
 
     /** Remove a short-term line, never `summary`. Codes: `missing`, `first_line`. */

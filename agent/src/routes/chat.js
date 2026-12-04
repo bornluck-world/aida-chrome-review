@@ -1983,13 +1983,27 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
    */
   const earlier = (body.summary ?? '').trim();
   const entries = transcriptEntries(body.messages);
+  /*
+   * The model's own memory lines to fold in (D568): short-term, its own,
+   * ticked on and not edited by the person. Given once, with the first part:
+   * each part after is written from the one before, so their facts carry on.
+   * The caller ticks them off once a summary holding them is saved.
+   */
+  const memory = (Array.isArray(body.memory) ? body.memory : [])
+    .filter((m) => typeof m?.text === 'string' && m.text.trim())
+    .map((m) => `${typeof m.label === 'string' ? `${m.label} ` : ''}${m.text.trim().replace(/\n+/g, ' ')}`);
+  const memoryBlock = memory.length ? `<memory>\n${memory.join('\n')}\n</memory>\n\n` : '';
+  const memoryWords = memory.length
+    ? ' Before the transcript are remembered facts, in <memory>: fold each into the summary once, where it belongs, '
+      + 'and do not repeat what the conversation already says.'
+    : '';
   // What the summariser reads: the summary it writes from, if any, then the
   // conversation since. Every part after the first is written from the part
   // before it (D434), so the same words carry a summary forward either way.
   // Fenced in `<transcript>` (D451), so the model reads a record rather than a
   // conversation it is in: with the instruction's last sentence, a transcript
   // of commands no longer has Gemini carry on and call the next one.
-  const transcriptOf = (from, part) => `<transcript>\n${from
+  const transcriptOf = (from, part, { withMemory = false } = {}) => `${withMemory ? memoryBlock : ''}<transcript>\n${from
     ? `Summary of earlier conversation:\n${from}\n\nConversation since:\n\n${entriesText(part)}`
     : entriesText(part)}\n</transcript>`;
 
@@ -2018,6 +2032,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         + ' Carry its facts forward into your summary; do not describe it'
         + ' or refer to it as a summary.'
       : '')
+    + memoryWords
     // Measured on gemini-4-hydrogen (D451): summarising a long run of
     // commands, it carried on the work instead and called `run_command`,
     // which this request does not offer, and Google ended the reply empty
@@ -2083,7 +2098,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
    * compaction carries on from it instead of starting again.
    */
   const window = contextWindowFor(provider, model);
-  const earlierTokens = earlier ? estimateTokens(earlier) : 0;
+  // The memory block rides with the first part: counted as the earlier summary is.
+  const earlierTokens = (earlier ? estimateTokens(earlier) : 0) + (memoryBlock ? estimateTokens(memoryBlock) : 0);
   const parts = earlierTokens + entriesTokens(entries) <= inputBudget({ window, maxTokens })
     ? [entries]
     : fitParts(entries, partLimit({ window, maxTokens, earlierTokens }));
@@ -2119,7 +2135,9 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
           model,
           signal: control.signal,
           instruction: `${systemFor('')} This time the conversation to summarise is this one, everything in it so far, `
-            + 'including what your tools returned; carry forward the facts of any summary in your instructions.',
+            + 'including what your tools returned; carry forward the facts of any summary in your instructions.'
+            // The model's memory lines (D568), folded in here too.
+            + (memoryBlock ? `\n\n${memoryBlock.trim()}` : ''),
           progress,
         });
       }
@@ -2139,11 +2157,12 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       // Which part, for every device watching (D467): "part 2 of 5".
       if (sessionId && done + parts.length > 1) ctx.live?.announceCompacting?.(sessionId, true, { part: done + 1, parts: done + parts.length });
       progress?.part(done + 1, done + parts.length);
+      if (done === 0 && memory.length) progress?.step(`Folding ${memory.length} memory line${memory.length === 1 ? '' : 's'} into #smf1`);
       // `agy` reads a part as several messages in one run (D558): one
       // message would be cut at ~192,000 characters.
       const asked = typeof provider.summariseText === 'function' && sessionId
         ? await provider.summariseText({
-          text: transcriptOf(written, part),
+          text: transcriptOf(written, part, { withMemory: done === 0 }),
           instruction: systemFor(written),
           model,
           workdir: sessionWorkdir(ctx.config, sessionId),
@@ -2151,7 +2170,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
           progress,
         })
         : await askForSummary(ctx, provider, {
-        text: transcriptOf(written, part),
+        text: transcriptOf(written, part, { withMemory: done === 0 }),
         system: systemFor(written),
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
@@ -2312,6 +2331,15 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const writer = provider ?? session.provider;
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
   const named = provider ? model : session.model;
+  /*
+   * The model's memory lines folded into the summary (D568): short-term, its
+   * own, on, never edited by the person. Ticked off, not removed, by the first
+   * save of a summary written with them.
+   */
+  const folding = (ctx.sessions.memoryLists?.(sessionId)?.short ?? [])
+    .filter((f) => !f.first && f.by === 'model' && f.on !== false && !f.edited && typeof f.text === 'string' && f.text.trim())
+    .map((f) => ({ id: f.id, label: f.label, text: f.text }));
+  let foldedLines = 0;
 
   /*
    * The record, one for this compaction: added at its first save, rewritten
@@ -2344,6 +2372,11 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     };
     // The held ticks go into effect with it: a compaction resets the cache anyway (D471).
     const saved = ctx.sessions.update(sessionId, { compactions: [...compactions, group], shortMemory: written.summary, ...(pendingPatch(now) ?? {}) });
+    // In the summary now (D568): off, so they are not sent twice.
+    if (folding.length && !foldedLines) {
+      foldedLines = ctx.sessions.foldShort?.(sessionId, folding, group.at) ?? 0;
+      if (foldedLines) log.info('memory_folded', { id: sessionId, lines: foldedLines });
+    }
     await ctx.sessions.flush(sessionId);
     ctx.live?.announce?.(sessionId, saved.at, null);
     // Short-term memory's first line is the summary (D399).
@@ -2367,6 +2400,7 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
     ...(named ? { model: named } : {}),
     messages,
     ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
+    ...(folding.length ? { memory: folding.map(({ label, text }) => ({ label, text })) } : {}),
     id,
     sessionId,
   }, { onPart });
