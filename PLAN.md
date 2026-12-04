@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Every new auto-scroll behind the guard — D574, 2026-12-04
+
+[D574](SUMMARIZE.md#d574): the result line and the compaction box follow
+their end only while you are at it; four panel tests pass again.
+
 ### Hide the rows above the conversation — D573, 2026-12-04
 
 [D573](SUMMARIZE.md#d573): a ▲/▼ button at the top right of the

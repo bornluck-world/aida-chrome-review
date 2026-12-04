@@ -403,7 +403,7 @@ function liftCard() {
     Date: Object.assign(function D(v) { return new Date(v); }, { now: () => scope.now }),
     now: 10_000,
   };
-  const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactRunParts', 'fillCompactRun', 'tookWords',
+  const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactRunParts', 'fillCompactRun', 'tookWords', 'atScrollEnd',
     'compactCardElement', 'fillCompactCard', 'renderCompactCard', 'compactedBlock', 'compactedParts', 'attachCompactRun'];
   const api = new Function('scope', `with (scope) { ${names.map(panelSlice).join('\n')}\nreturn { ${names.join(', ')} }; }`)(scope);
   return { api, scope, log, stops, timers };
@@ -508,4 +508,24 @@ test('the saved compaction is the dashed box: the summary folded, as markdown, a
   const bare = api.compactedBlock({ id: 'k-2', covers: ['m1'], summary: 's', at: 1 });
   api.attachCompactRun(bare, null, 400);
   assert.equal(bare.parts.box.hidden, true);
+});
+
+test('the reasoning and the steps follow their end only while you are at it (D574)', () => {
+  const { api } = liftCard();
+  const parts = api.compactRunParts();
+  const { thought, stepsList } = parts;
+  // At the end: new reasoning keeps it there.
+  Object.assign(thought, { scrollHeight: 200, clientHeight: 60, scrollTop: 140 });
+  api.fillCompactRun(parts, { thinking: 'one' });
+  assert.equal(thought.scrollTop, 200);
+  // Scrolled up to read: it stays where you are.
+  Object.assign(thought, { scrollHeight: 300, scrollTop: 20 });
+  api.fillCompactRun(parts, { thinking: 'one two' });
+  assert.equal(thought.scrollTop, 20);
+  Object.assign(stepsList, { scrollHeight: 200, clientHeight: 60, scrollTop: 0 });
+  api.fillCompactRun(parts, { steps: ['a', 'b'] });
+  assert.equal(stepsList.scrollTop, 0, 'scrolled up in the steps: left there');
+  Object.assign(stepsList, { scrollTop: 140 });
+  api.fillCompactRun(parts, { steps: ['a', 'b', 'c'] });
+  assert.equal(stepsList.scrollTop, 200);
 });

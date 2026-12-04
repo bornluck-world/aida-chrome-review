@@ -994,6 +994,14 @@ function refreshGroupSummary(group) {
 const WORKING_TICK_MS = 1_000;
 
 /**
+ * Whether a box that grows at its end is scrolled to its end, give or take a
+ * line (D574): what it follows on, so you can scroll up in it and stay there.
+ */
+function atScrollEnd(box) {
+  return (box.scrollHeight ?? 0) - (box.scrollTop ?? 0) - (box.clientHeight ?? 0) <= 24;
+}
+
+/**
  * Under the line, the latest run's result (D572): the newest command's output
  * (or agent call's progress) as it comes, three lines tall, following the end
  * unless you scroll up in it. Every command keeps its own card in the box above;
@@ -1040,12 +1048,15 @@ function workingRow({ owns, onScreen, onTick = null }) {
     if (opening) { opening = false; return; }
     try { localStorage.setItem(WORKING_OPEN_KEY, row.open ? '1' : '0'); } catch { /* not kept */ }
   });
-  // Following the end until you scroll up in it; back at the end, following again.
-  let following = true;
+  // Following the end until you scroll up in it; back at the end, following
+  // again. Behind the house guard, as every auto-scroll is (D574).
+  let nearBottom = true;
   out.addEventListener('scroll', () => {
-    following = out.scrollHeight - out.scrollTop - out.clientHeight <= 4;
+    nearBottom = atScrollEnd(out);
   }, { passive: true });
-  const toEnd = () => { if (following) out.scrollTop = out.scrollHeight; };
+  const toEnd = () => {
+    if (nearBottom) out.scrollTop = out.scrollHeight;
+  };
 
   let startedAt = Date.now();
   let phase = 'Waiting for the model';
@@ -1106,7 +1117,7 @@ function workingRow({ owns, onScreen, onTick = null }) {
       /** A newer command or call: the line shows it from now on. */
       start(id) {
         latest = id;
-        following = true;
+        nearBottom = true;
         out.classList.remove('is-empty');
         out.textContent = '';
         exit.textContent = '';
@@ -4139,13 +4150,11 @@ function runTurn({ followId = null } = {}) {
       case 'agent_progress': {
         const asked = cards.get(event.callId);
         const name = event.agent?.name ?? 'agent';
-        // Said on its card, and under the status line while it is the latest (D572).
-        const agentLine = (words) => { setAgentLine(asked, words); working.result.say(event.callId, words); };
         if (event.phase === 'started') {
           setAgentModel(asked, event.agent);
-          agentLine(`Working in “${event.agent?.title ?? name}”`);
+          setAgentLine(asked, `Working in “${event.agent?.title ?? name}”`);
         } else if (event.phase === 'writing') {
-          agentLine(`Writing · ${Number(event.chars ?? 0).toLocaleString()} characters`);
+          setAgentLine(asked, `Writing · ${Number(event.chars ?? 0).toLocaleString()} characters`);
           working.set(`${name} is writing`);
         } else if (event.phase === 'approval' && event.request?.jobId) {
           const drawn = cards.get(event.request.jobId);
@@ -4153,7 +4162,7 @@ function runTurn({ followId = null } = {}) {
             drawn?.remove();
             cards.set(event.request.jobId, placeCard(agentApprovalCard(event.request, event.agent)));
           }
-          agentLine('Waiting for your approval');
+          setAgentLine(asked, 'Waiting for your approval');
           working.set('Waiting for your approval');
         } else if (event.phase === 'tool') {
           const command = cards.get(event.jobId);
@@ -4163,18 +4172,18 @@ function runTurn({ followId = null } = {}) {
             else if (event.state === 'denied') setToolStatus(command, 'Denied.', 'bad');
             else setToolStatus(command, `Exit ${event.exitCode ?? 'none'}`, event.exitCode === 0 ? 'ok' : 'bad');
           }
-          agentLine(`${event.state === 'started' ? 'Running' : 'Ran'} ${oneLine(event.command)}`);
+          setAgentLine(asked, `${event.state === 'started' ? 'Running' : 'Ran'} ${oneLine(event.command)}`);
           if (event.state === 'started') working.set(`${name} is running a command`);
         } else if (event.phase === 'error') {
-          agentLine(event.message ? `Error: ${event.message}` : 'Error');
+          setAgentLine(asked, event.message ? `Error: ${event.message}` : 'Error');
         } else if (event.phase === 'settling') {
           // Still compacting after its last task: this call goes once that is done (D443).
-          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish compacting`);
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish compacting`);
           working.set(`Waiting for ${name} to finish compacting`);
         } else if (event.phase === 'idle_compacting') {
           // Writing its summary after 10 min idle, which nobody can stop: this
           // call goes once that is done (D458).
-          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
           working.set(`Waiting for ${name} to finish its idle compaction`);
         } else if (event.phase === 'in_queue') {
           // In the child's line (D459), waiting for its compaction or another
@@ -4183,13 +4192,15 @@ function runTurn({ followId = null } = {}) {
           const place = Number.isFinite(event.position) ? ` · ${placeLabel(event.position)}` : '';
           const why = event.reason === 'compacting' ? ` · waiting for “${title}” to finish compacting`
             : event.reason === 'task' ? ` · waiting for “${title}” to finish “${event.for ?? 'another conversation'}”'s task` : '';
-          agentLine(`In ${name}'s queue${place}${why}`);
+          setAgentLine(asked, `In ${name}'s queue${place}${why}`);
           working.set(`Waiting for ${name}`);
         } else if (event.phase === 'queued') {
           // Still on another task for this conversation; this call goes next (D444).
-          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
+          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
           working.set(`Waiting for ${name}`);
         }
+        // What its card says now, under the status line too while it is the latest (D572).
+        working.result.say(event.callId, asked?.querySelector('.agent-line')?.textContent ?? '');
         follow();
         break;
       }
@@ -8665,9 +8676,10 @@ function fillCompactCard(card, progress, ms) {
   const written = typeof p.text === 'string' ? p.text : '';
   text.hidden = !written;
   if (bubbleText(text) !== written) {
+    // At the end, where it is being written, unless you scrolled up in it (D574).
+    const nearBottom = atScrollEnd(text);
     setBubble(text, written);
-    // At the end, where it is being written.
-    text.scrollTop = text.scrollHeight;
+    if (nearBottom) text.scrollTop = text.scrollHeight;
   }
 }
 
@@ -10302,20 +10314,23 @@ function fillCompactRun(parts, progress) {
     : Number.isFinite(p.thought) && p.thought > 0 ? `Thought for ${p.thought.toLocaleString('en-US')} tokens; agy does not show its reasoning.` : '';
   thinking.hidden = !reasoning;
   if (thought.textContent !== reasoning) {
+    // Following the end unless you scrolled up in it (D574).
+    const nearBottom = atScrollEnd(thought);
     thought.textContent = reasoning;
-    thought.scrollTop = thought.scrollHeight;
+    if (nearBottom) thought.scrollTop = thought.scrollHeight;
   }
   const list = Array.isArray(p.steps) ? p.steps.filter((x) => typeof x === 'string') : [];
   steps.hidden = list.length === 0;
   stepsHead.textContent = `Steps · ${list.length}`;
   if (stepsList.dataset.drawn !== list.join('\n')) {
+    const nearBottom = atScrollEnd(stepsList);
     stepsList.dataset.drawn = list.join('\n');
     stepsList.replaceChildren(...list.map((line) => {
       const li = document.createElement('li');
       li.textContent = line;
       return li;
     }));
-    stepsList.scrollTop = stepsList.scrollHeight;
+    if (nearBottom) stepsList.scrollTop = stepsList.scrollHeight;
   }
 }
 

@@ -70,7 +70,7 @@ function lift({ pref = null } = {}) {
     clearInterval: () => {},
   };
   const code = [slice('duration'), slice('elapsed'), constLine('WORKING_TICK_MS'), constLine('WORKING_OPEN_KEY'), constLine('WORKING_TAIL'),
-    slice('workingOpenPref'), slice('workingRow')].join('\n');
+    slice('workingOpenPref'), slice('atScrollEnd'), slice('workingRow')].join('\n');
   const workingRow = new Function('scope', `with (scope) { ${code}\nreturn workingRow; }`)(scope);
   const working = workingRow({ owns: () => true, onScreen: () => true });
   const row = log.lastElementChild;
@@ -199,6 +199,6 @@ test('the turn feeds it: each command as it starts, its output, its end, an appr
   const finished = panelJs.slice(panelJs.indexOf("case 'tool_finished'"), panelJs.indexOf("working.set('Waiting for the model');\n        /*", panelJs.indexOf("case 'tool_finished'")));
   assert.match(finished, /working\.result\.end\(event\.jobId, status, ok \? 'ok' : 'bad'\);/);
   assert.match(finished, /working\.result\.end\(event\.jobId, status, tone\);/);
-  assert.match(fn("case 'agent_progress'"), /const agentLine = \(words\) => \{ setAgentLine\(asked, words\); working\.result\.say\(event\.callId, words\); \};/);
+  assert.match(panelJs.slice(panelJs.indexOf("case 'agent_progress'")), /^\s+working\.result\.say\(event\.callId, asked\?\.querySelector\('\.agent-line'\)\?\.textContent \?\? ''\);\n\s+follow\(\);\n\s+break;/m);
   assert.match(panelJs, /if \(running\?\.jobId\) \{\n\s+working\.result\.start\(running\.jobId\);/);
 });

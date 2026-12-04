@@ -570,6 +570,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D571](#d571) | A compaction is the dashed box again, live and saved, instead of D569's turn: while it runs, "Compacting · agy/neon-xhigh · part 2 of 5 · 34s [Stop]", Thinking, Steps and the summary as written inside it; saved, the fold with the summary as markdown and "who · parts · when" under it, and, just finished here, its reasoning, steps and time folded inside | 2026-12-04 |
 | [D572](#d572) | The status line under a running turn ("● Running … · 12s · this turn 1m 2s") folds, open unless you fold it (kept), and under it is the latest run's result: the newest command's output, three lines, following the end unless you scroll up, with how it ended at the right; an agent call's progress; an approval opens it. Every command keeps its card in the box above | 2026-12-04 |
 | [D573](#d573) | A ▲/▼ button at the top right of the conversation, across from the zoom, hides and shows the rows above it — the bar, the workspace tabs, the conversation and model rows, the chat tabs — in Chat only, kept across reloads | 2026-12-04 |
+| [D574](#d574) | The live result line (D572) and the compaction box's reasoning, steps and summary (D563, D571) follow their end only while you are at it, behind the house auto-scroll guard; the agent call lines go back to `setAgentLine` with the result read from the card. Three panel tests that broke since D563 pass again | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30925,3 +30926,28 @@ points; exactly the five rows, not Manage's tabs; the click both ways and
 the kept choice; Chat only). Related panel tests passing. 8 mutants killed.
 `flow-ui.test.js` fails one test, as it has since D563: three auto-scrolls
 added since then are not behind the house guard. D574 fixes it.
+
+## D574
+
+**Every new auto-scroll behind the guard.** 2026-12-04.
+
+Found running every test that reads the panel (101 files) after D573:
+four failed that the D563–D573 runs had not included.
+
+- **`flow-ui.test.js`, "no polled list scrolls itself on every render"**:
+  every `scrollTop =` must be behind `grew`, `nearBottom` or
+  `readerIsAway()`. Four were not: the result under the status line (D572),
+  and the compaction box's reasoning, steps and summary (D563, kept in
+  D571). Each now follows its end only while you are at it (`atScrollEnd`,
+  within a line), so you can scroll up in any of them and stay there; the
+  result line keeps following once you are back at its end.
+- **`compact-queue.test.js` and `overview-now.test.js` (two)**: D572 had put
+  the agent call's lines through a helper, which those tests run and read as
+  `setAgentLine(asked, …)`. They are `setAgentLine` again, and the line
+  under the status line is read from the card once, at the end of the event.
+- **Not this**: `sessions.test.js`, "none of it reaches a provider", looks for
+  `forWire(tail, { thinking: true, ends, owners })`, gone since aed701b
+  (2026-11-26); it failed before this session.
+
+All 101 panel test files: 1,546 of 1,547 passing, the one above apart. 5
+mutants killed (each guard, the end test itself, the result line's own).
