@@ -1005,22 +1005,20 @@ function atScrollEnd(box) {
  * Under the line, the latest run's result (D572): the newest command's output
  * (or agent call's progress) as it comes, three lines tall, following the end
  * unless you scroll up in it. Every command keeps its own card in the box above;
- * this only shows the newest. Open unless you fold it, and the fold is kept.
+ * this only shows the newest. Open while a command or call runs and folded
+ * when none does (D576): it opens as one starts and folds as it ends, and a
+ * fold of yours lasts until the next one starts.
  */
-const WORKING_OPEN_KEY = 'aida.workingOpen';
 /** The most of the latest output the line keeps: its end. */
 const WORKING_TAIL = 4_000;
-
-function workingOpenPref() {
-  try { return localStorage.getItem(WORKING_OPEN_KEY) !== '0'; } catch { return true; }
-}
 
 function workingRow({ owns, onScreen, onTick = null }) {
   // A fold (D572): the line is its summary, the latest run's result its body.
   const row = document.createElement('details');
   row.className = 'turn-working';
   row.setAttribute('role', 'status');
-  row.open = workingOpenPref();
+  // Folded until a command runs (D576).
+  row.open = false;
   const line = document.createElement('summary');
   line.className = 'turn-working-line';
   const dot = document.createElement('span');
@@ -1042,12 +1040,6 @@ function workingRow({ owns, onScreen, onTick = null }) {
   exit.className = 'turn-working-exit';
   result.append(out, exit);
   row.append(line, result);
-  // Your fold, kept for the next turn; one the turn opened for an approval is not yours.
-  let opening = false;
-  row.addEventListener('toggle', () => {
-    if (opening) { opening = false; return; }
-    try { localStorage.setItem(WORKING_OPEN_KEY, row.open ? '1' : '0'); } catch { /* not kept */ }
-  });
   // Following the end until you scroll up in it; back at the end, following
   // again. Behind the house guard, as every auto-scroll is (D574).
   let nearBottom = true;
@@ -1057,6 +1049,13 @@ function workingRow({ owns, onScreen, onTick = null }) {
   const toEnd = () => {
     if (nearBottom) out.scrollTop = out.scrollHeight;
   };
+  // Opened, by the turn or by you, it shows the end (D576): folded it has no
+  // height, so what came while it was folded scrolled nothing.
+  row.addEventListener('toggle', () => {
+    if (!row.open) return;
+    nearBottom = true;
+    toEnd();
+  });
 
   let startedAt = Date.now();
   let phase = 'Waiting for the model';
@@ -1118,6 +1117,8 @@ function workingRow({ owns, onScreen, onTick = null }) {
       start(id) {
         latest = id;
         nearBottom = true;
+        // A command runs: open (D576).
+        row.open = true;
         out.classList.remove('is-empty');
         out.textContent = '';
         exit.textContent = '';
@@ -1145,7 +1146,7 @@ function workingRow({ owns, onScreen, onTick = null }) {
       waiting(id, command) {
         if (id !== latest) this.start(id);
         out.textContent = `Waiting for your approval: ${oneLine(command ?? '')}`;
-        if (!row.open) { opening = true; row.open = true; }
+        row.open = true;
         toEnd();
       },
       /** How it ended, at the right of its last line; kept until the next one starts. */
@@ -1153,6 +1154,8 @@ function workingRow({ owns, onScreen, onTick = null }) {
         if (id !== latest) return;
         exit.textContent = status ?? '';
         exit.dataset.kind = tone;
+        // None running now: folded, its result still in it (D576).
+        row.open = false;
       },
       get latest() { return latest; },
     },

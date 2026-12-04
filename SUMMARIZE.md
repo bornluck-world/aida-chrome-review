@@ -572,6 +572,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D573](#d573) | A ▲/▼ button at the top right of the conversation, across from the zoom, hides and shows the rows above it — the bar, the workspace tabs, the conversation and model rows, the chat tabs — in Chat only, kept across reloads | 2026-12-04 |
 | [D574](#d574) | The live result line (D572) and the compaction box's reasoning, steps and summary (D563, D571) follow their end only while you are at it, behind the house auto-scroll guard; the agent call lines go back to `setAgentLine` with the result read from the card. Three panel tests that broke since D563 pass again | 2026-12-04 |
 | [D575](#d575) | `sessions.test.js` "none of it reaches a provider" passes again: its compaction check follows compaction to the agent (D489) — the panel asks by id and sends no lines, and the agent summarises the live portion with reasoning | 2026-12-04 |
+| [D576](#d576) | The result under a running turn's status line is open while a command or agent call runs and folded when none does (it opens as one starts or waits for approval, folds as it ends with its result kept, and your fold lasts until the next starts); opened, it shows the end; a bar down its left. D572's kept fold (`aida.workingOpen`) is gone | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30974,3 +30975,29 @@ the panel sends no lines — the agent compacts the stored conversation.
 `sessions.test.js` 28 passing; all 101 panel test files with no failure.
 3 mutants killed (the archive instead of the live portion, no reasoning,
 lines sent by the panel).
+
+## D576
+
+**The result line opens while a command runs, with a bar down its left.** 2026-12-04.
+
+The fold under a running turn's status line (D572) was open unless you had
+folded it, and that choice was kept for the next turn. Asked for: open while
+a command runs, folded when none does, kept scrolling to the bottom, and a
+border — a bar down the left, chosen over a full box (a dashed one would read
+as a compaction, D571).
+
+- `workingRow` starts folded. `result.start` (a command or agent call
+  starting, or a turn picked up mid-run) and `result.waiting` (an approval)
+  open it; `result.end` for the newest one folds it, its output and exit
+  status kept inside. An older one ending folds nothing.
+- Output and an agent call's progress never open it, so a fold of yours
+  lasts until the next command starts.
+- Opened, by the turn or by you, it goes to the end: folded it has no
+  height, so output that came meanwhile scrolled nothing. Behind the
+  `nearBottom` guard as every auto-scroll is (D574).
+- The kept fold, `aida.workingOpen` and `workingOpenPref`, is removed.
+- `.turn-working-out`: `border-left: 2px solid var(--line)`, `padding-left: 8px`.
+
+`working-result.test.js` 12 passing (5 new: folded at first, open and fold
+by a command, your fold kept until the next, the end on opening, the bar);
+all 106 panel test files with no failure. 7 mutants killed.

@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The result line opens while a command runs — D576, 2026-12-04
+
+[D576](SUMMARIZE.md#d576): the result under the status line is open while a
+command or agent call runs and folded when none does; opened, it shows the
+end; a bar down its left.
+
 ### A stale test follows compaction to the agent — D575, 2026-12-04
 
 [D575](SUMMARIZE.md#d575): `sessions.test.js` checks compaction where it has

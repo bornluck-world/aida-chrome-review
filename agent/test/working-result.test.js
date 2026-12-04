@@ -4,10 +4,12 @@ import { readFileSync } from 'node:fs';
 
 /**
  * D572: the status line under a running turn ("● Running … · 12s · this turn
- * 1m 2s") is a fold, open unless you fold it, and its body is the latest run's
- * result: the newest command's output, three lines tall, following the end
- * unless you scroll up in it, and how it ended. Every command keeps its own
- * card in the box above.
+ * 1m 2s") is a fold, and its body is the latest run's result: the newest
+ * command's output, three lines tall, following the end unless you scroll up
+ * in it, and how it ended. Every command keeps its own card in the box above.
+ *
+ * D576: open while a command or call runs, folded when none does; opened, it
+ * shows the end; a bar down its left.
  */
 
 const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
@@ -55,13 +57,11 @@ function node(tag) {
   return n;
 }
 
-function lift({ pref = null } = {}) {
-  const store = new Map(pref === null ? [] : [['aida.workingOpen', pref]]);
+function lift() {
   const log = node('main');
   const ansi = [];
   const scope = {
     document: { createElement: node },
-    localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) },
     log,
     ESC: String.fromCharCode(27),
     renderAnsi: (el, raw) => { ansi.push(raw); el.textContent = `ansi:${raw}`; },
@@ -69,30 +69,83 @@ function lift({ pref = null } = {}) {
     setInterval: () => 1,
     clearInterval: () => {},
   };
-  const code = [slice('duration'), slice('elapsed'), constLine('WORKING_TICK_MS'), constLine('WORKING_OPEN_KEY'), constLine('WORKING_TAIL'),
-    slice('workingOpenPref'), slice('atScrollEnd'), slice('workingRow')].join('\n');
+  const code = [slice('duration'), slice('elapsed'), constLine('WORKING_TICK_MS'), constLine('WORKING_TAIL'),
+    slice('atScrollEnd'), slice('workingRow')].join('\n');
   const workingRow = new Function('scope', `with (scope) { ${code}\nreturn workingRow; }`)(scope);
   const working = workingRow({ owns: () => true, onScreen: () => true });
   const row = log.lastElementChild;
   const [line, result] = row.children;
   const [out, exit] = result.children;
-  return { working, row, line, out, exit, store, ansi, log };
+  return { working, row, line, out, exit, ansi, log };
 }
 
-test('the line is a fold: open unless you folded it, your choice kept, and its result under it', () => {
+test('the line is a fold, folded while no command runs, its result under it', () => {
   const t = lift();
   assert.equal(t.row.tag, 'details');
-  assert.equal(t.row.open, true, 'open by default');
+  assert.equal(t.row.open, false, 'folded: nothing runs yet');
   assert.equal(t.line.tag, 'summary');
   assert.deepEqual(t.line.children.map((c) => c.className), ['turn-working-dot', 'turn-working-text', 'turn-working-clock']);
   assert.equal(t.out.textContent, 'No command yet in this turn.');
   assert.equal(t.out.classList.contains('is-empty'), true);
-  // Folded by you: kept for the next turn.
+  // No fold is kept from one turn to the next any more.
+  assert.doesNotMatch(panelJs, /aida\.workingOpen|workingOpenPref/);
+});
+
+test('a command starting opens it, its end folds it with the result kept; the next opens it again', () => {
+  const t = lift();
+  t.working.result.start('job-1');
+  assert.equal(t.row.open, true, 'runs: open');
+  t.working.result.output('job-1', 'built\n');
+  t.working.result.end('job-1', 'Exit 0', 'ok');
+  assert.equal(t.row.open, false, 'ended: folded');
+  assert.deepEqual([t.out.textContent, t.exit.textContent], ['built\n', 'Exit 0'], 'still in it');
+  t.working.result.start('job-2');
+  assert.equal(t.row.open, true);
+  // An older one ending does not fold the newer one's.
+  t.working.result.end('job-1', 'Exit 1', 'bad');
+  assert.equal(t.row.open, true);
+});
+
+test('your fold lasts while that command runs; its output does not open it, the next command does', () => {
+  const t = lift();
+  t.working.result.start('job-1');
   t.row.open = false;
   t.row.handlers.toggle();
-  assert.equal(t.store.get('aida.workingOpen'), '0');
-  assert.equal(lift({ pref: '0' }).row.open, false, 'the next one starts folded');
-  assert.equal(lift({ pref: '1' }).row.open, true);
+  t.working.result.output('job-1', 'more\n');
+  t.working.result.say('job-1', 'and more');
+  assert.equal(t.row.open, false, 'folded, as you left it');
+  t.working.result.start('job-2');
+  assert.equal(t.row.open, true);
+});
+
+test('opened, by the turn or by you, it shows the end, though you had scrolled up', () => {
+  const t = lift();
+  t.working.result.start('job-1');
+  t.working.result.output('job-1', 'a\n');
+  t.out.scrollTop = 10;
+  t.out.handlers.scroll();
+  t.row.open = false;
+  t.row.handlers.toggle();
+  t.out.scrollHeight = 900;
+  t.working.result.output('job-1', 'a\nb\n');
+  assert.equal(t.out.scrollTop, 10, 'folded and scrolled up: left alone');
+  t.row.open = true;
+  t.row.handlers.toggle();
+  assert.equal(t.out.scrollTop, 900, 'opened: at the end');
+  // Folding scrolls nothing.
+  t.out.scrollTop = 5;
+  t.row.open = false;
+  t.row.handlers.toggle();
+  assert.equal(t.out.scrollTop, 5);
+});
+
+test('a bar down the left of the result, not a box', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const at = css.indexOf('\n.turn-working-out {');
+  const rule = css.slice(at, css.indexOf('}', at));
+  assert.match(rule, /border-left: 2px solid var\(--line\);/);
+  assert.match(rule, /padding-left: 8px;/);
+  assert.doesNotMatch(rule, /\bborder:/, 'only the left');
 });
 
 test('the newest command\'s output, its end, following the end; an older one\'s is ignored', () => {
@@ -165,14 +218,16 @@ test('an agent call\'s progress, one line each, "Writing" counted up in place', 
   assert.equal(t.out.textContent, 'Asking #a1…\nWorking in “Research”\nWriting · 1,240 characters\nRunning curl -s x');
 });
 
-test('a command waiting for your approval says so, and opens a folded line without taking your fold', () => {
-  const t = lift({ pref: '0' });
+test('a command waiting for your approval says so, and opens the line', () => {
+  const t = lift();
   assert.equal(t.row.open, false);
   t.working.result.waiting('job-9', 'rm -rf  build');
   assert.equal(t.out.textContent, 'Waiting for your approval: rm -rf build');
   assert.equal(t.row.open, true);
-  t.row.handlers.toggle();
-  assert.equal(t.store.get('aida.workingOpen'), '0', 'still folded for the next turn');
+  // Waiting again for the one already shown opens it again too.
+  t.row.open = false;
+  t.working.result.waiting('job-9', 'rm -rf build');
+  assert.equal(t.row.open, true);
   // Then it runs: its output takes the line.
   t.working.result.output('job-9', 'removed\n');
   assert.equal(t.out.textContent, 'removed\n');
