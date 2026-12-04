@@ -95,7 +95,7 @@ test('D424: scheduled pings and commands are drawn in the window but not counted
  * like a real one. `messages` is whatever the panel holds at the time, and
  * `renderTranscript` draws `messages.slice(from)` the way the real one does.
  */
-function world({ previous, next, drawnFrom, scrollTop }) {
+function world({ previous, next, drawnFrom, scrollTop, blockAt = null }) {
   const ROW = 100;
   const state = { messages: next, renderedFrom: drawnFrom, readingEarlier: true, rails: 0, calls: [] };
   const log = {
@@ -108,14 +108,15 @@ function world({ previous, next, drawnFrom, scrollTop }) {
     getBoundingClientRect: () => ({ top: 0 }),
   };
   const draw = (list, from) => {
-    log.children = list.slice(from).map((m, i) => ({
-      dataset: { from: String(from + i) },
-      classList: { contains: () => false },
-      getBoundingClientRect() {
-        const at = log.children.indexOf(this) * ROW - log._top;
-        return { top: at, bottom: at + ROW };
-      },
-    }));
+    const box = function getBoundingClientRect() {
+      const at = log.children.indexOf(this) * ROW - log._top;
+      return { top: at, bottom: at + ROW };
+    };
+    log.children = list.slice(from).flatMap((m, i) => [
+      // A compaction's turn (D569) stands in front of the line at `blockAt`, with its index.
+      ...(blockAt === from + i ? [{ dataset: { from: String(from + i) }, classList: { contains: (c) => c === 'compact-turn' }, getBoundingClientRect: box }] : []),
+      { dataset: { from: String(from + i) }, classList: { contains: () => false }, getBoundingClientRect: box },
+    ]);
   };
   draw(previous, drawnFrom);
   log.scrollTop = scrollTop;
@@ -268,3 +269,13 @@ for (const anchoring of [true, false]) {
     });
   }
 }
+
+test('a reader whose top line is a compaction\'s turn stays on it through a rebuild (D569)', () => {
+  const previous = conversation(30);
+  const next = [...previous.slice(0, -1), answer('a-29-rewritten')];
+  // The turn stands before line 24, the 5th row drawn from 20 (400px down); the line itself is the 6th.
+  const { log, state, rebuild } = world({ previous, next, drawnFrom: 20, scrollTop: 420, blockAt: 24 });
+  rebuild(previous);
+  assert.deepEqual(state.calls, [{ from: 20, keep: true }]);
+  assert.equal(log.scrollTop, 420, 'the same row — the compaction, not the line after it — at the same height');
+});

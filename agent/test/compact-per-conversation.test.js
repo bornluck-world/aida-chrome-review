@@ -84,6 +84,9 @@ function harness({ pending = false, saveOk = true } = {}) {
     // The card in the chat while it runs (D563): drawn at the start and the end.
     compactingElsewhere: new Set(),
     renderCompactCard: () => { calls.cards = (calls.cards ?? 0) + 1; },
+    // What it showed while it ran, kept for the saved turn (D569).
+    compactProgress: new Map(),
+    attachCompactRun: (...a) => { (calls.attached ??= []).push(a); },
     forgetCompactProgress: (id) => { (calls.forgot ??= []).push(id); },
     syncChatBar: () => {},
     renderContextUsage: () => {},
@@ -291,4 +294,23 @@ test('a save waiting on its timer is kept beside it, for a compaction to send at
   assert.match(flush, /renderSessionPicker\(\);\n\s+return true;\n\}/);
   // Stop, pressed while a Compact waits out a closing turn, is heard by it.
   assert.match(slice('stopCompacting'), /if \(id\) compactStopsAsked\.add\(id\);/);
+});
+
+test('a compaction that ends while you watch becomes its saved turn, with its reasoning, steps and time (D569)', async () => {
+  const h = harness();
+  const wrap = { name: 'the saved turn' };
+  const block = { open: false, closest: (sel) => (sel === '.compact-turn' ? wrap : null) };
+  h.scope.log = { querySelector: (sel) => (sel === '.compacted[data-compaction="k-agent"]' ? block : null) };
+  const running = h.compactChat();
+  await Promise.resolve();
+  // What the agent showed while it ran.
+  h.scope.compactProgress.set('s-a', { thinking: 'Weighing.', steps: ['Part 1 of 1 done: 7 characters'] });
+  h.answer({ compaction: h.record(), replaced: 2 });
+  assert.equal(await running, true);
+  assert.equal(block.open, true, 'opened, as before');
+  assert.equal(h.calls.attached?.length, 1);
+  const [onto, shown, ms] = h.calls.attached[0];
+  assert.equal(onto, wrap);
+  assert.deepEqual(shown, { thinking: 'Weighing.', steps: ['Part 1 of 1 done: 7 characters'] }, 'the last snapshot, kept before it is forgotten');
+  assert.ok(Number.isFinite(ms) && ms >= 0);
 });

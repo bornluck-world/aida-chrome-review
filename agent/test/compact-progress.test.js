@@ -322,9 +322,9 @@ test('the panel draws the card from the frame and the sync answer, and the agent
   assert.match(ws, /JSON\.stringify\(\{ type: 'compact_progress', id: sessionId, progress \}\)/);
 });
 
-/* ---------- The card, run ---------- */
+/* ---------- The compaction's turn, run (D563, D569) ---------- */
 
-/** Just enough of an element for the card. */
+/** Just enough of an element for the turn. */
 function node(tag) {
   const n = {
     tagName: tag.toUpperCase(),
@@ -341,6 +341,10 @@ function node(tag) {
     scrollTop: 0,
     scrollHeight: 100,
     listeners: {},
+    classList: {
+      add(c) { if (!n.className.split(' ').includes(c)) n.className = [n.className, c].filter(Boolean).join(' '); },
+      contains(c) { return n.className.split(' ').includes(c); },
+    },
     setAttribute(k, v) { n.attrs[k] = v; },
     addEventListener(k, fn) { n.listeners[k] = fn; },
     append(...kids) {
@@ -361,16 +365,18 @@ function node(tag) {
   return n;
 }
 
+const PANEL = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+const panelSlice = (name) => {
+  const at = PANEL.indexOf(`function ${name}(`);
+  assert.ok(at > 0, `${name} is in panel.js`);
+  return PANEL.slice(at, PANEL.indexOf('\n}\n', at) + 2);
+};
+
 function liftCard() {
-  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  const slice = (name) => {
-    const at = panelJs.indexOf(`function ${name}(`);
-    assert.ok(at > 0, `${name} is in panel.js`);
-    return panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
-  };
   const log = node('main');
   const stops = [];
   const timers = [];
+  const written = new Map();
   const scope = {
     session: { id: 's-a' },
     log,
@@ -384,64 +390,75 @@ function liftCard() {
     compactCardTimer: null,
     syncChatBar: () => {},
     scroll: () => {},
+    providerShown: (name) => `<${name}>`,
+    // The bubble's words, as markdown is drawn from them.
+    setBubble: (el, text) => { written.set(el, text); el.textContent = text; return el; },
+    bubbleText: (el) => written.get(el) ?? el.textContent,
+    stamp: (at) => `stamp ${at}`,
     ownCompaction: () => scope.compactingHere.get(scope.session.id) ?? null,
     conversationLocked: () => scope.compactingElsewhere.has(scope.session.id),
     stopCompacting: (o) => stops.push(o ?? null),
     setInterval: (fn) => { timers.push(fn); return timers.length; },
     clearInterval: () => { timers.length = 0; },
-    Date: { now: () => scope.now },
+    Date: Object.assign(function D(v) { return new Date(v); }, { now: () => scope.now }),
     now: 10_000,
   };
-  const lifted = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactCardElement', 'fillCompactCard', 'renderCompactCard'].map(slice).join('\n');
-  const api = new Function('scope', `with (scope) { ${lifted}\nreturn { noteCompacting, noteCompactProgress, renderCompactCard }; }`)(scope);
+  const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactTurnShell', 'fillCompactRun', 'tookWords',
+    'compactCardElement', 'fillCompactCard', 'renderCompactCard', 'compactedBlock', 'compactedParts', 'attachCompactRun'];
+  const api = new Function('scope', `with (scope) { ${names.map(panelSlice).join('\n')}\nreturn { ${names.join(', ')} }; }`)(scope);
   return { api, scope, log, stops, timers };
 }
 
-test('the card: at the foot of the chat while the conversation on screen is compacted, filled from the snapshot, gone at the end', () => {
+test('the compaction is a turn at the foot of the chat while it runs: its line, Thinking, Steps, the summary in a bubble, a working line with Stop', () => {
   const { api, scope, log, stops, timers } = liftCard();
   log.append(node('div'));
   // Another device starts compacting this conversation.
   api.noteCompacting('s-a', true);
   const card = scope.compactCard;
   assert.equal(log.lastElementChild, card, 'at the foot');
-  assert.equal(card.parts.title.textContent, 'Compacting', 'before any snapshot');
-  assert.equal(card.parts.thinking.hidden, true);
-  assert.equal(card.parts.text.hidden, true);
+  assert.equal(card.className, 'turn compact-turn compact-live', 'a turn, not a reply: no `assistant`');
+  const { who, thinking, thought, steps, stepsHead, stepsList, bubble, clock } = card.parts;
+  assert.equal(who.label.textContent, 'Compact');
+  assert.equal(thinking.hidden, true, 'nothing yet');
+  assert.equal(thinking.open, true, 'open while it runs, as a reply\'s reasoning');
+  assert.equal(steps.open, true);
+  assert.equal(steps.hidden, true);
+  assert.equal(bubble.hidden, true);
+  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['who', 'thinking', 'compact-steps', 'bubble', 'turn-took', 'turn-working'], 'in a reply\'s order');
   assert.equal(timers.length, 1, 'its own clock');
 
   scope.now = 15_000;
-  api.noteCompactProgress('s-a', { model: 'neon-xhigh', part: 2, parts: 5, thinking: 'Weighing.', text: '- Tea is green.', steps: ['Part 1 of 5 done: 3,210 characters'] });
-  const { title, clock, thinking, thought, steps, label, text } = card.parts;
-  assert.equal(title.textContent, 'Compacting · neon-xhigh · part 2 of 5');
+  api.noteCompactProgress('s-a', { provider: 'agy', model: 'neon-xhigh', part: 2, parts: 5, thinking: 'Weighing.', text: '- Tea is green.', steps: ['Part 1 of 5 done: 3,210 characters', 'Folding 2 memory lines into #smf1'] });
+  assert.deepEqual([who.provider.textContent, who.model.textContent, who.rounds.textContent], ['<agy>', 'neon-xhigh', 'part 2 of 5']);
   assert.equal(clock.textContent, '5s');
   assert.equal(thinking.hidden, false);
   assert.equal(thought.textContent, 'Weighing.');
-  assert.deepEqual(steps.children.map((li) => li.textContent), ['Part 1 of 5 done: 3,210 characters']);
-  assert.equal(label.hidden, false);
-  assert.equal(text.textContent, '- Tea is green.');
-  assert.equal(text.scrollTop, text.scrollHeight, 'follows the end');
+  assert.equal(stepsHead.textContent, 'Steps · 2');
+  assert.deepEqual(stepsList.children.map((li) => li.textContent), ['Part 1 of 5 done: 3,210 characters', 'Folding 2 memory lines into #smf1']);
+  assert.equal(bubble.hidden, false);
+  assert.equal(bubble.textContent, '- Tea is green.', 'the summary as it is written, in the bubble');
 
   // agy shows no reasoning: how much, said as such. One part: no "part 1 of 1".
   api.noteCompactProgress('s-a', { model: 'gemini-x', part: 1, parts: 1, thinking: '', thought: 1_200, text: '', steps: [] });
-  assert.equal(title.textContent, 'Compacting · gemini-x');
+  assert.equal(who.rounds.textContent, '');
   assert.equal(thought.textContent, 'Thought for 1,200 tokens; agy does not show its reasoning.');
   assert.equal(steps.hidden, true);
-  assert.equal(text.hidden, true);
+  assert.equal(bubble.hidden, true);
 
   // Another conversation's snapshot is kept, not drawn here.
   api.noteCompactProgress('s-b', { model: 'other', part: 1, parts: 1 });
-  assert.equal(title.textContent, 'Compacting · gemini-x');
+  assert.equal(who.model.textContent, 'gemini-x');
 
-  // Stop on the card stops the one holding this conversation.
-  card.children[0].children.at(-1).listeners.click();
+  // Stop on the working line stops the one holding this conversation.
+  card.parts.stop.listeners.click();
   assert.deepEqual(stops, [{ sessionId: 's-a' }]);
 
-  // A redraw empties the log: the card goes back at the foot.
+  // A redraw empties the log: the turn goes back at the foot.
   log.replaceChildren(node('div'));
   api.renderCompactCard();
   assert.equal(log.lastElementChild, card);
 
-  // Done: the card goes, its clock stops, and what it showed is forgotten.
+  // Done: it goes, its clock stops, and what it showed is forgotten.
   api.noteCompacting('s-a', false);
   assert.equal(card.parentElement, null);
   assert.equal(timers.length, 0);
@@ -449,7 +466,7 @@ test('the card: at the foot of the chat while the conversation on screen is comp
   assert.equal(scope.compactProgress.has('s-b'), true);
 });
 
-test('the card: not for another conversation; this panel\'s own compaction keeps it when the lock frame ends first', () => {
+test('the live turn: not for another conversation; this panel\'s own keeps it when the lock frame ends first', () => {
   const { api, scope, log } = liftCard();
   api.noteCompacting('s-b', true);
   assert.equal(scope.compactCard, null, 'nothing drawn for a conversation not on screen');
@@ -460,4 +477,29 @@ test('the card: not for another conversation; this panel\'s own compaction keeps
   api.noteCompacting('s-a', false);
   assert.equal(log.lastElementChild, scope.compactCard, 'still running here');
   assert.equal(scope.compactProgress.get('s-a').text, 'so far');
+});
+
+test('the saved compaction is the same turn: Compact, who wrote it, its parts and when; the summary folded in its bubble (D569)', () => {
+  const { api } = liftCard();
+  const wrap = api.compactedBlock({ id: 'k-1', covers: ['m1', 'm2', 'm3'], summary: '- Tea is green.', provider: 'agy', model: 'neon-xhigh', parts: 5, at: 42 });
+  assert.equal(wrap.className, 'turn compact-turn', 'no `assistant`: the replies\' rail does not count it');
+  assert.equal(wrap.dataset.compaction, 'k-1');
+  const { who, thinking, steps, bubble } = wrap.parts;
+  assert.deepEqual([who.label, who.provider, who.model, who.rounds, who.when].map((x) => x.textContent), ['Compact', '<agy>', 'neon-xhigh', 'in 5 parts', 'stamp 42']);
+  assert.equal(thinking.hidden, true, 'nothing of the run is saved');
+  assert.equal(steps.hidden, true);
+  const [fold] = bubble.children;
+  assert.equal(fold.className, 'compacted');
+  assert.equal(fold.dataset.compaction, 'k-1', 'found by compactChat, which opens it');
+  assert.equal(fold.open, false, 'folded on a reread');
+  assert.equal(fold.children[0].textContent, 'Compacted 3 messages into a summary');
+  assert.equal(fold.children[1].textContent, '- Tea is green.');
+
+  // Just finished here: what the run showed, folded, and how long it took.
+  api.attachCompactRun(wrap, { thinking: 'Weighing.', steps: ['Part 1 of 5 done: 10 characters'] }, 72_000);
+  assert.equal(thinking.hidden, false);
+  assert.equal(thinking.open, false, 'folded');
+  assert.equal(steps.hidden, false);
+  assert.equal(steps.open, false);
+  assert.equal(wrap.parts.took.textContent, 'took 1m 12s');
 });

@@ -565,6 +565,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D566](#d566) | The Scheduler's help is open while the conversation has no tasks and folded once it has; decided when the conversation or that answer changes, and left as you set it in between | 2026-12-04 |
 | [D567](#d567) | Task chains: a task names one task to run when it ends, done or failed ("Then"); that task is set to Next, a third When beside At and Every, and shows what it runs after ("Show parent"). Not after a Stop or to a task switched off; a chain never holds a task twice. The model's tools have `when: "next"`, `after` and `then` | 2026-12-04 |
 | [D568](#d568) | A compaction folds the model's own short-term memory lines (added by it, ticked on, never edited by you) into the #smf1 summary, then ticks them off — never removed — marked "in summary"; your lines, lines you edited, off lines and long-term ones are left alone | 2026-12-04 |
+| [D569](#d569) | A compaction is drawn as a turn, live and saved: "Compact · provider · model · part 2 of 5", Thinking, Steps, the summary in a bubble and a working line with Stop while it runs; the same turn once saved, the summary folded under "Compacted N messages into a summary", and, just finished here, its reasoning, steps and time folded on it | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30747,3 +30748,43 @@ compaction, memory, session and chat tests passing (21 files). 15 mutants
 killed (each condition of which lines, the fold, the block only with the
 first part — on both paths, the instruction, the `edited` mark and who sets
 it, the unfold on a tick).
+
+## D569
+
+**A compaction is a turn, not a card.** 2026-12-04.
+
+Asked for: D563's card shown as an assistant compact turn instead; chose
+option A, the live turn becoming the saved one in the same look.
+
+- **One shell** (`compactTurnShell`): a reply's parts in a reply's order —
+  the line ("Compact", the provider, the model, the parts, the time), a
+  Thinking fold, a Steps box, the bubble, the took line. Class `turn
+  compact-turn`, not `assistant`: the replies' rail and the latest-line rules
+  do not count it.
+- **While it runs** (`compactCardElement`, `fillCompactCard`): the line says
+  the part ("part 2 of 5"); Thinking (or agy's token count) and Steps open,
+  as a reply's reasoning is (D239); the summary is written into the bubble
+  as markdown; a working line under it with the dot, "Compacting", the time
+  and Stop. Same `compact_progress` snapshots and sync answer as D563.
+- **Saved** (`compactedBlock`): the same turn, from the record — its line
+  says who wrote it, "in 5 parts" or "2 of 3 parts", and when (the record's
+  facts, formerly a line under the dashed box); the bubble holds the
+  `.compacted` fold, "Compacted N messages into a summary", the summary as
+  markdown, folded on a reread and opened by the compaction that just made
+  it, as before.
+- **Just finished here** (`attachCompactRun`, from `compactChat`): the last
+  snapshot, kept before it is forgotten, puts the reasoning and the steps
+  on the saved turn, folded, and "took 1m 12s". Until the next redraw only:
+  neither is saved. Another device sees the saved turn alone.
+- `rebuildInPlace` tells a compaction's row from the line after it by
+  `compact-turn` (was `.compacted`, now inside the bubble), so a reader
+  whose top line is a compaction stays on it.
+
+`compact-progress.test.js` 14 passing (the live turn's parts and order,
+filled from snapshots, Stop, the redraw, the end; the saved turn and what a
+finished run adds); `compact-per-conversation.test.js` 9 (the handover in
+`compactChat`); `transcript-window.test.js` 15 (a compaction row kept
+through a rebuild); two source checks moved to the turn's line
+(`chat-ui`, `compaction`). Related transcript and compaction tests
+passing (20 files). 14 mutants killed; one survivor showed the folding in
+`attachCompactRun` was dead and the live Thinking was not open — fixed.

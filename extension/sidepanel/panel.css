@@ -1770,63 +1770,47 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
 }
 
 /*
- * A compaction while it runs (D563): at the foot of the chat, its reasoning,
- * its steps and the summary being written. Bordered like the compacted block
- * it turns into; the reasoning and the text each hold about eight lines and
- * scroll, following the end.
+ * A compaction as a turn (D569; a card in D563): its line, a Thinking fold,
+ * a Steps box like a turn's commands, and the summary in a bubble — while it
+ * runs, with the working line under it, and once saved. The reasoning and the
+ * steps hold about eight lines each and scroll, following the end.
  */
-.compact-live {
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
-  margin: 8px 0;
-  font-size: 12.5px;
-}
-.compact-live-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 11px;
-  letter-spacing: 0.03em;
-  color: var(--muted);
-}
-.compact-live-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.compact-live-clock {
-  flex: none;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
-.compact-live-clock:empty { display: none; }
-.compact-live-stop { margin-left: auto; flex: none; }
-.compact-live-thinking { margin: 6px 0 0; }
-.compact-live-thought,
-.compact-live-text {
+.compact-turn [hidden] { display: none; }
+.compact-thought {
   max-height: calc(8 * 1.45em);
   overflow-y: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   line-height: 1.45;
 }
-.compact-live-steps {
-  margin: 6px 0 0;
-  padding-left: 18px;
-  color: var(--muted);
+.compact-steps {
+  align-self: stretch;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 9px;
   font-size: 11.5px;
+  color: var(--muted);
 }
-.compact-live-label {
-  margin-top: 6px;
+.compact-steps-sum {
+  cursor: pointer;
   font-size: 11px;
   letter-spacing: 0.03em;
-  color: var(--muted);
 }
-.compact-live-text { color: var(--fg); }
-.compact-live [hidden] { display: none; }
+.compact-steps-list {
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  max-height: calc(8 * 1.45em);
+  overflow-y: auto;
+  line-height: 1.45;
+}
+.compact-turn > .compact-steps + .bubble { margin-top: 6px; }
+.compact-working .compact-live-stop { margin-left: auto; flex: none; }
+/* The saved summary in its bubble: the fold, without the dashed box of its own. */
+.compact-bubble .compacted {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
+}
 
 /*
  * A compaction, standing where the lines it replaced used to be.

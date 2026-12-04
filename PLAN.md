@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A compaction is a turn — D569, 2026-12-04
+
+[D569](SUMMARIZE.md#d569): live and saved, a compaction is drawn as a turn
+("Compact · model"), with Thinking, Steps and the summary in a bubble.
+
 ### Compaction folds the model's memory lines into #smf1 — D568, 2026-12-04
 
 [D568](SUMMARIZE.md#d568): the model's own short-term lines, on and never
