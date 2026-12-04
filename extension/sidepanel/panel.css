@@ -1708,15 +1708,60 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
  * command in it must not wrap into something that reads as part of the reply.
  */
 .turn-working {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
   margin: 2px 0 6px;
   font-size: 11px;
   letter-spacing: 0.03em;
   color: var(--muted);
 }
+/* The line itself: a fold's summary since D572, its result under it. */
+.turn-working-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  list-style: none;
+}
+.turn-working-line::-webkit-details-marker { display: none; }
+.turn-working-line::before {
+  content: '\25B8';
+  flex: none;
+  font-size: 9px;
+  transition: transform 120ms ease;
+}
+.turn-working[open] > .turn-working-line::before { transform: rotate(90deg); }
+/*
+ * The latest run's result (D572): three lines of the newest command's output,
+ * following the end unless you scroll up in it; how it ended at the right.
+ */
+.turn-working-result {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  min-width: 0;
+  margin: 3px 0 0 17px;
+}
+.turn-working-out {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(3 * 1.45em);
+  overflow-y: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg);
+}
+.turn-working-out.is-empty { color: var(--muted); font-family: inherit; }
+.turn-working-exit { flex: none; font-variant-numeric: tabular-nums; }
+.turn-working-exit:empty { display: none; }
+.turn-working-exit[data-kind="ok"] { color: var(--ok, var(--muted)); }
+.turn-working-exit[data-kind="bad"],
+.turn-working-exit[data-kind="error"],
+.turn-working-exit[data-kind="denied"] { color: var(--bad); }
 .turn-working-text {
   min-width: 0;
   overflow: hidden;

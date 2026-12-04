@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The latest run's result under the status line — D572, 2026-12-04
+
+[D572](SUMMARIZE.md#d572): the running turn's status line folds, and under it
+are the last three lines of the newest command's output, following the end.
+
 ### Compaction back in the dashed box — D571, 2026-12-04
 
 [D571](SUMMARIZE.md#d571): live and saved, a compaction is the dashed box

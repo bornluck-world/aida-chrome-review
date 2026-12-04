@@ -993,10 +993,28 @@ function refreshGroupSummary(group) {
  */
 const WORKING_TICK_MS = 1_000;
 
+/**
+ * Under the line, the latest run's result (D572): the newest command's output
+ * (or agent call's progress) as it comes, three lines tall, following the end
+ * unless you scroll up in it. Every command keeps its own card in the box above;
+ * this only shows the newest. Open unless you fold it, and the fold is kept.
+ */
+const WORKING_OPEN_KEY = 'aida.workingOpen';
+/** The most of the latest output the line keeps: its end. */
+const WORKING_TAIL = 4_000;
+
+function workingOpenPref() {
+  try { return localStorage.getItem(WORKING_OPEN_KEY) !== '0'; } catch { return true; }
+}
+
 function workingRow({ owns, onScreen, onTick = null }) {
-  const row = document.createElement('div');
+  // A fold (D572): the line is its summary, the latest run's result its body.
+  const row = document.createElement('details');
   row.className = 'turn-working';
   row.setAttribute('role', 'status');
+  row.open = workingOpenPref();
+  const line = document.createElement('summary');
+  line.className = 'turn-working-line';
   const dot = document.createElement('span');
   dot.className = 'turn-working-dot';
   const text = document.createElement('span');
@@ -1005,12 +1023,36 @@ function workingRow({ owns, onScreen, onTick = null }) {
   // the time is always on screen.
   const clock = document.createElement('span');
   clock.className = 'turn-working-clock';
-  row.append(dot, text, clock);
+  line.append(dot, text, clock);
+  const result = document.createElement('div');
+  result.className = 'turn-working-result';
+  const out = document.createElement('div');
+  out.className = 'turn-working-out';
+  out.textContent = 'No command yet in this turn.';
+  out.classList.add('is-empty');
+  const exit = document.createElement('span');
+  exit.className = 'turn-working-exit';
+  result.append(out, exit);
+  row.append(line, result);
+  // Your fold, kept for the next turn; one the turn opened for an approval is not yours.
+  let opening = false;
+  row.addEventListener('toggle', () => {
+    if (opening) { opening = false; return; }
+    try { localStorage.setItem(WORKING_OPEN_KEY, row.open ? '1' : '0'); } catch { /* not kept */ }
+  });
+  // Following the end until you scroll up in it; back at the end, following again.
+  let following = true;
+  out.addEventListener('scroll', () => {
+    following = out.scrollHeight - out.scrollTop - out.clientHeight <= 4;
+  }, { passive: true });
+  const toEnd = () => { if (following) out.scrollTop = out.scrollHeight; };
 
   let startedAt = Date.now();
   let phase = 'Waiting for the model';
   let phaseAt = startedAt;
   let timer = null;
+  /** Whose result the line shows: the newest command or call. */
+  let latest = null;
 
   const stop = () => {
     clearInterval(timer);
@@ -1059,6 +1101,50 @@ function workingRow({ owns, onScreen, onTick = null }) {
     },
     pin() { if (timer) draw(); },
     stop,
+    /** The latest run's result (D572), by the id of its command or call. */
+    result: {
+      /** A newer command or call: the line shows it from now on. */
+      start(id) {
+        latest = id;
+        following = true;
+        out.classList.remove('is-empty');
+        out.textContent = '';
+        exit.textContent = '';
+        exit.dataset.kind = '';
+      },
+      /** Its output so far, whole: the end of it is shown, coloured as the card is. */
+      output(id, raw) {
+        if (id !== latest) return;
+        const tail = raw.length > WORKING_TAIL ? raw.slice(-WORKING_TAIL) : raw;
+        if (tail.includes(ESC)) renderAnsi(out, tail);
+        else out.textContent = tail;
+        toEnd();
+      },
+      /** A line of an agent call's progress, the same one its card shows. */
+      say(id, words) {
+        if (id !== latest || !words) return;
+        const lines = out.textContent ? out.textContent.split('\n') : [];
+        // "Writing · N characters" counts up in place.
+        if (lines.length && lines.at(-1).split(' · ')[0] === words.split(' · ')[0]) lines[lines.length - 1] = words;
+        else if (lines.at(-1) !== words) lines.push(words);
+        out.textContent = lines.slice(-50).join('\n');
+        toEnd();
+      },
+      /** It waits for your Allow or Deny: said, and opened for it. */
+      waiting(id, command) {
+        if (id !== latest) this.start(id);
+        out.textContent = `Waiting for your approval: ${oneLine(command ?? '')}`;
+        if (!row.open) { opening = true; row.open = true; }
+        toEnd();
+      },
+      /** How it ended, at the right of its last line; kept until the next one starts. */
+      end(id, status, tone = '') {
+        if (id !== latest) return;
+        exit.textContent = status ?? '';
+        exit.dataset.kind = tone;
+      },
+      get latest() { return latest; },
+    },
   };
 }
 
@@ -3623,6 +3709,13 @@ function runTurn({ followId = null } = {}) {
           const asking = (snap.runs ?? []).find((r) => r.state === 'awaiting_approval');
           if (running) working.set(`Running ${oneLine(running.command)}`);
           else if (asking) working.set('Waiting for your approval');
+          // Its result so far, under the line (D572).
+          if (running?.jobId) {
+            working.result.start(running.jobId);
+            if (typeof running.output === 'string' && running.output) working.result.output(running.jobId, running.output);
+          } else if (asking?.jobId) {
+            working.result.waiting(asking.jobId, asking.command);
+          }
         }
         // Onto the bubble this turn is writing into, not the first one: a
         // reattach mid-run happens after any number of round boundaries.
@@ -3853,6 +3946,7 @@ function runTurn({ followId = null } = {}) {
         }
         Object.assign(runFor(event.jobId), { command: event.command, purpose: event.purpose ?? '' });
         working.set('Waiting for your approval');
+        working.result.waiting(event.jobId, event.command);
         break;
       }
 
@@ -3864,6 +3958,8 @@ function runTurn({ followId = null } = {}) {
           : 'Denied.';
         setToolStatus(card, why, 'bad');
         working.set('Waiting for the model');
+        if (working.result.latest !== event.jobId) working.result.start(event.jobId);
+        working.result.end(event.jobId, why, 'bad');
         Object.assign(runFor(event.jobId), {
           command: event.command ?? runFor(event.jobId).command,
           status: why,
@@ -3884,6 +3980,8 @@ function runTurn({ followId = null } = {}) {
           }
           setAgentLine(asked, `Asking ${event.agent.name}…`);
           working.set(`Asking ${event.agent.name}`);
+          working.result.start(event.jobId);
+          working.result.say(event.jobId, `Asking ${event.agent.name}…`);
           follow();
           Object.assign(runFor(event.jobId), { command: event.command, agent: event.agent });
           recordTurn();
@@ -3902,6 +4000,8 @@ function runTurn({ followId = null } = {}) {
         card.querySelector('.tool-actions')?.remove();
         setToolStatus(card, 'Running…');
         working.set(`Running ${oneLine(event.command)}`);
+        // The newest command's result, under the line (D572).
+        if (working.result.latest !== event.jobId) working.result.start(event.jobId);
         // A card going up is the start of the result, so it comes into view on
         // the same clock the output will. `approvalCard` appended it with
         // `scroll()`, which is a position test and drops out on a card taller
@@ -3957,6 +4057,7 @@ function runTurn({ followId = null } = {}) {
           // re-rendering whole is the only way a split sequence resolves.
           if (raw.includes(ESC)) renderAnsi(pre, raw);
           else pre.textContent = raw;
+          working.result.output(event.jobId, raw);
           // Kept for the reload, and capped there rather than here: the live
           // pane shows everything the job produced, and only what goes to disk
           // is bounded.
@@ -4005,11 +4106,13 @@ function runTurn({ followId = null } = {}) {
       case 'agent_progress': {
         const asked = cards.get(event.callId);
         const name = event.agent?.name ?? 'agent';
+        // Said on its card, and under the status line while it is the latest (D572).
+        const agentLine = (words) => { setAgentLine(asked, words); working.result.say(event.callId, words); };
         if (event.phase === 'started') {
           setAgentModel(asked, event.agent);
-          setAgentLine(asked, `Working in “${event.agent?.title ?? name}”`);
+          agentLine(`Working in “${event.agent?.title ?? name}”`);
         } else if (event.phase === 'writing') {
-          setAgentLine(asked, `Writing · ${Number(event.chars ?? 0).toLocaleString()} characters`);
+          agentLine(`Writing · ${Number(event.chars ?? 0).toLocaleString()} characters`);
           working.set(`${name} is writing`);
         } else if (event.phase === 'approval' && event.request?.jobId) {
           const drawn = cards.get(event.request.jobId);
@@ -4017,7 +4120,7 @@ function runTurn({ followId = null } = {}) {
             drawn?.remove();
             cards.set(event.request.jobId, placeCard(agentApprovalCard(event.request, event.agent)));
           }
-          setAgentLine(asked, 'Waiting for your approval');
+          agentLine('Waiting for your approval');
           working.set('Waiting for your approval');
         } else if (event.phase === 'tool') {
           const command = cards.get(event.jobId);
@@ -4027,18 +4130,18 @@ function runTurn({ followId = null } = {}) {
             else if (event.state === 'denied') setToolStatus(command, 'Denied.', 'bad');
             else setToolStatus(command, `Exit ${event.exitCode ?? 'none'}`, event.exitCode === 0 ? 'ok' : 'bad');
           }
-          setAgentLine(asked, `${event.state === 'started' ? 'Running' : 'Ran'} ${oneLine(event.command)}`);
+          agentLine(`${event.state === 'started' ? 'Running' : 'Ran'} ${oneLine(event.command)}`);
           if (event.state === 'started') working.set(`${name} is running a command`);
         } else if (event.phase === 'error') {
-          setAgentLine(asked, event.message ? `Error: ${event.message}` : 'Error');
+          agentLine(event.message ? `Error: ${event.message}` : 'Error');
         } else if (event.phase === 'settling') {
           // Still compacting after its last task: this call goes once that is done (D443).
-          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish compacting`);
+          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish compacting`);
           working.set(`Waiting for ${name} to finish compacting`);
         } else if (event.phase === 'idle_compacting') {
           // Writing its summary after 10 min idle, which nobody can stop: this
           // call goes once that is done (D458).
-          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
+          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
           working.set(`Waiting for ${name} to finish its idle compaction`);
         } else if (event.phase === 'in_queue') {
           // In the child's line (D459), waiting for its compaction or another
@@ -4047,11 +4150,11 @@ function runTurn({ followId = null } = {}) {
           const place = Number.isFinite(event.position) ? ` · ${placeLabel(event.position)}` : '';
           const why = event.reason === 'compacting' ? ` · waiting for “${title}” to finish compacting`
             : event.reason === 'task' ? ` · waiting for “${title}” to finish “${event.for ?? 'another conversation'}”'s task` : '';
-          setAgentLine(asked, `In ${name}'s queue${place}${why}`);
+          agentLine(`In ${name}'s queue${place}${why}`);
           working.set(`Waiting for ${name}`);
         } else if (event.phase === 'queued') {
           // Still on another task for this conversation; this call goes next (D444).
-          setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
+          agentLine(`Waiting for “${event.agent?.title ?? name}” to finish its task for this conversation`);
           working.set(`Waiting for ${name}`);
         }
         follow();
@@ -4211,6 +4314,7 @@ function runTurn({ followId = null } = {}) {
           Object.assign(run, { status, tone: ok ? 'ok' : 'bad', output: event.output ?? '', agent: event.agent });
           Object.assign(run, condenseRun(run));
           working.set('Waiting for the model');
+          working.result.end(event.jobId, status, ok ? 'ok' : 'bad');
           // The answer is output the reader is waiting for, as a command's is.
           catchUp();
           continueTurn();
@@ -4235,6 +4339,7 @@ function runTurn({ followId = null } = {}) {
            */
           card.open = false;
         }
+        working.result.end(event.jobId, status, tone);
         const run = runFor(event.jobId);
         Object.assign(run, { status, tone, ...(event.background ? { background: true } : {}), ...(event.log ? { log: event.log } : {}) });
         // A picture `generate_image` made (D378): shown at once, outside the

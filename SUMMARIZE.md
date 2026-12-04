@@ -568,6 +568,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D569](#d569) | A compaction is drawn as a turn, live and saved: "Compact · provider · model · part 2 of 5", Thinking, Steps, the summary in a bubble and a working line with Stop while it runs; the same turn once saved, the summary folded under "Compacted N messages into a summary", and, just finished here, its reasoning, steps and time folded on it | 2026-12-04 |
 | [D570](#d570) | Stop on a conversation stops the agent tasks it queued that are running (they answer "stopped") and pauses its queue — the rest wait, and nothing is sent into it — until Resume; it goes down the tree. Was its own turn only (D459) | 2026-12-04 |
 | [D571](#d571) | A compaction is the dashed box again, live and saved, instead of D569's turn: while it runs, "Compacting · agy/neon-xhigh · part 2 of 5 · 34s [Stop]", Thinking, Steps and the summary as written inside it; saved, the fold with the summary as markdown and "who · parts · when" under it, and, just finished here, its reasoning, steps and time folded inside | 2026-12-04 |
+| [D572](#d572) | The status line under a running turn ("● Running … · 12s · this turn 1m 2s") folds, open unless you fold it (kept), and under it is the latest run's result: the newest command's output, three lines, following the end unless you scroll up, with how it ended at the right; an agent call's progress; an approval opens it. Every command keeps its card in the box above | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30860,3 +30861,39 @@ finished run adds); the D569 source checks back to the line under the box
 `transcript-window.test.js` on the box. Related tests passing (21 files).
 10 mutants killed; one survived the first round because the test's
 markdown stand-in looked like plain text — it now says when it rendered.
+
+## D572
+
+**The latest run's result under the status line.** 2026-12-04.
+
+Asked for: the line with the dot — "● Running … · 12s · this turn 1m 2s" —
+foldable, with the latest command's result under it, three lines, scrolling
+to the bottom; the commands' history stays in the box above. Drawn in text
+mode first.
+
+- **The line is a fold** (`workingRow`, now a `<details>`): its summary is the
+  line as it was — the dot, the step, how long, this turn — and its body the
+  latest run's result. Open unless you fold it; your fold is kept for later
+  turns (`aida.workingOpen` in the panel's storage).
+- **The result** (`working.result`): the newest command's output as it comes
+  (`tool_output`), its last 4,000 characters, coloured as its card is, three
+  lines tall, following the end unless you scroll up in it (and again once
+  you are back at the end); how it ended at the right (Exit 0, Exit 1,
+  Denied…), kept until the next command starts. A newer command takes the
+  line; an older one still printing does not come back to it. "No command yet
+  in this turn." before the first.
+- **An agent call** shows its progress there, the lines its card shows
+  ("Working in …", "Writing · 1,240 characters" counted up in place, "Running
+  …"), and how it ended.
+- **An approval** says "Waiting for your approval: <command>" and opens a
+  folded line, without changing the fold you chose. Allow and Deny stay on
+  the command's card.
+- Nothing moves: every command keeps its card, output and all, in the box
+  above. The line still goes when the turn ends, and works the same for a
+  turn picked up from another device (it fills from the output that comes
+  after) or a scheduled one.
+
+`working-result.test.js` 8 passing (the fold and its kept choice, the newest
+output and its end, following and not, how it ended, an agent call's lines,
+an approval, the end of the turn, and the turn's events feeding it). Related
+panel tests passing (12 files). 13 mutants killed.
