@@ -567,6 +567,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D568](#d568) | A compaction folds the model's own short-term memory lines (added by it, ticked on, never edited by you) into the #smf1 summary, then ticks them off — never removed — marked "in summary"; your lines, lines you edited, off lines and long-term ones are left alone | 2026-12-04 |
 | [D569](#d569) | A compaction is drawn as a turn, live and saved: "Compact · provider · model · part 2 of 5", Thinking, Steps, the summary in a bubble and a working line with Stop while it runs; the same turn once saved, the summary folded under "Compacted N messages into a summary", and, just finished here, its reasoning, steps and time folded on it | 2026-12-04 |
 | [D570](#d570) | Stop on a conversation stops the agent tasks it queued that are running (they answer "stopped") and pauses its queue — the rest wait, and nothing is sent into it — until Resume; it goes down the tree. Was its own turn only (D459) | 2026-12-04 |
+| [D571](#d571) | A compaction is the dashed box again, live and saved, instead of D569's turn: while it runs, "Compacting · agy/neon-xhigh · part 2 of 5 · 34s [Stop]", Thinking, Steps and the summary as written inside it; saved, the fold with the summary as markdown and "who · parts · when" under it, and, just finished here, its reasoning, steps and time folded inside | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30827,3 +30828,35 @@ tasks no pause; only waiting tasks paused; the hook told once, with who);
 `agents-ui.test.js` 60 (the card). Related agent, scheduler, chat and turn
 tests passing. 7 mutants killed; one survived the first round (pausing with
 nothing running) and got its case.
+
+## D571
+
+**Back to the dashed box.** 2026-12-04.
+
+Asked for: compaction back to the dotted-border box, replacing D569's
+turn; the look agreed in text mode first.
+
+- **Saved** (`compactedBlock`): the `.compacted` fold as before D569 —
+  "Compacted N messages into a summary", the summary, and the small line
+  "provider/model · parts · when" under it — with the summary drawn as
+  markdown now (it was plain text before D569). Folded on a reread, opened
+  by the compaction that just made it.
+- **While it runs** (`compactCardElement`, `fillCompactCard`): the same
+  dashed box (`compacted compact-live`), its head the pulsing dot,
+  "Compacting · agy/neon-xhigh · part 2 of 5", the time and Stop; then the
+  Thinking and Steps folds, open, and the summary as it is written, about
+  eight lines that follow the end.
+- **Just finished here** (`attachCompactRun`): the reasoning, the steps and
+  "took 1m 12s" inside the saved box, folded, until the next redraw (as
+  D569, now inside the box; `compactRunParts` is shared by both boxes).
+- `rebuildInPlace` tells a compaction's row by `.compacted` again.
+- Kept: D563's snapshots and Stop, D568's memory folding, and the
+  rebuild case D569 added.
+
+`compact-progress.test.js` 14 passing (the live box's head, folds, text,
+Stop, redraw and end; the saved box, markdown, its line, and what a
+finished run adds); the D569 source checks back to the line under the box
+(`chat-ui`, `compaction`); `compact-per-conversation.test.js` and
+`transcript-window.test.js` on the box. Related tests passing (21 files).
+10 mutants killed; one survived the first round because the test's
+markdown stand-in looked like plain text — it now says when it rendered.

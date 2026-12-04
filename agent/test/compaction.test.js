@@ -143,8 +143,8 @@ test('a summary says how many parts it was written in, and the live lines it hol
   assert.equal(compactedParts({ parts: 2, of: 3, partly: ['m-5'] }), '2 of 3 parts, part of 1 more message');
   assert.equal(compactedParts({ parts: 2, of: 3, partly: ['m-5', 'm-6'] }), '2 of 3 parts, part of 2 more messages');
   assert.equal(compactedParts({ partly: ['m-5'] }), 'part of 1 more message');
-  // On its turn's line (D569), where a reply says its rounds, before when.
-  assert.match(panelJs, /who\.rounds\.textContent = compactedParts\(group\);\n\s+who\.when\.textContent = stamp\(group\.at\);/);
+  // On the line under the block, between who wrote it and when (back there since D571).
+  assert.match(panelJs, /by\.textContent = \[wrote, compactedParts\(group\), stamp\(group\.at\)\]\.filter\(Boolean\)\.join\(' · '\);/);
 });
 
 test('compacting no longer empties the transcript', () => {

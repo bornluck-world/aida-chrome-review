@@ -113,8 +113,8 @@ function world({ previous, next, drawnFrom, scrollTop, blockAt = null }) {
       return { top: at, bottom: at + ROW };
     };
     log.children = list.slice(from).flatMap((m, i) => [
-      // A compaction's turn (D569) stands in front of the line at `blockAt`, with its index.
-      ...(blockAt === from + i ? [{ dataset: { from: String(from + i) }, classList: { contains: (c) => c === 'compact-turn' }, getBoundingClientRect: box }] : []),
+      // A compaction's box stands in front of the line at `blockAt`, with its index.
+      ...(blockAt === from + i ? [{ dataset: { from: String(from + i) }, classList: { contains: (c) => c === 'compacted' }, getBoundingClientRect: box }] : []),
       { dataset: { from: String(from + i) }, classList: { contains: () => false }, getBoundingClientRect: box },
     ]);
   };
@@ -270,10 +270,10 @@ for (const anchoring of [true, false]) {
   }
 }
 
-test('a reader whose top line is a compaction\'s turn stays on it through a rebuild (D569)', () => {
+test('a reader whose top line is a compaction stays on it through a rebuild (D569, D571)', () => {
   const previous = conversation(30);
   const next = [...previous.slice(0, -1), answer('a-29-rewritten')];
-  // The turn stands before line 24, the 5th row drawn from 20 (400px down); the line itself is the 6th.
+  // The box stands before line 24, the 5th row drawn from 20 (400px down); the line itself is the 6th.
   const { log, state, rebuild } = world({ previous, next, drawnFrom: 20, scrollTop: 420, blockAt: 24 });
   rebuild(previous);
   assert.deepEqual(state.calls, [{ from: 20, keep: true }]);

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Compaction back in the dashed box — D571, 2026-12-04
+
+[D571](SUMMARIZE.md#d571): live and saved, a compaction is the dashed box
+again, with its Thinking, Steps and summary inside; D569's turn is gone.
+
 ### Stop on a parent stops its agents too — D570, 2026-12-04
 
 [D570](SUMMARIZE.md#d570): Stop stops the agent tasks a conversation queued

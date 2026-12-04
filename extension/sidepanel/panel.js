@@ -8220,8 +8220,8 @@ async function compactChat({ auto = null, fit = null } = {}) {
   // the conversation and showing nothing for it.
   const block = log.querySelector(`.compacted[data-compaction="${group.id}"]`);
   if (block) block.open = true;
-  // The live turn, now the saved one: its reasoning and steps, folded, and how long (D569).
-  if (block) attachCompactRun(block.closest('.compact-turn'), lastRun, tookMs);
+  // What the live box showed, on the saved one: its reasoning and steps, folded, and how long (D569, D571).
+  if (block) attachCompactRun(block, lastRun, tookMs);
   // Two facts the reader needs: how many lines the summary now stands for, and
   // where it is. Plus, when nobody pressed the button, that the panel did this
   // and what made it.
@@ -8480,54 +8480,57 @@ function forgetCompactProgress(id) {
 }
 
 /**
- * The compaction while it runs, as a turn (D569, was a card, D563): its line
- * says the part, the reasoning and the steps fill in as they come, the summary
- * is written in the bubble, and a working line with Stop sits under it.
+ * The compaction while it runs, in the dashed box a saved one has (D571; a
+ * turn in D569, a card in D563): its first line the pulsing dot, what writes
+ * it and which part, the time and Stop; then the reasoning and the steps,
+ * open as a reply's reasoning is (D239), and the summary as it is written.
  */
 function compactCardElement() {
-  const wrap = compactTurnShell();
-  wrap.classList.add('compact-live');
-  // Open while it runs, as a reply's reasoning is (D239); the saved turn's is folded.
-  wrap.parts.thinking.open = true;
-  wrap.parts.steps.open = true;
-  wrap.setAttribute('role', 'status');
-  const working = document.createElement('div');
-  working.className = 'turn-working compact-working';
-  const dot = document.createElement('span');
-  dot.className = 'turn-working-dot';
-  const text = document.createElement('span');
-  text.className = 'turn-working-text';
-  text.textContent = 'Compacting';
-  const clock = document.createElement('span');
-  clock.className = 'turn-working-clock';
-  const stop = document.createElement('button');
+  const make = (tag, className, text = null) => {
+    const node = document.createElement(tag);
+    node.className = className;
+    if (text !== null) node.textContent = text;
+    return node;
+  };
+  const card = make('div', 'compacted compact-live');
+  card.setAttribute('role', 'status');
+  const head = make('div', 'compact-live-head');
+  const title = make('span', 'compact-live-title', 'Compacting');
+  const clock = make('span', 'compact-live-clock', '');
+  const stop = make('button', 'linky compact-live-stop', 'Stop');
   stop.type = 'button';
-  stop.className = 'linky compact-live-stop';
-  stop.textContent = 'Stop';
   stop.title = 'Stop compacting';
   stop.addEventListener('click', () => {
     if (ownCompaction()) stopCompacting();
     else if (conversationLocked()) stopCompacting({ sessionId: session?.id });
   });
-  working.append(dot, text, clock, stop);
-  wrap.append(working);
-  wrap.parts.clock = clock;
-  wrap.parts.stop = stop;
-  return wrap;
+  head.append(make('span', 'turn-working-dot'), title, clock, stop);
+  const run = compactRunParts();
+  run.thinking.open = true;
+  run.steps.open = true;
+  const text = make('div', 'compacted-body compact-live-text', '');
+  text.hidden = true;
+  card.append(head, run.box, text);
+  card.parts = { ...run, title, clock, stop, text };
+  return card;
 }
 
-/** Fill the live turn from a snapshot (null before the first), `ms` after it started. */
+/** Fill the live box from a snapshot (null before the first), `ms` after it started. */
 function fillCompactCard(card, progress, ms) {
   const p = progress ?? {};
-  const { who, bubble, clock } = card.parts;
-  who.provider.textContent = p.provider ? providerShown(p.provider) : '';
-  who.model.textContent = p.model ?? '';
-  who.rounds.textContent = Number.isInteger(p.parts) && p.parts > 1 && Number.isInteger(p.part) ? `part ${p.part} of ${p.parts}` : '';
+  const { title, clock, text } = card.parts;
+  const wrote = [p.provider ? providerShown(p.provider) : null, p.model].filter(Boolean).join('/');
+  const part = Number.isInteger(p.parts) && p.parts > 1 && Number.isInteger(p.part) ? `part ${p.part} of ${p.parts}` : '';
+  title.textContent = ['Compacting', wrote, part].filter(Boolean).join(' · ');
   clock.textContent = ms >= 2_000 ? tookWords(ms) : '';
-  fillCompactRun(card, p);
+  fillCompactRun(card.parts, p);
   const written = typeof p.text === 'string' ? p.text : '';
-  bubble.hidden = !written;
-  if (bubbleText(bubble) !== written) setBubble(bubble, written);
+  text.hidden = !written;
+  if (bubbleText(text) !== written) {
+    setBubble(text, written);
+    // At the end, where it is being written.
+    text.scrollTop = text.scrollHeight;
+  }
 }
 
 /**
@@ -10081,62 +10084,61 @@ function replayToolCard(run, { collapsible = true } = {}) {
  * a reread — it is history, the same rule the reasoning blocks follow — and
  * opened by the compaction that just made it.
  *
- * Drawn as a turn (D569): "Compact" where a reply says "AIDA", with who wrote
- * it, in how many parts and when on its line, and the summary in a bubble
- * under "Compacted N messages into a summary". The same turn the compaction
- * was while it ran (`compactCardElement`), so it does not change its look
- * when it ends. `turn compact-turn`, not `assistant`: it is no reply, so the
- * replies' rail and the latest-line rules do not count it.
+ * The dashed box again (D571; a turn in D569): "Compacted N messages into a
+ * summary", the summary as markdown, and who wrote it, in how many parts and
+ * when, on the small line under it. A compaction that just ended here adds
+ * its reasoning, steps and time inside, folded (`attachCompactRun`).
  */
 function compactedBlock(group) {
-  const wrap = compactTurnShell();
-  const { who, bubble } = wrap.parts;
-  who.provider.textContent = group.provider ? providerShown(group.provider) : '';
-  who.model.textContent = group.model ?? '';
-  who.rounds.textContent = compactedParts(group);
-  who.when.textContent = stamp(group.at);
-  if (Number.isFinite(group.at)) who.when.title = new Date(group.at).toLocaleString();
-
   const details = document.createElement('details');
   details.className = 'compacted';
   // How `compactChat` finds the one it just wrote, and how a reader with the
   // session file open can match what is on screen to what is on disk.
   details.dataset.compaction = group.id;
-  wrap.dataset.compaction = group.id;
+
   const head = document.createElement('summary');
   const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
   head.textContent = `Compacted ${many} into a summary`;
+
   const body = document.createElement('div');
   body.className = 'compacted-body';
   setBubble(body, group.summary ?? '');
-  details.append(head, body);
-  bubble.append(details);
-  return wrap;
+
+  // What the run showed, for one that just ended here: hidden until then.
+  const run = compactRunParts();
+  run.box.className = 'compacted-run';
+  run.box.hidden = true;
+
+  // Who wrote it and when. A summary that lost half a conversation is first of
+  // all a question about which model produced it, and by the time anyone asks
+  // the picker has moved on.
+  const by = document.createElement('div');
+  by.className = 'compacted-by';
+  // Both, joined the way a turn's own line joins them, rather than the model
+  // *or* the provider: the record has held both since it was first written,
+  // and showing one of them made a summary the one thing in the transcript
+  // that said less than it knew.
+  const wrote = [group.provider ? providerShown(group.provider) : null, group.model].filter(Boolean).join('/');
+  by.textContent = [wrote, compactedParts(group), stamp(group.at)].filter(Boolean).join(' · ');
+
+  details.append(head, body, run.box);
+  if (by.textContent) details.append(by);
+  details.parts = run;
+  return details;
 }
 
 /**
- * The parts a compaction's turn has, live or saved (D569): its line — "Compact",
- * the provider, the model, the parts, the time — a Thinking fold, a Steps box
- * and the bubble, in a reply's order. The fold and the box stay hidden until
- * there is something in them.
+ * A compaction's run, inside its box (D563, D571): a Thinking fold, a Steps
+ * fold and a took line, each hidden until there is something in it.
  */
-function compactTurnShell() {
+function compactRunParts() {
   const make = (tag, className, text = null) => {
     const node = document.createElement(tag);
     node.className = className;
     if (text !== null) node.textContent = text;
     return node;
   };
-  const wrap = make('div', 'turn compact-turn');
-  const line = make('div', 'who');
-  const who = {
-    label: make('span', 'who-label', 'Compact'),
-    provider: make('span', 'who-provider', ''),
-    model: make('span', 'who-model', ''),
-    rounds: make('span', 'who-rounds', ''),
-    when: make('span', 'who-time', ''),
-  };
-  line.append(who.label, who.provider, who.model, who.rounds, who.when);
+  const box = make('div', 'compact-run');
   const thinking = make('details', 'thinking compact-thinking');
   thinking.hidden = true;
   const thought = make('div', 'compact-thought', '');
@@ -10146,17 +10148,16 @@ function compactTurnShell() {
   const stepsHead = make('summary', 'compact-steps-sum', 'Steps');
   const stepsList = make('ol', 'compact-steps-list');
   steps.append(stepsHead, stepsList);
-  const bubble = make('div', 'bubble compact-bubble');
-  const took = make('div', 'turn-took', '');
-  wrap.append(line, thinking, steps, bubble, took);
-  wrap.parts = { who, thinking, thought, steps, stepsHead, stepsList, bubble, took };
-  return wrap;
+  const took = make('span', 'compact-took', '');
+  took.hidden = true;
+  box.append(thinking, steps, took);
+  return { box, thinking, thought, steps, stepsHead, stepsList, took };
 }
 
-/** The Thinking fold and the Steps box from a snapshot (D563, D569). */
-function fillCompactRun(wrap, progress) {
+/** The Thinking and Steps folds from a snapshot (D563). */
+function fillCompactRun(parts, progress) {
   const p = progress ?? {};
-  const { thinking, thought, steps, stepsHead, stepsList } = wrap.parts;
+  const { thinking, thought, steps, stepsHead, stepsList } = parts;
   // The reasoning, or how much of it there was from a model that shows none (`agy`).
   const reasoning = typeof p.thinking === 'string' && p.thinking
     ? p.thinking
@@ -10181,15 +10182,18 @@ function fillCompactRun(wrap, progress) {
 }
 
 /**
- * A compaction that just ended here keeps what it showed while it ran (D569):
- * its reasoning and steps, folded, and how long it took, on the saved turn.
- * Until the next redraw only: neither is saved.
+ * A compaction that just ended here keeps what it showed while it ran (D569,
+ * in its box since D571): its reasoning and steps, folded as a saved box's
+ * are, and how long it took. Until the next redraw only: neither is saved.
  */
-function attachCompactRun(wrap, progress, ms) {
-  if (!wrap?.parts) return;
-  // Folded, as a saved turn's are from the start.
-  fillCompactRun(wrap, progress);
-  if (Number.isFinite(ms) && ms >= 1_000) wrap.parts.took.textContent = `took ${tookWords(ms)}`;
+function attachCompactRun(block, progress, ms) {
+  const parts = block?.parts;
+  if (!parts) return;
+  fillCompactRun(parts, progress);
+  const took = Number.isFinite(ms) && ms >= 1_000 ? `took ${tookWords(ms)}` : '';
+  parts.took.textContent = took;
+  parts.took.hidden = !took;
+  parts.box.hidden = parts.thinking.hidden && parts.steps.hidden && !took;
 }
 
 /** "45s", "1m 12s". */
@@ -10650,8 +10654,8 @@ function rebuildInPlace(previous) {
     if (!Number.isInteger(at)) continue;
     const box = node.getBoundingClientRect();
     if (box.bottom <= top) continue;
-    // A compaction's turn (D569), told apart from the line it stands in front of.
-    place = { id: previous[at]?.id ?? null, block: node.classList.contains('compact-turn'), offset: box.top - top };
+    // A compaction's box, told apart from the line it stands in front of.
+    place = { id: previous[at]?.id ?? null, block: node.classList.contains('compacted'), offset: box.top - top };
     break;
   }
   const indexOf = (id) => (id ? messages.findIndex((m) => m.id === id) : -1);
@@ -10661,7 +10665,7 @@ function rebuildInPlace(previous) {
   renderTranscript({ from: from === -1 ? null : from, keep: true });
   const at = indexOf(place?.id);
   const node = at === -1 ? null : [...log.children].find((n) => Number(n.dataset?.from) === at
-    && n.classList.contains('compact-turn') === place.block);
+    && n.classList.contains('compacted') === place.block);
   if (node) log.scrollTop += node.getBoundingClientRect().top - log.getBoundingClientRect().top - place.offset;
   renderRails();
   return undefined;

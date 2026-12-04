@@ -296,10 +296,9 @@ test('a save waiting on its timer is kept beside it, for a compaction to send at
   assert.match(slice('stopCompacting'), /if \(id\) compactStopsAsked\.add\(id\);/);
 });
 
-test('a compaction that ends while you watch becomes its saved turn, with its reasoning, steps and time (D569)', async () => {
+test('a compaction that ends while you watch keeps its reasoning, steps and time in its saved box (D569, D571)', async () => {
   const h = harness();
-  const wrap = { name: 'the saved turn' };
-  const block = { open: false, closest: (sel) => (sel === '.compact-turn' ? wrap : null) };
+  const block = { open: false };
   h.scope.log = { querySelector: (sel) => (sel === '.compacted[data-compaction="k-agent"]' ? block : null) };
   const running = h.compactChat();
   await Promise.resolve();
@@ -310,7 +309,7 @@ test('a compaction that ends while you watch becomes its saved turn, with its re
   assert.equal(block.open, true, 'opened, as before');
   assert.equal(h.calls.attached?.length, 1);
   const [onto, shown, ms] = h.calls.attached[0];
-  assert.equal(onto, wrap);
+  assert.equal(onto, block, 'the saved box itself');
   assert.deepEqual(shown, { thinking: 'Weighing.', steps: ['Part 1 of 1 done: 7 characters'] }, 'the last snapshot, kept before it is forgotten');
   assert.ok(Number.isFinite(ms) && ms >= 0);
 });

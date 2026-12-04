@@ -2316,8 +2316,7 @@ test('a summary says what wrote it as fully as a reply does', () => {
   // caption showed `model || provider` — which made a summary the one thing in
   // the transcript that said less than it knew.
   // The provider by the name it is shown as (D377), then the model.
-  // On its turn's line since D569: the provider and the model, each in its place, as a reply's.
-  assert.match(panelJs, /who\.provider\.textContent = group\.provider \? providerShown\(group\.provider\) : '';\n\s+who\.model\.textContent = group\.model \?\? '';/);
+  assert.match(panelJs, /\[group\.provider \? providerShown\(group\.provider\) : null, group\.model\]\.filter\(Boolean\)\.join\('\/'\)/);
 });
 
 test('the working line says which figure is the phase and which is the turn', () => {

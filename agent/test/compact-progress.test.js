@@ -322,7 +322,7 @@ test('the panel draws the card from the frame and the sync answer, and the agent
   assert.match(ws, /JSON\.stringify\(\{ type: 'compact_progress', id: sessionId, progress \}\)/);
 });
 
-/* ---------- The compaction's turn, run (D563, D569) ---------- */
+/* ---------- The compaction's box, run (D563, D571) ---------- */
 
 /** Just enough of an element for the turn. */
 function node(tag) {
@@ -392,7 +392,7 @@ function liftCard() {
     scroll: () => {},
     providerShown: (name) => `<${name}>`,
     // The bubble's words, as markdown is drawn from them.
-    setBubble: (el, text) => { written.set(el, text); el.textContent = text; return el; },
+    setBubble: (el, text) => { written.set(el, text); el.textContent = text; el.md = true; return el; },
     bubbleText: (el) => written.get(el) ?? el.textContent,
     stamp: (at) => `stamp ${at}`,
     ownCompaction: () => scope.compactingHere.get(scope.session.id) ?? null,
@@ -403,57 +403,58 @@ function liftCard() {
     Date: Object.assign(function D(v) { return new Date(v); }, { now: () => scope.now }),
     now: 10_000,
   };
-  const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactTurnShell', 'fillCompactRun', 'tookWords',
+  const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactRunParts', 'fillCompactRun', 'tookWords',
     'compactCardElement', 'fillCompactCard', 'renderCompactCard', 'compactedBlock', 'compactedParts', 'attachCompactRun'];
   const api = new Function('scope', `with (scope) { ${names.map(panelSlice).join('\n')}\nreturn { ${names.join(', ')} }; }`)(scope);
   return { api, scope, log, stops, timers };
 }
 
-test('the compaction is a turn at the foot of the chat while it runs: its line, Thinking, Steps, the summary in a bubble, a working line with Stop', () => {
+test('the compaction runs in a dashed box at the foot of the chat: its head with Stop, Thinking, Steps, the summary as written', () => {
   const { api, scope, log, stops, timers } = liftCard();
   log.append(node('div'));
   // Another device starts compacting this conversation.
   api.noteCompacting('s-a', true);
   const card = scope.compactCard;
   assert.equal(log.lastElementChild, card, 'at the foot');
-  assert.equal(card.className, 'turn compact-turn compact-live', 'a turn, not a reply: no `assistant`');
-  const { who, thinking, thought, steps, stepsHead, stepsList, bubble, clock } = card.parts;
-  assert.equal(who.label.textContent, 'Compact');
+  assert.equal(card.className, 'compacted compact-live', 'the box a saved one has; no `turn`');
+  const { title, clock, thinking, thought, steps, stepsHead, stepsList, text } = card.parts;
+  assert.equal(title.textContent, 'Compacting');
   assert.equal(thinking.hidden, true, 'nothing yet');
   assert.equal(thinking.open, true, 'open while it runs, as a reply\'s reasoning');
-  assert.equal(steps.open, true);
   assert.equal(steps.hidden, true);
-  assert.equal(bubble.hidden, true);
-  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['who', 'thinking', 'compact-steps', 'bubble', 'turn-took', 'turn-working'], 'in a reply\'s order');
+  assert.equal(steps.open, true);
+  assert.equal(text.hidden, true);
+  assert.deepEqual(card.children.map((c) => c.className), ['compact-live-head', 'compact-run', 'compacted-body compact-live-text']);
+  assert.deepEqual(card.children[0].children.map((c) => c.className), ['turn-working-dot', 'compact-live-title', 'compact-live-clock', 'linky compact-live-stop']);
   assert.equal(timers.length, 1, 'its own clock');
 
   scope.now = 15_000;
   api.noteCompactProgress('s-a', { provider: 'agy', model: 'neon-xhigh', part: 2, parts: 5, thinking: 'Weighing.', text: '- Tea is green.', steps: ['Part 1 of 5 done: 3,210 characters', 'Folding 2 memory lines into #smf1'] });
-  assert.deepEqual([who.provider.textContent, who.model.textContent, who.rounds.textContent], ['<agy>', 'neon-xhigh', 'part 2 of 5']);
+  assert.equal(title.textContent, 'Compacting · <agy>/neon-xhigh · part 2 of 5');
   assert.equal(clock.textContent, '5s');
   assert.equal(thinking.hidden, false);
   assert.equal(thought.textContent, 'Weighing.');
   assert.equal(stepsHead.textContent, 'Steps · 2');
   assert.deepEqual(stepsList.children.map((li) => li.textContent), ['Part 1 of 5 done: 3,210 characters', 'Folding 2 memory lines into #smf1']);
-  assert.equal(bubble.hidden, false);
-  assert.equal(bubble.textContent, '- Tea is green.', 'the summary as it is written, in the bubble');
+  assert.equal(text.hidden, false);
+  assert.equal(text.textContent, '- Tea is green.', 'the summary as it is written');
 
   // agy shows no reasoning: how much, said as such. One part: no "part 1 of 1".
   api.noteCompactProgress('s-a', { model: 'gemini-x', part: 1, parts: 1, thinking: '', thought: 1_200, text: '', steps: [] });
-  assert.equal(who.rounds.textContent, '');
+  assert.equal(title.textContent, 'Compacting · gemini-x');
   assert.equal(thought.textContent, 'Thought for 1,200 tokens; agy does not show its reasoning.');
   assert.equal(steps.hidden, true);
-  assert.equal(bubble.hidden, true);
+  assert.equal(text.hidden, true);
 
   // Another conversation's snapshot is kept, not drawn here.
   api.noteCompactProgress('s-b', { model: 'other', part: 1, parts: 1 });
-  assert.equal(who.model.textContent, 'gemini-x');
+  assert.equal(title.textContent, 'Compacting · gemini-x');
 
-  // Stop on the working line stops the one holding this conversation.
+  // Stop in its head stops the one holding this conversation.
   card.parts.stop.listeners.click();
   assert.deepEqual(stops, [{ sessionId: 's-a' }]);
 
-  // A redraw empties the log: the turn goes back at the foot.
+  // A redraw empties the log: the box goes back at the foot.
   log.replaceChildren(node('div'));
   api.renderCompactCard();
   assert.equal(log.lastElementChild, card);
@@ -466,7 +467,7 @@ test('the compaction is a turn at the foot of the chat while it runs: its line, 
   assert.equal(scope.compactProgress.has('s-b'), true);
 });
 
-test('the live turn: not for another conversation; this panel\'s own keeps it when the lock frame ends first', () => {
+test('the live box: not for another conversation; this panel\'s own keeps it when the lock frame ends first', () => {
   const { api, scope, log } = liftCard();
   api.noteCompacting('s-b', true);
   assert.equal(scope.compactCard, null, 'nothing drawn for a conversation not on screen');
@@ -479,27 +480,32 @@ test('the live turn: not for another conversation; this panel\'s own keeps it wh
   assert.equal(scope.compactProgress.get('s-a').text, 'so far');
 });
 
-test('the saved compaction is the same turn: Compact, who wrote it, its parts and when; the summary folded in its bubble (D569)', () => {
+test('the saved compaction is the dashed box: the summary folded, as markdown, and who wrote it, in how many parts and when under it (D571)', () => {
   const { api } = liftCard();
-  const wrap = api.compactedBlock({ id: 'k-1', covers: ['m1', 'm2', 'm3'], summary: '- Tea is green.', provider: 'agy', model: 'neon-xhigh', parts: 5, at: 42 });
-  assert.equal(wrap.className, 'turn compact-turn', 'no `assistant`: the replies\' rail does not count it');
-  assert.equal(wrap.dataset.compaction, 'k-1');
-  const { who, thinking, steps, bubble } = wrap.parts;
-  assert.deepEqual([who.label, who.provider, who.model, who.rounds, who.when].map((x) => x.textContent), ['Compact', '<agy>', 'neon-xhigh', 'in 5 parts', 'stamp 42']);
-  assert.equal(thinking.hidden, true, 'nothing of the run is saved');
-  assert.equal(steps.hidden, true);
-  const [fold] = bubble.children;
-  assert.equal(fold.className, 'compacted');
-  assert.equal(fold.dataset.compaction, 'k-1', 'found by compactChat, which opens it');
-  assert.equal(fold.open, false, 'folded on a reread');
-  assert.equal(fold.children[0].textContent, 'Compacted 3 messages into a summary');
-  assert.equal(fold.children[1].textContent, '- Tea is green.');
+  const block = api.compactedBlock({ id: 'k-1', covers: ['m1', 'm2', 'm3'], summary: '- Tea is green.', provider: 'agy', model: 'neon-xhigh', parts: 5, at: 42 });
+  assert.equal(block.tagName, 'DETAILS');
+  assert.equal(block.className, 'compacted', 'no `assistant`: the replies\' rail does not count it');
+  assert.equal(block.dataset.compaction, 'k-1', 'found by compactChat, which opens it');
+  assert.equal(block.open, false, 'folded on a reread');
+  assert.deepEqual(block.children.map((c) => c.className), ['', 'compacted-body', 'compacted-run', 'compacted-by']);
+  assert.equal(block.children[0].textContent, 'Compacted 3 messages into a summary');
+  assert.equal(block.children[1].textContent, '- Tea is green.');
+  assert.equal(block.children[1].md, true, 'drawn as markdown');
+  assert.equal(block.children[3].textContent, '<agy>/neon-xhigh · in 5 parts · stamp 42');
+  const run = block.parts;
+  assert.equal(run.box.hidden, true, 'nothing of the run is saved');
 
-  // Just finished here: what the run showed, folded, and how long it took.
-  api.attachCompactRun(wrap, { thinking: 'Weighing.', steps: ['Part 1 of 5 done: 10 characters'] }, 72_000);
-  assert.equal(thinking.hidden, false);
-  assert.equal(thinking.open, false, 'folded');
-  assert.equal(steps.hidden, false);
-  assert.equal(steps.open, false);
-  assert.equal(wrap.parts.took.textContent, 'took 1m 12s');
+  // Just finished here: what the run showed, folded, and how long it took, inside the box.
+  api.attachCompactRun(block, { thinking: 'Weighing.', steps: ['Part 1 of 5 done: 10 characters'] }, 72_000);
+  assert.equal(run.box.hidden, false);
+  assert.equal(run.thinking.hidden, false);
+  assert.equal(run.thinking.open, false, 'folded');
+  assert.equal(run.steps.hidden, false);
+  assert.equal(run.steps.open, false);
+  assert.equal(run.took.textContent, 'took 1m 12s');
+  assert.equal(run.took.hidden, false);
+  // Nothing to show: the box stays hidden.
+  const bare = api.compactedBlock({ id: 'k-2', covers: ['m1'], summary: 's', at: 1 });
+  api.attachCompactRun(bare, null, 400);
+  assert.equal(bare.parts.box.hidden, true);
 });
