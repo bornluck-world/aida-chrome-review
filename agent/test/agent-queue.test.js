@@ -347,7 +347,7 @@ test('a queued task\'s approval is asked in the child, not of the parent, and th
   assert.match(agent.ctx.sessions.get(planning.id).messages.find((m) => m.answer).content, /denied, so here is what I know/);
 });
 
-test('stop on the parent leaves queued tasks running; cancel stops one and it answers nothing (D459)', async (t) => {
+test('cancel stops a running task and it answers nothing (D459)', async (t) => {
   const { agent, p, kids, planning, view } = await setup(t, { plan: [['#a1', 'long'], ['#a2', 'short']] });
   kids.A.seen.gates[0] = gate();
   kids.B.seen.gates[0] = gate();
@@ -522,4 +522,82 @@ test('a task queued into a queue a restart paused is told it waits for Resume (D
   assert.equal(agent.ctx.agentQueue.view(planning.id).tasks[0].state, 'waiting', 'and it does not start');
   agent.ctx.agentQueue.cancel(planning.id);
   await agent.ctx.agentQueue.flush();
+});
+
+/* ---------- Stop on the parent (D570) ---------- */
+
+test('Stop on the parent stops its running agent tasks and pauses the rest; Resume carries on (D570)', async (t) => {
+  const { agent, p, kids, planning, ids, view } = await setup(t, {
+    plan: [['#a1', 'long'], ['#a1', 'second'], ['#a2', 'other'], ['#a3', 'quick']],
+  });
+  kids.A.seen.gates[0] = gate();
+  kids.B.seen.gates[0] = gate();
+  const handling = gate();
+  p.seen.holds.set('C', handling);
+  const stops = [];
+  const stopFor = agent.ctx.agentQueue.stopFor;
+  agent.ctx.agentQueue.stopFor = (id, o) => { stops.push([id, o?.by]); return stopFor(id, o); };
+
+  await ask(agent, planning.id, 'go');
+  // C answers; the parent's turn handling it is running when the person presses Stop.
+  await waitFor(() => p.seen.answers.length === 1 && kids.A.seen.live === 1 && kids.B.seen.live === 1);
+  const running = agent.ctx.turns.list().find((x) => x.sessionId === planning.id && x.state === 'running');
+  assert.ok(running, 'the parent is mid-turn');
+  agent.ctx.turns.stop(running.id, { by: 'socket' });
+  handling.open();
+
+  await waitFor(() => kids.A.seen.live === 0 && kids.B.seen.live === 0);
+  assert.equal(view().paused?.reason, 'stopped');
+  await wait(100);
+  assert.deepEqual(kids.A.seen.tasks, ['long'], '"second" waits: not started');
+  assert.deepEqual(p.seen.answers, ['C'], 'the stopped tasks\' answers wait too: no new turn');
+  // Down the tree: each child's stopped turn stopped what it had queued, by its parent.
+  assert.ok(stops.some(([id, by]) => id === ids.A && by === 'parent'));
+  assert.ok(stops.some(([id, by]) => id === planning.id && by === 'socket'));
+
+  // Resume: the waiting task starts, and the answers go to the parent.
+  assert.equal(agent.ctx.agentQueue.resume(planning.id), true);
+  await waitFor(() => kids.A.seen.tasks.includes('second'));
+  // Answers waiting together go in as one turn (D478); handled rows are let go once nothing is pending.
+  await waitFor(() => view().tasks.length === 0 && view().answers === 0);
+  await agent.ctx.sessions.flushAll();
+  const answers = agent.ctx.sessions.get(planning.id).messages.filter((m) => m.answer);
+  const statuses = answers.flatMap((m) => [m.answer, ...(m.answer.more ?? [])]).map((x) => [x.title, x.status]);
+  assert.deepEqual(statuses, [['C', 'done'], ['A', 'stopped'], ['B', 'stopped'], ['A', 'done']], 'C before Stop; the stopped two together after Resume; then "second"');
+  assert.match(answers[1].content, /> long\n\nIt ended stopped\./);
+  assert.equal(view().paused, null);
+});
+
+test('Stop on a conversation with no agent tasks pauses nothing (D570)', async (t) => {
+  const { agent, planning, view } = await setup(t, { plan: [] });
+  assert.deepEqual({ ...agent.ctx.agentQueue.stopFor(planning.id, { by: 'socket' }) }, { stopped: 0, paused: false });
+  assert.equal(view().paused, null, 'the person\'s queued messages still go');
+});
+
+test('a stopped turn tells the hook its conversation and who stopped it; a turn already over does not (D570)', async () => {
+  const { createTurns } = await import('../src/chat/turns.js');
+  const told = [];
+  const turns = createTurns({ onStop: (sessionId, o) => told.push([sessionId, o.by]) });
+  const turn = turns.create({ sessionId: 'c-1', provider: 'p', model: 'm' });
+  turns.stop(turn.id, { by: 'route' });
+  turns.stop(turn.id, { by: 'route' });
+  const loose = turns.create({ provider: 'p', model: 'm' });
+  turns.stop(loose.id, { by: 'socket' });
+  assert.deepEqual(told, [['c-1', 'route']]);
+});
+
+test('Stop with only waiting agent tasks pauses them, though none was running (D570)', async (t) => {
+  const { agent, kids, planning, ids, view } = await setup(t, { plan: [] });
+  const { claim, unclaim } = await import('../src/chat/delegate.js');
+  // A is busy elsewhere, so the task waits.
+  claim(agent.ctx, ids.A);
+  agent.ctx.agentQueue.queueTask({ parentId: planning.id, childId: ids.A, task: 'later' });
+  assert.deepEqual({ ...agent.ctx.agentQueue.stopFor(planning.id, { by: 'socket' }) }, { stopped: 0, paused: true });
+  assert.equal(view().paused?.reason, 'stopped');
+  unclaim(agent.ctx, ids.A);
+  agent.ctx.agentQueue.wake();
+  await wait(100);
+  assert.deepEqual(kids.A.seen.tasks, [], 'A is free, and the task still waits for Resume');
+  agent.ctx.agentQueue.resume(planning.id);
+  await waitFor(() => kids.A.seen.tasks.includes('later'));
 });

@@ -14986,9 +14986,17 @@ function renderQueueCard(view) {
   if (messages) parts.push(`${messages} message${messages === 1 ? '' : 's'}`);
   if (fires) parts.push(`${fires} scheduled`);
   if (agentTasks) parts.push(`${agentTasks} agent task${agentTasks === 1 ? '' : 's'}`);
-  title.textContent = view?.paused ? 'Queue · paused after the agent restarted' : `Queue${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+  // Paused by a restart (D475), or by Stop on this conversation (D570).
+  const stoppedHere = view?.paused?.reason === 'stopped';
+  title.textContent = view?.paused
+    ? (stoppedHere ? 'Queue · paused: you pressed Stop' : 'Queue · paused after the agent restarted')
+    : `Queue${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
   head.append(title);
-  if (view?.paused) head.append(queueButton('Resume', 'Send what is queued, in order, and restart what the restart stopped', () => resumeQueue()));
+  if (view?.paused) {
+    head.append(queueButton('Resume', stoppedHere
+      ? 'Start the agent tasks still waiting and send what is queued, in order; the stopped ones answer "stopped"'
+      : 'Send what is queued, in order, and restart what the restart stopped', () => resumeQueue()));
+  }
   const refresh = queueButton('Refresh', 'Read the queue again from the agent', () => refreshQueue(refresh));
   head.append(refresh);
   if (tasks.some((r) => r.state !== 'handled')) head.append(queueButton('Cancel all', 'Cancel every agent task this conversation queued', () => cancelQueued()));

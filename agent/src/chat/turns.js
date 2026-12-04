@@ -80,7 +80,7 @@ export const newTurnId = () => `n-${randomUUID()}`;
 
 // `onChange(sessionId)` is told when a conversation's turn starts or ends, so
 // a list of every conversation can show which ones are working (Manage).
-export function createTurns({ jobs = null, awake = null, onChange = null } = {}) {
+export function createTurns({ jobs = null, awake = null, onChange = null, onStop = null } = {}) {
   const turns = new Map();
 
   /**
@@ -493,6 +493,10 @@ export function createTurns({ jobs = null, awake = null, onChange = null } = {})
     try { turn.onStop?.(); } catch (err) { log.warn('turn_on_stop_failed', { id: turn.id, message: err?.message }); }
     turn.controller.abort();
     finish(turn, TURN_STATE.STOPPED);
+    // What else the conversation set going stops with it (D570): its agents' tasks.
+    if (turn.sessionId && onStop) {
+      try { onStop(turn.sessionId, { by }); } catch (err) { log.warn('turn_on_stop_hook_failed', { id: turn.id, message: err?.message }); }
+    }
     return snapshot(turn);
   }
 

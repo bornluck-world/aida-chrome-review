@@ -1556,3 +1556,12 @@ test('Steer beside Queue while a turn runs; the reply keeps what reached it, liv
   const handlers = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   assert.match(handlers, /\[MSG\.QUEUE_ADD\]: \(\{ id, text, steer \}\) => agent\.queuePrompt\(id, text, steer === true\),/);
 });
+
+test('paused by Stop, the queue says so, and Resume says what it will start (D570)', async () => {
+  const q = liftQueue({ view: { ...SAMPLE, paused: { since: 1, reason: 'stopped' } }, next: { line: [], tasks: [] } });
+  const [head] = q.host.children;
+  assert.deepEqual(texts(head), ['Queue · paused: you pressed Stop', 'Resume', 'Refresh', 'Cancel all']);
+  assert.match(head.children[1].getAttribute('aria-label'), /Start the agent tasks still waiting/);
+  await head.children[1].handlers.click();
+  assert.deepEqual(q.sent.at(-1), { type: 'resume', body: { id: 'c-p' } });
+});

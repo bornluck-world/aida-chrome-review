@@ -30,8 +30,14 @@ import { noteText } from './wire.js';
  *
  * A queued task runs with no parent turn reading it: the child's approvals
  * are asked in the child's own conversation, as a scheduled turn's are, and
- * the parent's card says so. Stop on the parent stops only that turn; queued
- * tasks go on until cancelled. A failed or stopped task still answers.
+ * the parent's card says so. A failed or stopped task still answers.
+ *
+ * **Stop on the parent (D570; was its turn only, D459).** A turn stopped in a
+ * conversation stops the tasks it queued that are running — their child turns
+ * end, and answer "stopped" — and pauses the conversation's queue when it had
+ * any tasks: none of the rest starts, and nothing is sent into it, until the
+ * person resumes it, as after a restart. The child's turn ending stops its own
+ * queued tasks the same way, so it goes down the tree.
  *
  * **One line per conversation (D475).** A scheduled task's fire waits here
  * too (`queueScheduled`), as a `scheduled` item, instead of in a queue of the
@@ -641,6 +647,27 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     }
   }
 
+  /**
+   * A turn in `parentId` was stopped (D570): its running queued tasks are
+   * stopped, and its queue is paused when it had any tasks, so the stopped
+   * answers and the rest wait for Resume. Answers what it did.
+   */
+  function stopFor(parentId, { by = null } = {}) {
+    const mine = tasks.filter((t) => t.parentId === parentId && !t.blocking && (t.state === 'running' || t.state === 'waiting'));
+    if (!mine.length) return { stopped: 0, paused: false };
+    let stopped = 0;
+    for (const task of mine) {
+      if (task.state !== 'running') continue;
+      task.control?.abort();
+      stopped += 1;
+    }
+    if (!paused.has(parentId)) paused.set(parentId, { since: Date.now(), reason: 'stopped' });
+    log.info('agent_queue_stopped', { parentId, stopped, waiting: mine.length - stopped, by });
+    save();
+    announce(parentId, ...mine.map((t) => t.childId));
+    return { stopped, paused: true };
+  }
+
   /* ---------- cancel ---------- */
 
   /**
@@ -825,6 +852,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     dropScheduled,
     resume,
     isPaused: (id) => paused.has(id),
+    stopFor,
     cancel,
     view,
     counts,

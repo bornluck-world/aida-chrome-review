@@ -566,6 +566,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D567](#d567) | Task chains: a task names one task to run when it ends, done or failed ("Then"); that task is set to Next, a third When beside At and Every, and shows what it runs after ("Show parent"). Not after a Stop or to a task switched off; a chain never holds a task twice. The model's tools have `when: "next"`, `after` and `then` | 2026-12-04 |
 | [D568](#d568) | A compaction folds the model's own short-term memory lines (added by it, ticked on, never edited by you) into the #smf1 summary, then ticks them off — never removed — marked "in summary"; your lines, lines you edited, off lines and long-term ones are left alone | 2026-12-04 |
 | [D569](#d569) | A compaction is drawn as a turn, live and saved: "Compact · provider · model · part 2 of 5", Thinking, Steps, the summary in a bubble and a working line with Stop while it runs; the same turn once saved, the summary folded under "Compacted N messages into a summary", and, just finished here, its reasoning, steps and time folded on it | 2026-12-04 |
+| [D570](#d570) | Stop on a conversation stops the agent tasks it queued that are running (they answer "stopped") and pauses its queue — the rest wait, and nothing is sent into it — until Resume; it goes down the tree. Was its own turn only (D459) | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30788,3 +30789,41 @@ through a rebuild); two source checks moved to the turn's line
 (`chat-ui`, `compaction`). Related transcript and compaction tests
 passing (20 files). 14 mutants killed; one survivor showed the folding in
 `attachCompactRun` was dead and the live Thinking was not open — fixed.
+
+## D570
+
+**Stop on a parent stops its agents' running tasks and pauses the rest.** 2026-12-04.
+
+Reported: Stop failed to stop a parent and its child agents (Windows, every
+model). The waiting `ask_agent` already stopped its child with the parent's
+turn (D341, `ask-agent.test.js`). The queued one did not, by D459's rule:
+"Stop on the parent stops only that turn; queued tasks go on until
+cancelled". Running tasks went on, waiting ones started, and each answer
+started a new parent turn, so Stop looked like it had done nothing. Chosen
+by the user: stop what runs, pause the rest.
+
+- **`turns.stop` tells a hook** (`createTurns({ onStop })`) the conversation
+  and who stopped it, whoever did — the person's Stop (`socket`, `route`),
+  a parent stopping its child (`parent`). The agent wires it to
+  `agentQueue.stopFor`.
+- **`stopFor(parentId)`**: the conversation's queued tasks that are running
+  are stopped (their child turns end; each answers "stopped"), and when it
+  had any tasks running or waiting its queue is paused, `reason:
+  'stopped'` — the same pause a restart leaves (D475): none of its tasks
+  starts and nothing is sent into it, the stopped answers and the person's
+  queued messages included, until Resume. A conversation with no agent tasks
+  is not paused, so its queued messages still go.
+- **Down the tree**: a stopped child turn is a turn stopped `by: 'parent'`,
+  so it stops and pauses the child's own queued tasks the same way.
+- **Resume** starts the waiting tasks and sends what waited — the stopped
+  answers together as one turn (D478), then the rest as they finish.
+- **Queue card**: "Queue · paused: you pressed Stop", and Resume's label says
+  it starts the waiting tasks; after a restart it says what it said.
+
+`agent-queue.test.js` 17 passing (the scenario: a parent mid-turn with two
+running tasks and one waiting, Stop, both child turns stopped by their
+parent, nothing more started or sent, Resume, every answer in order; no
+tasks no pause; only waiting tasks paused; the hook told once, with who);
+`agents-ui.test.js` 60 (the card). Related agent, scheduler, chat and turn
+tests passing. 7 mutants killed; one survived the first round (pausing with
+nothing running) and got its case.

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Stop on a parent stops its agents too — D570, 2026-12-04
+
+[D570](SUMMARIZE.md#d570): Stop stops the agent tasks a conversation queued
+that are running and pauses the rest until Resume, down the tree.
+
 ### A compaction is a turn — D569, 2026-12-04
 
 [D569](SUMMARIZE.md#d569): live and saved, a compaction is drawn as a turn

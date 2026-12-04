@@ -173,6 +173,8 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
         // A turn ending may free a conversation for its queue (D459).
         ctx.agentQueue?.wake?.();
       },
+      // Stop on a conversation stops its agents' running tasks and pauses the rest (D570).
+      onStop: (sessionId, { by }) => ctx.agentQueue?.stopFor?.(sessionId, { by }),
     }),
     // Which conversations are being compacted. On the context because two
     // routes need it: `/chat/compact` holds one while it runs, and the
