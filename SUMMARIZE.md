@@ -569,6 +569,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D570](#d570) | Stop on a conversation stops the agent tasks it queued that are running (they answer "stopped") and pauses its queue — the rest wait, and nothing is sent into it — until Resume; it goes down the tree. Was its own turn only (D459) | 2026-12-04 |
 | [D571](#d571) | A compaction is the dashed box again, live and saved, instead of D569's turn: while it runs, "Compacting · agy/neon-xhigh · part 2 of 5 · 34s [Stop]", Thinking, Steps and the summary as written inside it; saved, the fold with the summary as markdown and "who · parts · when" under it, and, just finished here, its reasoning, steps and time folded inside | 2026-12-04 |
 | [D572](#d572) | The status line under a running turn ("● Running … · 12s · this turn 1m 2s") folds, open unless you fold it (kept), and under it is the latest run's result: the newest command's output, three lines, following the end unless you scroll up, with how it ended at the right; an agent call's progress; an approval opens it. Every command keeps its card in the box above | 2026-12-04 |
+| [D573](#d573) | A ▲/▼ button at the top right of the conversation, across from the zoom, hides and shows the rows above it — the bar, the workspace tabs, the conversation and model rows, the chat tabs — in Chat only, kept across reloads | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30897,3 +30898,30 @@ mode first.
 output and its end, following and not, how it ended, an agent call's lines,
 an approval, the end of the turn, and the turn's events feeding it). Related
 panel tests passing (12 files). 13 mutants killed.
+
+## D573
+
+**Hide the rows above the conversation.** 2026-12-04.
+
+Asked for: a button that hides and shows `header.bar`, `.workspace-tabs`,
+`#chatSessionRow`, `#chatModelRow` and `.chat-tabs`, a triangle at the
+right, across from the zoom on the left.
+
+- **The button** (`#logTopToggle`, `.log-top-toggle`): in the conversation's
+  frame beside `#logZoom`, top right, 16px in so it is clear of the
+  scrollbar, in the zoom's style. ▲ "Hide the top rows" while they show, ▼
+  "Show the top rows" while hidden (`aria-pressed` says which).
+- **Hidden** (`:root[data-top-hidden="1"]`): exactly those five, the chat
+  tabs as `#chatPanel .chat-tabs` so Manage's own tabs stay. The conversation
+  takes the height; the message box stays. Nothing in them changes.
+- **Chat only**: `setView` sets the root's flag for Chat alone
+  (`paintTopHidden`), so Flow, Relay and Manage always have the bar and the
+  workspace tabs, and Chat hides them again on return.
+- **Kept** across reloads (`aida.topHidden`). The drawboard's chat, which has
+  none of these rows, has no button.
+
+`top-hidden.test.js` 4 passing (where the button is and which way it
+points; exactly the five rows, not Manage's tabs; the click both ways and
+the kept choice; Chat only). Related panel tests passing. 8 mutants killed.
+`flow-ui.test.js` fails one test, as it has since D563: three auto-scrolls
+added since then are not behind the house guard. D574 fixes it.

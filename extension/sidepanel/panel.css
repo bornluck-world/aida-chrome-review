@@ -4465,6 +4465,34 @@ html[data-web] header.bar { position: relative; }
 .log-zoom button:disabled { color: var(--muted); cursor: default; }
 .log-zoom #logZoomReset { font-family: var(--mono); font-size: 10px; min-width: 40px; }
 
+/*
+ * The rows above the conversation hidden (D573), in Chat only: the root's flag
+ * is set by panel.js for that view alone. Manage's own tabs stay.
+ */
+:root[data-top-hidden="1"] header.bar,
+:root[data-top-hidden="1"] .workspace-tabs,
+:root[data-top-hidden="1"] #chatSessionRow,
+:root[data-top-hidden="1"] #chatModelRow,
+:root[data-top-hidden="1"] #chatPanel .chat-tabs { display: none; }
+/* Its button: top right, across from the zoom, clear of the scrollbar. */
+.log-top-toggle {
+  position: absolute;
+  top: 6px;
+  right: 16px;
+  z-index: 3;
+  min-width: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+/* The drawboard's chat has no rows to hide (D441). */
+:root[data-embed="board"] .log-top-toggle { display: none; }
+
 /* ---------- Manage ---------- */
 
 /* Queue or By chat, at the right of the Scheduled tasks caption, which wraps beside it (D372). */

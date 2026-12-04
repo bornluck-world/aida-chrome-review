@@ -990,6 +990,13 @@
               <button type="button" id="logZoomReset" title="Back to 100%">100%</button>
               <button type="button" id="logZoomIn" aria-label="Zoom in" title="Zoom in (Ctrl/⌘ + scroll)">+</button>
             </div>
+            <!--
+              Hide or show the rows above the conversation (D573): the bar, the
+              workspace tabs, the conversation and model rows and the chat tabs.
+              Top right, across from the zoom; panel.js says which way it points.
+            -->
+            <button type="button" class="log-top-toggle" id="logTopToggle" aria-pressed="false"
+              aria-label="Hide the top rows" title="Hide the top rows">▲</button>
           </div>
           <nav class="prompt-rail" id="promptRail" aria-label="Your prompts in this conversation" hidden></nav>
         </div>

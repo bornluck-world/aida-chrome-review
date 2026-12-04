@@ -2519,6 +2519,39 @@ el('logZoomOut')?.addEventListener('click', () => setLogZoom(nextLogZoom(logZoom
 el('logZoomReset')?.addEventListener('click', () => setLogZoom(1));
 
 /*
+ * The rows above the conversation, hidden or shown (D573): the bar, the
+ * workspace tabs, the conversation and model rows and the chat tabs, so the
+ * conversation has the height. One flag on the root, which the CSS reads; on
+ * in Chat only, so another view never opens without its way back. Kept.
+ */
+const TOP_HIDDEN_KEY = 'aida.topHidden';
+let topHidden = (() => {
+  try { return localStorage.getItem(TOP_HIDDEN_KEY) === '1'; } catch { return false; }
+})();
+
+/** The root's flag and the button's way, from the choice and the view. */
+function paintTopHidden(view) {
+  const root = document.documentElement;
+  if (topHidden && view === 'chat') root.dataset.topHidden = '1';
+  else delete root.dataset.topHidden;
+  const button = el('logTopToggle');
+  if (!button) return;
+  const words = topHidden ? 'Show the top rows' : 'Hide the top rows';
+  button.textContent = topHidden ? '▼' : '▲';
+  button.title = words;
+  button.setAttribute('aria-label', words);
+  button.setAttribute('aria-pressed', String(topHidden));
+}
+
+function setTopHidden(on, view) {
+  topHidden = Boolean(on);
+  try { localStorage.setItem(TOP_HIDDEN_KEY, topHidden ? '1' : '0'); } catch { /* not kept */ }
+  paintTopHidden(view);
+}
+
+el('logTopToggle')?.addEventListener('click', () => setTopHidden(!topHidden, activeView));
+
+/*
  * Ctrl or ⌘ with the wheel — which is also what a trackpad pinch sends —
  * zooms the transcript rather than the whole panel. Summed to a threshold, or
  * one pinch would race from one end of the steps to the other.
@@ -21358,6 +21391,8 @@ async function setView(view) {
   if (WEB_PANEL && !WEB_PANEL_VIEWS.has(view)) view = 'chat';
   await flushSubModels();
   activeView = view;
+  // The top rows come back outside Chat, and go again on returning (D573).
+  paintTopHidden(view);
   el('relayPanel').hidden = view !== 'relay';
   el('flowPanel').hidden = view !== 'flow';
   el('chatPanel').hidden = view !== 'chat';

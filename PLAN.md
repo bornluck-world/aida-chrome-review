@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Hide the rows above the conversation — D573, 2026-12-04
+
+[D573](SUMMARIZE.md#d573): a ▲/▼ button at the top right of the
+conversation hides and shows the bar, the tabs and the conversation and
+model rows, in Chat only.
+
 ### The latest run's result under the status line — D572, 2026-12-04
 
 [D572](SUMMARIZE.md#d572): the running turn's status line folds, and under it
