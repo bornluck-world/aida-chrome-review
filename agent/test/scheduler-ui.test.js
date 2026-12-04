@@ -113,7 +113,7 @@ const LIFTED = [
   'effortOptionsFor', 'taskTuning', 'paintTaskTuning', 'taskTuningFields',
   'decideTask', 'taskSelect', 'taskOrderKey', 'readTaskOrder', 'writeTaskOrder', 'orderedTasks', 'numberTasks',
   'saveTaskOrderFromRows', 'placeTaskRow', 'startTaskDrag', 'moveTaskRow', 'taskRow',
-  'renderScheduler', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
+  'renderScheduler', 'foldSchedulerAbout', 'scheduleTaskSave', 'flushTaskRow', 'replaceTask', 'saveTaskRow',
   'sendTaskNow', 'copyTask', 'removeTask', 'autoTicks', 'renderAutoTicks', 'ticked', 'renderHeldNotes',
 ];
 
@@ -126,6 +126,8 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
   const document = makeDocument();
   const ids = {};
   for (const id of ['schedulerList', 'schedulerCount', 'schedulerAdd']) ids[id] = document.createElement(id === 'schedulerAdd' ? 'button' : 'div');
+  // The help's fold (D566), shut as the page has it.
+  ids.schedulerAbout = Object.assign(document.createElement('details'), { open: false });
   const sent = [];
   const timers = new Map();
   let nextTimer = 1;
@@ -177,6 +179,8 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
     let schedulerShells = { options: [{ id: 'bash', label: 'bash 5.2' }, { id: 'powershell', label: 'PowerShell 7' }], defaultId: 'bash' };
     let draftTask = null;
     let draftSaving = false;
+    let schedulerAboutFor = null;
+    let schedulerAboutHas = null;
     const taskTimers = new Map();
     ${LIFTED.map(source).join('\n')}
     ({
@@ -185,6 +189,8 @@ function tab({ tasks = [], limit = 20, replies = {}, storage = new Map(), provid
       set tasks(v) { schedulerTasks = v; },
       set limit(v) { schedulerLimit = v; },
       set draft(v) { draftTask = v; },
+      set session(v) { session = v; },
+      set loadedFor(v) { schedulerFor = v; },
       get draft() { return draftTask; },
     })`;
   const api = runInNewContext(script, context);
@@ -929,4 +935,70 @@ test('another model redraws the rung and cache length at its defaults, and sends
   await d.api.saveTaskRow(draft);
   const added = d.sent.find((m) => m.type === 'add').body;
   assert.equal(JSON.stringify([added.provider, added.model, added.effort, added.cacheTtl]), JSON.stringify(['claude', 'opus', 'low', undefined]));
+});
+
+test('the help is open while the conversation has no tasks and folded once it has; a hand on it is left alone in between (D566)', () => {
+  const t = tab({ tasks: [] });
+  const fold = t.ids.schedulerAbout;
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'no tasks: open');
+
+  // Add task: a draft is not a task, so it stays open over it.
+  t.api.draft = task({ id: null, text: '' });
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'still open while the first is written');
+  t.api.draft = null;
+
+  // The first saved: folded.
+  t.api.tasks = [task()];
+  t.api.renderScheduler();
+  assert.equal(fold.open, false, 'a task: folded');
+
+  // Opened by hand, it stays open through redraws, a second task included.
+  fold.open = true;
+  t.api.renderScheduler();
+  t.api.tasks = [task(), task({ id: 't-b-0002' })];
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'left as you set it');
+
+  // The last removed: open again; shut by hand, it stays shut while empty.
+  t.api.tasks = [];
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'none left: open');
+  fold.open = false;
+  t.api.renderScheduler();
+  assert.equal(fold.open, false);
+});
+
+test('another conversation decides the fold again, once its tasks are read, not before (D566)', () => {
+  const t = tab({ tasks: [task()] });
+  const fold = t.ids.schedulerAbout;
+  t.api.renderScheduler();
+  assert.equal(fold.open, false);
+  fold.open = true;
+
+  // Switched to an empty one: until its list is read, nothing is known.
+  t.api.session = { id: 'c-open-0002' };
+  t.api.tasks = [];
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'not shut, not decided, before the read');
+  t.api.loadedFor = 'c-open-0002';
+  fold.open = false;
+  t.api.renderScheduler();
+  assert.equal(fold.open, true, 'read, and empty: open');
+
+  // Back to the first, which has a task: folded again, though its answer never changed.
+  t.api.session = { id: 'c-open-0001' };
+  t.api.loadedFor = 'c-open-0001';
+  t.api.tasks = [task()];
+  t.api.renderScheduler();
+  assert.equal(fold.open, false, 'a conversation with tasks: folded');
+
+  // Opened by hand, then another that has tasks too: the same answer, a new conversation, folded.
+  fold.open = true;
+  t.api.session = { id: 'c-open-0003' };
+  t.api.loadedFor = 'c-open-0003';
+  t.api.tasks = [task({ id: 't-c-0003', sessionId: 'c-open-0003' })];
+  t.api.renderScheduler();
+  assert.equal(fold.open, false, 'decided for this conversation, not carried over');
 });

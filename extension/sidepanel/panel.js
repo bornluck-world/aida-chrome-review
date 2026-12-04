@@ -15012,6 +15012,13 @@ let schedulerShells = { options: [], defaultId: null };
  */
 let draftTask = null;
 let draftSaving = false;
+/**
+ * What the help's fold was last set for (D566): the conversation, and whether
+ * it had tasks. Set again only when either changes, so a fold opened or shut
+ * by hand stays as it is through the redraws in between.
+ */
+let schedulerAboutFor = null;
+let schedulerAboutHas = null;
 /** The pending save per row, 500 ms after its last keystroke. */
 const taskTimers = new Map();
 
@@ -15676,11 +15683,28 @@ function renderScheduler() {
 
   const count = tasks.length;
   el('schedulerCount').textContent = count ? `${count} task${count === 1 ? '' : 's'}` : 'None yet';
+  // Only once this conversation's tasks are read: before, "none" is not known.
+  if (schedulerFor === session?.id) foldSchedulerAbout(session.id, count > 0);
   const add = el('schedulerAdd');
   if (add) {
     add.disabled = !session || Boolean(draftTask) || count >= schedulerLimit;
     add.title = count >= schedulerLimit ? `At most ${schedulerLimit} tasks in a conversation` : '';
   }
+}
+
+/**
+ * The help open while a conversation has no tasks, and folded once it has
+ * some (D566): it is what you need to write the first, and in the way of
+ * the list after. Decided when the conversation or the answer changes — the
+ * first task saved, the last removed — and left to you in between. A task
+ * still being written (the draft) is not one: the help stays open over it.
+ */
+function foldSchedulerAbout(id, has) {
+  const fold = el('schedulerAbout');
+  if (!fold || (id === schedulerAboutFor && has === schedulerAboutHas)) return;
+  schedulerAboutFor = id;
+  schedulerAboutHas = has;
+  fold.open = !has;
 }
 
 function scheduleTaskSave(row) {

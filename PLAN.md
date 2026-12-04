@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Scheduler's help: open with no tasks — D566, 2026-12-04
+
+[D566](SUMMARIZE.md#d566): the Scheduler's help is open while the
+conversation has no tasks and folded once it has, and left as you set it in
+between.
+
 ### The Scheduler's help folds — D565, 2026-12-04
 
 [D565](SUMMARIZE.md#d565): the Scheduler's help and cron diagram are under

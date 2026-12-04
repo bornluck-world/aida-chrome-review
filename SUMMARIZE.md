@@ -562,6 +562,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D563](#d563) | A compaction shows in the chat while it runs: a card at the foot with the model, the part, the reasoning (or agy's token count), its steps and the summary as it is written, on every device with the conversation open; sent by the agent as `compact_progress` snapshots and on the sync answer; nothing saved | 2026-12-04 |
 | [D564](#d564) | Scrolling up to the top of a conversation no longer throws the view down when earlier turns load: the line being read is put back where it was on screen, instead of adding the height drawn on top of Chrome's own scroll anchoring | 2026-12-04 |
 | [D565](#d565) | The Scheduler's help (what tasks are, and the cron diagram) is a fold, shut until opened, under "How tasks work · cron" | 2026-12-04 |
+| [D566](#d566) | The Scheduler's help is open while the conversation has no tasks and folded once it has; decided when the conversation or that answer changes, and left as you set it in between | 2026-12-04 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -30620,3 +30621,28 @@ once to learn the form and was taller than a short task list.
 `scheduler-ui.test.js` 41 passing (a test that it is a fold, shut, with the
 text and diagram inside and the task list outside). Mutant killed: `open`
 on it.
+
+## D566
+
+**The Scheduler's help opens when there are no tasks.** 2026-12-04.
+
+Asked for: with tasks, the help (D565) folded; without, open.
+
+- `foldSchedulerAbout(id, has)` in `renderScheduler`: open when the
+  conversation has no saved task, folded when it has one or more. A task
+  still being written after Add task (the draft) does not count, so the
+  help stays open over the first one.
+- **Decided only when something changes**: another conversation (once its
+  tasks are read — before that, "none" is not known and the fold is left
+  alone), or the answer itself (the first task saved folds it, the last
+  removed opens it). The list redraws on every poll, change and fire; in
+  between, a fold opened or shut by hand stays as it is.
+- The page still starts shut (D565); the first read of an empty list opens
+  it.
+
+`scheduler-ui.test.js` 43 passing (empty open, the draft, the first task,
+a hand on it through redraws, the last removed, another conversation before
+and after its read, and two conversations that both have tasks). 5 mutants
+killed: the guard dropped, the guard on the answer alone (caught only by
+the two-conversations-with-tasks case, added for it), deciding before the
+read, the draft counted, the fold inverted.
