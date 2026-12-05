@@ -581,6 +581,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D582](#d582) | The viewer's bottom bar: its label switches **Remote clipboard** (Copy + new **Paste**: onto the remote clipboard, then Ctrl+V in the app) and **Input Sender** (**Send** / Ctrl+Enter writes the text at the app's cursor with `Input.insertText`, no clipboard); the mode is remembered | 2026-12-06 |
 | [D584](#d584) | A next task waits for the first task's work: the agent tasks its turn queued (and what their answer turns queue) answered, failed or cancelled and their answers taken in; the next row says "waiting for 2 agents". A run the agent's restart cut counts as failed: its next is queued, held for Resume. Stop still ends the chain | 2026-12-06 |
 | [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
+| [D586](#d586) | `docs/web-mirror.md` removed: the planned `/web-mirror` (A's tab mirrored to B as DOM over CDP, B's input replayed on A) was never built, and the Electron viewer (D503, D506) does the job | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31309,3 +31310,16 @@ Codex stub): the name row is name | arrow; Settings showed the stored
 `prompt_cache_key`, Renew changed it on screen and on the record, and
 Overview began `conversation: c-…`, `cache id: prompt_cache_key <the new
 key>`, `model: gpt-5.5`.
+
+## D586
+
+**`docs/web-mirror.md` removed.** 2026-12-06.
+
+Asked: "web-mirror.md now can removed due to replace by electron". The file
+held the design, Q&A and implementation prompt for `/web-mirror`: PC A's tab
+read over CDP and mirrored as DOM to PC B, B's input replayed on A as CDP
+`Input.*` events. None of it was built. The Electron viewer
+(`/electron/<port>`, [D503](#d503), [D506](#d506)) covers the same need —
+seeing and driving A's windows from B — so the plan is dropped. Nothing else
+in the repo linked to the file. It stays in git history (43f412f) if it is
+ever wanted again.

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### web-mirror plan dropped — D586, 2026-12-06
+
+[D586](SUMMARIZE.md#d586): `docs/web-mirror.md` is removed; the Electron
+viewer replaces the planned `/web-mirror`.
+
 ### Renew in Settings → Cache; ids in Overview — D585, 2026-12-06
 
 [D585](SUMMARIZE.md#d585): Settings → Cache shows the id the conversation's
