@@ -131,7 +131,7 @@ test('GET and PUT /electron/<port>/clipboard: the session and its token on both,
   const html = await (await agent.fetch(`/electron/${app.port}/inspect/PAGE1`, { headers: { ...REMOTE, cookie } })).text();
   const { csrf } = JSON.parse(/<script type="application\/json" id="boot">([\s\S]*?)<\/script>/.exec(html)[1]);
   for (const id of ['clip', 'clipState', 'clipCopy']) assert.ok(html.includes(`id="${id}"`), id);
-  assert.match(html, /<footer class="bar clipbar">[\s\S]*Remote clipboard/, 'at the bottom of the viewer');
+  assert.match(html, /<footer class="bar clipbar" id="clipbar" data-mode="clipboard">[\s\S]*Remote clipboard[\s\S]*Input Sender/, 'at the bottom of the viewer, with its Input Sender (D582)');
 
   let held = 'copied on the PC 你好';
   const asked = [];
@@ -196,4 +196,44 @@ test('the viewer\'s bar: your edit wins over a reading, is sent on blur, and Ctr
   assert.ok(!/innerHTML/.test(part));
   assert.match(src, /setInterval\(readClip, CLIP_POLL_MS\);/);
   assert.match(src, /const CLIP_POLL_MS = 3_000;/);
+});
+
+/* ---------- Remote clipboard / Input Sender (D582) ---------- */
+
+test('the bar\'s label switches Remote clipboard and Input Sender; each mode shows its own box and buttons', () => {
+  const route = readFileSync(new URL('../src/routes/electron.js', import.meta.url), 'utf8');
+  const footer = route.slice(route.indexOf('<footer class="bar clipbar"'), route.indexOf('</footer>'));
+  assert.match(footer, /<footer class="bar clipbar" id="clipbar" data-mode="clipboard">/, 'Remote clipboard until switched');
+  assert.match(footer, /<button class="tool clip-mode" id="clipMode" type="button"[^>]*><span class="icon">⇄<\/span><span class="label">Remote clipboard<\/span><\/button>/);
+  for (const id of ['clip', 'clipState', 'clipCopy', 'clipPaste']) assert.match(footer, new RegExp(`class="[^"]*clip-only[^"]*" id="${id}"`), `${id}: the clipboard's`);
+  for (const id of ['sendBox', 'sendState', 'sendGo']) assert.match(footer, new RegExp(`class="[^"]*input-only[^"]*" id="${id}"`), `${id}: the sender's`);
+  assert.match(footer, /<span class="label">Paste<\/span>/);
+  assert.match(footer, /<span class="label">Send<\/span>/);
+  assert.match(route, /\.clipbar\[data-mode="input"\] \.clip-only, \.clipbar\[data-mode="clipboard"\] \.input-only \{ display: none; \}/);
+  // Narrow, the mode button keeps its icon, so the switch is always there.
+  assert.match(route, /@media \(max-width: 560px\) \{[^}]*\.tool \.label \{ display: none; \}[\s\S]*?\.clip-state, \.send-state \{ display: none; \}/);
+});
+
+test('Input Sender: Send writes the text at the app\'s cursor with Input.insertText, never the clipboard; Ctrl+Enter sends; the mode is remembered', () => {
+  const src = readFileSync(new URL('../src/electron/viewer/viewer.js', import.meta.url), 'utf8');
+  const part = src.slice(src.indexOf('/* ---------- the Input Sender'), src.indexOf('/* ---------- start'));
+  assert.match(part, /await link\.call\('Input\.insertText', \{ text \}\)/);
+  assert.doesNotMatch(part, /clipCall|navigator\.clipboard|execCommand/, 'no clipboard, on either PC');
+  assert.match(part, /if \(event\.key !== 'Enter' \|\| !\(event\.ctrlKey \|\| event\.metaKey\) \|\| event\.isComposing\) return;/, 'Enter alone is a new line; never mid-composition');
+  assert.match(part, /if \(new TextEncoder\(\)\.encode\(text\)\.length > SEND_MAX_BYTES\) \{ sendSay\('Over 1 MB: not sent', 'bad'\); return; \}/);
+  assert.match(part, /sendBox\.value = sendBox\.value === text \? '' : sendBox\.value;/, 'emptied once sent, unless typed into meanwhile');
+  assert.match(part, /if \(!link\) \{ sendSay\('The window is not connected', 'bad'\); return; \}/);
+  assert.match(part, /view\.bar = view\.bar === 'input' \? 'clipboard' : 'input';\n\s+remember\(\);/);
+  assert.match(part, /if \(view\.bar === 'clipboard'\) sendClip\(\);/, 'an edit not yet sent goes before the switch');
+  assert.match(src, /bar: kept\.bar === 'input' \? 'input' : 'clipboard',/);
+  assert.match(src, /async function readClip\(\{ fresh = false, evenFocused = false \} = \{\}\) \{\n\s+\/\/ [^\n]+\n\s+if \(view\.bar !== 'clipboard'\) return;/, 'not read while hidden');
+});
+
+test('Paste: the box\'s text set on the remote clipboard first, then Ctrl+V (Cmd+V on a Mac) pressed in the app', () => {
+  const src = readFileSync(new URL('../src/electron/viewer/viewer.js', import.meta.url), 'utf8');
+  const part = src.slice(src.indexOf('async function pressPaste'), src.indexOf('/**\n   * Keys in the app\'s frame'));
+  assert.match(part, /link\.mac = \/\^Mac\/i\.test/);
+  assert.match(part, /const modifiers = link\.mac \? 4 : 2;/);
+  assert.match(part, /await sendClip\(\);\n\s+if \(bridge\.dirty\) return;[^\n]*\n\s+const failed = await pressPaste\(link\);/, 'pressed only once the text is there');
+  assert.match(part, /clipSay\(failed \? `Not pasted: \$\{failed\}` : '✓ Pasted in the app'/);
 });

@@ -578,6 +578,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D579](#d579) | A memory line you save is **by user**, its words changed or not, short-term and long-term (was "by model, edited by you", short-term, new words only); every line but a first says who it is by; Compact never folds one of yours | 2026-12-06 |
 | [D580](#d580) | The live socket asks the agent's `/health` before every handshake, so an agent stopped or restarting no longer fills `chrome://extensions` → Errors with "WebSocket connection … failed: ERR_CONNECTION_REFUSED", one per retry; same backoff and cooldown | 2026-12-06 |
 | [D581](#d581) | Manage → Memory: **Short-term \| Long-term**, Short-term first and open by default (was Long-term first) | 2026-12-06 |
+| [D582](#d582) | The viewer's bottom bar: its label switches **Remote clipboard** (Copy + new **Paste**: onto the remote clipboard, then Ctrl+V in the app) and **Input Sender** (**Send** / Ctrl+Enter writes the text at the app's cursor with `Input.insertText`, no clipboard); the mode is remembered | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31165,3 +31166,48 @@ Short-term opening first, Long-term's view on a click with By chat | All
 hidden), with `manage-ui.test.js`: 78 passing. The real panel on a
 throwaway agent: Manage → Memory opened on "Short-term memory" with
 `Short-term* | Long-term` and By chat | All; Long-term on a click.
+
+## D582
+
+**Remote clipboard / Input Sender in the viewer's bottom bar.** 2026-12-06.
+
+Asked: "Remote clipboard/Input Sender (when click switch mode); Remote
+clipboard [Copy] which already exists + [Paste]; Input Sender [Send]".
+
+- **The label is a switch**: `⇄ Remote clipboard` ↔ `⇄ Input Sender`
+  (`#clipMode`). The footer's `data-mode` shows one mode's box and buttons
+  (`.clip-only`, `.input-only`). Kept with the viewer's other choices in
+  `aida-electron-view` (`bar`). Narrow, the button keeps its icon, so the
+  switch is always there. Leaving Remote clipboard sends an edit not yet
+  sent, as a blur does; coming back reads the clipboard fresh. The
+  clipboard is not read while Input Sender is shown.
+- **Remote clipboard**: as D555, with **Paste** after **Copy**: the box's
+  text is set on the remote clipboard if it is not there yet, then Ctrl+V
+  is pressed in the app through the viewer's own connection to the window,
+  so it lands where the app's cursor is. Cmd+V on a Mac (`navigator.platform`
+  asked of the window once per connection). Nothing in the box, no
+  connection, or a clipboard that is not supported: said, nothing pressed.
+- **Input Sender**: a box of its own (`#sendBox`), apart from both
+  clipboards. Typed on this PC, so any language and its input method work.
+  **Send** (or Ctrl+Enter, never mid-composition; Enter alone is a new
+  line) writes the text where the app's cursor is with `Input.insertText`,
+  as if typed. The box empties once sent (unless typed into meanwhile) and
+  says "✓ Sent N characters"; at most 1 MB, as the clipboard.
+- Paste over the other meaning (this PC's clipboard into the box): over
+  plain http the browser refuses reading it, and Ctrl+V in the box already
+  does it.
+
+Checked:
+- `electron-clipboard.test.js` (21 passing across the viewer files): the
+  markup of both modes; Send by `Input.insertText` and no clipboard;
+  Ctrl+Enter and composition; the 1 MB limit; the mode remembered; Paste
+  pressing only once the text is there, with Cmd on a Mac.
+- End to end: a throwaway agent, a windowed throwaway Chrome as the app on
+  an added port, a headless Chrome as the other PC on the viewer, with real
+  clicks. The label switched modes and showed each one's box and buttons;
+  Send wrote "中文 ไทย 한국어" at the app's cursor ("A:" before it), emptied
+  the box, and left the clipboard as it was; Ctrl+Enter sent two lines;
+  Input Sender was still chosen after a reload. This PC's clipboard held no
+  text, so it was never written: Paste was checked against an in-memory
+  clipboard given to the agent, which it set to the box's text before the
+  app's field got Ctrl+V. (D555 showed a Ctrl+V sent this way pastes.)

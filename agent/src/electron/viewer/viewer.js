@@ -47,10 +47,11 @@
   const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* the view still works, unremembered */ } };
   const readJson = (key) => { try { return JSON.parse(read(key) ?? 'null'); } catch { return null; } };
 
-  /** Remembered per browser: DevTools open, and the size last typed. Never applied by itself. */
+  /** Remembered per browser: DevTools open, the size last typed, and the bottom bar's mode (D582). Never applied by itself. */
   const kept = readJson(MINE) ?? {};
   const view = {
     devtools: kept.devtools === true,
+    bar: kept.bar === 'input' ? 'input' : 'clipboard',
     width: sizeOf(kept.width, 'width') ?? SIZE.width,
     height: sizeOf(kept.height, 'height') ?? SIZE.height,
   };
@@ -445,6 +446,7 @@
   const clipBox = $('clip');
   const clipState = $('clipState');
   const clipCopy = $('clipCopy');
+  const clipPaste = $('clipPaste');
   const bridge = { dirty: false, sending: null, timer: null, off: false };
 
   function clipSay(text, tone = '') {
@@ -482,6 +484,8 @@
   }
 
   async function readClip({ fresh = false, evenFocused = false } = {}) {
+    // Not read while the bar is the Input Sender (D582): nothing shows it.
+    if (view.bar !== 'clipboard') return;
     if (bridge.off || document.hidden || bridge.dirty) return;
     if (!evenFocused && document.activeElement === clipBox) return;
     const got = await clipCall('GET', null, fresh ? '?fresh=1' : '');
@@ -548,6 +552,39 @@
   });
 
   /**
+   * Ctrl+V pressed in the app, as DevTools sends it: Cmd+V on a Mac (D582).
+   * Which one is asked of the window once per connection.
+   */
+  async function pressPaste(link) {
+    if (link.mac === undefined) {
+      const reply = await link.call('Runtime.evaluate', { expression: 'navigator.platform', returnByValue: true });
+      link.mac = /^Mac/i.test(String(reply.result?.result?.value ?? ''));
+    }
+    const modifiers = link.mac ? 4 : 2;
+    for (const type of ['keyDown', 'keyUp']) {
+      const reply = await link.call('Input.dispatchKeyEvent', { type, modifiers, key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, nativeVirtualKeyCode: 86 });
+      if (reply.error) return reply.error.message ?? 'no answer';
+    }
+    return null;
+  }
+
+  /**
+   * Paste (D582): the box's text in the app, where its cursor is, in one
+   * click — set on the remote clipboard if it is not there yet, then Ctrl+V
+   * pressed in the app.
+   */
+  clipPaste.addEventListener('click', async () => {
+    if (bridge.off) { clipSay('Not supported on that PC', 'bad'); return; }
+    if (!clipBox.value) { clipSay('Nothing to paste'); return; }
+    const link = control();
+    if (!link) { clipSay('The window is not connected', 'bad'); return; }
+    await sendClip();
+    if (bridge.dirty) return; // not set there: sendClip said why
+    const failed = await pressPaste(link);
+    clipSay(failed ? `Not pasted: ${failed}` : '✓ Pasted in the app', failed ? 'bad' : 'good');
+  });
+
+  /**
    * Keys in the app's frame (DevTools, same origin): after Ctrl+C or Ctrl+X
    * the remote clipboard is read again, twice, as the app may set it late.
    * A Ctrl+V while the box's text is still on its way is held, and sent once
@@ -576,6 +613,78 @@
   frame.addEventListener('load', () => {
     try { frame.contentWindow.addEventListener('keydown', onFrameKey, true); } catch { /* not this origin: DevTools' keys alone */ }
   });
+
+  /* ---------- the Input Sender, the bar's other mode (D582) ---------- */
+  /*
+   * A box of its own, apart from the clipboard: typed on this PC, so any
+   * language and its input method work, and Send writes the text where the
+   * app's cursor is (`Input.insertText`), as if typed there. Neither PC's
+   * clipboard is read or set. Enter is a new line; Ctrl+Enter sends.
+   */
+  const SEND_MAX_BYTES = 1024 * 1024;
+  const sendBox = $('sendBox');
+  const sendState = $('sendState');
+  const sendGo = $('sendGo');
+  const clipMode = $('clipMode');
+  const clipBar = $('clipbar');
+  let sending = false;
+
+  function sendSay(text, tone = '') {
+    sendState.textContent = text;
+    sendState.title = text;
+    sendState.dataset.tone = tone;
+  }
+
+  async function sendText() {
+    if (sending) return;
+    const text = sendBox.value;
+    if (!text) { sendSay('Nothing to send'); return; }
+    if (new TextEncoder().encode(text).length > SEND_MAX_BYTES) { sendSay('Over 1 MB: not sent', 'bad'); return; }
+    const link = control();
+    if (!link) { sendSay('The window is not connected', 'bad'); return; }
+    sending = true;
+    sendGo.disabled = true;
+    sendSay('Sending…');
+    try {
+      const reply = await link.call('Input.insertText', { text });
+      if (reply.error) { sendSay(`Not sent: ${reply.error.message ?? 'no answer'}`, 'bad'); return; }
+      // Typed into meanwhile: what was added after stays.
+      sendBox.value = sendBox.value === text ? '' : sendBox.value;
+      sendSay(`✓ Sent ${text.length.toLocaleString('en-US')} character${text.length === 1 ? '' : 's'}`, 'good');
+    } finally {
+      sending = false;
+      sendGo.disabled = false;
+    }
+  }
+
+  sendGo.addEventListener('click', sendText);
+  sendBox.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.isComposing) return;
+    event.preventDefault();
+    sendText();
+  });
+  sendBox.addEventListener('input', () => { if (sendState.dataset.tone) sendSay(''); });
+
+  /** Remote clipboard or Input Sender: the label switches, and the choice is remembered. */
+  function showBar() {
+    const input = view.bar === 'input';
+    clipBar.dataset.mode = view.bar;
+    clipMode.querySelector('.label').textContent = input ? 'Input Sender' : 'Remote clipboard';
+    clipMode.title = input
+      ? 'Input Sender: type here, and Send writes it where the app\'s cursor is, without the clipboard. Click for Remote clipboard.'
+      : 'Remote clipboard: the clipboard of the PC the app runs on. Click for Input Sender.';
+    clipMode.setAttribute('aria-pressed', String(input));
+  }
+  clipMode.addEventListener('click', () => {
+    // Leaving the clipboard: an edit not yet sent goes now, as on a blur.
+    if (view.bar === 'clipboard') sendClip();
+    view.bar = view.bar === 'input' ? 'clipboard' : 'input';
+    remember();
+    showBar();
+    if (view.bar === 'input') sendBox.focus();
+    else readClip({ fresh: true });
+  });
+  showBar();
 
   /* ---------- start: the boxes filled, nothing applied ---------- */
   boxes.width.value = String(view.width);

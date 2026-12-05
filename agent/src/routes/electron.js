@@ -97,17 +97,19 @@ const VIEWER_STYLE = `
   .note { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); margin: 0; padding: 6px 12px; border-radius: 6px; background: rgba(16,16,16,.9); color: #fff; font-size: 12px; z-index: 2; max-width: calc(100% - 32px); }
   /* D555: the remote PC's clipboard, at the bottom */
   .clipbar { border-bottom: 0; border-top: 1px solid var(--line); flex-wrap: nowrap; align-items: center; }
-  .clipbar label { flex: none; color: var(--muted); white-space: nowrap; }
+  .clipbar .clip-mode { flex: none; }
+  .clipbar .clip-mode .label { white-space: nowrap; }
+  .clipbar[data-mode="input"] .clip-only, .clipbar[data-mode="clipboard"] .input-only { display: none; }
   .clipbar textarea { flex: 1 1 auto; min-width: 0; height: 44px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--stage); color: var(--fg); font: 12px/1.45 ui-monospace, Consolas, monospace; resize: none; }
   .clipbar textarea:disabled { opacity: .55; }
-  .clip-state { flex: none; max-width: 30%; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .clip-state[data-tone="good"] { color: var(--good); }
-  .clip-state[data-tone="bad"] { color: var(--bad); }
+  .clip-state, .send-state { flex: none; max-width: 30%; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .clip-state[data-tone="good"], .send-state[data-tone="good"] { color: var(--good); }
+  .clip-state[data-tone="bad"], .send-state[data-tone="bad"] { color: var(--bad); }
   #balloon { position: fixed; pointer-events: none; z-index: 20; --balloon-font-size: 12px; --balloon-border-radius: 6px; }
   @media (max-width: 560px) {
     .tool .label { display: none; }
     .tools { margin-left: 0; }
-    .clipbar label, .clip-state { display: none; }
+    .clip-state, .send-state { display: none; }
   }
 `;
 
@@ -139,12 +141,18 @@ function viewerPage(res, { port, id, app, page: frontPage, pages, csrf }) {
 </header>
 <div class="stage" id="stage"><iframe id="frame" title="DevTools"></iframe><p class="note" id="note" role="status" hidden></p>
   <div class="away" id="away" hidden><strong>The window is minimized or covered</strong><span>No live picture while it is. Press <em>Inactive</em> to bring it back.</span></div></div>
-<footer class="bar clipbar">
-  <label for="clip" title="The clipboard of the PC the app runs on">Remote clipboard</label>
-  <textarea id="clip" rows="2" spellcheck="false" autocomplete="off" placeholder="Reading the remote clipboard…" aria-describedby="clipState"
-    title="Text copied in the app shows here. Type or paste here, and Ctrl+V in the app pastes it."></textarea>
-  <span class="clip-state" id="clipState" role="status"></span>
-  <button class="tool" id="clipCopy" type="button" title="Copy this text to this PC's clipboard"><span class="icon">⧉</span><span class="label">Copy</span></button>
+<footer class="bar clipbar" id="clipbar" data-mode="clipboard">
+  <button class="tool clip-mode" id="clipMode" type="button" title="Remote clipboard: the clipboard of the PC the app runs on. Click for Input Sender."><span class="icon">⇄</span><span class="label">Remote clipboard</span></button>
+  <textarea class="clip-only" id="clip" rows="2" spellcheck="false" autocomplete="off" placeholder="Reading the remote clipboard…" aria-label="Remote clipboard" aria-describedby="clipState"
+    title="Text copied in the app shows here. Type or paste here, and Ctrl+V in the app, or Paste, pastes it."></textarea>
+  <textarea class="input-only" id="sendBox" rows="2" spellcheck="false" autocomplete="off" aria-label="Input Sender" aria-describedby="sendState"
+    placeholder="Type or paste here, in any language. Send (Ctrl+Enter) writes it where the app's cursor is."
+    title="Not the clipboard: Send writes this text where the app's cursor is, as if typed there."></textarea>
+  <span class="clip-state clip-only" id="clipState" role="status"></span>
+  <span class="send-state input-only" id="sendState" role="status"></span>
+  <button class="tool clip-only" id="clipCopy" type="button" title="Copy this text to this PC's clipboard"><span class="icon">⧉</span><span class="label">Copy</span></button>
+  <button class="tool clip-only" id="clipPaste" type="button" title="Paste this text in the app, where its cursor is: put on the remote clipboard, then Ctrl+V there"><span class="icon">↧</span><span class="label">Paste</span></button>
+  <button class="tool input-only" id="sendGo" type="button" title="Write this text where the app's cursor is (Ctrl+Enter). The clipboard is not used."><span class="icon">➤</span><span class="label">Send</span></button>
 </footer>
 <span id="balloon" aria-hidden="true" data-balloon-pos="down" data-balloon-break data-balloon-length="xlarge"></span>
 <script type="application/json" id="boot">${boot}</script>

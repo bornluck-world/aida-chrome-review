@@ -32,6 +32,10 @@ Difficulty, on each point:
 
 - **easy** · Try D370 on a real headed Chrome, which a headless one cannot show: a tab left in the background long enough to be frozen, and Chrome behind another app on macOS and Windows. Check that `cdp.mjs eval` and a relay poll go through without anyone clicking on Chrome, and that a tab already showing is not raised. On Windows, check whether the raised window comes to the front or only flashes in the taskbar — D370
 
+## test(electron)
+
+- **easy** · Try D582's **Paste** with text on the app PC's clipboard: the probe could not, as this PC's clipboard held no text (a picture or files cannot be put back, so it is never written). In the viewer, type into Remote clipboard, click into a field in the app, press **Paste**: the text lands at the cursor. On a Mac app, check it is Cmd+V — D582
+
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414

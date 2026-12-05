@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Remote clipboard / Input Sender — D582, 2026-12-06
+
+[D582](SUMMARIZE.md#d582): the viewer's bottom bar switches between Remote
+clipboard (Copy, Paste) and Input Sender (Send, by `Input.insertText`).
+
 ### Short-term first in Manage → Memory — D581, 2026-12-06
 
 [D581](SUMMARIZE.md#d581): Manage → Memory reads Short-term | Long-term and
