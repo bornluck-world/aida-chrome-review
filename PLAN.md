@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Planned, not started: conversations past 32 compactions — D583
+
+[docs/conversation-jsonl.md](docs/conversation-jsonl.md): at 33 or more
+transcript compactions, the messages of all but the newest 16 move from
+`.aida/sessions/<c-id>.json` to `.aida/conversation/<c-id>.jsonl`; every
+record stays, marked `moved`. Waiting for the go.
+
 ### web-mirror plan dropped — D586, 2026-12-06
 
 [D586](SUMMARIZE.md#d586): `docs/web-mirror.md` is removed; the Electron
