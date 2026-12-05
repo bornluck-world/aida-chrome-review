@@ -140,7 +140,7 @@ test('`agents` reads only those; shared memory shows where it differs; a turn of
   // A turn of its own running: busy.
   agent.ctx.turns.list = () => [{ sessionId: c.id, state: 'running' }];
   const [, notes] = agentReads(agent.ctx, s.get(a.id));
-  assert.equal(notes.state, 'busy: running a turn of its own');
+  assert.equal(notes.state, 'busy: running a turn of its own; asking now waits in its queue');
 });
 
 test('a long instruction and memory come back whole, uncut (D447)', async (t) => {

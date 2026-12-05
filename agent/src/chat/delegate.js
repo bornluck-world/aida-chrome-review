@@ -216,8 +216,8 @@ export function agentTool(ctx, session, { delegated = false, provider = null } =
       + 'Each is a separate conversation with its own model, instructions, tools and history: '
       + 'it does the task in its own context, which this conversation never sees, and returns '
       + 'only its final answer. Use one when the task fits it, or when the user asks for it by name. '
-      + 'One running a turn of its own answers "busy" at once; one being compacted, or working on another '
-      + 'conversation\'s task, is waited for in its queue (D528). '
+      + 'One running a turn of its own, being compacted, or working on another conversation\'s task is '
+      + 'waited for in its queue, shown in this conversation\'s Queue (D528, D577). '
       + 'Set `queue` to true when you do not need the answer to go on: the task joins that agent\'s queue, '
       + 'this call returns at once, and the answer comes back to this conversation later as a message of '
       + 'its own, with a turn to handle it. Queue several to have them work while you do. '
@@ -299,7 +299,7 @@ function agentState(ctx, session, id) {
   if (held) return `busy: working as an agent for "${workingFor(ctx, id)?.title ?? 'another conversation'}"`;
   // A summary is nobody's (D458): asking now waits for it, which takes seconds.
   if (state.summaries.has(id)) return 'free once its summary is written; asking now waits for it';
-  if (isClaimed(ctx, id) || !isFree(ctx, id)) return 'busy: running a turn of its own';
+  if (isClaimed(ctx, id) || !isFree(ctx, id)) return 'busy: running a turn of its own; asking now waits in its queue';
   return 'free';
 }
 
@@ -845,13 +845,15 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
 
   // A waiting call into a child with a queue joins the end of it (D459), and
   // goes when its place comes up and the child is free. So does one into a
-  // child being compacted, or working on another conversation's task (D528):
-  // it waits its turn instead of being refused `busy`. The child's own
-  // summary after a task is waited for below, as before (D458).
+  // child being compacted, or working on another conversation's task (D528),
+  // or running a turn of its own (D577; was `busy` at once): it waits its
+  // turn instead of being refused, a row in the asker's Queue. The child's
+  // own summary after a task is waited for below, as before (D458).
   const holder = state.holds.get(child.id);
   const otherTask = Boolean(holder && holder.parent !== me);
   const compacting = ctx.compactions?.busy?.(child.id) === true && !state.summaries.has(child.id);
-  if (!fromQueue && ctx.agentQueue && (ctx.agentQueue.hasWork(child.id) || compacting || otherTask)) {
+  const ownTurn = !holder && !compacting && !state.summaries.has(child.id) && !isFree(ctx, child.id);
+  if (!fromQueue && ctx.agentQueue && (ctx.agentQueue.hasWork(child.id) || compacting || otherTask || ownTurn)) {
     // Waiting where the wait leads back here would never end (D528).
     if (waitsInCircle(state, me, child.id)) {
       return finish({ status: 'busy', agent: who.name, detail: `${who.name} is waiting on this conversation; waiting for it would never end. Do it another way, or ask again once this turn is over.` });
@@ -863,7 +865,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       agent: { ...who },
       phase: 'in_queue',
       position: ticket.position,
-      ...(compacting ? { reason: 'compacting' } : otherTask ? { reason: 'task', for: holder.parentTitle ?? null } : {}),
+      ...(compacting ? { reason: 'compacting' } : otherTask ? { reason: 'task', for: holder.parentTitle ?? null } : ownTurn ? { reason: 'turn' } : {}),
     });
     waitOn(state, me, callId, child.id);
     try {

@@ -573,6 +573,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D574](#d574) | The live result line (D572) and the compaction box's reasoning, steps and summary (D563, D571) follow their end only while you are at it, behind the house auto-scroll guard; the agent call lines go back to `setAgentLine` with the result read from the card. Three panel tests that broke since D563 pass again | 2026-12-04 |
 | [D575](#d575) | `sessions.test.js` "none of it reaches a provider" passes again: its compaction check follows compaction to the agent (D489) — the panel asks by id and sends no lines, and the agent summarises the live portion with reasoning | 2026-12-04 |
 | [D576](#d576) | The result under a running turn's status line is open while a command or agent call runs and folded when none does (it opens as one starts or waits for approval, folds as it ends with its result kept, and your fold lasts until the next starts); opened, it shows the end; a bar down its left. D572's kept fold (`aida.workingOpen`) is gone | 2026-12-04 |
+| [D577](#d577) | An `ask_agent` call into an agent running a turn of its own waits in its queue instead of answering `busy`, and every waiting call is a row in the asker's Queue (`Queue (n)` beside Compact): its place, then "answering this turn", gone once answered; no Cancel, Stop ends it | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31001,3 +31002,54 @@ as a compaction, D571).
 `working-result.test.js` 12 passing (5 new: folded at first, open and fold
 by a command, your fold kept until the next, the end on opening, the bar);
 all 106 panel test files with no failure. 7 mutants killed.
+
+## D577
+
+**A call to a busy agent waits, and shows in Queue.** 2026-12-06.
+
+Asked: "seems queue is missing", then "Sent hi to #a1; not showing queue
+(n)", "#a1 is running a command", "suppose show queue".
+
+What happened: the model passed "hi" to #a1 with an ordinary `ask_agent`.
+#a1 was running a turn of its own, and such an agent answered `busy` at once
+(D528 kept that), so nothing was queued and `Queue (n)` had nothing to
+count. A call that did wait (an agent compacting, or working on another
+conversation's task) was left out of the asker's Queue on purpose: the view
+skipped `blocking` entries.
+
+- **delegate.js**: an agent running a turn of its own (`!isFree`, not held,
+  not compacting, not writing its summary) is one more reason to join its
+  line (`joinBlocking`), as compacting and another conversation's task are.
+  The card: "In #a1's queue · 1st · waiting for ‹agent› to finish its turn"
+  (`in_queue`, `reason: 'turn'`). The queue's pump lets it in once the agent
+  is free, as before. The tool's description and `list_agents`' status say
+  it waits.
+- **A circle can now form**, since a turn of the agent's own may call
+  `ask_agent` (a task's turn may not): A waits on #a1's turn while #a1's
+  turn asks A. `waitsInCircle` already sees it, as both calls note their
+  waits, and the second is answered `busy`.
+- **agent-queue.js `view`**: a waiting call is a row in its asker's `tasks`,
+  `call: true`, with its place while waiting, `running` once let in, and
+  gone when the call ends. Still never saved, never cancelled by Cancel
+  (Stop ends it), and not counted on the agent's badge.
+- **The panel**: such a row is `kind: 'call'`, so `Queue (n)` counts it. The
+  row reads `#aq · #a1 · hi · waiting · 1st for #a1`, then `answering this
+  turn`; its balloon adds "Stop ends it"; no Cancel on it, and no Cancel
+  all for it alone. The heading counts "1 agent call".
+- An ordinary call into a free agent is not listed: it does not wait, and
+  the status line under the turn shows it running (D572).
+
+Checked:
+- `ask-agent.test.js`: a call into an agent running its own turn is not
+  asked while the turn runs, is a `call` row (place 1) in the view and on
+  `/sessions/:id/queue`, says `reason: 'turn'`, then is asked and answers
+  `done`, its row gone; the compacting case is its own test now; two
+  callers waiting on a held agent are rows 1st and 2nd (was "no queued
+  task").
+- `agents-ui.test.js`: the button for a call alone, the row's words while
+  waiting and running, no Cancel or Cancel all, the balloon, the button
+  hidden once answered; the card's wording.
+- The real panel on a throwaway agent and headless Chrome: #a1 running a
+  turn, Alpha's call waiting: `Queue (1)` beside Compact, "Queue · 1 agent
+  call", `1 #aq #a1 hi waiting · 1st for #a1`; the turn over, `answering
+  this turn`; answered, the button hidden.

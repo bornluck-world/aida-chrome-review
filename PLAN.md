@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A call to a busy agent waits, and shows in Queue — D577, 2026-12-06
+
+[D577](SUMMARIZE.md#d577): `ask_agent` into an agent running a turn of its own
+waits in its queue instead of answering `busy`, and the asker's `Queue (n)`
+lists every waiting call until it is answered.
+
 ### The result line opens while a command runs — D576, 2026-12-04
 
 [D576](SUMMARIZE.md#d576): the result under the status line is open while a

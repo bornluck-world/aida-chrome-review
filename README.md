@@ -1671,8 +1671,15 @@ whole handover in its message instead. A queued task keeps its handover.
   that row. Unticked, the row stays, greyed out with its settings, and the
   model isn't offered it. The other rows keep their numbers, so with `#a2` off
   the model is offered `#a1` and `#a3`.
-- **Only a free conversation is asked.** One that is running a turn answers
-  `busy` at once, with two exceptions:
+- **A busy agent is waited for, in its queue.** An agent running a turn of
+  its own (typed, scheduled, the API: a command, say) is asked once that turn
+  ends ([D577](SUMMARIZE.md#d577); it used to answer `busy` at once). The
+  call's card says "In #a1's queue · 1st · waiting for ‹agent› to finish its
+  turn", and the asking conversation's **Queue (n)** button, beside Compact,
+  lists it: `#a1 hi · waiting · 1st for #a1`, then `answering this turn`,
+  gone once answered. It has no Cancel: Stop on the asker ends the wait. A
+  wait that would lead back to the asker (each waiting on the other) is
+  still answered `busy`. Two more cases:
   - **Its own asker, while the task runs.** From the moment a conversation
     asks an agent until that task ends, the agent works for it (kept in the
     agent's memory only, never saved). Any other conversation asking it then
@@ -1680,8 +1687,7 @@ whole handover in its message instead. A queued task keeps its handover.
     one is due) is over ([D528](SUMMARIZE.md#d528)): its card says "In #a1's
     queue · 2nd · waiting for ‹agent› to finish ‹conversation›'s task". The
     same when the agent is being compacted: "…to finish compacting". Stop on
-    the asker ends only its own wait. An agent running a turn of its own
-    (typed, scheduled, the API) still answers `busy` at once. The Chat List
+    the asker ends only its own wait. The Chat List
     shows "working for ‹conversation›" under its row. Its own
     asker waits instead, and goes first: asking it twice in one round runs
     the two one after the other ("Waiting for ‹agent› to finish its task for

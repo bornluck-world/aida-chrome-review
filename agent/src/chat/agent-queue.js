@@ -763,12 +763,13 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
 
   /**
    * A parent's card (D459): each task it queued and where it is, the answers
-   * waiting for its turn, and the person's queued messages.
+   * waiting for its turn, and the person's queued messages. A waiting call
+   * (D577) is a row too, `call: true`, while it waits and while it runs.
    */
   function view(parentId) {
     const session = ctx.sessions?.get(parentId);
     const names = new Map(session ? attachedAgents(ctx, session).map((a) => [a.id, a.name]) : []);
-    const rows = tasks.filter((t) => t.parentId === parentId && !t.blocking).map((t) => {
+    const rows = tasks.filter((t) => t.parentId === parentId).map((t) => {
       const child = ctx.sessions?.get(t.childId);
       const waiting = t.state === 'waiting'
         ? forChild(t.childId).filter((x) => x.state === 'waiting').indexOf(t) + 1
@@ -780,6 +781,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         title: child?.title ?? null,
         task: t.task,
         state: t.state,
+        ...(t.blocking ? { call: true } : {}),
         ...(waiting ? { position: waiting } : {}),
         ...(t.progress ? { progress: t.progress } : {}),
         ...(t.status ? { status: t.status } : {}),

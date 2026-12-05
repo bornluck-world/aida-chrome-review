@@ -4189,12 +4189,14 @@ function runTurn({ followId = null } = {}) {
           setAgentLine(asked, `Waiting for “${event.agent?.title ?? name}” to finish its idle compaction`);
           working.set(`Waiting for ${name} to finish its idle compaction`);
         } else if (event.phase === 'in_queue') {
-          // In the child's line (D459), waiting for its compaction or another
-          // conversation's task to end instead of being refused (D528).
+          // In the child's line (D459), waiting for its compaction, another
+          // conversation's task (D528) or its own turn (D577) to end instead
+          // of being refused.
           const title = event.agent?.title ?? name;
           const place = Number.isFinite(event.position) ? ` · ${placeLabel(event.position)}` : '';
           const why = event.reason === 'compacting' ? ` · waiting for “${title}” to finish compacting`
-            : event.reason === 'task' ? ` · waiting for “${title}” to finish “${event.for ?? 'another conversation'}”'s task` : '';
+            : event.reason === 'task' ? ` · waiting for “${title}” to finish “${event.for ?? 'another conversation'}”'s task`
+              : event.reason === 'turn' ? ` · waiting for “${title}” to finish its turn` : '';
           setAgentLine(asked, `In ${name}'s queue${place}${why}`);
           working.set(`Waiting for ${name}`);
         } else if (event.phase === 'queued') {
@@ -14784,7 +14786,8 @@ function queueEntries(view) {
   const out = [];
   if (view?.sending) out.push({ ...view.sending, now: true });
   out.push(...line);
-  for (const t of tasks) if (t.state === 'waiting' || t.state === 'running') out.push({ ...t, kind: 'task' });
+  // A waiting call (D577) is listed while it waits for the agent and while it runs.
+  for (const t of tasks) if (t.state === 'waiting' || t.state === 'running') out.push({ ...t, kind: t.call ? 'call' : 'task' });
   return out;
 }
 
@@ -14933,6 +14936,10 @@ function queueEntryState(entry, next, view = queueView) {
     return `after compacting · ${next ? 'sent next' : 'waiting'}`;
   }
   if (entry.kind === 'task') return queueTaskState(entry, view);
+  // A call this conversation's turn is waiting on (D577): its place, then its answer.
+  if (entry.kind === 'call') {
+    return entry.state === 'running' ? 'answering this turn' : `waiting · ${placeLabel(entry.position ?? 1)} for ${entry.agent ?? 'its agent'}`;
+  }
   const ended = entry.kind === 'answer' && entry.status && entry.status !== 'done' ? ` (${entry.status})` : '';
   // A steer waits for the running turn's next round (D478).
   if (entry.kind === 'prompt' && entry.steer && !view?.paused) return 'steer · next round';
@@ -15008,7 +15015,8 @@ function queueRow(entry, number, { view, numbers, next }) {
   const state = queueEntryState(entry, next, view);
   row.append(cell('queue-num', number), cell('queue-tag', tag), cell('queue-who', who), cell('queue-what', oneLine(what)), cell('queue-state', state));
   // Its balloon (D486): who, the whole text the row cuts short, and where it is.
-  row.dataset.tip = [entry.title ? `${who} (“${entry.title}”)` : who, queueTipText(what), state].filter(Boolean).join(' · ');
+  row.dataset.tip = [entry.title ? `${who} (“${entry.title}”)` : who, queueTipText(what), state,
+    entry.kind === 'call' ? 'Stop ends it' : ''].filter(Boolean).join(' · ');
   const tip = (e) => {
     const button = e?.target?.closest?.('button');
     queueTipItem = entry.id;
@@ -15018,8 +15026,9 @@ function queueRow(entry, number, { view, numbers, next }) {
   row.addEventListener('focusin', tip);
   row.addEventListener('mouseleave', hideQueueTip);
   row.addEventListener('focusout', hideQueueTip);
-  // Being sent, or handled: nothing to take back or cancel.
-  if (entry.now || entry.state === 'handled') return row;
+  // Being sent, or handled: nothing to take back or cancel. A waiting call
+  // (D577) is the running turn's, which Stop ends.
+  if (entry.now || entry.state === 'handled' || entry.kind === 'call') return row;
   if (entry.kind === 'prompt') row.append(queueButton('×', entry.steer ? 'Take back this steer' : 'Take back this queued message', () => unqueueMessage(entry.id)));
   else if (entry.kind === 'scheduled') row.append(queueButton('×', 'Drop this waiting copy; the scheduled task stays', () => unqueueMessage(entry.id)));
   else if (entry.kind === 'note') row.append(queueButton('×', 'Don\'t send this note here; the agent goes on with its task', () => unqueueMessage(entry.id)));
@@ -15142,10 +15151,12 @@ function renderQueueCard(view) {
   const messages = count('prompt') + count('note');
   const fires = count('scheduled');
   const agentTasks = count('answer') + count('task');
+  const calls = count('call');
   const parts = [];
   if (messages) parts.push(`${messages} message${messages === 1 ? '' : 's'}`);
   if (fires) parts.push(`${fires} scheduled`);
   if (agentTasks) parts.push(`${agentTasks} agent task${agentTasks === 1 ? '' : 's'}`);
+  if (calls) parts.push(`${calls} agent call${calls === 1 ? '' : 's'}`);
   // Paused by a restart (D475), or by Stop on this conversation (D570).
   const stoppedHere = view?.paused?.reason === 'stopped';
   title.textContent = view?.paused
@@ -15159,7 +15170,8 @@ function renderQueueCard(view) {
   }
   const refresh = queueButton('Refresh', 'Read the queue again from the agent', () => refreshQueue(refresh));
   head.append(refresh);
-  if (tasks.some((r) => r.state !== 'handled')) head.append(queueButton('Cancel all', 'Cancel every agent task this conversation queued', () => cancelQueued()));
+  // A waiting call is the running turn's: Stop ends it, not Cancel (D577).
+  if (tasks.some((r) => !r.call && r.state !== 'handled')) head.append(queueButton('Cancel all', 'Cancel every agent task this conversation queued', () => cancelQueued()));
   host.append(head);
   if (view?.blocked) {
     const why = document.createElement('div');

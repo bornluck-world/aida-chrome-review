@@ -1080,6 +1080,30 @@ const rowsOf = (q) => {
   return (rows?.children ?? []).filter((r) => r.className.startsWith('queue-row'));
 };
 
+test('a waiting call is in the Queue: Queue (n), its place, then answering; nothing to cancel, Stop ends it (D577)', () => {
+  const view = { line: [], tasks: [
+    { id: 'q-c1', agent: '#a1', childId: 'c-a', title: 'A', task: 'hi', state: 'waiting', call: true, position: 1 },
+  ] };
+  const q = liftQueue({ view, open: false });
+  assert.equal(q.button.hidden, false, 'the button shows for a waiting call alone');
+  assert.equal(q.button.textContent, 'Queue (1)');
+  q.toggleQueue();
+  const [head] = q.host.children;
+  assert.deepEqual(texts(head), ['Queue · 1 agent call', 'Refresh'], 'no Cancel all: the call is the running turn\'s');
+  const [row] = rowsOf(q);
+  assert.deepEqual(texts(row), ['1', '#aq', '#a1', 'hi', 'waiting · 1st for #a1'], 'and no Cancel on its row');
+  assert.match(row.dataset.tip, /Stop ends it$/);
+  q.renderQueueCard({ line: [], tasks: [{ ...view.tasks[0], state: 'running', position: undefined }] });
+  assert.deepEqual(texts(rowsOf(q)[0]), ['1', '#aq', '#a1', 'hi', 'answering this turn']);
+  // Answered, it is gone, and so is the button.
+  q.renderQueueCard({ line: [], tasks: [] });
+  assert.equal(q.button.hidden, true);
+});
+
+test('the card says a call waits for the agent\'s own turn (D577)', () => {
+  assert.match(panelJs, /event\.reason === 'turn' \? ` · waiting for “\$\{title\}” to finish its turn`/);
+});
+
 const SAMPLE = {
   line: [
     { id: 'q-9', kind: 'prompt', text: 'stop and summarise' },

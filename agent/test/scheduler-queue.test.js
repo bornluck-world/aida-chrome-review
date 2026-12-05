@@ -176,7 +176,7 @@ test('conversations run side by side', async (t) => {
   await kit.drain([kit.sessionId, other]);
 });
 
-test('a scheduled turn makes ask_agent into its conversation answer busy', async (t) => {
+test('a scheduled turn makes ask_agent into its conversation wait in its line, then ask it (D577; was busy)', async (t) => {
   const child = stubProvider({ name: 'child' });
   let result = null;
   // The parent asks #a1 in round one and reads the answer in round two.
@@ -210,15 +210,20 @@ test('a scheduled turn makes ask_agent into its conversation answer busy', async
   await kit.until(() => child.asked.length === 1);
 
   const session = kit.ctx.sessions.get(asker);
-  await runChatTurn(kit.ctx, {
+  const asking = runChatTurn(kit.ctx, {
     body: headlessBody(session, { provider: parent, model: parent.model, ask: 'ask a1' }),
     provider: parent,
     stream: headlessStream(),
     headless: true,
   });
-  assert.equal(result?.status, 'busy');
-  assert.equal(child.asked.length, 1, 'the child was not asked a second time');
+  await kit.until(() => kit.ctx.agentQueue.view(asker).tasks.some((r) => r.call && r.state === 'waiting'));
+  assert.equal(result, null, 'not answered busy: it waits');
+  assert.equal(child.asked.length, 1, 'the child is not asked while its scheduled turn runs');
   child.release();
+  await asking;
+  assert.equal(result?.status, 'done', 'asked once the scheduled turn is over');
+  assert.equal(child.asked.length, 2);
+  assert.deepEqual(kit.ctx.agentQueue.view(asker).tasks, [], 'answered, the row is gone');
   await kit.drain();
 });
 

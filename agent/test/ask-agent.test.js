@@ -318,26 +318,45 @@ test("a row's chosen model with no rung or cache set sends neither, whatever the
   assert.deepEqual(claude.calls[0], { model: 'c-9', effort: null, cacheTtl: null });
 });
 
-test('a conversation running a turn answers busy at once; one being compacted is waited for in its line, then asked (D528)', async (t) => {
+test('a conversation running a turn of its own is waited for in its line, shown in the asker\'s Queue, then asked; so is one being compacted (D528, D577)', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const child = childProvider();
   withProviders(agent, [parent, child]);
   const { a, b } = twoConversations(agent);
+  const callRunning = () => agent.ctx.turns.list().some((x) => x.sessionId === a.id && x.state === 'running'
+    && x.runs.some((r) => String(r.command).startsWith('ask_agent') && r.exitCode == null));
 
+  // Its own turn (D577; was `busy` at once): the call waits in its line.
   const running = agent.ctx.turns.create({ sessionId: b.id, provider: 'child', model: 'c-1' });
-  await ask(agent, a.id);
-  assert.equal(parent.seen.result.status, 'busy');
-  // Answered busy, it keeps no hold (D444): another conversation is not
-  // told it works for this one.
-  const c = agent.ctx.sessions.create({ title: 'Budget' });
-  agent.ctx.sessions.update(c.id, { agents: [{ id: b.id }] });
-  await ask(agent, c.id);
-  assert.equal(parent.seen.result.status, 'busy');
-  assert.doesNotMatch(parent.seen.result.detail, /working as an agent/);
+  const turnWait = ask(agent, a.id);
+  await waitFor(callRunning);
+  await wait(50);
+  assert.equal(child.calls.length, 0, 'not asked while its own turn runs');
+  const rows = agent.ctx.agentQueue.view(a.id).tasks;
+  assert.deepEqual(rows.map((r) => ({ agent: r.agent, task: r.task, state: r.state, call: r.call, position: r.position })),
+    [{ agent: '#a1', task: 'go', state: 'waiting', call: true, position: 1 }], 'the asker\'s Queue lists the waiting call');
+  const res = await agent.fetch(`/sessions/${a.id}/queue`, { headers: { authorization: `Bearer ${agent.token}` } });
+  assert.equal((await res.json()).tasks[0]?.call, true, 'and so does the route the panel reads');
   agent.ctx.turns.finish(running, 'done');
-  assert.equal(child.calls.length, 0, 'nothing was run in a busy conversation');
+  agent.ctx.agentQueue.wake();
+  const turnEvents = await turnWait;
+  assert.equal(turnEvents.find((e) => e.type === 'agent_progress' && e.phase === 'in_queue')?.reason, 'turn', 'the card said why it waited');
+  assert.equal(parent.seen.result.status, 'done', 'and then it answers');
+  assert.equal(child.calls.length, 1);
+  assert.deepEqual(agent.ctx.agentQueue.view(a.id).tasks, [], 'answered, the row is gone');
+  // Never counted as a queued task on the agent's badge.
+  assert.equal(agent.ctx.agentQueue.counts(b.id).queued, 0);
+});
+
+test('a conversation being compacted is waited for in its line, then asked (D528)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
+  const child = childProvider();
+  withProviders(agent, [parent, child]);
+  const { a, b } = twoConversations(agent);
 
   // Being compacted (D528): the call waits in its line, and goes once that is done.
   const key = agent.ctx.compactions.start('k-1', { sessionId: b.id });
@@ -1045,7 +1064,9 @@ test('another conversation waits in line while the child works for its parent, a
   await waitFor(() => asking(d.id));
   await wait(30);
   assert.equal(tasks, 1, 'neither is let in while the task runs');
-  assert.deepEqual(agent.ctx.agentQueue.view(c.id).tasks ?? [], [], 'a waiting call is no queued task of its asker');
+  // A waiting call is a row in its asker's Queue (D577; was left out), its place in the line.
+  assert.deepEqual(agent.ctx.agentQueue.view(c.id).tasks.map((r) => [r.call, r.state, r.position]), [[true, 'waiting', 1]]);
+  assert.deepEqual(agent.ctx.agentQueue.view(d.id).tasks.map((r) => [r.call, r.state, r.position]), [[true, 'waiting', 2]]);
 
   // Stop on one asker ends its own wait, nothing else.
   const dTurn = agent.ctx.turns.list().find((x) => x.sessionId === d.id && x.state === 'running');
