@@ -78,6 +78,20 @@ class FakeSocket {
 
 globalThis.WebSocket = FakeSocket;
 
+/*
+ * The agent's `/health`, asked before every handshake (D580). Faked, so no
+ * test here ever reaches a real agent on 8787; `agentUp` false is an agent
+ * that is not running, whose port refuses.
+ */
+let agentUp = true;
+/** Every `/health` asked, in order. */
+const probed = [];
+globalThis.fetch = async (url) => {
+  probed.push(String(url));
+  if (!agentUp) throw new TypeError('Failed to fetch');
+  return { ok: true, status: 200, body: null };
+};
+
 const {
   live,
   dropLive,
@@ -111,6 +125,7 @@ const wait = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 /** Open a connection and hand back the socket behind it. */
 async function connect(args = ARGS) {
   const pending = live(args);
+  await wait(0);
   const socket = opened.at(-1);
   socket.accept();
   const conn = await pending;
@@ -120,6 +135,8 @@ async function connect(args = ARGS) {
 test.beforeEach(() => {
   dropLive();
   opened.length = 0;
+  probed.length = 0;
+  agentUp = true;
 });
 
 test.after(() => dropLive());
@@ -175,6 +192,7 @@ test('an upgrade that has never worked is not retried before every reply', async
   const now = () => at;
 
   const first = live({ ...ARGS, now });
+  await wait(0);
   opened.at(-1).refuse();
   assert.equal(await first, null, 'the caller is told to use SSE');
   assert.equal(opened.length, 1);
@@ -184,6 +202,7 @@ test('an upgrade that has never worked is not retried before every reply', async
 
   at = 61_000;
   const third = live({ ...ARGS, now });
+  await wait(0);
   assert.equal(opened.length, 2, 'one after it, though');
   opened.at(-1).accept();
   assert.ok(await third);
@@ -194,6 +213,7 @@ test('a socket that is open and has gone quiet is replaced, not believed', async
   const now = () => at;
   setWatch('conv-5');
   const pending = live({ ...ARGS, now });
+  await wait(0);
   const socket = opened.at(-1);
   socket.accept();
   await pending;
@@ -210,6 +230,7 @@ test('a socket that is open and has gone quiet is replaced, not believed', async
   at = 1_000 + 46_000;
   pokeLive();
   assert.equal(socket.readyState, 3, 'the dead one was closed');
+  await wait(0);
   assert.equal(opened.length, 2, 'and replaced at once, because somebody is here');
   opened[1].accept();
   await wait(0);
@@ -223,6 +244,7 @@ test('a poke during a backoff reconnects now rather than at the end of it', asyn
   assert.equal(opened.length, 1, 'the retry is a second away');
 
   pokeLive();
+  await wait(0);
   assert.equal(opened.length, 2, 'and the person waiting does not wait for it');
   opened[1].accept();
   await wait(0);
@@ -235,12 +257,14 @@ test('a poke does not reopen an upgrade that has never worked', async () => {
   // on every wake for as long as the page is open.
   setWatch('conv-7');
   const first = live({ ...ARGS, now: () => 0 });
+  await wait(0);
   opened.at(-1).refuse();
   assert.equal(await first, null);
   const made = opened.length;
 
   pokeLive();
   pokeLive();
+  await wait(0);
   assert.equal(opened.length, made, 'still serving the cooldown');
 });
 
@@ -326,4 +350,75 @@ test('the standing reader spans a reconnect instead of ending with one socket', 
   assert.ok(opened.length >= 2, 'on a connection it opened itself');
 
   await events.return();
+});
+
+
+/* ---------- an agent that is not there (D580) ---------- */
+
+test('with no agent answering, no socket is made: the attempt fails quietly and SSE is used', async () => {
+  agentUp = false;
+  let at = 0;
+  const now = () => at;
+  assert.equal(await live({ ...ARGS, now }), null, 'the caller is told to use SSE');
+  assert.deepEqual(probed, ['http://127.0.0.1:8787/health'], 'the agent was asked first');
+  assert.equal(opened.length, 0, 'and no handshake for Chrome to log as refused');
+
+  // The cooldown an upgrade that never worked gets, unchanged.
+  assert.equal(await live({ ...ARGS, now }), null);
+  assert.equal(probed.length, 1, 'not asked again inside it');
+  agentUp = true;
+  at = 61_000;
+  const back = live({ ...ARGS, now });
+  await wait(0);
+  assert.equal(opened.length, 1, 'asked, answered, and only then the handshake');
+  opened[0].accept();
+  assert.ok(await back);
+});
+
+test('an agent restarting: the reconnects ask first, and the socket comes back once it answers', async () => {
+  setWatch('conv-d');
+  const { socket } = await connect();
+  agentUp = false;
+  socket.close(1006);
+
+  // The backoff's first two rungs (1 s, 2 s), both while it is down.
+  await wait(1_300);
+  assert.equal(opened.length, 1, 'down: asked, and no socket made');
+  assert.equal(probed.length, 2);
+  assert.equal(liveState(), 'connecting', 'still trying, as before');
+
+  agentUp = true;
+  await wait(2_200);
+  assert.equal(opened.length, 2, 'back: the next rung reconnects');
+  opened[1].accept();
+  await wait(0);
+  assert.deepEqual(opened[1].watched, { type: 'watch', sessionId: 'conv-d' }, 'into the room it was in');
+});
+
+test('an agent that answers but refuses the upgrade still falls back as before', async () => {
+  let at = 0;
+  const pending = live({ ...ARGS, now: () => at });
+  await wait(0);
+  opened.at(-1).refuse();
+  assert.equal(await pending, null);
+  assert.equal(opened.length, 1);
+});
+
+test('dropped while the agent was asked: no socket, and no cooldown left for the next one', async () => {
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => { probed.push(String(url)); await held; return { ok: true, status: 200, body: null }; };
+  try {
+    const first = live(ARGS);
+    await wait(0);
+    dropLive();
+    release();
+    assert.equal(await first, null);
+    assert.equal(opened.length, 0, 'the dropped attempt made nothing');
+  } finally {
+    globalThis.fetch = real;
+  }
+  const { conn } = await connect();
+  assert.ok(conn, 'the next call opens at once, with no cooldown from the dropped one');
 });

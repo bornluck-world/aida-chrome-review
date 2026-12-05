@@ -576,6 +576,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D577](#d577) | An `ask_agent` call into an agent running a turn of its own waits in its queue instead of answering `busy`, and every waiting call is a row in the asker's Queue (`Queue (n)` beside Compact): its place, then "answering this turn", gone once answered; no Cancel, Stop ends it | 2026-12-06 |
 | [D578](#d578) | Queue (n) beside Compact is always there, `Queue (0)` when nothing waits (was hidden); emptied, its list stays open, "Queue · nothing waiting", until its button closes it | 2026-12-06 |
 | [D579](#d579) | A memory line you save is **by user**, its words changed or not, short-term and long-term (was "by model, edited by you", short-term, new words only); every line but a first says who it is by; Compact never folds one of yours | 2026-12-06 |
+| [D580](#d580) | The live socket asks the agent's `/health` before every handshake, so an agent stopped or restarting no longer fills `chrome://extensions` → Errors with "WebSocket connection … failed: ERR_CONNECTION_REFUSED", one per retry; same backoff and cooldown | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31108,3 +31109,39 @@ yours and is left out of the compaction; the model's edit and a tick leave
 it the model's; an old `edited` line reads as yours) and `memory-ui.test.js`
 (by user on a person's line, nothing on a first line): 55 passing across
 the memory files.
+
+## D580
+
+**No refused-WebSocket errors while the agent is down.** 2026-12-06.
+
+Asked: a screenshot of `chrome://extensions` → Errors, "WebSocket
+connection to 'ws://127.0.0.1:8787/ws/chat' failed: Error in connection
+establishment: net::ERR_CONNECTION_REFUSED", at `lib/live.js:266`.
+
+- Cause: the live socket reconnects on its own (1, 2, 4, 8, 15, then every
+  30 s after a drop; once a minute for one that never opened). With the
+  agent stopped or restarting, every attempt is refused, and Chrome logs a
+  refused WebSocket in the extension's Errors whatever the code does with
+  it: the `try`/`catch` and the SSE fallback never threw, and cannot keep it
+  out of that page. A refused `fetch` is not logged there.
+- So `open()` asks first: `reach()` fetches the agent's `/health`
+  (unauthenticated, §5) with a 2 s timeout, and only an answer, of any kind,
+  goes on to the handshake. No answer is a failed attempt like any other:
+  the same backoff after a drop, the same minute's cooldown for an upgrade
+  that never worked, SSE meanwhile. An agent that answers and refuses the
+  upgrade falls back as before.
+- A connection dropped (`dropLive`) or re-pointed while `/health` was asked
+  makes no socket and leaves no cooldown (`ws_dropped`).
+- Cost: one loopback request per connect; an open connection is untouched.
+  The web panel asks its own origin.
+
+Checked: `live-reconnect.test.js` (a faked `/health`, so no test reaches
+8787: no agent, no socket and the same cooldown; a restart, asked at each
+rung and reconnected into its room once it answers; an answer with a refused
+upgrade; dropped while asking), with `ws-client.test.js` and
+`session-sync.test.js`: 42 passing. Headless Chrome with the extension and a
+throwaway agent, read through `developerPrivate` as the Extensions page
+reads it: before, 40 s with the agent stopped left "5x WebSocket connection
+… ERR_CONNECTION_REFUSED @ lib/live.js"; after, none. Through a relay on a
+fixed port closed for 35 s and opened again: no errors, and the socket
+reopened.

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### No refused-WebSocket errors while the agent is down — D580, 2026-12-06
+
+[D580](SUMMARIZE.md#d580): the live socket asks `/health` before each
+handshake, so a stopped or restarting agent leaves nothing in Errors.
+
 ### A memory line you save is by user — D579, 2026-12-06
 
 [D579](SUMMARIZE.md#d579): saving a memory line, with new words or the same,

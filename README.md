@@ -1432,6 +1432,12 @@ changes as they happen: **●** green, live; **◐** reconnecting or polling;
 **○** the agent isn't answering. Hover it for a log of what the connection
 has been doing.
 
+While the agent is stopped or restarting, the panel asks it `/health` before
+each reconnect and opens the live connection only once it answers, so
+`chrome://extensions` → Errors no longer fills with "WebSocket connection to
+'ws://127.0.0.1:8787/ws/chat' failed … ERR_CONNECTION_REFUSED", one per
+retry ([D580](SUMMARIZE.md#d580)). It reconnects as soon as the agent is back.
+
 **Click it to refresh everything** for the open conversation. It checks the
 connection, asks again to watch this conversation, and reloads:
 - the conversation list;

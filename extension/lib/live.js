@@ -43,6 +43,9 @@ const BEARER_PROTOCOL = 'aida.bearer.';
 /** Long enough for a loopback handshake; short enough to fall back promptly. */
 const OPEN_TIMEOUT_MS = 4_000;
 
+/** How long the agent has to answer `/health` before a handshake is tried (D580). */
+const PROBE_TIMEOUT_MS = 2_000;
+
 class LiveError extends Error {
   constructor(code, detail = null) {
     super(detail || code);
@@ -498,6 +501,44 @@ function createReader(onLeave) {
   return { push, end, events: events() };
 }
 
+/**
+ * Whether the agent is there to take a handshake (D580).
+ *
+ * Asked before every one, because a refused WebSocket is not this file's to
+ * keep quiet: Chrome logs "WebSocket connection to … failed" in the
+ * extension's Errors page whatever the code does with the failure, once per
+ * attempt, so an agent being restarted — or simply not running — filled that
+ * page with one entry per retry. A refused `fetch` is not logged there. Any
+ * answer at all counts as there; only no answer, in `PROBE_TIMEOUT_MS`, is
+ * not. It costs one loopback request per connect, never one per frame.
+ */
+async function answers(base) {
+  if (typeof fetch !== 'function') return true;
+  const origin = base || globalThis.location?.origin || '';
+  try {
+    const res = await fetch(`${origin}/health`, {
+      cache: 'no-store',
+      ...(typeof AbortSignal?.timeout === 'function' ? { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) } : {}),
+    });
+    res.body?.cancel?.().catch?.(() => {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The handshake, once the agent has answered (D580). Nothing answering is a
+ * failed attempt like any other — the same backoff, or the same cooldown — and
+ * no socket was made to be logged.
+ */
+async function reach(args) {
+  if (!(await answers(args.base))) throw new LiveError('agent_down', 'nothing answered at /health');
+  // Dropped or pointed elsewhere while it asked: this attempt is not wanted.
+  if (openArgs !== args) throw new LiveError('ws_dropped', 'the connection was dropped while it was asked for');
+  return connect(args);
+}
+
 /** Open, reusing or awaiting whatever this client already has in hand. */
 async function open() {
   if (holder?.conn?.open) return holder.conn;
@@ -511,7 +552,7 @@ async function open() {
   if (!openArgs) return null;
 
   clearReconnect();
-  const pending = connect(openArgs);
+  const pending = reach(openArgs);
   holder = { pending, conn: null };
   announce();
   try {
@@ -523,7 +564,14 @@ async function open() {
     lastFrameAt = clock();
     announce();
     return conn;
-  } catch {
+  } catch (err) {
+    // Dropped while the agent was asked (D580): not a failure of this
+    // connection, and a newer one may already be on its way.
+    if (err?.code === 'ws_dropped') {
+      if (holder?.pending === pending) holder = null;
+      announce();
+      return null;
+    }
     holder = null;
     attempts += 1;
     // The two failure kinds. One has never worked here and is not worth
