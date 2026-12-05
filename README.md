@@ -1727,10 +1727,12 @@ whole handover in its message instead. A queued task keeps its handover.
     they came; **Send now** on a scheduled task goes right after your
     messages.
   - **Queue (n)** in the bar under the chat, between Selector and Compact,
-    says how many wait, with `· approval` in colour when a task waits for
-    one, or `· paused` after a restart. Click it to open the list over the
-    foot of the chat ([D473](SUMMARIZE.md#d473)); it then reads **Close
-    Queue**, which closes it. The rows are numbered 1, 2, 3… in the order
+    is always there and says how many wait — `Queue (0)` when nothing does
+    ([D578](SUMMARIZE.md#d578)) — with `· approval` in colour when a task
+    waits for one, or `· paused` after a restart. Click it to open the list
+    over the foot of the chat ([D473](SUMMARIZE.md#d473)); it then reads
+    **Close Queue**, which closes it, and nothing else does: emptied, the
+    list stays open, reading "Queue · nothing waiting". The rows are numbered 1, 2, 3… in the order
     they go and drawn highest first, so **1, the next, is at the foot**; the
     list is as tall as the room above the bar, then its rows scroll under the
     heading, opened at the foot ([D486](SUMMARIZE.md#d486)). Pointing at a

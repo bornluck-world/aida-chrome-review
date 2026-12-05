@@ -15102,9 +15102,9 @@ function sizeQueueCard(host) {
 
 /**
  * The list (D459), opened from Queue in the chat bar (D473): the button is
- * hidden with nothing queued, reads `Queue (n)` and `Close Queue` (D475), and
- * only it opens and closes the list, which also closes when the queue
- * empties. One line (D475), numbered 1, 2, 3… in the order it goes and drawn
+ * always there (D578; was hidden with nothing queued), reads `Queue (n)` —
+ * `Queue (0)` too — and `Close Queue` (D475), and only it opens and closes
+ * the list, which stays open when the queue empties. One line (D475), numbered 1, 2, 3… in the order it goes and drawn
  * highest first, so 1 — next — is at the foot, nearest the bar; as tall as
  * the room above the bar, then it scrolls, opened at the foot (D486). The heading: what is in it, or that a
  * restart paused it, with Resume, Refresh and Cancel all. The handled tasks
@@ -15124,16 +15124,7 @@ function renderQueueCard(view) {
   const handled = tasks.filter((t) => t.state === 'handled');
   const tipFor = queueTipItem;
   hideQueueTip();
-  if (!entries.length && !handled.length) {
-    queueOpen = false;
-    queueShowHandled = false;
-    host.hidden = true;
-    if (button) {
-      button.hidden = true;
-      button.setAttribute('aria-expanded', 'false');
-    }
-    return;
-  }
+  if (!handled.length) queueShowHandled = false;
   if (button) {
     const { text, approval, paused } = queueLabel(view);
     button.hidden = false;
@@ -15161,7 +15152,7 @@ function renderQueueCard(view) {
   const stoppedHere = view?.paused?.reason === 'stopped';
   title.textContent = view?.paused
     ? (stoppedHere ? 'Queue · paused: you pressed Stop' : 'Queue · paused after the agent restarted')
-    : `Queue${parts.length ? ` · ${parts.join(' · ')}` : ''}`;
+    : `Queue · ${parts.length ? parts.join(' · ') : 'nothing waiting'}`;
   head.append(title);
   if (view?.paused) {
     head.append(queueButton('Resume', stoppedHere

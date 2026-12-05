@@ -1095,9 +1095,10 @@ test('a waiting call is in the Queue: Queue (n), its place, then answering; noth
   assert.match(row.dataset.tip, /Stop ends it$/);
   q.renderQueueCard({ line: [], tasks: [{ ...view.tasks[0], state: 'running', position: undefined }] });
   assert.deepEqual(texts(rowsOf(q)[0]), ['1', '#aq', '#a1', 'hi', 'answering this turn']);
-  // Answered, it is gone, and so is the button.
+  // Answered, it is gone; the button stays, the list open and empty (D578).
   q.renderQueueCard({ line: [], tasks: [] });
-  assert.equal(q.button.hidden, true);
+  assert.equal(q.button.hidden, false);
+  assert.deepEqual(rowsOf(q), []);
 });
 
 test('the card says a call waits for the agent\'s own turn (D577)', () => {
@@ -1169,7 +1170,7 @@ test('the queue: one line numbered in the order it goes, drawn highest first so 
   assert.equal(asks.queueTaskState({ id: 'q-2', state: 'answered', status: 'failed' }, { sending: { taskId: 'q-2' } }), 'answered (failed) · being handled');
 });
 
-test('Queue (n) in the chat bar opens the list and reads Close Queue; only it closes it, and an empty queue does (D473, D475)', () => {
+test('Queue (n) in the chat bar opens the list and reads Close Queue; only it closes it, an empty queue included (D473, D475, D578)', () => {
   const q = liftQueue({ view: SAMPLE, open: false });
   assert.equal(q.button.hidden, false);
   assert.equal(q.button.textContent, 'Queue (5)');
@@ -1186,8 +1187,21 @@ test('Queue (n) in the chat bar opens the list and reads Close Queue; only it cl
   assert.equal(q.button.textContent, 'Queue (4)');
   q.toggleQueue();
   q.renderQueueCard({ tasks: [], line: [] });
-  assert.equal(q.button.hidden, true);
-  assert.equal(q.isOpen(), false, 'emptied, it is closed for the next one');
+  // Always there (D578; was hidden when empty): emptied, the list stays open until its button closes it.
+  assert.equal(q.button.hidden, false);
+  assert.equal(q.isOpen(), true);
+  assert.equal(q.button.textContent, 'Close Queue');
+  assert.deepEqual(texts(q.host.children[0]), ['Queue · nothing waiting', 'Refresh'], 'no Cancel all with nothing to cancel');
+  q.toggleQueue();
+  assert.equal(q.button.textContent, 'Queue (0)');
+  assert.equal(q.host.hidden, true);
+  // With no conversation's queue read yet, it still reads Queue (0).
+  const none = liftQueue({ open: false });
+  none.renderQueueCard(null);
+  assert.equal(none.button.hidden, false);
+  assert.equal(none.button.textContent, 'Queue (0)');
+  none.toggleQueue();
+  assert.equal(none.host.hidden, false, 'and opens, empty');
 
   const asks = liftQueue({ view: { tasks: [{ id: 'q-4', state: 'running', progress: { approval: 'rm x' } }], paused: { since: 1 } }, open: false });
   assert.equal(asks.button.textContent, 'Queue (1) · approval', 'an approval before the pause: it needs you first');
@@ -1211,7 +1225,8 @@ test('after a restart the list is held: it says so, each row is held, and Resume
   assert.equal(texts(rowsOf(q)[3])[3], 'daily report · fired 09:00', 'a held fire says when it fired');
   await head.children[1].handlers.click();
   assert.deepEqual(q.sent.at(-1), { type: 'resume', body: { id: 'c-p' } });
-  assert.equal(q.button.hidden, true, 'redrawn from the answer');
+  assert.equal(q.button.textContent, 'Close Queue', 'redrawn from the answer');
+  assert.deepEqual(texts(q.host.children[0]), ['Queue · nothing waiting', 'Refresh'], 'redrawn from the answer, now empty');
 
   // Refresh: reads it again, says so while it waits, and says when it cannot.
   const r = liftQueue({ view: SAMPLE, next: SAMPLE });
@@ -1360,7 +1375,7 @@ test('the list sits over the foot of the transcript, from between Selector and C
   const frame = panelHtml.slice(panelHtml.indexOf('<div class="log-frame">'), panelHtml.indexOf('<nav class="prompt-rail" id="promptRail"'));
   assert.doesNotMatch(frame, /queueCard/);
   assert.match(panelHtml, /<div class="chat-bar">\s*<!--[\s\S]*?-->\s*<section id="queueCard" class="queue-card" hidden aria-label="Queue"><\/section>/);
-  assert.match(panelHtml, /id="pickElement"[^\n]*>Selector<\/button>\s*<button id="queueToggle" type="button" class="linky queue-toggle" aria-expanded="false" aria-controls="queueCard"[^>]*hidden>Queue<\/button>\s*<button type="button" class="linky" id="chatCompact"/);
+  assert.match(panelHtml, /id="pickElement"[^\n]*>Selector<\/button>\s*<button id="queueToggle" type="button" class="linky queue-toggle" aria-expanded="false" aria-controls="queueCard"[^>]*>Queue \(0\)<\/button>\s*<button type="button" class="linky" id="chatCompact"/);
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   const rule = css.slice(css.indexOf('.queue-card {'), css.indexOf('}', css.indexOf('.queue-card {')));
   for (const want of ['position: absolute;', 'bottom: calc(100% + 4px);']) assert.ok(rule.includes(want), want);

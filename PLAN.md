@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Queue (n) is always there — D578, 2026-12-06
+
+[D578](SUMMARIZE.md#d578): the Queue button beside Compact always shows,
+`Queue (0)` when nothing waits; an emptied list stays open until it is closed.
+
 ### A call to a busy agent waits, and shows in Queue — D577, 2026-12-06
 
 [D577](SUMMARIZE.md#d577): `ask_agent` into an agent running a turn of its own

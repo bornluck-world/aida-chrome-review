@@ -574,6 +574,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D575](#d575) | `sessions.test.js` "none of it reaches a provider" passes again: its compaction check follows compaction to the agent (D489) — the panel asks by id and sends no lines, and the agent summarises the live portion with reasoning | 2026-12-04 |
 | [D576](#d576) | The result under a running turn's status line is open while a command or agent call runs and folded when none does (it opens as one starts or waits for approval, folds as it ends with its result kept, and your fold lasts until the next starts); opened, it shows the end; a bar down its left. D572's kept fold (`aida.workingOpen`) is gone | 2026-12-04 |
 | [D577](#d577) | An `ask_agent` call into an agent running a turn of its own waits in its queue instead of answering `busy`, and every waiting call is a row in the asker's Queue (`Queue (n)` beside Compact): its place, then "answering this turn", gone once answered; no Cancel, Stop ends it | 2026-12-06 |
+| [D578](#d578) | Queue (n) beside Compact is always there, `Queue (0)` when nothing waits (was hidden); emptied, its list stays open, "Queue · nothing waiting", until its button closes it | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31053,3 +31054,24 @@ Checked:
   turn, Alpha's call waiting: `Queue (1)` beside Compact, "Queue · 1 agent
   call", `1 #aq #a1 hi waiting · 1st for #a1`; the turn over, `answering
   this turn`; answered, the button hidden.
+
+## D578
+
+**Queue (n) is always there.** 2026-12-06.
+
+Asked: "change to Queue (n) always show", after D577.
+
+- The button between Selector and Compact was hidden with nothing queued
+  (D473). It is always shown now: `Queue (0)` when nothing waits, in the
+  page as loaded too, and with no queue read yet.
+- Only the button opens and closes the list (D473), and now that includes
+  an empty queue: emptied while open, the list stays open (was closed),
+  reading "Queue · nothing waiting" with Refresh, and no Cancel all. Opened
+  at `Queue (0)`, it reads the same.
+- Unchanged: `Close Queue` while open, `· approval` and `· paused`, a
+  switch of conversation closing the list.
+
+Checked: `agents-ui.test.js` (62 passing): `Queue (0)` with no view and
+with an empty one, the open list emptied and still open, its heading,
+Close Queue then `Queue (0)`, the button in the page as loaded; the D577
+and restart tests now expect the button kept.
