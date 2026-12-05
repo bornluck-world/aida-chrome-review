@@ -830,6 +830,8 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
       task,
       handover: handoverId,
       parentTools,
+      // A scheduled run's turn, or an answer turn of one (D584): its next task waits for this.
+      chain: typeof parentTurn?.chain === 'string' ? parentTurn.chain : null,
     });
     return finish({
       status: 'queued',

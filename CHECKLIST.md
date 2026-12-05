@@ -32,6 +32,10 @@ Difficulty, on each point:
 
 - **easy** · Try D370 on a real headed Chrome, which a headless one cannot show: a tab left in the background long enough to be frozen, and Chrome behind another app on macOS and Windows. Check that `cdp.mjs eval` and a relay poll go through without anyone clicking on Chrome, and that a tab already showing is not raised. On Windows, check whether the raised window comes to the front or only flashes in the taskbar — D370
 
+## test(scheduler)
+
+- **easy** · Try D584 with a real model: a conversation with two agents, #t1 a prompt asking it to queue a task for each (`ask_agent` with queue), #t2 set to Next after it. #t2's row reads "waiting for 2 agents", then 1; #t2's prompt goes only after both answers have had their turns — D584
+
 ## test(electron)
 
 - **easy** · Try D582's **Paste** with text on the app PC's clipboard: the probe could not, as this PC's clipboard held no text (a picture or files cannot be put back, so it is never written). In the viewer, type into Remote clipboard, click into a field in the app, press **Paste**: the text lands at the cursor. On a Mac app, check it is Cmd+V — D582

@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Next waits for the first task's agents — D584, 2026-12-06
+
+[D584](SUMMARIZE.md#d584): a next task fires once the agent tasks the run
+before it queued are over and their answers taken in; a run a restart cut
+counts as failed, its next held for Resume.
+
 ### Remote clipboard / Input Sender — D582, 2026-12-06
 
 [D582](SUMMARIZE.md#d582): the viewer's bottom bar switches between Remote

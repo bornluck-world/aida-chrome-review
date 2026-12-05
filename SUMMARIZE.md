@@ -579,6 +579,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D580](#d580) | The live socket asks the agent's `/health` before every handshake, so an agent stopped or restarting no longer fills `chrome://extensions` → Errors with "WebSocket connection … failed: ERR_CONNECTION_REFUSED", one per retry; same backoff and cooldown | 2026-12-06 |
 | [D581](#d581) | Manage → Memory: **Short-term \| Long-term**, Short-term first and open by default (was Long-term first) | 2026-12-06 |
 | [D582](#d582) | The viewer's bottom bar: its label switches **Remote clipboard** (Copy + new **Paste**: onto the remote clipboard, then Ctrl+V in the app) and **Input Sender** (**Send** / Ctrl+Enter writes the text at the app's cursor with `Input.insertText`, no clipboard); the mode is remembered | 2026-12-06 |
+| [D584](#d584) | A next task waits for the first task's work: the agent tasks its turn queued (and what their answer turns queue) answered, failed or cancelled and their answers taken in; the next row says "waiting for 2 agents". A run the agent's restart cut counts as failed: its next is queued, held for Resume. Stop still ends the chain | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31211,3 +31212,61 @@ Checked:
   text, so it was never written: Paste was checked against an in-memory
   clipboard given to the agent, which it set to the box's text before the
   app's field got Ctrl+V. (D555 showed a Ctrl+V sent this way pastes.)
+
+## D584
+
+**A next task waits for the first task's agents.** 2026-12-06.
+
+Asked: "the Next need to wait the 1st task is finished run but no matter
+success or fail, will do next". Checked first: D567 already fired a next
+task when the run before it ended, done or failed, a command at its exit.
+Two gaps were left. A prompt that queued tasks for its agents (`ask_agent`
+with `queue: true`) ends its turn at once, so the next task ran before any
+agent answered. And a run cut by the agent's restart never fired its next.
+Decided with the user: Stop still ends the chain (unchanged), and a next
+task switched off still stops it.
+
+- **The run's tag** ([chat/scheduler.js](agent/src/chat/scheduler.js)):
+  each run `runEntry` starts gets `r-<uuid>`, put on its turn as
+  `turn.chain`. `ask_agent` with queue copies it onto the agent task
+  (`chain`, [delegate.js](agent/src/chat/delegate.js)), and an answer
+  turn for such tasks carries it on
+  ([agent-queue.js](agent/src/chat/agent-queue.js) `sendNext`), so a
+  follow-up queued while handling an answer is the run's work too.
+- **Waiting** (`settle`): when the turn or command is over and was not
+  stopped, `chainPending(run)` counts the run's agent tasks that are
+  waiting, running, or answered and not yet taken in. None: the next fires
+  as before. Some: the run is kept on the task, `runs: [{ id, waiting:
+  true }]`, saved. Every save of the agent queue calls the scheduler's
+  `queueChanged`, which fires the next task once the count is 0, and
+  redraws the Scheduler tab when it changes. Cancelled and handled tasks
+  are over, so a failed answer or a cancel moves the chain on. The next
+  task's view has `afterAgents`; the row says "After #t1 · … · waiting for
+  2 agents", and the Then hint is "done or failed, after its agents answer".
+- **Restart** (`recover`, on the first tick): the runs read from disk. One
+  that was not waiting was cut mid-turn or mid-command: it counts as failed;
+  the line is held as a restart holds it (`holdForRestart`, D475), then its
+  next is fired, so it waits for Resume. One still waiting for agent tasks
+  that are queued (saved with their tag) goes on waiting. Runs are noted
+  only on a task with a next one, so a task without a chain writes nothing
+  more than before.
+- **Unchanged**: Stop (the turn's, or a command closed by hand) ends the
+  chain and drops the run; agent tasks not queued by the run's turns (your
+  own messages, other tasks) never hold it; a command or a turn with no
+  queued agents fires its next at once, as before.
+
+Checked:
+- `scheduler-chain-agents.test.js`, 8 passing: two agents waited for and
+  their answers in before the next; a failed agent and a cancelled one; a
+  follow-up queued by an answer turn; another's agent tasks not holding it;
+  Stop with agents out; a restart mid-run (queued, held for Resume, once
+  only); a restart while waiting (goes on waiting); the panel text. Seven
+  mutants killed (no wait, no recover, no tag on the turn, on the answer
+  turn, in `ask_agent`, firing while the count is above 0, a restart
+  cutting a waiting run). `scheduler-store` gains `runs`. The scheduler,
+  agent-queue and Manage tests pass; the full suite has only the 4 known
+  failures (3× install-mac.sh, Swap).
+- In the real panel (throwaway agent, headless Chrome, stub models): #t1
+  queued two agents; #t2's row read "After #t1 · Check PRs · waiting for 2
+  agents", then "waiting for 1 agent" after B answered, and the model was
+  asked first, answer B, answer A, then #t2's prompt.

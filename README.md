@@ -1883,6 +1883,20 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   day-of-week`, in this machine's local time, with `*`, lists, ranges, steps,
   names and `@hourly`…`@yearly`; the tab draws what each field is, and the row
   shows the next time.
+- **Next, for a chain** ([D567](SUMMARIZE.md#d567)). **Then** on any row picks
+  a task set to **Next**, which has no time of its own: it runs when the task
+  before it ends, done or failed, and says "After #t1 · …". A next task can
+  have a Then of its own, so #t1 → #t2 → #t3 run in order. A Stop, or a
+  command window closed by hand, ends the chain there; a next task switched
+  off stops it too.
+  - **The first task's agents count as its work** ([D584](SUMMARIZE.md#d584)).
+    When its prompt has queued tasks for its agents (`ask_agent` with queue),
+    the next task waits until each has answered, failed or been cancelled and
+    their answers have had their turns, follow-ups those turns queue
+    included. Meanwhile the next row says "After #t1 · … · waiting for 2
+    agents". Agent tasks from your own messages don't hold it.
+  - **A restart in the middle counts as a failure**: the next task is queued,
+    held with everything else until you press **Resume**.
 - **On or off.** The checkbox beside `#t1`, `#t2`… An off task does not fire on
   its time; **Send now** (or **Run now**) still sends it.
 - **A description**, optional, for you only — never sent.

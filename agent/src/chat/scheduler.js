@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { readFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -89,6 +90,12 @@ import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
  * next task switched off. A chain never holds the same task twice: one next
  * per task, one task before each, and no loop (`checkThen`).
  *
+ * The first task's work includes its agents' (D584): the agent tasks its
+ * turn queued (`ask_agent` with `queue: true`, tagged with the run, as is
+ * whatever their answer turns queue) are each answered, failed or cancelled,
+ * and their answers taken in, before the next fires. A run the agent's
+ * restart cut counts as failed: its next is queued, held for Resume.
+ *
  * Only a prompt is part of the chat (D394). A ping's question and reply, and
  * a command's line, are written with `aside: 'ping' | 'command'`: shown in the
  * conversation, but never sent to its model, summarised by a compaction or
@@ -106,6 +113,20 @@ const FILE = 'scheduler.json';
  */
 export const PROMPT_LIMIT = 4_000_000;
 const TICK_MS = 1_000;
+/** Runs a task keeps note of at once (D584): more than one only while earlier ones wait for their agents. */
+const RUNS_KEPT = 20;
+const isRunId = (id) => typeof id === 'string' && /^r-[0-9a-f-]{36}$/.test(id);
+
+/**
+ * A task's runs not yet over for its chain (D584): `{ id, waiting }`, `id`
+ * the tag its turn gives the agent tasks it queues, `waiting` once its own
+ * turn has ended and those agents have not. Kept on disk, so a restart can
+ * tell a run it cut.
+ */
+function runsOf(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((r) => isRunId(r?.id)).map((r) => ({ id: r.id, waiting: r.waiting === true })).slice(-RUNS_KEPT);
+}
 /** How long a scheduled command's window has to fail to open before the queue moves on. */
 export const WINDOW_GRACE_MS = 1_500;
 /** A task's description: a label for the person, never sent anywhere (D291). */
@@ -198,6 +219,8 @@ function stored(task) {
     firedFor: task.firedFor ?? null,
     lastFiredAt: task.lastFiredAt ?? null,
     lastError: task.lastError ?? null,
+    // Runs whose chain has not gone on yet (D584).
+    runs: runsOf(task.runs),
   };
 }
 
@@ -260,6 +283,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
    */
   let previousTick = now();
   let timer = null;
+  /** Runs read from disk, which a restart cut or left waiting (D584). */
+  const cutRuns = new Set();
 
   load();
 
@@ -293,6 +318,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       else log.warn('scheduler_task_skipped', { id: typeof raw?.id === 'string' ? raw.id.slice(0, 40) : null });
     }
     tidyChains();
+    // Runs the agent was in the middle of when it stopped (D584), told apart
+    // from the ones this agent starts before its first tick.
+    for (const task of tasks.values()) for (const run of task.runs ?? []) cutRuns.add(run.id);
   }
 
   /**
@@ -369,6 +397,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       ...stored(task),
       // The task it runs after (D567), or null.
       after: parentOf(task.id)?.id ?? null,
+      // The agents the task before it still waits for, or null (D584).
+      afterAgents: agentsBefore(task),
       state: entry ? 'running' : (waitingFor(task) ? 'queued' : null),
       next: nextFire(task),
       approval: entry?.approval ?? null,
@@ -422,18 +452,72 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     return null;
   }
 
-  /**
-   * A run of `entry` has ended (D567): its next task, if it has one that is
-   * still a next task and switched on, fires now. Done or failed alike; the
-   * caller leaves out a Stop.
-   */
-  function fireThen(entry) {
-    const parent = tasks.get(entry.taskId);
+  /** The task that runs after this one, if it is still a next task, switched on, in a conversation that is there. */
+  function nextOf(id) {
+    const parent = tasks.get(id);
     const next = parent?.then ? tasks.get(parent.then) : null;
-    if (!next || next.when !== 'next' || next.enabled === false) return;
-    if (!ctx.sessions?.get(next.sessionId)) return;
-    log.info('scheduler_then', { id: parent.id, next: next.id, sessionId: next.sessionId });
+    if (!next || next.when !== 'next' || next.enabled === false) return null;
+    if (!ctx.sessions?.get(next.sessionId)) return null;
+    return next;
+  }
+
+  /**
+   * A run of task `id` is over for its chain (D567): its next task, if it
+   * has one that is still a next task and switched on, fires now. Done or
+   * failed alike; the caller leaves out a Stop.
+   */
+  function fireThen(id) {
+    const next = nextOf(id);
+    if (!next) return;
+    log.info('scheduler_then', { id, next: next.id, sessionId: next.sessionId });
     fire(next, 'after');
+  }
+
+  /** Note a run on its task, or mark it waiting (D584). */
+  function noteRun(task, id, waiting) {
+    const run = task.runs?.find((r) => r.id === id);
+    if (run) run.waiting = waiting;
+    else task.runs = [...(task.runs ?? []), { id, waiting }].slice(-RUNS_KEPT);
+    save();
+  }
+
+  /** A run is over for its chain (D584): its note goes. */
+  function endRun(task, run) {
+    if (!task?.runs?.some((r) => r.id === run)) return;
+    task.runs = task.runs.filter((r) => r.id !== run);
+    save();
+  }
+
+  /** The agent tasks a run's turns queued that are not over yet: waiting, running, or answered and not yet taken in (D584). */
+  const pendingFor = (run) => ctx.agentQueue?.chainPending?.(run) ?? 0;
+
+  /** How many agents the task before this one waits for, or null when it waits for none (D584). */
+  function agentsBefore(task) {
+    const parent = task.when === 'next' ? parentOf(task.id) : null;
+    const waiting = (parent?.runs ?? []).filter((r) => r.waiting);
+    if (!waiting.length) return null;
+    return waiting.reduce((n, r) => n + pendingFor(r.id), 0) || null;
+  }
+
+  /**
+   * The run's own turn or command is over and was not stopped (D584): its
+   * next task fires once every agent task its turns queued has answered,
+   * failed or been cancelled, and those answers have been taken in — the
+   * first task's work done. Until then the run waits, saved, and the queue
+   * says when (`queueChanged`).
+   */
+  function settle(entry) {
+    const task = tasks.get(entry.taskId);
+    const pending = entry.run ? pendingFor(entry.run) : 0;
+    if (pending && task) {
+      // A next task chosen while it ran is waited for too.
+      noteRun(task, entry.run, true);
+      log.info('scheduler_then_waits', { id: task.id, agents: pending });
+      announce(task.sessionId);
+      return;
+    }
+    endRun(task, entry.run);
+    fireThen(entry.taskId);
   }
 
   /**
@@ -442,10 +526,73 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
    * killed — the chain ends there.
    */
   function afterRun(entry) {
+    const cut = () => endRun(tasks.get(entry.taskId), entry.run);
     if (entry.exit) {
-      entry.exit.then((snap) => { if (!(snap?.killed && !snap?.timedOut)) fireThen(entry); }, () => fireThen(entry));
-    } else if (!entry.stopped) {
-      fireThen(entry);
+      entry.exit.then((snap) => (snap?.killed && !snap?.timedOut ? cut() : settle(entry)), () => settle(entry));
+    } else if (entry.stopped) {
+      cut();
+    } else {
+      settle(entry);
+    }
+  }
+
+  /** What each waiting run last said it waits for, so a change redraws the tab. */
+  const lastPending = new Map();
+  let checking = false;
+
+  /**
+   * The agent queue changed (D584): a run waiting for its agents whose
+   * agents are all over fires its next task; one still waiting redraws the
+   * Scheduler tab when the count changed. Soon, not inside the queue's step.
+   */
+  function queueChanged() {
+    if (checking) return;
+    checking = true;
+    setImmediate(() => {
+      checking = false;
+      for (const task of [...tasks.values()]) {
+        for (const run of (task.runs ?? []).filter((r) => r.waiting)) {
+          const pending = pendingFor(run.id);
+          if (pending) {
+            if (lastPending.get(run.id) !== pending) {
+              lastPending.set(run.id, pending);
+              announce(task.sessionId);
+            }
+            continue;
+          }
+          lastPending.delete(run.id);
+          log.info('scheduler_then_agents_done', { id: task.id });
+          endRun(task, run.id);
+          fireThen(task.id);
+          announce(task.sessionId);
+        }
+      }
+    });
+  }
+
+  let recovered = false;
+
+  /**
+   * Once, on the first tick (D584): runs the last agent was in the middle
+   * of when it stopped. A run whose turn or command was cut by the restart
+   * counts as failed, and so does one whose agents are gone: its next task
+   * fires into a line paused for the restart, so it waits for Resume as
+   * everything queued then does (D475). A run still waiting for agents that
+   * are queued goes on waiting.
+   */
+  function recover() {
+    if (recovered) return;
+    recovered = true;
+    if (!cutRuns.size) return;
+    for (const task of [...tasks.values()]) {
+      for (const run of (task.runs ?? []).filter((r) => cutRuns.has(r.id))) {
+        if (run.waiting && pendingFor(run.id)) continue;
+        log.info('scheduler_run_cut', { id: task.id, waiting: run.waiting });
+        endRun(task, run.id);
+        if (!nextOf(task.id)) continue;
+        ctx.agentQueue?.holdForRestart?.(task.sessionId);
+        fireThen(task.id);
+      }
     }
   }
 
@@ -528,6 +675,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       ...(chosen ? { cacheTtl: entry.cacheTtl ?? null } : {}),
       onTurn: (t) => {
         turn = t;
+        // The agent tasks it queues belong to this run (D584).
+        t.chain = entry.run;
         t.events.once('end', (snap) => {
           if (snap?.state !== ctx.turns.STATE.STOPPED) return;
           // Stopped: its chain goes no further (D567).
@@ -673,6 +822,11 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
    */
   function runEntry(entry) {
     const { sessionId } = entry;
+    // Its tag, for the agent tasks its turn queues (D584). Noted on a task
+    // with a next one, saved, so a restart in the middle can tell.
+    entry.run = `r-${randomUUID()}`;
+    const task = tasks.get(entry.taskId);
+    if (task?.then) noteRun(task, entry.run, false);
     const holds = entry.kind !== 'command';
     if (holds) claim(ctx, sessionId);
     running.set(sessionId, entry);
@@ -697,6 +851,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
    * they were added.
    */
   function tick() {
+    recover();
     const t = now();
     const { graceSeconds } = schedulerLimits(ctx.config);
     // The minute this tick is in, at second 0: what an `every` line names.
@@ -1043,6 +1198,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
 
     /** Run one fire the conversation's line handed over (D475). */
     runEntry,
+
+    /** The agent queue changed: runs waiting for their agents may go on (D584). */
+    queueChanged,
 
     limits() {
       return schedulerLimits(ctx.config);

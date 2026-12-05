@@ -19,7 +19,8 @@ test('tasks survive a restart, field for field', async (t) => {
 
   const onDisk = JSON.parse(readFileSync(join(kit.ctx.config.home, 'scheduler.json'), 'utf8'));
   assert.deepEqual(Object.keys(onDisk.tasks[0]).sort(),
-    ['armedBy', 'at', 'cacheTtl', 'createdAt', 'createdBy', 'cron', 'description', 'effort', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'sessionId', 'shell', 'text', 'then', 'updatedAt', 'when']);
+    ['armedBy', 'at', 'cacheTtl', 'createdAt', 'createdBy', 'cron', 'description', 'effort', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'runs', 'sessionId', 'shell', 'text', 'then', 'updatedAt', 'when']);
+  assert.deepEqual(onDisk.tasks[0].runs, [], 'a run over for its chain is not kept (D584)');
   assert.equal(onDisk.tasks[0].state, undefined, 'the live state is never stored');
 
   const before = kit.scheduler.list(kit.sessionId);

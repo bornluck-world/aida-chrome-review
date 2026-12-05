@@ -15827,7 +15827,8 @@ function taskRow(task) {
   thenPick.setAttribute('aria-label', 'The task that runs when this one ends');
   const thenNote = document.createElement('span');
   thenNote.className = 'task-then-note models-caption';
-  thenNote.textContent = 'done or failed';
+  // Its agents' answers in first, when it queued any (D584).
+  thenNote.textContent = 'done or failed, after its agents answer';
   then.append(thenWord, thenPick, thenNote);
 
   const chip = document.createElement('span');
@@ -16009,8 +16010,12 @@ function paintTaskLinks(tasks) {
     const afterText = row.querySelector('.task-after-text');
     if (afterText) {
       const parent = task?.after ? byId.get(task.after) : null;
+      // The agents the task before it still waits for (D584).
+      const agents = parent && task.afterAgents > 0
+        ? ` · waiting for ${task.afterAgents === 1 ? '1 agent' : `${task.afterAgents} agents`}`
+        : '';
       afterText.textContent = parent
-        ? `After ${taskChainName(parent, numbers.get(parent.id))}`
+        ? `After ${taskChainName(parent, numbers.get(parent.id))}${agents}`
         : 'After — no task leads here; it runs only with Send now';
       row.querySelector('.task-after-show').hidden = !parent;
       row.dataset.after = parent?.id ?? '';

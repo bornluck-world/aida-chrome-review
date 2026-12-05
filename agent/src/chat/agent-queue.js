@@ -137,7 +137,31 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
 
   function save() {
     const kept = tasks.filter((t) => !t.blocking).map(stored);
-    return writer.write(path, () => `${JSON.stringify({ tasks: kept, inbox: Object.fromEntries(inbox), paused: Object.fromEntries(paused) }, null, 2)}\n`, { mode: 0o600 });
+    const written = writer.write(path, () => `${JSON.stringify({ tasks: kept, inbox: Object.fromEntries(inbox), paused: Object.fromEntries(paused) }, null, 2)}\n`, { mode: 0o600 });
+    // Every change is saved: the scheduler hears it, for a chain waiting on agents (D584).
+    ctx.scheduler?.queueChanged?.();
+    return written;
+  }
+
+  /**
+   * The agent tasks a scheduled run's turns queued that are not over (D584):
+   * waiting, running, or answered and not yet taken in by a turn. Cancelled
+   * and handled ones are over.
+   */
+  function chainPending(chain) {
+    if (!chain) return 0;
+    return tasks.filter((t) => t.chain === chain && !t.blocking && (t.state === 'waiting' || t.state === 'running' || t.state === 'answered')).length;
+  }
+
+  /**
+   * Hold a conversation's line as a restart does (D475): what the scheduler
+   * puts in it for a run the restart cut (D584) waits for Resume too.
+   */
+  function holdForRestart(sessionId) {
+    if (!sessionId || paused.has(sessionId)) return;
+    paused.set(sessionId, { since: Date.now(), reason: 'restart' });
+    save();
+    announce(sessionId);
   }
 
   /** The Scheduler tab and Manage redraw too: a fire's copy came or went (D475). */
@@ -173,7 +197,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
    * which the child's tools are cut to when it runs, as for a waiting call.
    * Answers its id and its place: 1 is next.
    */
-  function queueTask({ parentId, parentTitle = null, childId, task, handover = null, parentTools = [] }) {
+  function queueTask({ parentId, parentTitle = null, childId, task, handover = null, parentTools = [], chain = null }) {
     const entry = {
       id: `q-${randomUUID()}`,
       parentId,
@@ -183,6 +207,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       // The handover the parent wrote for it (D525), read when it runs.
       ...(typeof handover === 'string' && handover ? { handover } : {}),
       parentTools: Array.isArray(parentTools) ? parentTools.filter((n) => typeof n === 'string') : [],
+      // The scheduled run whose turn queued it (D584): that run's next task waits for it.
+      ...(typeof chain === 'string' && chain ? { chain } : {}),
       state: 'waiting',
       queuedAt: Date.now(),
     };
@@ -583,6 +609,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       announce(parentId);
       return;
     }
+    const chain = answers.map((a) => tasks.find((t) => t.id === a.taskId)?.chain).find(Boolean) ?? null;
     // Claimed in the same step as the check, as the scheduler does.
     claim(ctx, parentId);
     items = items.filter((i) => !group.includes(i));
@@ -605,6 +632,9 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
         provider,
         runTurn,
         answer,
+        // Answers to a scheduled run's agents are that run's work: what this
+        // turn queues belongs to it too (D584).
+        ...(chain ? { onTurn: (t) => { t.chain = chain; } } : {}),
       }))
       .catch((err) => log.warn('agent_queue_send_failed', { sessionId: parentId, message: err?.message }))
       .finally(() => {
@@ -852,6 +882,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     queueScheduled,
     hasScheduled,
     dropScheduled,
+    chainPending,
+    holdForRestart,
     resume,
     isPaused: (id) => paused.has(id),
     stopFor,
