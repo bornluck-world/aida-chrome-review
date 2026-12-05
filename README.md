@@ -2341,6 +2341,10 @@ subscription, and it doesn't use up Codex limits.
   the row, at the right, clear of the list ([D531](SUMMARIZE.md#d531)). Nothing is
   offered in Chat until you tick it. The tag is a hint only: a model that
   can't chat answers with OpenAI's own error.
+- **Effort:** every ticked model has the Chat effort control (none, low,
+  medium, high, xhigh, max), sent as `reasoning.effort`; with none chosen a
+  key runs at max. Until [D587](SUMMARIZE.md#d587) only the key's first
+  ticked model had it; the others showed it greyed out and sent none.
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
   **Replace** swaps the secret after checking the new one. **Refetch models**
   asks again, and a key OpenAI now refuses turns red with OpenAI's words.

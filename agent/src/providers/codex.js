@@ -1211,7 +1211,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     get options() {
       // A ticked model with a rung of its own says it (D533), so the Chat
       // control shows what a turn on it would send.
-      const byModel = Object.fromEntries(offered().filter((id) => modelEffort(id))
+      // A key (D587) names every ticked model, as an API provider does: the
+      // panel reads a non-subscription's rungs per model, so a key that named
+      // none had a control on its first model alone.
+      const byModel = Object.fromEntries(offered().filter((id) => platform || modelEffort(id))
         .map((id) => [id, { efforts: EFFORTS, effort: currentEffort(id) }]));
       return {
         efforts: EFFORTS,

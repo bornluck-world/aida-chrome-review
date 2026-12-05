@@ -352,6 +352,34 @@ test('Fast on a key sends priority on every turn, whatever the turn asks', async
   assert.notEqual(provider.contextTokens, 999, 'nor the sign-in\'s limits');
 });
 
+test('every ticked model on a key offers the rungs, and the one chosen is sent (D587)', async (t) => {
+  const dir = home(t);
+  const seen = stubOpenAi(t, () => sse(REPLY));
+  const provider = keyed(dir);
+  setSelectedModels('openai-personal', ['gpt-5.5', 'gpt-5.4-mini'], { home: dir });
+  assert.equal(provider.model, 'gpt-5.5');
+  const { options } = provider;
+  assert.deepEqual(Object.keys(options.byModel), ['gpt-5.5', 'gpt-5.4-mini'], 'each ticked model, not the first alone');
+  for (const id of ['gpt-5.5', 'gpt-5.4-mini']) {
+    assert.deepEqual(options.byModel[id].efforts, options.efforts);
+    assert.equal(options.byModel[id].effort, options.effort, 'the key\'s one default');
+  }
+
+  // The panel's own reading of them: the control is on for the second model too.
+  const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const at = js.indexOf('function effortOptionsFor(');
+  const read = new Function(`${js.match(/^const SUB_TYPES = .*$/m)[0]}\n${js.slice(at, js.indexOf('\n}\n', at) + 2)}; return effortOptionsFor;`)();
+  const item = { name: 'openai-personal', type: provider.type, model: provider.model, options };
+  const second = read([item], 'openai-personal', 'gpt-5.4-mini');
+  assert.equal(second.disabled, false);
+  assert.ok(second.efforts.includes('low'));
+
+  await drain(provider.stream({ messages: [{ role: 'user', content: 'hi' }], model: 'gpt-5.4-mini', effort: 'low' }));
+  const body = JSON.parse(seen[0].init.body);
+  assert.equal(body.model, 'gpt-5.4-mini');
+  assert.deepEqual(body.reasoning, { effort: 'low', summary: 'auto' });
+});
+
 test('an unverified organization is asked again without reasoning summaries, and not asked for them again', async (t) => {
   const dir = home(t);
   const seen = stubOpenAi(t, (url, init, n) => (n === 1

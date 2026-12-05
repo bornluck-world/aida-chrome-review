@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Effort on every model of an OpenAI key — D587, 2026-12-06
+
+[D587](SUMMARIZE.md#d587): an OpenAI key's ticked models all have the Chat
+effort control; before, only the first did.
+
 ### Planned, not started: conversations past 32 compactions — D583
 
 [docs/conversation-jsonl.md](docs/conversation-jsonl.md): at 33 or more

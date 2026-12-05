@@ -582,6 +582,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D584](#d584) | A next task waits for the first task's work: the agent tasks its turn queued (and what their answer turns queue) answered, failed or cancelled and their answers taken in; the next row says "waiting for 2 agents". A run the agent's restart cut counts as failed: its next is queued, held for Resume. Stop still ends the chain | 2026-12-06 |
 | [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
 | [D586](#d586) | `docs/web-mirror.md` removed: the planned `/web-mirror` (A's tab mirrored to B as DOM over CDP, B's input replayed on A) was never built, and the Electron viewer (D503, D506) does the job | 2026-12-06 |
+| [D587](#d587) | An OpenAI key's every ticked model has the Chat effort control: the key publishes its rungs per model (`options.byModel`), as an API provider does; before, only its first ticked model had one, the rest greyed out and sending none | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31323,3 +31324,35 @@ read over CDP and mirrored as DOM to PC B, B's input replayed on A as CDP
 seeing and driving A's windows from B — so the plan is dropped. Nothing else
 in the repo linked to the file. It stays in git history (43f412f) if it is
 ever wanted again.
+
+## D587
+
+**Effort on every model of an OpenAI key.** 2026-12-06.
+
+Asked: "check on Models -> keys -> codex is not supporting effort?". It was,
+on one model only. The agent sends a key's effort (`reasoning.effort`, the
+Codex adapter's Responses body) and published the rungs once for the key
+(`options.efforts`, `options.effort`), with `byModel` only for a model with
+a rung of its own (D533), which a key never has. The panel
+(`effortOptionsFor`) reads one list per provider only for the subscription
+types; anything else, `codex-key` included, needs the model's entry in
+`byModel`, or the model to be the provider's current one. So the key's first
+ticked model had the control, and every other was greyed out ("This model
+has no reasoning effort to set") and sent `none`: no effort on the request,
+OpenAI's default.
+
+Fixed in the agent, not the panel: a key (`platform`) names every ticked
+model in `options.byModel`, each with the same rungs and the key's default
+(max), as an API provider and a Google key already do. The panel needed no
+change.
+
+Checked: `api-keys.test.js`, a new test: both ticked models in `byModel`,
+the panel's own `effortOptionsFor` run on what the key publishes gives the
+second model an enabled control, and a turn on it with `low` sends
+`reasoning: { effort: 'low', summary: 'auto' }`. It fails without the fix.
+The 24 test files that touch effort or the Codex adapter: 623 passing. In
+the real panel (throwaway agent, headless Chrome, a made-up key, OpenAI
+stubbed in-process so nothing left the machine): on `gpt-5.4-mini`, the
+second ticked model, the control is on with all six rungs; `low` with Apply
+is stored on the conversation and the request went out with
+`reasoning.effort: low`.

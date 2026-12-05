@@ -34,6 +34,8 @@ Difficulty, on each point:
 
 ## test(chat)
 
+- **easy** · On your OpenAI key, pick an effort on a model that is not its first ticked one, Apply, send: Overview shows that effort, and the reply's thinking matches it — D587
+
 - **easy** · Look at D585's Settings → Cache on an Antigravity or agy chat and on OpenRouter: the id shown is the one sent (agy says "none yet" before its first turn), and Renew changes it — D585
 
 ## test(scheduler)
