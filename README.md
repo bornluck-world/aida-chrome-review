@@ -1957,12 +1957,12 @@ to plan something and remind you, or to move a reminder to Friday.
 (every conversation), **Scheduler List** (every task), **Files**, with
 **Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
 or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)),
-and **Memory** ([D399](SUMMARIZE.md#d399)): **Long-term**, every shared line
-with how many chats leave it out and the chat a line came from; or
-**Short-term**, every chat's lines **By chat** or **All** together, newest
-first, where **Make long-term** moves a line to the shared list and **Copy to
-long-term** copies a summary. In By chat a chat's lines can be dragged into
-order. **Image** shows the pictures an image model made ([D420](SUMMARIZE.md#d420)).
+and **Memory** ([D399](SUMMARIZE.md#d399)): **Short-term**, first and open
+by default ([D581](SUMMARIZE.md#d581)), every chat's lines **By chat** or
+**All** together, newest first, where **Make long-term** moves a line to the
+shared list and **Copy to long-term** copies a summary; or **Long-term**,
+every shared line with how many chats leave it out and the chat a line came
+from. In By chat a chat's lines can be dragged into order. **Image** shows the pictures an image model made ([D420](SUMMARIZE.md#d420)).
 Each list redraws when something changes on any device, and
 has a **Refresh** button at the right of its heading to read it again now
 ([D371](SUMMARIZE.md#d371)). On Scheduler List, **Queue** (tasks that are on,

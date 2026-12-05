@@ -21221,8 +21221,8 @@ el('manageDebugForm')?.addEventListener('submit', async (event) => {
 
 /** What `/memory` last said: the long-term lines, and every chat's short-term list. */
 let manageMemory = { long: [], chats: [] };
-/** `long`, or `short`; and short-term `bychat` or `all`. */
-let manageMemoryView = 'long';
+/** `short` (first, and open by default: D581) or `long`; and short-term `bychat` or `all`. */
+let manageMemoryView = 'short';
 let manageMemoryShortView = 'bychat';
 /** A redraw held back while a line here is being edited. */
 let manageMemoryWaiting = false;

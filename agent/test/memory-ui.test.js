@@ -125,7 +125,7 @@ function lift({ replies = {}, sessionId = 's1', storage = new Map(), storageThro
     'let conversationSummary = "";',
     'let manageSearch = { memory: "" };',
     'let memoryLists = null; let memoryRedrawWaiting = false;',
-    'let manageMemory = { long: [], chats: [] }; let manageMemoryView = "long"; let manageMemoryShortView = "bychat"; let manageMemoryWaiting = false;',
+    'let manageMemory = { long: [], chats: [] }; let manageMemoryView = "short"; let manageMemoryShortView = "bychat"; let manageMemoryWaiting = false;',
     panelJs.match(/^const MEMORY_FIRST_EMPTY = \{[\s\S]*?\n\};$/m)[0],
     panelJs.match(/^const MEMORY_VIEW_WORDS = \{[\s\S]*?\n\};$/m)[0],
     panelJs.match(/^const MEMORY_VIEW_KEY = .*$/m)[0],
@@ -386,8 +386,11 @@ const ALL = {
 test('Manage → Memory, long-term: every line, how many chats leave it out, and the chat it came from', async () => {
   const h = lift({ replies: { [MSG.MEMORY_ALL]: { ok: true, data: ALL } } });
   await h.loadManageMemory();
+  assert.equal(h.ids.manageMemoryTitle.textContent, 'Short-term memory', 'short-term opens first (D581)');
+  h.setManageMemoryView('long');
   const [core, tea] = h.ids.manageMemoryList.children;
   assert.equal(h.ids.manageMemoryTitle.textContent, 'Long-term memory');
+  assert.equal(h.ids.manageMemoryShortViews.hidden, true, 'By chat | All is short-term\'s');
   assert.equal(core.find((n) => n.className === 'memory-tick'), null, 'no tick here: ticks are per chat');
   assert.deepEqual(buttons(core), ['Edit']);
   assert.match(tea.textContent, /by model · off in 2 chats/);
@@ -475,6 +478,7 @@ test('memory lines are drawn as Markdown by default; Source shows them as stored
   assert.equal(h.memoryView, 'md', 'MD when nothing was chosen');
   await h.renderMemory();
   await h.loadManageMemory();
+  h.setManageMemoryView('long');
   const tea = textOf(h.ids.memoryLongList.children[1]);
   assert.equal(tea.markdown, '**likes** tea\n- green');
   assert.ok(tea.classList.contains('md') && tea.classList.contains('memory-md'));
@@ -586,4 +590,13 @@ test('D426: a long memory line says there is more until it is scrolled to the en
   // Every memory row is watched, and the fade is a mask at the foot.
   assert.match(source('memoryRow'), /head\.append\(text\);\n  watchMemoryOverflow\(text\);/);
   assert.match(panelCss, /\.memory-text\.has-more \{\n  -webkit-mask-image: linear-gradient\(to bottom, #000 calc\(100% - 2\.4em\), transparent\);\n  mask-image:/);
+});
+
+test('Manage → Memory: Short-term first and chosen, Long-term after it; By chat | All shown from the start (D581)', () => {
+  const at = (id) => panelHtml.indexOf(`id="${id}"`);
+  assert.ok(at('manageMemoryShort') > 0 && at('manageMemoryShort') < at('manageMemoryLong'), 'Short-term, then Long-term');
+  assert.match(panelHtml, /<button class="models-tab active" id="manageMemoryShort" type="button" aria-selected="true">Short-term<\/button>/);
+  assert.match(panelHtml, /<button class="models-tab" id="manageMemoryLong" type="button" aria-selected="false">Long-term<\/button>/);
+  assert.match(panelHtml, /<div class="manage-caption-row" id="manageMemoryShortViews">/, 'not hidden: short-term is what opens');
+  assert.match(panelJs, /\nlet manageMemoryView = 'short';/);
 });

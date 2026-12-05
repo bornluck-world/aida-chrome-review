@@ -577,6 +577,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D578](#d578) | Queue (n) beside Compact is always there, `Queue (0)` when nothing waits (was hidden); emptied, its list stays open, "Queue · nothing waiting", until its button closes it | 2026-12-06 |
 | [D579](#d579) | A memory line you save is **by user**, its words changed or not, short-term and long-term (was "by model, edited by you", short-term, new words only); every line but a first says who it is by; Compact never folds one of yours | 2026-12-06 |
 | [D580](#d580) | The live socket asks the agent's `/health` before every handshake, so an agent stopped or restarting no longer fills `chrome://extensions` → Errors with "WebSocket connection … failed: ERR_CONNECTION_REFUSED", one per retry; same backoff and cooldown | 2026-12-06 |
+| [D581](#d581) | Manage → Memory: **Short-term \| Long-term**, Short-term first and open by default (was Long-term first) | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31145,3 +31146,22 @@ reads it: before, 40 s with the agent stopped left "5x WebSocket connection
 … ERR_CONNECTION_REFUSED @ lib/live.js"; after, none. Through a relay on a
 fixed port closed for 35 s and opened again: no errors, and the socket
 reopened.
+
+## D581
+
+**Short-term first in Manage → Memory.** 2026-12-06.
+
+Asked: "Manage → Memory: short-term and long-term swap position".
+
+- The tabs read **Short-term | Long-term** (were Long-term | Short-term),
+  and Short-term is the one chosen when the panel opens: its By chat | All
+  row shows from the start, and the heading reads "Short-term memory" in
+  the page as loaded too.
+- Unchanged: MD | Source, Refresh, the search, By chat or All once chosen,
+  and the chat's own Memory tab (long-term list above short-term).
+
+Checked: `memory-ui.test.js` (the order and the chosen tab in the page,
+Short-term opening first, Long-term's view on a click with By chat | All
+hidden), with `manage-ui.test.js`: 78 passing. The real panel on a
+throwaway agent: Manage → Memory opened on "Short-term memory" with
+`Short-term* | Long-term` and By chat | All; Long-term on a click.

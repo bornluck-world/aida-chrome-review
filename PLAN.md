@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Short-term first in Manage → Memory — D581, 2026-12-06
+
+[D581](SUMMARIZE.md#d581): Manage → Memory reads Short-term | Long-term and
+opens on Short-term.
+
 ### No refused-WebSocket errors while the agent is down — D580, 2026-12-06
 
 [D580](SUMMARIZE.md#d580): the live socket asks `/health` before each
