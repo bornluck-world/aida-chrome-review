@@ -2333,11 +2333,11 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const named = provider ? model : session.model;
   /*
    * The model's memory lines folded into the summary (D568): short-term, its
-   * own, on, never edited by the person. Ticked off, not removed, by the first
-   * save of a summary written with them.
+   * own, on, never one the person saved (D579). Ticked off, not removed, by
+   * the first save of a summary written with them.
    */
   const folding = (ctx.sessions.memoryLists?.(sessionId)?.short ?? [])
-    .filter((f) => !f.first && f.by === 'model' && f.on !== false && !f.edited && typeof f.text === 'string' && f.text.trim())
+    .filter((f) => !f.first && f.by === 'model' && f.on !== false && typeof f.text === 'string' && f.text.trim())
     .map((f) => ({ id: f.id, label: f.label, text: f.text }));
   let foldedLines = 0;
 

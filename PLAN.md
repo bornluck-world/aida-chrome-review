@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A memory line you save is by user — D579, 2026-12-06
+
+[D579](SUMMARIZE.md#d579): saving a memory line, with new words or the same,
+makes it **by user**; every line but a first says by user or by model.
+
 ### Queue (n) is always there — D578, 2026-12-06
 
 [D578](SUMMARIZE.md#d578): the Queue button beside Compact always shows,

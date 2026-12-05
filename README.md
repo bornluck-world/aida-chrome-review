@@ -1501,7 +1501,10 @@ every turn, long-term first:
   **Let the model keep memory** is on (it is by default). It adds short-term
   lines unless you say the memory is for every chat, and may save a fact you
   mention without being asked. It can't change either first line. A line it
-  wrote says "by model". What it adds is sent from the next message on. It
+  wrote says **by model**; one you added, or saved with Edit, its words
+  changed or not, says **by user**, and Compact never folds it into the
+  summary ([D579](SUMMARIZE.md#d579)). The model rewriting a line leaves who
+  it is by. What it adds is sent from the next message on. It
   may add up to 1,000 lines a turn ([D401](SUMMARIZE.md#d401)); a list holds
   as many lines as are added ([D402](SUMMARIZE.md#d402)).
 - **`toggle_memory`** lets the model tick a short-term line (`#smf2` on) on

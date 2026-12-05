@@ -174,12 +174,19 @@ test('the Memory tab: two lists, each line named; a first line ticked and fixed,
   assert.ok(grip(tea) && grip(off));
   assert.match(core.textContent, /First line · always sent/);
   assert.match(tea.textContent, /by model/);
+  // Who it is by (D579): every line but a first one says.
+  const facts = (row) => row.find((n) => n.className === 'memory-facts')?.textContent;
+  assert.equal(facts(core), 'First line · always sent', 'a first line says no one');
+  assert.equal(facts(off), 'by user');
+  assert.doesNotMatch(core.textContent, /by user|by model/);
   assert.ok(off.className.includes('is-off'));
   const [summary, flight] = h.ids.memoryShortList.children;
   assert.match(summary.textContent, /Empty until Compact writes the summary here\.#smf1Summary · always sent/);
   assert.deepEqual(buttons(summary), [], 'an empty summary has nothing to copy, and no Edit: Compact writes it (D488)');
   assert.deepEqual(buttons(flight), ['Refine', 'Edit', 'Delete'], 'moving a line is Manage\'s; here only the summary is copied');
   assert.equal(name(flight), '#smf2');
+  assert.equal(facts(flight), 'by user');
+  assert.doesNotMatch(summary.textContent, /by user|by model/);
   assert.equal(h.ids.memoryCount.textContent, `${('the user is Sam' + 'likes tea' + 'flight on Friday').length} chars in every turn`, 'ticked lines only');
 });
 

@@ -80,7 +80,12 @@ export const newFragmentId = () => `f-${randomBytes(6).toString('hex')}`;
 export const isFragmentId = (id) => typeof id === 'string' && FRAGMENT_ID.test(id);
 export const isFirstLine = (id) => id === CORE_ID || id === SUMMARY_ID;
 
-const by = (value) => (value === 'model' ? 'model' : 'you');
+/**
+ * Who a line is by: the model's until the person saves it (D579), with new
+ * words or the same ones. A line marked `edited` before D579 was saved by
+ * the person, so it reads as theirs.
+ */
+const by = (raw) => (raw.by === 'model' && raw.edited !== true ? 'model' : 'you');
 const stamp = (value) => (Number.isFinite(value) && value >= 0 ? value : 0);
 
 /** A fragment as it is kept: only the fields this module knows, of the types it expects. */
@@ -92,13 +97,11 @@ function kept(raw, { long }) {
     // Kept whole (D488): a cut here would drop text without a word.
     text: raw.text,
     at: stamp(raw.at),
-    by: by(raw.by),
+    by: by(raw),
     ...(long
       ? (typeof raw.from === 'string' && raw.from ? { from: raw.from } : {})
       : {
         on: raw.on !== false,
-        // The person changed its words (D568): a compaction leaves it as theirs.
-        ...(raw.edited === true ? { edited: true } : {}),
         // When a compaction folded it into the summary and ticked it off (D568).
         ...(Number.isFinite(raw.folded) && raw.folded > 0 ? { folded: raw.folded } : {}),
       }),

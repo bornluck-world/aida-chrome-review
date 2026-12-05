@@ -114,8 +114,8 @@ test('saved, the folded lines are off and marked, none removed; the rest are as 
   }
   assert.equal(after['Call me Sam'].on, true);
   assert.equal(after['Call me Sam'].folded, undefined);
-  assert.equal(after['Uses pnpm'].on, true, 'edited by you: left on');
-  assert.equal(after['Uses pnpm'].edited, true);
+  assert.equal(after['Uses pnpm'].on, true, 'saved by you: left on');
+  assert.equal(after['Uses pnpm'].by, 'you');
   assert.equal(after['Old note'].folded, undefined, 'already off: not marked');
   assert.equal(agent.ctx.sessions.memoryLists(id).short[0].text, 'summary 1', '#smf1 is the summary');
 });
@@ -156,15 +156,15 @@ test('nothing saved, nothing folded', async (t) => {
   assert.equal(short(agent, id)['Prefers green tea'].on, true);
 });
 
-test('your edit marks a line edited, the model\'s does not; ticked on again it is no longer folded', async (t) => {
+test('your save makes a line yours, the model\'s edit and a tick do not; ticked on again it is no longer folded', async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   use(agent, summariser());
   const { id, lines } = await furnished(agent);
   agent.ctx.sessions.updateShort(id, lines.deploy.id, { text: 'Deploys to eu-west-10' });
-  assert.equal(short(agent, id)['Deploys to eu-west-10'].edited, undefined, 'the model rewriting its own line');
-  await patchLine(agent, id, lines.mine.id, { on: false });
-  assert.equal(short(agent, id)['Call me Sam'].edited, undefined, 'a tick is not an edit');
+  assert.equal(short(agent, id)['Deploys to eu-west-10'].by, 'model', 'the model rewriting its own line');
+  await patchLine(agent, id, lines.off.id, { on: true });
+  assert.equal(short(agent, id)['Old note'].by, 'model', 'a tick is not a save');
 
   await compact(agent, id);
   assert.equal(short(agent, id)['Prefers green tea'].on, false);
@@ -172,6 +172,44 @@ test('your edit marks a line edited, the model\'s does not; ticked on again it i
   assert.equal(back.status, 200);
   const tea = short(agent, id)['Prefers green tea'];
   assert.deepEqual([tea.on, tea.folded], [true, undefined], 'on, and folded no more: the next compaction takes it again');
+});
+
+const patchLong = (agent, fid, body) => agent.fetch(`/memory/long/${fid}`, { method: 'PATCH', headers: auth(agent), body: JSON.stringify(body) })
+  .then(async (r) => ({ status: r.status, body: await r.json() }));
+
+test('saved by you with the same words, a model line is yours, short-term and long-term, and is not folded (D579)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const model = summariser();
+  use(agent, model);
+  const { id, lines } = await furnished(agent);
+  const same = await patchLine(agent, id, lines.tea.id, { text: 'Prefers green tea' });
+  assert.equal(same.status, 200, JSON.stringify(same.body));
+  assert.equal(same.body.fragment.by, 'you');
+  assert.equal(short(agent, id)['Prefers green tea'].by, 'you', 'the same words, saved: yours');
+
+  const long = agent.ctx.sessions.longList().find((f) => f.text.startsWith('Long-term:'));
+  assert.equal(long.by, 'model');
+  agent.ctx.sessions.updateLong(long.id, { text: 'Long-term: writes in British English, always' });
+  assert.equal(agent.ctx.sessions.longList().find((f) => f.id === long.id).by, 'model', 'the model\'s edit leaves it the model\'s');
+  const saved = await patchLong(agent, long.id, { text: 'Long-term: writes in British English, always' });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(agent.ctx.sessions.longList().find((f) => f.id === long.id).by, 'you', 'the same words, saved: yours');
+  assert.equal(agent.ctx.sessions.memoryLists(id).long.find((f) => f.id === long.id).by, 'you');
+
+  await compact(agent, id);
+  const block = /^<memory>\n([\s\S]*?)\n<\/memory>/.exec(model.seen[0].text);
+  assert.deepEqual(block[1].split('\n'), [`#smf${lines.deploy.n} Deploys to eu-west-9`], 'only the line still the model\'s');
+  assert.equal(short(agent, id)['Prefers green tea'].on, true, 'yours: left on');
+});
+
+test('a line marked edited before D579 reads as yours, and keeps no edited mark', async () => {
+  const { readShort, readLong } = await import('../src/sessions/memory.js');
+  const [line] = readShort({ shortFragments: [{ id: 'f-aaaaaaaaaaaa', n: 2, text: 'Uses pnpm', at: 1, by: 'model', on: true, edited: true }] });
+  assert.equal(line.by, 'you');
+  assert.equal(line.edited, undefined);
+  const [, model] = readLong({ version: 2, long: [{ id: 'f-bbbbbbbbbbbb', n: 2, text: 'tea', at: 1, by: 'model' }] });
+  assert.equal(model.by, 'model');
 });
 
 test('agy writing in its own conversation is given the same lines in its instruction', async (t) => {
@@ -194,11 +232,12 @@ test('agy writing in its own conversation is given the same lines in its instruc
   assert.match(agy.seen[0].text, /^<memory>/, 'and the record\'s summary after it');
 });
 
-test('the Memory tab says a line is in the summary, and that you edited it', () => {
+test('the Memory tab says a line is in the summary, and who it is by (D579)', () => {
   const panelJs = new URL('../../extension/sidepanel/panel.js', import.meta.url);
   return import('node:fs').then(({ readFileSync }) => {
     const src = readFileSync(panelJs, 'utf8');
-    assert.match(src, /f\.by === 'model' \? \(f\.edited \? 'by model, edited by you' : 'by model'\) : null,/);
+    assert.match(src, /f\.first \? null : \(f\.by === 'model' \? 'by model' : 'by user'\),/);
+    assert.doesNotMatch(src, /edited by you/);
     assert.match(src, /Number\.isFinite\(f\.folded\) \? `in summary \$\{stamp\(f\.folded\)\}` : null,/);
   });
 });

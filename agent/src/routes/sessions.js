@@ -1167,7 +1167,8 @@ export function sessionRoutes(ctx) {
 
   router.patch('/memory/long/:fid', async (req, res) => {
     const { fid } = req.params;
-    const result = ctx.sessions.updateLong(fid, { text: req.body?.text });
+    // The person's save (D579): the line is theirs, its words changed or not.
+    const result = ctx.sessions.updateLong(fid, { text: req.body?.text, by: 'you' });
     if (!result.error) {
       await ctx.sessions.flushMemory();
       memoryChanged(null);
@@ -1224,7 +1225,7 @@ export function sessionRoutes(ctx) {
     if (fid === SUMMARY_ID && req.body?.text !== undefined) {
       return answer(res, { error: `${memoryLabel('short', 1)} is the summary Compact writes; ask the model to rewrite it with Refine.`, code: 'first_line' });
     }
-    // The person's edit (D568): new words make the line theirs.
+    // The person's save (D568, D579): the line is theirs, its words changed or not.
     const result = ctx.sessions.updateShort(id, fid, { text: req.body?.text, on: req.body?.on, by: 'you' });
     if (!result.error) {
       await ctx.sessions.flush(id);

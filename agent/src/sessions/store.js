@@ -903,13 +903,16 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * Change a long-term line's text. `core` may be changed here, by the
      * person; the model's tool refuses it before it gets this far. Codes:
      * `missing`, `invalid`.
+     *
+     * `by: 'you'` is the person's save (D579): the line is theirs from then
+     * on, its words changed or not. The model's edit leaves who it is by.
      */
-    updateLong(id, { text } = {}) {
+    updateLong(id, { text, by = null } = {}) {
       const at = longList.findIndex((f) => f.id === id);
       if (at < 0) return { error: `No long-term memory line ${id}.`, code: 'missing' };
       const checked = id === CORE_ID && typeof text === 'string' && !text.trim() ? { text: '' } : fragmentText(text);
       if (checked.error) return { error: checked.error, code: 'invalid' };
-      longList[at] = { ...longList[at], text: checked.text, at: Date.now() };
+      longList[at] = { ...longList[at], text: checked.text, at: Date.now(), ...(by === 'you' ? { by: 'you' } : {}) };
       persistMemory();
       return { fragment: { ...longList[at] } };
     },
@@ -964,9 +967,10 @@ export function createSessionStore({ home = aidaHome() } = {}) {
      * route refuses the person's edit of it, so Compact and Refine are what
      * write it. Codes: `missing`, `invalid`, `first_line`.
      *
-     * `by: 'you'` is the person's edit (D568): new words mark the line
-     * `edited`, so a compaction leaves it as theirs. Ticked on, a line is no
-     * longer folded into the summary.
+     * `by: 'you'` is the person's save (D568, D579): the line is theirs from
+     * then on, its words changed or not, so a compaction leaves it alone. A
+     * tick is not a save. Ticked on, a line is no longer folded into the
+     * summary.
      */
     updateShort(id, fid, { text, on, by = null } = {}) {
       const session = visible(id);
@@ -990,7 +994,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (text !== undefined) {
         const checked = fragmentText(text, SHORT_LINE_MAX);
         if (checked.error) return { error: checked.error, code: 'invalid' };
-        if (by === 'you' && checked.text !== list[at].text) next.edited = true;
+        if (by === 'you') next.by = 'you';
         next.text = checked.text;
         next.at = Date.now();
       }
@@ -1005,7 +1009,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     /**
      * Tick off the lines a compaction folded into the summary (D568), each
      * marked `folded: at`, never removed. Only a line still as it was given:
-     * the same words, on, the model's, not edited by the person — one changed
+     * the same words, on, the model's (never one the person saved) — one changed
      * while the summary was written is left on. Answers how many.
      */
     foldShort(id, lines, at = Date.now()) {
@@ -1017,7 +1021,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       for (const { id: fid, text } of lines) {
         const i = list.findIndex((f) => f.id === fid);
         const f = list[i];
-        if (!f || f.text !== text || f.on === false || f.by !== 'model' || f.edited) continue;
+        if (!f || f.text !== text || f.on === false || f.by !== 'model') continue;
         list[i] = { ...f, on: false, folded: at };
         folded += 1;
       }

@@ -575,6 +575,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D576](#d576) | The result under a running turn's status line is open while a command or agent call runs and folded when none does (it opens as one starts or waits for approval, folds as it ends with its result kept, and your fold lasts until the next starts); opened, it shows the end; a bar down its left. D572's kept fold (`aida.workingOpen`) is gone | 2026-12-04 |
 | [D577](#d577) | An `ask_agent` call into an agent running a turn of its own waits in its queue instead of answering `busy`, and every waiting call is a row in the asker's Queue (`Queue (n)` beside Compact): its place, then "answering this turn", gone once answered; no Cancel, Stop ends it | 2026-12-06 |
 | [D578](#d578) | Queue (n) beside Compact is always there, `Queue (0)` when nothing waits (was hidden); emptied, its list stays open, "Queue · nothing waiting", until its button closes it | 2026-12-06 |
+| [D579](#d579) | A memory line you save is **by user**, its words changed or not, short-term and long-term (was "by model, edited by you", short-term, new words only); every line but a first says who it is by; Compact never folds one of yours | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31075,3 +31076,35 @@ Checked: `agents-ui.test.js` (62 passing): `Queue (0)` with no view and
 with an empty one, the open list emptied and still open, its heading,
 Close Queue then `Queue (0)`, the button in the page as loaded; the D577
 and restart tests now expect the button kept.
+
+## D579
+
+**A memory line you save is by user.** 2026-12-06.
+
+Asked: "once user edit and save, no matter the content is different, need
+have a state called 'by user'; now is by model".
+
+Was (D568): a short-term line the model wrote, saved by the person with new
+words, was marked `edited` and read "by model, edited by you"; saved with
+the same words it stayed "by model". A long-term line kept no mark at all:
+`PATCH /memory/long/:fid` did not say who saved it.
+
+- The person's Save, on either list, makes the line `by: 'you'`, its words
+  changed or not: `updateShort` and `updateLong` take `by`, and both routes
+  pass `'you'`. A tick is not a save. The model's own edit
+  (`update_memory`) leaves who a line is by.
+- `edited` is gone: a line marked `edited` before reads as `by: 'you'`
+  (`kept()` in `sessions/memory.js`), and is stored so from its next save.
+- Compaction (D568) took the model's lines that were on and not `edited`;
+  now the model's lines that are on, which is the same rule, since a
+  person's save makes a line theirs.
+- The panel says who every line is by, in a chat's Memory tab and in
+  Manage → Memory: **by user** or **by model**; a first line (`#lmf1`,
+  `#smf1`) says neither. Manage → Memory's search finds "by user" too.
+
+Checked: `compact-memory.test.js` (a model line saved with the same words,
+short-term through its route and long-term through `/memory/long/:fid`, is
+yours and is left out of the compaction; the model's edit and a tick leave
+it the model's; an old `edited` line reads as yours) and `memory-ui.test.js`
+(by user on a person's line, nothing on a first line): 55 passing across
+the memory files.

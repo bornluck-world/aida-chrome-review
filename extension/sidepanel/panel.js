@@ -17274,8 +17274,9 @@ function memoryRow(f, opts = {}) {
   facts.className = 'memory-facts';
   facts.textContent = [
     f.first ? (opts.scope === 'short' ? 'Summary · always sent' : 'First line · always sent') : null,
-    // Edited by the person (D568): theirs, so a compaction leaves it alone.
-    f.by === 'model' ? (f.edited ? 'by model, edited by you' : 'by model') : null,
+    // Who it is by (D579): the model's until you save it, words changed or
+    // not; yours, a compaction leaves it alone (D568).
+    f.first ? null : (f.by === 'model' ? 'by model' : 'by user'),
     // Folded into the summary by a compaction and ticked off (D568).
     Number.isFinite(f.folded) ? `in summary ${stamp(f.folded)}` : null,
     ...(opts.facts ?? []),
@@ -21276,7 +21277,7 @@ function manageShortLines() {
 
 /** What a memory line is found by: its words, its conversation, and who wrote it. */
 function manageMemoryFields(f) {
-  return [f.text, f.chat?.title || (f.chat ? 'Untitled conversation' : null), f.fromTitle, f.by === 'model' ? 'by model' : null, f.first ? 'summary first line' : null];
+  return [f.text, f.chat?.title || (f.chat ? 'Untitled conversation' : null), f.fromTitle, f.first ? null : (f.by === 'model' ? 'by model' : 'by user'), f.first ? 'summary first line' : null];
 }
 
 function manageLongRow(f) {
