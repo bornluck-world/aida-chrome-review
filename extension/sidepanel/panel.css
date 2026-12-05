@@ -320,23 +320,14 @@ body.panel { min-width: 360px; }
 .debug-said.is-ok { color: var(--ok, var(--accent)); }
 .debug-program { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
 
-/* Renew (D500): a segment of the same box, between the name and the arrow. */
-.session-pick .session-renew {
-  flex: 0 0 auto;
-  border: 0;
-  border-left: 1px solid var(--line);
-  border-radius: 0;
-  background: var(--field);
-  color: var(--fg);
-  font: inherit;
-  font-size: 11px;
-  padding: 0 6px;
-  cursor: pointer;
-}
-.session-pick .session-renew:hover:not(:disabled) { color: var(--accent); }
-.session-pick .session-renew:disabled { color: var(--muted); cursor: default; }
-.session-pick .session-renew:focus-visible { outline: 1px solid var(--accent); outline-offset: -2px; }
-.chat-session.is-picking .session-pick .session-renew { display: none; }
+/* Settings → Cache (D585): each id as sent, then Renew (D500, was beside the name). */
+.settings-cache-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+.settings-cache-ids { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.settings-cache-id { display: flex; gap: 6px; font-family: var(--mono); font-size: 11px; min-width: 0; }
+.settings-cache-label { flex: 0 0 auto; color: var(--muted); }
+.settings-cache-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: all; }
+.settings-cache-none { font-size: 11px; color: var(--muted); }
+.settings-cache .session-renew { flex: 0 0 auto; }
 
 /*
   Hidden by width, not by `display: none`.

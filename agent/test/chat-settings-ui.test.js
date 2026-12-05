@@ -60,6 +60,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
   const nodes = {
     settingsImage: new Node('select'), settingsTts: new Node('select'), settingsFallback: new Node('select'),
     settingsImageNote: new Node('div'), settingsImageParams: new Node('div'), settingsTtsNote: new Node('div'), settingsFallbackNote: new Node('div'),
+    // Settings → Cache (D585).
+    settingsCacheIds: new Node('div'),
   };
   const sent = [];
   const scope = {
@@ -82,6 +84,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     selectedProvider: bound[0],
     selectedModel: bound[1],
     providerShown: (name) => `shown:${name}`,
+    // Renew's state (D585) is held by session-renew.test.js.
+    syncRenew: () => {},
   };
   const code = [
     'let session = __session;',
@@ -90,7 +94,7 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     constLine('choiceKey'),
     // The reasons a fallback's line names (D542), an object over several lines.
     panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
     'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));

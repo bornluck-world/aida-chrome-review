@@ -101,12 +101,13 @@ test('the route renews the id the chat\'s provider sends, keeps the other, and r
   assert.equal((await agent.fetch(`/sessions/${s.id}/renew`, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).status, 401);
 });
 
-test('the panel: Renew between the name and the arrow, its map the agent\'s, wired to the agent', () => {
+test('the panel: Renew in Settings → Cache (D585; was between the name and the arrow), its map the agent\'s, wired to the agent', () => {
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
-  const name = html.indexOf('id="sessionName"');
+  const pick = html.slice(html.indexOf('<div class="session-pick">'), html.indexOf('id="chatSession"'));
+  assert.doesNotMatch(pick, /sessionRenew/, 'no longer beside the name');
+  const cache = html.indexOf('id="settingsCache"');
   const renew = html.indexOf('id="sessionRenew"');
-  const arrow = html.indexOf('id="chatSession"');
-  assert.ok(name > 0 && name < renew && renew < arrow, 'between #sessionName and #chatSession');
+  assert.ok(html.indexOf('id="chatSettingsPanel"') < cache && cache < renew && renew < html.indexOf('id="settingsImage"'), 'first in Settings, in its Cache block');
 
   const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const at = panelJs.indexOf('const RENEWED_BY_TYPE = {');

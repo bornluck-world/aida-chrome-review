@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Renew in Settings → Cache; ids in Overview — D585, 2026-12-06
+
+[D585](SUMMARIZE.md#d585): Settings → Cache shows the id the conversation's
+requests go out under, with Renew; Overview's parameters start with the
+conversation id and the cache id.
+
 ### Next waits for the first task's agents — D584, 2026-12-06
 
 [D584](SUMMARIZE.md#d584): a next task fires once the agent tasks the run

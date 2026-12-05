@@ -12114,7 +12114,7 @@ async function chooseSession(select) {
 }
 
 /**
- * Renew (D500), between the name and the arrow: a new upstream id for this
+ * Renew (D500; in Settings → Cache since D585): a new upstream id for this
  * conversation, by its model's provider — Antigravity's trajectory id,
  * Codex's and an OpenAI key's prompt cache key, OpenRouter's session id
  * (D501, its key or an endpoint at its address). The agent decides which;
@@ -12168,6 +12168,41 @@ function syncRenew() {
     : !selectedProvider ? 'Pick a model first: Renew gives a new id to the one its provider sends.'
       : !fields.length ? `${providerShown(selectedProvider)} sends no conversation id, so there is nothing to renew. Renew is for Antigravity (a new trajectory id), Codex or an OpenAI key (a new prompt cache key), OpenRouter (a new session id), and an endpoint whose custom headers send one.`
         : renewWords(fields);
+  // Said under it in Settings (D585), not only on hover.
+  const note = el('settingsCacheNote');
+  if (note && !note.classList.contains('is-error')) note.textContent = button.title;
+}
+
+/**
+ * Settings → Cache (D585): each id this conversation's requests go out under,
+ * as the agent says they are sent, or that its model sends none.
+ */
+function renderCacheIds() {
+  const box = el('settingsCacheIds');
+  if (!box) return;
+  const cache = chatMedia?.id === session?.id ? chatMedia?.cache : null;
+  const ids = Array.isArray(cache?.ids) ? cache.ids : [];
+  if (!ids.length) {
+    const none = document.createElement('span');
+    none.className = 'settings-cache-none';
+    none.textContent = cache?.note ?? '—';
+    box.replaceChildren(none);
+    return;
+  }
+  box.replaceChildren(...ids.map((id) => {
+    const line = document.createElement('div');
+    line.className = 'settings-cache-id';
+    const label = document.createElement('span');
+    label.className = 'settings-cache-label';
+    label.textContent = id.label;
+    const value = document.createElement('code');
+    value.className = 'settings-cache-value';
+    // agy before its first turn has no conversation of its own yet.
+    value.textContent = id.value ?? 'none yet — the next turn starts one';
+    value.title = id.value ?? '';
+    line.append(label, value);
+    return line;
+  }));
 }
 
 el('sessionRenew')?.addEventListener('click', async () => {
@@ -12183,6 +12218,9 @@ el('sessionRenew')?.addEventListener('click', async () => {
     return;
   }
   flash(button, 'Renewed');
+  // The new id, read back as it will be sent (D585).
+  await loadChatMedia();
+  if (overviewOpen()) refreshSentBody();
 });
 
 el('sessionName')?.addEventListener('input', () => { renamingSession = true; });
@@ -13391,7 +13429,15 @@ function afterTick() {
  * parameter nobody thought about.
  */
 function parameterLines(p, { run = null, reset = false } = {}) {
-  const lines = [`model: ${p.model}`];
+  const lines = [];
+  // Which conversation, and the ids its requests are cached under, as sent (D585).
+  if (p.conversation) lines.push(`conversation: ${p.conversation}`);
+  if (p.conversation) {
+    const ids = Array.isArray(p.cacheIds) ? p.cacheIds : [];
+    if (!ids.length) lines.push(`cache id: ${p.cacheIdNote ?? 'none sent'}`);
+    for (const id of ids) lines.push(`cache id: ${id.label} ${id.value ?? 'none yet — the next turn starts one'}`);
+  }
+  lines.push(`model: ${p.model}`);
   if (Number.isFinite(p.maxOutputTokens)) lines.push(`max output: ${p.maxOutputTokens.toLocaleString()} tokens`);
   // The window AIDA opens, where a provider allocates one. Not the model
   // card's number ([D75](../../SUMMARIZE.md#d75)), which is usually larger and
@@ -17044,6 +17090,8 @@ function imageDefaultText(chat) {
 
 /** The Settings tab: Image and TTS, each a select of what is ticked on Model → Keys (D385). */
 function renderChatSettings() {
+  renderCacheIds();
+  syncRenew();
   const imageSelect = el('settingsImage');
   const ttsSelect = el('settingsTts');
   if (!imageSelect || !ttsSelect) return;

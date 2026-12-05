@@ -125,6 +125,50 @@ export function renewableAllFor(provider) {
   return [...all];
 }
 
+/** How each id is named where it is sent (D585). */
+const SENT_AS = Object.freeze({ promptCacheKey: 'prompt_cache_key', trajectoryId: 'trajectory_id', routerSessionId: 'session_id' });
+
+/**
+ * The value a turn sends for `field` (D585): the stored one, else what the
+ * adapter derives when none is stored, as `codex.js`, `antigravity.js` and
+ * `openai-compat.js` do. agy's trajectory is its own conversation id, and the
+ * derived one means it has none yet: null.
+ */
+function sentValue(session, provider, field) {
+  const text = (v) => (typeof v === 'string' && v ? v : null);
+  if (field === 'promptCacheKey') return text(session.promptCacheKey) ?? promptCacheKeyFor(session.id, session.createdAt);
+  if (field === 'routerSessionId') return text(session.routerSessionId) ?? session.id;
+  if (field === 'trajectoryId') {
+    const derived = trajectoryIdFor(session.id);
+    if (provider?.type === 'agy') return text(session.trajectoryId) && session.trajectoryId !== derived ? session.trajectoryId : null;
+    return text(session.trajectoryId) ?? derived;
+  }
+  return null;
+}
+
+/**
+ * The ids this conversation's requests are cached or grouped under on this
+ * provider (D585), as they go out: the ones Renew draws again
+ * (`renewableAllFor`), each `{ field, label, value }`. `label` is how the
+ * request names it; one only a custom header sends says so. Empty for a
+ * provider that sends none.
+ */
+export function cacheIdsOf(session, provider) {
+  if (!session || typeof session.id !== 'string' || !session.id || !provider) return [];
+  const own = renewableFor(provider);
+  return renewableAllFor(provider).map((field) => ({
+    field,
+    label: field !== own ? `${field} (header)` : (provider.type === 'agy' ? 'agy conversation' : SENT_AS[field]),
+    value: sentValue(session, provider, field),
+  }));
+}
+
+/** What to say for a provider that sends no such id (D585): Claude caches by the prompt's prefix. */
+export function cacheIdNote(provider) {
+  if (!provider) return null;
+  return /^(claude|anthropic)/.test(provider.type ?? '') ? 'none sent — Claude caches by prefix' : 'none sent';
+}
+
 /**
  * The conversation's ids a custom header can send (D527), as
  * `{{ conversation.<key> }}`. Only these: the record also holds the title,

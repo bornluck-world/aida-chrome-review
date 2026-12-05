@@ -580,6 +580,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D581](#d581) | Manage → Memory: **Short-term \| Long-term**, Short-term first and open by default (was Long-term first) | 2026-12-06 |
 | [D582](#d582) | The viewer's bottom bar: its label switches **Remote clipboard** (Copy + new **Paste**: onto the remote clipboard, then Ctrl+V in the app) and **Input Sender** (**Send** / Ctrl+Enter writes the text at the app's cursor with `Input.insertText`, no clipboard); the mode is remembered | 2026-12-06 |
 | [D584](#d584) | A next task waits for the first task's work: the agent tasks its turn queued (and what their answer turns queue) answered, failed or cancelled and their answers taken in; the next row says "waiting for 2 agents". A run the agent's restart cut counts as failed: its next is queued, held for Resume. Stop still ends the chain | 2026-12-06 |
+| [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31270,3 +31271,41 @@ Checked:
   queued two agents; #t2's row read "After #t1 · Check PRs · waiting for 2
   agents", then "waiting for 1 agent" after B answered, and the model was
   asked first, answer B, answer A, then #t2's prompt.
+
+## D585
+
+**Renew in Settings → Cache; Overview names the conversation and its cache id.** 2026-12-06.
+
+Asked: "move Renew button to settings; overview parameters need to show
+conversation id, cache id too". Shown as a text mockup first, then built.
+
+- **The ids, as sent** ([sessions/keys.js](agent/src/sessions/keys.js)
+  `cacheIdsOf`): for each id Renew draws for the provider
+  (`renewableAllFor`), `{ field, label, value }` with the value the adapter
+  sends: the stored one, else the one it derives — Codex's
+  `promptCacheKeyFor`, Antigravity's `trajectoryIdFor`, OpenRouter's
+  conversation id. agy's is its own conversation id, null ("none yet") while
+  it is the derived one. Labelled as the request names it
+  (`prompt_cache_key`, `trajectory_id`, `session_id`, `agy conversation`);
+  one only a custom header sends is `<field> (header)`. `cacheIdNote`: what
+  to say with none — Claude's "none sent — Claude caches by prefix", others
+  "none sent".
+- **Settings → Cache**, first in the tab: the ids from `/sessions/:id/media`
+  (`cache: { ids, note }`), Renew beside them (the same `#sessionRenew`, its
+  rules and words unchanged) and its words under it, not only on hover.
+  After a Renew the Settings line and, when open, Overview read the new id
+  back. The name row keeps the name and the arrow only.
+- **Overview**: `/chat/preview`'s `parameters` begin with `conversation`,
+  `cacheIds` and `cacheIdNote`; `parameterLines` draws `conversation: c-…`
+  and `cache id: <label> <value>` (or the note) before `model:`.
+
+Checked: `cache-ids.test.js` 3 passing (every type's ids, stored and
+derived, agy's none yet, a header's, none for Claude and the rest; the media
+route before and after Renew; the preview's first parameters; the panel's
+lines and wiring); `session-renew.test.js` now holds Renew in Settings →
+Cache, out of the name row. Two mutants killed (no derived key; the preview
+without the ids). In the real panel (throwaway agent, headless Chrome, a
+Codex stub): the name row is name | arrow; Settings showed the stored
+`prompt_cache_key`, Renew changed it on screen and on the record, and
+Overview began `conversation: c-…`, `cache id: prompt_cache_key <the new
+key>`, `model: gpt-5.5`.

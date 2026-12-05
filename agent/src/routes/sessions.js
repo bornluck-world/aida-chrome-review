@@ -19,7 +19,7 @@ import { MAX_CALLS, CALL_FIELDS } from '../chat/spend.js';
 import { FALLBACK_REASONS } from '../chat/fallback-reasons.js';
 import { SUMMARY_PARTS_MAX } from '../chat/compact-split.js';
 import { REF_PATTERN, fillBody, linkPictures, pictureIndex } from '../chat/pictures.js';
-import { renewableAllFor, trajectoryIdFor } from '../sessions/keys.js';
+import { renewableAllFor, trajectoryIdFor, cacheIdsOf, cacheIdNote } from '../sessions/keys.js';
 
 /* Reasoning is kept whole (D389): no `THINKING_LIMIT`. */
 /**
@@ -854,6 +854,9 @@ export function sessionRoutes(ctx) {
       show: packOffered(ctx, chatting),
       // `ready_images` (D429): where the chat's model reads pictures.
       ready: readyOffered(chatting),
+      // Settings → Cache (D585): the ids its requests go out under, as sent,
+      // and what to say when its model sends none.
+      cache: { ids: cacheIdsOf(session, chatting), note: cacheIdNote(chatting) },
     });
   });
 

@@ -12,7 +12,7 @@ import { sessionWorkdir } from '../sessions/workdir.js';
 import { pictureRoute } from '../chat/images.js';
 import { readState as readAgyState } from '../agy/workspace.js';
 import { runAgy } from '../agy/cli.js';
-import { trajectoryIdFor, conversationIdsOf } from '../sessions/keys.js';
+import { trajectoryIdFor, conversationIdsOf, cacheIdsOf, cacheIdNote } from '../sessions/keys.js';
 import { sessionMeta } from '../sessions/meta.js';
 import { compactHouseTools, estimateVolume } from '../chat/compact-tools.js';
 import { AUTO_COMPACT_AT } from '../chat/auto-compact.js';
@@ -2467,6 +2467,15 @@ export function chatRoutes(ctx) {
     return { ...described, tools: tools.length };
   }
 
+  /**
+   * The conversation's own id and the ids its requests are cached under
+   * (D585), first among the parameters Overview lists, as they go out.
+   */
+  function withIds(parameters, session, provider) {
+    if (!parameters || !session?.id) return parameters;
+    return { conversation: session.id, cacheIds: cacheIdsOf(session, provider), cacheIdNote: cacheIdNote(provider), ...parameters };
+  }
+
   router.post('/chat/preview', (req, res) => {
     let provider;
     try {
@@ -2510,7 +2519,7 @@ export function chatRoutes(ctx) {
       // reasoning effort actually being sent, the thinking toggle. Resolved by
       // the same code the turn runs, so this is a view of the request rather
       // than a second opinion about it.
-      parameters: describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model), cacheTtlFor(session, provider, model)),
+      parameters: withIds(describeTurn(provider, tools, model, effort, serviceTierFor(session, provider, model), cacheTtlFor(session, provider, model)), session, provider),
       // As it goes out. An adapter that adds to the system text on the way —
       // Claude's subscription puts its billing line first — says so through
       // `wireSystem`, or this pane, its count and the token count beside it

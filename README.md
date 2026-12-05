@@ -1536,7 +1536,8 @@ every turn, long-term first:
   for both places, kept in this browser. Edit always opens the source
   ([D413](SUMMARIZE.md#d413)). A line longer than its box (about ten lines)
   fades at the foot until you scroll it to the end ([D426](SUMMARIZE.md#d426)).
-- **Renew**, between the conversation's name and its arrow, gives it a new
+- **Renew**, in **Settings → Cache** since [D585](SUMMARIZE.md#d585) (it
+  was between the conversation's name and its arrow), gives it a new
   id upstream: a new trajectory on Antigravity, a new prompt cache key on
   Codex or an OpenAI key (the next turn then pays full price for its input
   once), a new session id on OpenRouter, by its key or an API endpoint at
@@ -1549,6 +1550,15 @@ every turn, long-term first:
 The last of a conversation's tabs, **Settings**, holds the models that serve it
 besides the one it chats with, kept on the conversation like its other settings
 ([D385](SUMMARIZE.md#d385)):
+
+- **Cache** ([D585](SUMMARIZE.md#d585)), first — the id this conversation's
+  requests are cached under, as they send it: `prompt_cache_key` on Codex
+  and an OpenAI key, `trajectory_id` on Antigravity, the agy conversation on
+  agy ("none yet" before its first turn), `session_id` on OpenRouter, and
+  any an endpoint's custom headers send. **Renew** beside it draws a new one
+  (below); what it does is said under it. A model that sends none says so:
+  Claude "none sent — Claude caches by prefix". Overview's parameters start
+  with the same: `conversation: c-…`, then `cache id: …`.
 
 - **Image** — Default, Off, or an image model ticked on a key card; see
   [Pictures](#pictures). In a chat on Claude, an endpoint or a local model,
