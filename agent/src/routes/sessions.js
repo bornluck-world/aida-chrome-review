@@ -103,6 +103,10 @@ function invalidPatch(body) {
   if (body.fallback !== undefined && body.fallback !== null && !isModelRef(body.fallback)) {
     return 'fallback must be null or { provider, model }';
   }
+  // Settings → Compact (D592): the model that writes the summary.
+  if (body.compactModel !== undefined && body.compactModel !== null && !isModelRef(body.compactModel)) {
+    return 'compactModel must be null or { provider, model }';
+  }
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
     return 'useLongMemory must be a boolean';
   }

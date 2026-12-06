@@ -588,6 +588,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D589](#d589) | Models → Keys: every key has an Enabled box, as a subscription account has; off, its models are not offered in Chat, Agents, the Scheduler or a chat's Settings, and it answers nothing (`account_disabled`), its ticks and Fast kept. On Subs and Keys the box is now in front of the title, with no word beside it; a signed-out Sub's is greyed and unticked | 2026-12-06 |
 | [D590](#d590) | A conversation whose first line has a picture attached is named from that line's words, and a whole save of it works: before, the agent's write of the question left it "New session", and every later save of the full list (an edit, a delete, a compaction) failed on `first.trim`. A picture sent with no words is passed over and the conversation is named from its first words | 2026-12-06 |
 | [D591](#d591) | A compaction to fit that is stopped or fails partway no longer sends the queued message anyway with the whole conversation: it goes back to the front of the queue, held (`held · too big for <model>`), the card says why, and it goes once the conversation fits (a Compact that finishes, or a model with a bigger window); the queue does not compact again on its own. The line under the model names the queue's compaction to fit and its part, not "another device", and the chat gets one note when it ends | 2026-12-07 |
+| [D592](#d592) | Settings → Compact, after Cache: the model that writes this conversation's summary. Default, the one it chats with; chosen, every compaction of it is written by that model (Compact, the one at 70%, compacting to fit a smaller model, a task's, an agent's), in its window's parts. Gone, no longer offered or switched off, the own model writes it again. And Renew takes a second press within 4 s | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31691,3 +31692,56 @@ at once, nothing compacted. The full suite: 3282 tests, 3242 passing; of
 the 6 failing, 4 (`install-mac.sh` ×3, Swap) fail the same without this
 change, and 2 (`scheduler-command`, `scheduler-model`) ran into the load
 of the whole suite and pass alone.
+
+## D592
+
+**Settings → Compact; Renew takes two presses.** 2026-12-07.
+
+Asked: "Settings -> Compact default [own conversation model] (selectable
+other model to compact), put after Renew cache; Renew cache need
+confirmation (prevent accidental click)". The plan and a sample shown, then
+"go".
+
+**Compact.** A conversation's setting, like Fallback (D385):
+`compactModel`, null (Default) or `{ provider, model }`.
+- Agent: kept by the store, checked by `PATCH /sessions/:id`
+  (`compactModel must be null or { provider, model }`), read back with the
+  conversation. `compactModelFor` (routes/chat.js) answers the choice, or null
+  when its provider is gone, it no longer offers the model, or its account is
+  switched off on its card (D549: it would refuse every compaction). In
+  `compactStoredSession` it writes every compaction of the conversation:
+  Compact (over the model the panel names), the one at 70%, compacting to fit
+  a smaller model (the queue's too, D490/D591), a scheduled task's, an agent
+  child's (D365), Manage's. Unset, nothing changes: the model asked for, or
+  the conversation's own. The summary's parts and length follow the writer's
+  window (D558), so a bigger one takes fewer parts; its effort is its lowest,
+  as before. The record already names who wrote it.
+- Panel: Settings → Compact, after Cache and before Image. *Default — this
+  conversation's own model (subs · codex · gpt-5.5)*, then every model the
+  Chat picker offers. The note under it:
+  *The summary is written by this chat's own model, … at its lowest effort.
+  Choose another to write it instead.*;
+  chosen, *Every compaction of this chat is written by claude-sonnet-5-5 at
+  its lowest effort: Compact, the one at 70%, and compacting to fit a smaller
+  model. Its 1,000,000-token window sets the part size, so fewer parts than
+  gpt-5.5's 400,000.*; the chat's own, *The same as this chat's model.*;
+  one no longer offered stays listed as *· no longer offered* with *…so it
+  is not used: this chat's own model writes the summary.*
+
+**Renew.** Two presses, the second within 4 s, as a key's Remove: the first
+turns it to *Renew — press again* and the note under it to *Press again
+within 4 seconds to renew.* followed by what it does. 4 s without the second
+press, or another conversation opened, puts it back; a redraw meanwhile
+keeps it.
+
+Checked: `compact-model.test.js` (7): PATCH saves, refuses and clears it;
+Compact is written by the chosen model, not the panel's; Default as before;
+a model gone or a provider gone falls back to the own; the queue's compaction
+to fit (~300k tokens, 128,000-token own) is written by the chosen
+1,000,000-token model in one part; the panel's placement; Renew's two
+presses, the 4 s, another conversation. `chat-settings-ui.test.js`: the
+dropdown, its notes, the save. A headless check (throwaway agent, headless
+Chrome, stubs): Settings reads Cache, Compact, Image, TTS, Fallback; Claude
+chosen and saved; Compact written by Claude (Codex asked for no summary);
+one press of Renew left the key as it was and read *Renew — press again*,
+the second changed it; one press and 4.5 s changed nothing.

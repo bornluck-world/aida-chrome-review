@@ -1566,7 +1566,9 @@ every turn, long-term first:
   once), a new session id on OpenRouter, by its key or an API endpoint at
   openrouter.ai ([D501](SUMMARIZE.md#d501)), and new ids for those an
   endpoint's custom headers send ([D527](SUMMARIZE.md#d527)). Greyed out for a
-  model whose provider sends none ([D500](SUMMARIZE.md#d500)).
+  model whose provider sends none ([D500](SUMMARIZE.md#d500)). It takes two
+  presses: the first turns it to **Renew — press again**, and only a second
+  within 4 seconds renews ([D592](SUMMARIZE.md#d592)).
 
 ### Chat Settings
 
@@ -1582,6 +1584,13 @@ besides the one it chats with, kept on the conversation like its other settings
   (below); what it does is said under it. A model that sends none says so:
   Claude "none sent — Claude caches by prefix". Overview's parameters start
   with the same: `conversation: c-…`, then `cache id: …`.
+- **Compact** ([D592](SUMMARIZE.md#d592)) — the model that writes this
+  conversation's summary. **Default** is the one it chats with; choose any
+  model the Chat picker offers instead, and every compaction of it is written
+  by that one, at its lowest effort: Compact, the one at 70%, and compacting
+  to fit a smaller model. Its window sets the part size, so one with a bigger
+  window takes fewer parts. A choice no longer offered (or its account
+  switched off) is not used: the conversation's own model writes it again.
 
 - **Image** — Default, Off, or an image model ticked on a key card; see
   [Pictures](#pictures). In a chat on Claude, an endpoint or a local model,

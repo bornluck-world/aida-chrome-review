@@ -51,6 +51,12 @@ const MEDIA = {
   imageParams: { family: 'gemini', params: imageParamsTable() },
 };
 
+// The providers behind PICKER, with the windows Settings → Compact says (D592).
+const PROVIDERS = [
+  { name: 'codex', type: 'codex', models: [{ id: 'gpt-5.6-sol', contextTokens: 400_000 }] },
+  { name: 'google-studio', type: 'gemini-key', models: [{ id: 'gemini-3.8-flash', contextTokens: 1_048_576 }] },
+];
+
 const PICKER = [
   { provider: 'codex', model: 'gpt-5.6-sol', label: 'subs · codex · gpt-5.6-sol' },
   { provider: 'google-studio', model: 'gemini-3.8-flash', label: 'key · Studio · gemini-3.8-flash' },
@@ -62,6 +68,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     settingsImageNote: new Node('div'), settingsImageParams: new Node('div'), settingsTtsNote: new Node('div'), settingsFallbackNote: new Node('div'),
     // Settings → Cache (D585).
     settingsCacheIds: new Node('div'),
+    // Settings → Compact (D592).
+    settingsCompact: new Node('select'), settingsCompactNote: new Node('div'),
   };
   const sent = [];
   const scope = {
@@ -79,8 +87,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     renderTools: () => {},
     skillCatalog: null,
     // The Chat picker's list, as `chatChoices` gives it from the providers.
-    chatChoices: (providers) => (providers === 'cache' ? PICKER : []),
-    providerCache: 'cache',
+    chatChoices: (providers) => (providers === PROVIDERS ? PICKER : []),
+    providerCache: PROVIDERS,
     selectedProvider: bound[0],
     selectedModel: bound[1],
     providerShown: (name) => `shown:${name}`,
@@ -94,7 +102,7 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     constLine('choiceKey'),
     // The reasons a fallback's line names (D542), an object over several lines.
     panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
     'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
@@ -398,4 +406,34 @@ test('the Image table\'s parameter names fit their column whole at the panel\'s 
   const { readFileSync: read } = await import('node:fs');
   const css = read(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.image-params-table tr > th:first-child \{ width: 27%; font-weight: 600; \}/);
+});
+
+test('Settings → Compact: Default names this chat\'s own model; a choice says what it writes and its window; saved as compactModel (D592)', async () => {
+  const h = lift();
+  await h.loadChatMedia();
+  assert.deepEqual(options(h.nodes.settingsCompact), [
+    ['', "Default — this conversation's own model (subs · codex · gpt-5.6-sol)"],
+    ['codex::gpt-5.6-sol', 'subs · codex · gpt-5.6-sol'],
+    ['google-studio::gemini-3.8-flash', 'key · Studio · gemini-3.8-flash'],
+  ]);
+  assert.equal(h.nodes.settingsCompact.value, '');
+  assert.equal(h.nodes.settingsCompactNote.textContent, "The summary is written by this chat's own model, subs · codex · gpt-5.6-sol, at its lowest effort. Choose another to write it instead.");
+
+  await h.chooseChatMedia('compactModel', 'google-studio::gemini-3.8-flash');
+  assert.deepEqual(h.sent.find(([kind]) => kind === 'patch'), ['patch', { id: 's1', compactModel: { provider: 'google-studio', model: 'gemini-3.8-flash' } }]);
+  assert.equal(h.nodes.settingsCompact.value, 'google-studio::gemini-3.8-flash');
+  assert.equal(h.nodes.settingsCompactNote.textContent, "Every compaction of this chat is written by gemini-3.8-flash at its lowest effort: Compact, the one at 70%, and compacting to fit a smaller model. Its 1,048,576-token window sets the part size, so fewer parts than gpt-5.6-sol's 400,000.");
+
+  await h.chooseChatMedia('compactModel', 'codex::gpt-5.6-sol');
+  assert.equal(h.nodes.settingsCompactNote.textContent, "The same as this chat's model.");
+
+  // No longer offered: kept in the list, said, and not used.
+  h.setSession({ ...h.session(), compactModel: { provider: 'gone', model: 'old-1' } });
+  h.renderChatSettings();
+  assert.deepEqual(options(h.nodes.settingsCompact).at(-1), ['gone::old-1', 'old-1 · no longer offered']);
+  assert.equal(h.nodes.settingsCompact.value, 'gone::old-1');
+  assert.equal(h.nodes.settingsCompactNote.textContent, "No longer offered in the Chat picker, so it is not used: this chat's own model writes the summary.");
+
+  await h.chooseChatMedia('compactModel', '');
+  assert.deepEqual(h.sent.filter(([kind]) => kind === 'patch').at(-1), ['patch', { id: 's1', compactModel: null }]);
 });

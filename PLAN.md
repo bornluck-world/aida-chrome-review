@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings → Compact; Renew takes two presses — D592, 2026-12-07
+
+[D592](SUMMARIZE.md#d592): a conversation can name the model that writes its
+summary (Default, its own); every compaction of it uses that one. Renew in
+Settings → Cache asks for a second press within 4 s.
+
 ### A compaction to fit, stopped partway, holds the message — D591, 2026-12-07
 
 [D591](SUMMARIZE.md#d591): the queue no longer sends a message whose

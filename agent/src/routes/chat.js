@@ -1071,6 +1071,25 @@ export function fallbackFor(ctx, session, provider, model) {
   return { provider: target, model: chosen.model };
 }
 
+/**
+ * Settings → Compact (D592): the model chosen to write this conversation's
+ * summary, as a provider name and model, or null: none chosen, a provider
+ * that is gone, or a model it no longer offers. Then the writer is what it
+ * was: the model asked for, or the conversation's own.
+ */
+export function compactModelFor(ctx, session) {
+  const chosen = session?.compactModel;
+  if (!isModelRef(chosen)) return null;
+  let target;
+  try { target = ctx.providers.resolve(chosen.provider); } catch { return null; }
+  if (!target) return null;
+  // An account switched off on its card writes nothing (D549): its own does.
+  if (switchedOff(ctx, target.name ?? chosen.provider)) return null;
+  const offered = Array.isArray(target.models) ? target.models.map((m) => m?.id ?? m) : [];
+  if (offered.length && !offered.includes(chosen.model)) return null;
+  return { provider: target.name ?? chosen.provider, model: chosen.model };
+}
+
 export async function runChatTurn(ctx, { body, provider, stream, client = null, delegated = null, headless = false, scheduled = null, aside = null, bare = false, cacheTtl = undefined, answer = null, onTurn = null }) {
 
   /**
@@ -2369,9 +2388,13 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const owners = [];
   const messages = wireMessages(session, { thinking: true, ends, owners });
   if (tail.length === 0 || messages.length === 0) return refuse(409, 'nothing_to_compact', 'Everything in it is in the summary already.');
-  const writer = provider ?? session.provider;
+  // The model chosen in Settings → Compact writes every compaction of it (D592):
+  // Compact, the 70% one, one to fit a smaller model, a task's or an agent's.
+  const chosen = compactModelFor(ctx, session);
+  const writer = chosen?.provider ?? provider ?? session.provider;
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
-  const named = provider ? model : session.model;
+  const named = chosen ? chosen.model : (provider ? model : session.model);
+  if (chosen) log.info('compact_model_chosen', { id: sessionId, provider: chosen.provider, model: chosen.model });
   /*
    * The model's memory lines folded into the summary (D568): short-term, its
    * own, on, never one the person saved (D579). Ticked off, not removed, by

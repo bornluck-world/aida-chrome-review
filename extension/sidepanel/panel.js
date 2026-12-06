@@ -9161,6 +9161,7 @@ async function refreshSessionSettings() {
       imageModel: next.imageModel ?? null,
       ttsModel: next.ttsModel ?? null,
       fallback: next.fallback ?? null,
+      compactModel: next.compactModel ?? null,
       shortMemory: next.shortMemory ?? '',
       autoMemory: next.autoMemory !== false,
       autoBoard: next.autoBoard === true,
@@ -12266,6 +12267,10 @@ const RENEW_WORDS = {
 /** What Renew does on agy (D560). */
 const RENEW_AGY_WORDS = 'Start a new agy conversation from the next turn: agy reads this conversation from a recap, and the old agy conversation is left as it is.';
 let renewing = false;
+/** Renew pressed once (D592): its 4 s timer, and the conversation it was pressed in. */
+const RENEW_ARM_MS = 4_000;
+let renewArmed = null;
+let renewArmedFor = null;
 
 /** The ids Renew draws for the chosen provider: its type's, and each its custom headers send (D527). */
 function renewFields() {
@@ -12290,6 +12295,9 @@ function renewWords(fields) {
 function syncRenew() {
   const button = el('sessionRenew');
   if (!button) return;
+  // Pressed once (D592): kept so until the second press or 4 s, on this conversation only.
+  if (renewArmed && renewArmedFor !== session?.id) disarmRenew();
+  if (renewArmed) return;
   const fields = renewFields();
   button.disabled = renewing || !session || !fields.length;
   button.title = !session ? ''
@@ -12333,9 +12341,39 @@ function renderCacheIds() {
   }));
 }
 
+/**
+ * Two presses, the second within 4 s (D592), as a key's Remove: a stray click
+ * starts a new cache, which the next turn pays full price for. Undone after
+ * 4 s, or on another conversation.
+ */
+function disarmRenew() {
+  if (!renewArmed) return;
+  clearTimeout(renewArmed);
+  renewArmed = null;
+  renewArmedFor = null;
+  const button = el('sessionRenew');
+  if (button) button.textContent = 'Renew';
+  syncRenew();
+}
+
 el('sessionRenew')?.addEventListener('click', async () => {
   const button = el('sessionRenew');
   if (!session || !selectedProvider || !renewField()) return;
+  if (!renewArmed) {
+    button.textContent = 'Renew — press again';
+    const note = el('settingsCacheNote');
+    if (note) {
+      note.classList.remove('is-error');
+      note.textContent = `Press again within 4 seconds to renew. ${renewWords(renewFields())}`;
+    }
+    renewArmedFor = session.id;
+    renewArmed = setTimeout(disarmRenew, RENEW_ARM_MS);
+    return;
+  }
+  clearTimeout(renewArmed);
+  renewArmed = null;
+  renewArmedFor = null;
+  button.textContent = 'Renew';
   renewing = true;
   syncRenew();
   const res = await send(MSG.SESSION_RENEW, { id: session.id, provider: selectedProvider });
@@ -17318,6 +17356,7 @@ function imageDefaultText(chat) {
 function renderChatSettings() {
   renderCacheIds();
   syncRenew();
+  renderCompactSetting();
   const imageSelect = el('settingsImage');
   const ttsSelect = el('settingsTts');
   if (!imageSelect || !ttsSelect) return;
@@ -17392,7 +17431,9 @@ async function chooseChatMedia(field, value) {
   if (!session) return;
   const options = field === 'fallback'
     ? chatChoices(providerCache ?? [])
-    : (chatMedia?.choices?.[field === 'imageModel' ? 'image' : 'speech'] ?? []);
+    : field === 'compactModel'
+      ? chatChoices(providerCache ?? [])
+      : (chatMedia?.choices?.[field === 'imageModel' ? 'image' : 'speech'] ?? []);
   const found = options.find((c) => mediaKey(c) === value);
   const ref = found ? { provider: found.provider, model: found.model } : undefined;
   const next = field === 'imageModel'
@@ -17402,7 +17443,7 @@ async function chooseChatMedia(field, value) {
   if (next === undefined) return;
   const res = await send(MSG.SESSION_PATCH, { id: session.id, [field]: next });
   if (!res.ok) {
-    showError(el({ imageModel: 'settingsImageNote', ttsModel: 'settingsTtsNote', fallback: 'settingsFallbackNote' }[field]), `Could not save: ${explainReply(res)}`);
+    showError(el({ imageModel: 'settingsImageNote', ttsModel: 'settingsTtsNote', fallback: 'settingsFallbackNote', compactModel: 'settingsCompactNote' }[field]), `Could not save: ${explainReply(res)}`);
     return;
   }
   session = { ...session, ...res.data, [field]: next };
@@ -17413,6 +17454,63 @@ async function chooseChatMedia(field, value) {
 el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageModel', e.target.value));
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
+el('settingsCompact')?.addEventListener('change', (e) => chooseChatMedia('compactModel', e.target.value));
+
+/** A model's window as the Chat picker's catalogue states it, or null. */
+function choiceWindow(provider, model) {
+  const item = providerCache.find((p) => p.name === provider);
+  const size = item?.type === 'local'
+    ? item.contextSize
+    : item?.models?.find((m) => (m.id ?? m) === model)?.contextTokens;
+  return Number.isFinite(size) && size > 0 ? size : null;
+}
+
+/**
+ * Settings → Compact (D592): the model that writes this conversation's
+ * summary. Default, the one it chats with (and, compacting to fit, the
+ * smaller one it moves to); any model the Chat picker offers instead.
+ */
+function renderCompactSetting() {
+  const select = el('settingsCompact');
+  if (!select) return;
+  const option = (value, text) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+  };
+  const offered = chatChoices(providerCache ?? []);
+  const own = selectedProvider && selectedModel ? `${selectedProvider}::${selectedModel}` : null;
+  const ownLabel = own ? offered.find((c) => choiceKey(c) === own)?.label ?? selectedModel : null;
+  const chosen = session?.compactModel ?? null;
+  const value = chosen ? mediaKey(chosen) : '';
+  const options = [
+    option('', ownLabel ? `Default — this conversation's own model (${ownLabel})` : "Default — this conversation's own model"),
+    ...offered.map((c) => option(choiceKey(c), c.label)),
+  ];
+  const isOffered = !chosen || offered.some((c) => choiceKey(c) === value);
+  if (!isOffered) options.push(option(value, `${chosen.model} · no longer offered`));
+  select.replaceChildren(...options);
+  select.value = value;
+  el('settingsCompactNote').textContent = compactSettingWords(chosen, { own, ownLabel, isOffered });
+}
+
+/** What Settings → Compact means with this choice (D592). */
+function compactSettingWords(chosen, { own, ownLabel, isOffered }) {
+  if (!chosen) {
+    return `The summary is written by ${ownLabel ? `this chat's own model, ${ownLabel},` : "this chat's own model"} at its lowest effort. Choose another to write it instead.`;
+  }
+  if (!isOffered) return "No longer offered in the Chat picker, so it is not used: this chat's own model writes the summary.";
+  if (mediaKey(chosen) === own) return "The same as this chat's model.";
+  const said = `Every compaction of this chat is written by ${chosen.model} at its lowest effort: Compact, the one at 70%, and compacting to fit a smaller model.`;
+  const mine = choiceWindow(chosen.provider, chosen.model);
+  const theirs = own ? choiceWindow(selectedProvider, selectedModel) : null;
+  if (!mine) return said;
+  const than = theirs && theirs !== mine
+    ? `, so ${mine > theirs ? 'fewer' : 'more'} parts than ${selectedModel}'s ${theirs.toLocaleString()}`
+    : '';
+  return `${said} Its ${mine.toLocaleString()}-token window sets the part size${than}.`;
+}
 
 /* ---------- Chat: memory, as two lists (D399) ---------- */
 
