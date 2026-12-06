@@ -2345,6 +2345,15 @@ subscription, and it doesn't use up Codex limits.
   medium, high, xhigh, max), sent as `reasoning.effort`; with none chosen a
   key runs at max. Until [D587](SUMMARIZE.md#d587) only the key's first
   ticked model had it; the others showed it greyed out and sent none.
+- **Enabled:** the box in front of the key's name
+  ([D589](SUMMARIZE.md#d589)), ticked for a new key and for every key added
+  before. Untick it and the key's models are not offered in Chat, Agents,
+  the Scheduler or a chat's Settings (pictures and speech), its dot turns
+  grey and its line reads "Disabled · not offered in Chat". A conversation,
+  agent or task already on it answers nothing until another model is chosen
+  or the box is ticked again, as a disabled subscription account
+  ([D550](SUMMARIZE.md#d550)). Its ticks and Fast are kept. The choice is
+  kept in the key's own file (`"disabled": true`).
 - **Name** can be changed at any time; the id (`openai-personal`, `google-studio`) is fixed at Add.
   **Replace** swaps the secret after checking the new one. **Refetch models**
   asks again, and a key OpenAI now refuses turns red with OpenAI's words.
@@ -2838,8 +2847,11 @@ numbered within its subscription.
 - **In the picker.** Once a subscription has two accounts, its models are
   listed once per account: `subs · claude #m1 · …` and `subs · claude #m2 · …`.
   A conversation, agent or scheduled task keeps the account it was set to.
-- **Enabled.** Every signed-in card, `#m1` included, has an **Enabled** box in
-  its header. Untick it and that account's models are not offered in Chat,
+- **Enabled.** Every card, `#m1` included, has a box in front of its name
+  ([D589](SUMMARIZE.md#d589)); its hover says "Enabled — offer this account's
+  models in Chat, Agents and the Scheduler". A signed-out card's box is greyed
+  and unticked ("Connect first, then it can be enabled"). Untick it on a
+  signed-in card and that account's models are not offered in Chat,
   Agents, the Scheduler or Manage, and the card reads "Disabled · not offered
   in Chat". Nothing else changes: ticks, quota, Refresh and Swap work as
   before. A conversation, agent or task already set to it answers nothing

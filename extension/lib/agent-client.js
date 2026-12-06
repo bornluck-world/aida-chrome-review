@@ -404,9 +404,10 @@ export async function addApiKey({ label, key, vendor }) {
   return request('/keys', { method: 'POST', body: { label, key, ...(vendor ? { vendor } : {}) } });
 }
 
-/** Rename a key, replace its secret, switch its Fast, or choose its picture model. Only the fields given. */
-export async function updateApiKey(id, { label, key, fast, imageModel, projectLogs } = {}) {
+/** Rename a key, replace its secret, switch its Fast or its Enabled (D589), or choose its picture model. Only the fields given. */
+export async function updateApiKey(id, { label, key, fast, imageModel, projectLogs, enabled } = {}) {
   const body = {};
+  if (enabled !== undefined) body.enabled = enabled;
   if (projectLogs !== undefined) body.projectLogs = projectLogs;
   if (label !== undefined) body.label = label;
   if (key !== undefined) body.key = key;

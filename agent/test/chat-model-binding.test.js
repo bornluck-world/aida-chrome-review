@@ -53,6 +53,7 @@ function liftPicker({
     [
       constLine('ownCompaction'),
       constLine('SUB_TYPES'),
+      constLine('KEY_TYPES'),
       constLine('choiceKey'),
       slice('subTypeOf'),
       slice('subProviderName'),
@@ -61,6 +62,7 @@ function liftPicker({
       slice('boundChoiceKey'),
       slice('boundIsAvailable'),
       slice('unofferedNote'),
+      slice('switchedOffWords'),
       slice('compactModelRefusal'),
       slice('displayChoiceLabel'),
       slice('providerShown'),

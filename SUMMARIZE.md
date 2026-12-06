@@ -583,6 +583,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
 | [D586](#d586) | `docs/web-mirror.md` removed: the planned `/web-mirror` (A's tab mirrored to B as DOM over CDP, B's input replayed on A) was never built, and the Electron viewer (D503, D506) does the job | 2026-12-06 |
 | [D587](#d587) | An OpenAI key's every ticked model has the Chat effort control: the key publishes its rungs per model (`options.byModel`), as an API provider does; before, only its first ticked model had one, the rest greyed out and sending none | 2026-12-06 |
+| [D589](#d589) | Models → Keys: every key has an Enabled box, as a subscription account has; off, its models are not offered in Chat, Agents, the Scheduler or a chat's Settings, and it answers nothing (`account_disabled`), its ticks and Fast kept. On Subs and Keys the box is now in front of the title, with no word beside it; a signed-out Sub's is greyed and unticked | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31356,3 +31357,56 @@ stubbed in-process so nothing left the machine): on `gpt-5.4-mini`, the
 second ticked model, the control is on with all six rungs; `low` with Apply
 is stored on the conversation and the request went out with
 `reasoning.effort: low`.
+
+## D589
+
+**An Enabled box on every key; the box in front of the title.** 2026-12-06.
+
+Asked: "Models -> Subs and Keys the enabled button; keys has no enabled
+button now; add it; add the checkbox infront sub-title". The plan and its
+text mockup were shown first; for a signed-out subscription the choice was
+a greyed, unticked box over a blank space ("B, go").
+
+- **Keys** (`providers/api-keys.js`, `routes/keys.js`): a key's record keeps
+  `disabled: true` when switched off; no flag, which is every key written
+  before, is on. `PUT /keys/:id` takes `{ enabled }` beside its other
+  fields; `publicKey` and `/providers` say `enabled`.
+- **Answers nothing** (`subs/index.js`): `accountSwitchedOff` covers a key
+  as it covers a subscription account (D550), so Send in Chat, Compact,
+  `/api`, a scheduled task and an agent's ask are refused with
+  `account_disabled`. `switchedOffText(name)` says a key's own words: "The
+  key of its model is switched off on its card in Model → Keys. Choose
+  another model, or tick the box on the card." The panel's Send and Compact
+  refusals name a key the same way (`switchedOffWords`).
+- **Pictures and speech** (`chat/images.js`, `routes/sessions.js`): a
+  switched-off key's picture and speech models leave a chat's Settings
+  choices; a chat that chose one is not offered `generate_image`
+  (`switched_off`, "… is switched off on its card in Model → Keys"), and its
+  Settings say "key switched off" beside the kept choice.
+- **The box** (`enabledBox` in `panel.js`): in front of the title on Subs and
+  Keys alike, a checkbox with no word beside it, the hover saying what it
+  does. On a signed-out or not-built subscription card it is greyed and
+  unticked ("Connect first, then it can be enabled"), so every title starts
+  at the same edge; a locked Antigravity account's is greyed as before
+  (D511). Pressing it never folds the card; a key's card is drawn again from
+  the key as stored, folded as it was, and a refusal puts the box back and
+  opens the card to say why.
+
+Checked: `key-enabled.test.js` (new): the record and its refusal words; the
+route off and on, `/keys` and `/providers`, ticks and Fast kept, a bad body
+refused; a chat's Settings with the key off and on; Send in Chat, a
+scheduled task and `/api` refused with nothing asked, and Send going once
+the key is on. Three of its tests fail with the key branch of
+`accountSwitchedOff` taken out. `api-keys-ui.test.js`: the box first in the
+key card's header, off and on, a refusal; `subs-ui.test.js`: the box in
+front of the title, greyed on a signed-out card. The full suite: 3191
+passing; of the 7 failing, 2 were the binding test's lift (fixed, 16
+passing), 4 (`install-mac.sh` ×3, Swap) fail the same without this change,
+and 1 was a Windows temp-folder cleanup (`EPERM`). In the real panel
+(throwaway agent, headless Chrome, a made-up key): on Subs every card's box
+sits at the same left edge before its title, Codex ticked and the
+signed-out ones greyed; on Keys, unticking the box greys the dot, the line
+reads "Disabled · not offered in Chat · 1 ticked · Fast", the record keeps
+`disabled: true`, the Chat picker shows the model "— disabled" with Send off
+naming the key, `/chat` answers 409 `account_disabled` with nothing asked;
+ticked again, all comes back and Send is on.

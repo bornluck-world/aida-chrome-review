@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef, holdSettings, pendingPatch } from '../sessions/store.js';
-import { canMakeImages, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
+import { canMakeImages, keySwitchedOff, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { readyOffered } from '../chat/ready.js';
 import { isStamp } from '../sessions/stamp.js';
@@ -835,7 +835,9 @@ export function sessionRoutes(ctx) {
     let chatting = null;
     try { chatting = session.provider ? ctx.providers.resolve(session.provider) : null; } catch { chatting = null; }
     const keys = (ctx.providers.all?.() ?? []).filter((p) => typeof p.pictureModels === 'function');
-    const choices = (list) => keys.flatMap((p) => list(p).map((model) => ({ provider: p.name, label: p.label ?? p.name, type: p.type, model })));
+    // A key switched off on its card (D589) offers no picture or speech model.
+    const offering = keys.filter((p) => !keySwitchedOff(ctx, p));
+    const choices = (list) => offering.flatMap((p) => list(p).map((model) => ({ provider: p.name, label: p.label ?? p.name, type: p.type, model })));
     const tts = session.ttsModel ?? null;
     const ttsKey = tts ? keys.find((p) => p.name === tts.provider) : null;
     const route = pictureRoute(ctx, session, chatting);
@@ -847,7 +849,10 @@ export function sessionRoutes(ctx) {
       image: { ...pictureStatus(route), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
       // Both families' parameters and defaults, for Settings → Image (D411).
       imageParams: pictureParams(route, { openrouterKeys: keys.some((p) => p.type === 'openrouter-key') }),
-      tts: tts ? { ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)) } : null,
+      tts: tts ? {
+        ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)),
+        ...(ttsKey && keySwitchedOff(ctx, ttsKey) ? { switchedOff: true } : {}),
+      } : null,
       choices: { image: choices((p) => p.pictureModels()), speech: choices((p) => p.speechModels()) },
       pack: packOffered(ctx, chatting),
       // `show_files` (D392), behind the same gate.

@@ -343,6 +343,16 @@ export function openrouterPrice(m) {
   return price;
 }
 
+/**
+ * Whether a key is offered in the model pickers and answers (D589), as a
+ * subscription account's Enabled box says (D496, D550). Kept in the key's own
+ * record as `disabled: true`; a record without it, which is every record
+ * written before, is enabled.
+ */
+export function keyEnabled(record) {
+  return record?.disabled !== true;
+}
+
 /** A key as the panel may see it. Never the key. */
 export function publicKey(record, { selected = [], now = Date.now() } = {}) {
   const vendor = vendorOfKey(record);
@@ -357,6 +367,8 @@ export function publicKey(record, { selected = [], now = Date.now() } = {}) {
     status: record.status ?? null,
     detail: record.detail ?? null,
     fast: record.fast === true,
+    // Its Enabled box (D589).
+    enabled: keyEnabled(record),
     // Google keys (D383): whether requests follow the project's AI Studio
     // logging rather than being kept out of it, and the tier the last Fast
     // turn actually ran at.

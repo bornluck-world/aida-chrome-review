@@ -8761,7 +8761,7 @@ function sendRefusal() {
   if (!boundIsAvailable(providerCache)) {
     return {
       prompt: 'Pick another to continue',
-      detail: `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which ${unofferedNote(boundChoiceKey(), providerCache ?? []) === ' — disabled' ? 'is on an account switched off on its card' : 'is not available'}.`,
+      detail: `This conversation is bound to ${displayChoiceLabel(boundChoiceKey())}, which ${unofferedNote(boundChoiceKey(), providerCache ?? []) === ' — disabled' ? switchedOffWords(boundChoiceKey(), providerCache ?? []) : 'is not available'}.`,
     };
   }
   return null;
@@ -12881,7 +12881,14 @@ function compactModelRefusal(providers = providerCache ?? []) {
   const key = boundChoiceKey();
   if (!key || chatChoices(providers).some((c) => choiceKey(c) === key)) return null;
   const off = unofferedNote(key, providers) === ' — disabled';
-  return `${displayChoiceLabel(key)} ${off ? 'is on an account switched off on its card' : 'is not available'}, so it writes no summary. Choose another model to compact.`;
+  return `${displayChoiceLabel(key)} ${off ? switchedOffWords(key, providers) : 'is not available'}, so it writes no summary. Choose another model to compact.`;
+}
+
+/** Where a disabled model was switched off: an account's card, or a key's (D589). */
+function switchedOffWords(key, providers = providerCache ?? []) {
+  const name = String(key ?? '').split('::')[0];
+  const item = providers.find((p) => p.name === name);
+  return KEY_TYPES.has(item?.type) ? 'is on a key switched off on its card in Model → Keys' : 'is on an account switched off on its card';
 }
 
 /**
@@ -16991,6 +16998,7 @@ function pictureLine(image) {
     none_ticked: `Not offered — tick an image model on ${mediaOwner(image)}’s card in Model → Keys, or choose one in Settings`,
     gone: `Not offered — ${mediaOwner(image)}, chosen in Settings, is gone`,
     unticked: `Not offered — ${image.model} is no longer ticked on ${mediaOwner(image)}`,
+    switched_off: `Not offered — ${mediaOwner(image)} is switched off on its card in Model → Keys`,
   }[image.reason] ?? 'Not offered';
 }
 
@@ -17114,7 +17122,8 @@ function renderChatSettings() {
   ];
   // A choice since unticked stays shown, so the select says what is saved.
   if (image && image !== 'off' && !choices.image.some((c) => mediaKey(c) === imageValue)) {
-    imageOptions.push(option(imageValue, `${image.model} · no longer ticked`));
+    // Its key switched off on its card (D589) rather than the model unticked.
+    imageOptions.push(option(imageValue, `${image.model} · ${media?.image?.reason === 'switched_off' ? 'key switched off' : 'no longer ticked'}`));
   }
   imageSelect.replaceChildren(...imageOptions);
   imageSelect.value = imageValue;
@@ -17131,7 +17140,7 @@ function renderChatSettings() {
   const tts = session?.ttsModel ?? null;
   const ttsValue = tts ? mediaKey(tts) : '';
   const ttsOptions = [option('', 'None'), ...choices.speech.map((c) => option(mediaKey(c), labelOf(c)))];
-  if (tts && !choices.speech.some((c) => mediaKey(c) === ttsValue)) ttsOptions.push(option(ttsValue, `${tts.model} · no longer ticked`));
+  if (tts && !choices.speech.some((c) => mediaKey(c) === ttsValue)) ttsOptions.push(option(ttsValue, `${tts.model} · ${media?.tts?.switchedOff ? 'key switched off' : 'no longer ticked'}`));
   ttsSelect.replaceChildren(...ttsOptions);
   ttsSelect.value = ttsValue;
   el('settingsTtsNote').textContent = choices.speech.length || tts
@@ -22079,6 +22088,9 @@ function subCard(sub, { saved = false, first = null } = {}) {
   // does not open onto an empty body.
   if (!sub.built) {
     card.classList.add('is-placeholder');
+    // A greyed box in front, as a signed-out card has (D589), so every title
+    // starts at the same edge.
+    summary.prepend(enabledBox({ disabled: true, title: 'Not built yet' }));
     summary.append(state);
     const note = document.createElement('div');
     note.className = 'sub-body models-note';
@@ -22147,25 +22159,25 @@ function subCard(sub, { saved = false, first = null } = {}) {
     });
     actions.append(connect);
   }
-  // Enabled (D496): whether this account is offered in the model pickers.
-  // Outside `.sub-actions`, which the web panel hides with the sign-ins — this
-  // is not one. A checkbox in a label is interactive content, so pressing it
-  // does not fold the card; the click is only kept from reaching the card.
-  if (sub.connected) {
-    const toggle = document.createElement('label');
-    toggle.className = 'sub-enabled';
-    toggle.title = 'Offer this account’s models in Chat, Agents and the Scheduler';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = sub.enabled !== false;
+  // Enabled (D496): whether this account is offered in the model pickers. In
+  // front of the title since D589, a box with no word beside it; its hover
+  // says what it does. Outside `.sub-actions`, which the web panel hides with
+  // the sign-ins — this is not one. A checkbox in a label is interactive
+  // content, so pressing it does not fold the card; the click is only kept
+  // from reaching the card.
+  if (!sub.connected) {
+    // Signed out (D589): a greyed, unticked box, so the titles line up and
+    // the hover says what comes first.
+    summary.prepend(enabledBox({ disabled: true, title: 'Connect first, then it can be enabled' }));
+  } else {
     // Locked (D511): shown off and greyed, since the agent refuses to switch
     // it on.
-    if (sub.locked) {
-      box.disabled = true;
-      toggle.title = `${sub.label} is switched off in AIDA`;
-    }
-    toggle.append(box, document.createTextNode('Enabled'));
-    toggle.addEventListener('click', (e) => e.stopPropagation());
+    const { toggle, box } = enabledBox({
+      checked: sub.enabled !== false,
+      disabled: Boolean(sub.locked),
+      title: sub.locked ? `${sub.label} is switched off in AIDA` : 'Enabled — offer this account’s models in Chat, Agents and the Scheduler',
+      parts: true,
+    });
     box.addEventListener('change', async () => {
       const enabled = box.checked;
       box.disabled = true;
@@ -22179,7 +22191,7 @@ function subCard(sub, { saved = false, first = null } = {}) {
       drawSubState({ ...sub, enabled }, state, dot);
       loadProviders();
     });
-    summary.append(toggle);
+    summary.prepend(toggle);
   }
   // The action sits in the header and the state in the body — swapped, so the
   // one control a subscription has is reachable without opening the card, and
@@ -23007,6 +23019,26 @@ function keyPriceTitle(price, source = null) {
   return lines.join('\n');
 }
 
+/**
+ * The Enabled box in front of a card's title (D496, D589): a checkbox in a
+ * label, no word beside it, its hover saying what it does. The click is kept
+ * from reaching the `<summary>`, so pressing it never folds the card.
+ * `parts: true` answers `{ toggle, box }` for a caller that listens on it.
+ */
+function enabledBox({ checked = false, disabled = false, title = '', parts = false } = {}) {
+  const toggle = document.createElement('label');
+  toggle.className = 'sub-enabled';
+  toggle.title = title;
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  box.disabled = disabled;
+  box.setAttribute('aria-label', title || 'Enabled');
+  toggle.append(box);
+  toggle.addEventListener('click', (e) => e.stopPropagation());
+  return parts ? { toggle, box } : toggle;
+}
+
 /** One key's card: its name, its state, its switches, and every model it lists with a tick. */
 function keyCard(key) {
   const card = document.createElement('details');
@@ -23022,20 +23054,46 @@ function keyCard(key) {
   const dot = document.createElement('span');
   dot.className = 'sub-dot';
   const refused = key.status === 'refused';
-  dot.dataset.tone = refused ? 'bad' : 'ok';
+  // Switched off on its card (D589): grey, as a disabled account's dot is.
+  const off = key.enabled === false;
+  dot.dataset.tone = refused ? 'bad' : (off ? 'muted' : 'ok');
   const google = key.vendor === 'google';
   const openrouter = key.vendor === 'openrouter';
   const vendorName = keyVendorName(key.vendor);
-  describeControl(dot, refused ? `${vendorName} refused this key when it was last checked` : `${vendorName} accepted this key when it was last checked`);
+  describeControl(dot, refused ? `${vendorName} refused this key when it was last checked`
+    : `${vendorName} accepted this key when it was last checked${off ? '; it is disabled here' : ''}`);
   const state = document.createElement('span');
   state.className = 'sub-state';
   state.dataset.tone = refused ? 'bad' : 'muted';
-  describeControl(state, 'The key’s last characters, how many of its models are ticked, and Fast when it is on', 'down-right');
+  describeControl(state, 'The key’s last characters, whether it is disabled, how many of its models are ticked, and Fast when it is on', 'down-right');
   const chosen = new Set(key.selected ?? []);
-  const stateText = () => [key.hint, refused ? 'refused' : `${chosen.size} ticked`, key.fast ? 'Fast' : null]
+  const stateText = () => [key.hint, off ? 'Disabled · not offered in Chat' : null, refused ? 'refused' : `${chosen.size} ticked`, key.fast ? 'Fast' : null]
     .filter(Boolean).join(' · ');
   state.textContent = stateText();
-  summary.append(title, dot, state);
+  // Enabled (D589), in front of the title as on a subscription's card: off,
+  // the key is not offered in Chat, Agents, the Scheduler or a chat's
+  // Settings, and answers nothing; its ticks and Fast are kept. The card is
+  // drawn again from the key as stored, folded as it was.
+  const { toggle, box: enabledInput } = enabledBox({
+    checked: !off,
+    title: 'Enabled — offer this key’s models in Chat, Agents and the Scheduler',
+    parts: true,
+  });
+  enabledInput.addEventListener('change', async () => {
+    const enabled = enabledInput.checked;
+    enabledInput.disabled = true;
+    const res = await send(MSG.KEY_UPDATE, { id: key.id, enabled });
+    enabledInput.disabled = false;
+    if (!res.ok) {
+      enabledInput.checked = !enabled;
+      card.setAttribute('open', '');
+      showError(msg, `Could not ${enabled ? 'enable' : 'disable'} ${key.label}: ${explainReply(res)}`);
+      return;
+    }
+    if (res.data?.key) card.replaceWith(keyCard(res.data.key));
+    loadProviders();
+  });
+  summary.append(toggle, title, dot, state);
   card.append(summary);
 
   const body = document.createElement('div');

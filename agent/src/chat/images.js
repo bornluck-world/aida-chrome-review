@@ -3,7 +3,8 @@ import { basename, isAbsolute, join, sep } from 'node:path';
 
 import { UPLOADS_DIR } from '../uploads.js';
 import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
-import { KEY_TYPES } from '../providers/api-keys.js';
+import { KEY_TYPES, readKey, keyEnabled } from '../providers/api-keys.js';
+import { aidaHome } from '../config.js';
 import {
   BASIC_RATIOS, CUTOUT_PROMPT, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
@@ -60,7 +61,7 @@ export function canMakeImages(provider) {
  * Returns `{ offered, setting, provider, label, model, reason }`, and
  * `imageProvider`, the provider to call, when offered. `reason` says why not:
  * `off`, `no_model`, `no_tools`, `cannot_draw`, `none_ticked`, `gone`,
- * `unticked`.
+ * `unticked`, `switched_off`.
  */
 export function pictureRoute(ctx, session, provider) {
   const chosen = session?.imageModel ?? null;
@@ -77,6 +78,8 @@ export function pictureRoute(ctx, session, provider) {
       return { offered: false, setting, ...asked, reason: 'gone' };
     }
     if (!target.pictureModels().includes(chosen.model)) return { offered: false, setting, ...asked, reason: 'unticked' };
+    // Its key switched off on its card (D589): it draws nothing, as it answers nothing.
+    if (keySwitchedOff(ctx, target)) return { offered: false, setting, ...asked, reason: 'switched_off' };
     return { offered: true, setting, ...said(target), model: chosen.model, imageProvider: target };
   }
   if (!canMakeImages(provider)) return { offered: false, setting, ...said(provider), reason: 'cannot_draw' };
@@ -87,6 +90,13 @@ export function pictureRoute(ctx, session, provider) {
   }
   // A subscription draws with its own picture model, which it names itself.
   return { offered: true, setting, ...said(provider), model: null, imageProvider: provider };
+}
+
+/** Whether `provider` is a key switched off on its card in Model → Keys (D589). */
+export function keySwitchedOff(ctx, provider) {
+  if (!KEY_TYPES.has(provider?.type)) return false;
+  const record = readKey(provider.name, { home: ctx?.config?.home ?? aidaHome() });
+  return Boolean(record) && !keyEnabled(record);
 }
 
 /** The route as the panel is told it: no provider object. */

@@ -71,8 +71,8 @@ export function keyRoutes(ctx) {
   });
 
   /**
-   * Rename, replace the secret, switch Fast, or switch a Google key's AI Studio
-   * logging (D383). A new secret is checked first. The picture model is not
+   * Rename, replace the secret, switch Fast, switch it on or off (D589), or
+   * switch a Google key's AI Studio logging (D383). A new secret is checked first. The picture model is not
    * chosen here any more (D385): it is a tick on the card, or a chat's Settings.
    */
   router.put('/keys/:id', async (req, res) => {
@@ -93,6 +93,14 @@ export function keyRoutes(ctx) {
         next.fast = req.body.fast;
         // A tier seen before the switch moved says nothing about the next turn.
         delete next.lastServiceTier;
+      }
+      // Enabled (D589): off, the key is not offered and answers nothing, as
+      // a subscription account switched off on its card (D496, D550). Its
+      // ticks, Fast and models are kept.
+      if (req.body?.enabled !== undefined) {
+        if (typeof req.body.enabled !== 'boolean') throw Object.assign(new Error('enabled is true or false.'), { code: 'invalid_request' });
+        if (req.body.enabled) delete next.disabled;
+        else next.disabled = true;
       }
       if (req.body?.projectLogs !== undefined) {
         if (typeof req.body.projectLogs !== 'boolean') throw Object.assign(new Error('projectLogs is true or false.'), { code: 'invalid_request' });
@@ -120,6 +128,7 @@ export function keyRoutes(ctx) {
     ctx.providers?.reload?.(record.id);
     log.info('apikey_updated', {
       id: record.id, renamed: next.label !== record.label, replaced: next.key !== record.key, fast: next.fast === true,
+      enabled: next.disabled !== true,
       projectLogs: next.projectLogs === true,
     });
     res.json({ key: shown(next) });

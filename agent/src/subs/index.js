@@ -4,6 +4,8 @@ import { installCommand } from '../agy/update.js';
 import { subsExpanded } from '../panel-state.js';
 import { subUserAgentSource } from './user-agent.js';
 import { accountType, accountHandle, extraAccounts, isExtraAccount, nextAccount } from './accounts.js';
+import { aidaHome } from '../config.js';
+import { isKeyId, readKey, keyEnabled } from '../providers/api-keys.js';
 import * as antigravityAuth from './antigravity/auth.js';
 import * as antigravityApi from './antigravity/api.js';
 import { auth as antigravityCliAuth, api as antigravityCliApi } from './antigravity/cli.js';
@@ -128,15 +130,29 @@ export function accountEnabled(id, opts = {}) {
 
 /**
  * Whether a provider is a subscription account switched off on its card
- * (D496), or locked off (D511): it answers nothing, a turn or a summary
- * (D549, D550). Anything that is not a subscription is never.
+ * (D496), or locked off (D511), or a key from Model → Keys switched off on
+ * its card (D589): it answers nothing, a turn or a summary (D549, D550).
+ * Anything else (an endpoint, a local model, agy) is never.
  */
 export function accountSwitchedOff(name, opts = {}) {
-  return SUB_IDS.has(accountType(name)) && !accountEnabled(name, opts);
+  if (SUB_IDS.has(accountType(name))) return !accountEnabled(name, opts);
+  if (isKeyId(name)) {
+    const record = readKey(name, { home: opts.home ?? aidaHome() });
+    return Boolean(record) && !keyEnabled(record);
+  }
+  return false;
 }
 
 /** What a turn or a summary refused for it says. */
 export const SWITCHED_OFF = 'The account of its model is switched off on its card. Choose another model, or tick Enabled on the card.';
+
+/** The same for a key (D589), whose card is on Model → Keys. */
+export const KEY_SWITCHED_OFF = 'The key of its model is switched off on its card in Model → Keys. Choose another model, or tick the box on the card.';
+
+/** What a refusal for provider `name` says: an account's words or a key's. */
+export function switchedOffText(name) {
+  return isKeyId(name) ? KEY_SWITCHED_OFF : SWITCHED_OFF;
+}
 
 export function createSubs(config = {}) {
   return {

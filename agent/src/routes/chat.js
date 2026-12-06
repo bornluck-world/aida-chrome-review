@@ -37,7 +37,7 @@ import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
 import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
 import { keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
-import { accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
+import { accountSwitchedOff, switchedOffText } from '../subs/index.js';
 import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, summaryTokens, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
@@ -1951,7 +1951,7 @@ export function followTurn(ctx, turnId, stream) {
  * to come, with what a stop there would keep, so the stored conversation's
  * compaction saves as it goes (D489).
  */
-/** Whether this agent's provider `name` is a switched-off account (D549, D550). */
+/** Whether this agent's provider `name` is a switched-off account or key (D549, D550, D589). */
 function switchedOff(ctx, name) {
   return accountSwitchedOff(name, ctx.config?.home ? { home: ctx.config.home } : {});
 }
@@ -1969,7 +1969,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
    * it answers no turn (D550).
    */
   if (switchedOff(ctx, body.provider)) {
-    return { status: 409, error: 'account_disabled', detail: SWITCHED_OFF };
+    return { status: 409, error: 'account_disabled', detail: switchedOffText(body.provider) };
   }
 
   /**
@@ -3046,7 +3046,7 @@ export function chatRoutes(ctx) {
     // Switched off on its card (D550): it answers nothing, a conversation
     // already on it included, until another model is chosen or it is enabled.
     if (switchedOff(ctx, provider.name)) {
-      return res.status(409).json({ error: 'account_disabled', detail: SWITCHED_OFF });
+      return res.status(409).json({ error: 'account_disabled', detail: switchedOffText(provider.name) });
     }
 
     // One turn at a time in a conversation (D310).

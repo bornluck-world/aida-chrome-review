@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### An Enabled box on every key; the box in front of the title — D589, 2026-12-06
+
+[D589](SUMMARIZE.md#d589): Models → Keys has an Enabled box on each key, as
+Subs has; off, the key is not offered and answers nothing. On both tabs the
+box sits in front of the title; a signed-out Sub's is greyed.
+
 ### Planned, not started: proxies, outgoing and incoming — D588
 
 [docs/net-proxy.md](docs/net-proxy.md): Manage → Net Proxy. Outgoing sends

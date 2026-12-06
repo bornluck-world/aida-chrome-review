@@ -101,7 +101,7 @@ function lift({ reply = { ok: true, data: {} } } = {}) {
     'const keyKinds = new Map();',
     constLine('KEY_VENDORS'),
     constBlock('KEY_VENDOR_NOTES'),
-    ...['keyVendorName', 'keySecretShape', 'describeControl', 'sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'keyCard'].map(source),
+    ...['keyVendorName', 'keySecretShape', 'describeControl', 'sinceText', 'keyModelMatches', 'keyKindChoices', 'keyTickHead', 'markWords', 'usd', 'priceDay', 'keyPriceText', 'keyPriceTitle', 'compact', 'tokens', 'keyWindowTitle', 'renderKeys', 'enabledBox', 'keyCard'].map(source),
     'return { keyCard, renderKeys, keyModelMatches, keyKindChoices, keyKinds, keyTickHead, sinceText, keyFolds, usd, keyPriceText, keyPriceTitle };',
   ].join('\n');
   const api = new Function(...Object.keys(scope), code)(...Object.values(scope));
@@ -119,8 +119,8 @@ test('a key\'s card says its name, its last four, what is ticked, and lists ever
   const [card] = h.cards();
   assert.equal(card.dataset.key, 'openai-personal');
   const summary = card.children[0];
-  assert.equal(summary.children[0].textContent, 'Personal');
-  assert.equal(summary.children[2].textContent, 'sk-proj-…abcd · 1 ticked');
+  assert.equal(summary.children[1].textContent, 'Personal');
+  assert.equal(summary.children[3].textContent, 'sk-proj-…abcd · 1 ticked');
   assert.match(card.textContent, /Checked 2 min ago · 4 models listed/);
   const rows = rowsOf(card);
   assert.deepEqual(rows.map((r) => r.children[1].textContent), ['gpt-5.5', 'gpt-5.4-mini', 'gpt-image-2', 'text-embedding-3-small']);
@@ -129,6 +129,49 @@ test('a key\'s card says its name, its last four, what is ticked, and lists ever
   assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '1 of 4 ticked — 1 for Chat');
   assert.match(card.find((n) => n.className === 'models-note key-uses').textContent, /chosen in a chat’s Settings, not the Chat picker/);
   assert.equal(JSON.stringify(card, (k, v) => (k === 'parent' ? undefined : v)).includes('testkey'), false);
+});
+
+test('a key card has Enabled in front of its name; off, it is grey, says so, and keeps its ticks and Fast (D589)', async () => {
+  const h = lift({ reply: (kind, payload) => ({ ok: true, data: { key: { ...KEY, fast: true, ...(payload.enabled === false ? { enabled: false } : { enabled: true }) } } }) });
+  h.renderKeys([{ ...KEY, fast: true }]);
+  let [card] = h.cards();
+  let summary = card.children[0];
+  const toggle = summary.children[0];
+  assert.equal(toggle.className, 'sub-enabled', 'first in the header');
+  assert.equal(summary.children[1].textContent, 'Personal', 'the name after it');
+  assert.equal(toggle.children.length, 1, 'a box, no word beside it');
+  assert.equal(toggle.title, 'Enabled — offer this key’s models in Chat, Agents and the Scheduler');
+  const box = toggle.children[0];
+  assert.equal(box.type, 'checkbox');
+  assert.equal(box.checked, true, 'a key with no flag reads enabled');
+  assert.equal(summary.children[2].dataset.tone, 'ok');
+  let stopped = 0;
+  toggle.fire('click', { stopPropagation() { stopped += 1; } });
+  assert.equal(stopped, 1, 'pressing it does not fold the card');
+
+  box.checked = false;
+  await box.fire('change');
+  assert.deepEqual(h.sent.at(-1), ['update', { id: 'openai-personal', enabled: false }]);
+  [card] = h.cards();
+  summary = card.children[0];
+  assert.equal(summary.children[0].children[0].checked, false);
+  assert.equal(summary.children[2].dataset.tone, 'muted', 'grey, as a disabled account');
+  assert.equal(summary.children[3].textContent, 'sk-proj-…abcd · Disabled · not offered in Chat · 1 ticked · Fast');
+  assert.notEqual(card.attrs.open, '', 'folded as it was');
+  assert.ok(h.providers() >= 1, 'the pickers are read again');
+});
+
+test('a refused Enabled puts the box back and says why on the card (D589)', async () => {
+  const h = lift({ reply: { ok: false, error: 'nope' } });
+  h.renderKeys([KEY]);
+  const [card] = h.cards();
+  const box = card.children[0].children[0].children[0];
+  box.checked = false;
+  await box.fire('change');
+  assert.equal(box.checked, true);
+  assert.equal(box.disabled, false);
+  assert.equal(card.attrs.open, '', 'opened to show why');
+  assert.match(card.find((n) => n.className.startsWith('key-form-msg')).textContent, /Could not disable Personal: nope/);
 });
 
 test('a tick is saved for that key, and the head and summary count it', () => {
@@ -140,7 +183,7 @@ test('a tick is saved for that key, and the head and summary count it', () => {
   box.fire('change');
   assert.deepEqual(h.saved, [['openai-personal', ['gpt-5.5', 'gpt-image-2']]]);
   assert.equal(card.find((n) => n.className === 'sub-subhead').textContent, '2 of 4 ticked — 1 for Chat · 1 for pictures', 'a ticked image model is for pictures (D385)');
-  assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 2 ticked');
+  assert.equal(card.children[0].children[3].textContent, 'sk-proj-…abcd · 2 ticked');
 });
 
 test('the search keeps models with every word, marks them, and Escape clears it', () => {
@@ -172,7 +215,7 @@ test('Fast, Rename and Refetch send what changed and draw the card again from th
   await fast.fire('change');
   assert.deepEqual(h.sent.at(-1), ['update', { id: 'openai-personal', fast: true }]);
   [card] = h.cards();
-  assert.equal(card.children[0].children[2].textContent, 'sk-proj-…abcd · 1 ticked · Fast');
+  assert.equal(card.children[0].children[3].textContent, 'sk-proj-…abcd · 1 ticked · Fast');
   assert.equal(card.attrs.open, '', 'kept open');
 
   const nameRow = card.all((n) => n.className === 'key-edit')[0];
@@ -180,7 +223,7 @@ test('Fast, Rename and Refetch send what changed and draw the card again from th
   await nameRow.children[2].fire('click');
   assert.deepEqual(h.sent.at(-1), ['update', { id: 'openai-personal', label: 'Pro credits' }]);
   [card] = h.cards();
-  assert.equal(card.children[0].children[0].textContent, 'Pro credits');
+  assert.equal(card.children[0].children[1].textContent, 'Pro credits');
 
   const refetch = card.find((n) => n.textContent === 'Refetch models' && n.tag === 'button');
   await refetch.fire('click');
@@ -192,8 +235,8 @@ test('a refused key is red with OpenAI\'s words; a failed change is said on the 
   const h = lift({ reply: { ok: false, error: 'OpenAI refused the key' } });
   h.renderKeys([{ ...KEY, status: 'refused', detail: 'This key was revoked.' }]);
   const [card] = h.cards();
-  assert.equal(card.children[0].children[1].dataset.tone, 'bad');
-  assert.match(card.children[0].children[2].textContent, /refused/);
+  assert.equal(card.children[0].children[2].dataset.tone, 'bad');
+  assert.match(card.children[0].children[3].textContent, /refused/);
   assert.match(card.textContent, /Refused 2 min ago: This key was revoked\./);
   const secretRow = card.all((n) => n.className === 'key-edit')[1];
   secretRow.children[1].value = 'sk-new';
@@ -242,9 +285,9 @@ test('every button and remark on a key card says what it does on hover, in a bal
 
   // The remarks: the dot, the summary line, the checked line, the switches, the tick count, the filters.
   const summary = openai.children[0];
-  assert.deepEqual(said(summary.children[1]), ['OpenAI accepted this key when it was last checked', 'down']);
-  assert.equal(google.children[0].children[1].attrs['aria-label'], 'Google accepted this key when it was last checked');
-  assert.match(said(summary.children[2])[0], /how many of its models are ticked/);
+  assert.deepEqual(said(summary.children[2]), ['OpenAI accepted this key when it was last checked', 'down']);
+  assert.equal(google.children[0].children[2].attrs['aria-label'], 'Google accepted this key when it was last checked');
+  assert.match(said(summary.children[3])[0], /how many of its models are ticked/);
   assert.match(openai.find((n) => n.className === 'key-checked').attrs['aria-label'], /^When OpenAI last answered/);
   assert.match(openai.find((n) => n.className === 'key-fast').attrs['aria-label'], /priority processing/);
   assert.match(google.find((n) => n.className === 'key-fast key-logs').attrs['aria-label'], /store: false/);
@@ -268,7 +311,7 @@ test('a refused Google key says Google refused it', () => {
   const h = lift();
   h.renderKeys([{ ...STUDIO, status: 'refused', detail: null }]);
   const [card] = h.cards();
-  assert.equal(card.children[0].children[1].attrs['aria-label'], 'Google refused this key when it was last checked');
+  assert.equal(card.children[0].children[2].attrs['aria-label'], 'Google refused this key when it was last checked');
   assert.match(card.textContent, /Refused 1 min ago: Google did not accept the key\./);
 });
 

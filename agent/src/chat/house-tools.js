@@ -577,6 +577,7 @@ export function pictureRefusal(route) {
     none_ticked: `No picture model is ticked on ${route.label ?? 'this key'}.`,
     gone: `${route.label ?? 'The key'} chosen for pictures is gone.`,
     unticked: `${route.model} is no longer ticked on ${route.label ?? 'its key'}.`,
+    switched_off: `${route.label ?? 'The key'} chosen for pictures is switched off on its card in Model → Keys.`,
   }[route.reason] ?? 'Pictures cannot be made here.';
 }
 

@@ -9,7 +9,7 @@ import { accountType, accountNumber, accountHandle, isExtraAccount, extraAccount
 import { ProviderError } from './base.js';
 import { resolveApiEntry } from './api-catalog.js';
 import { providerKey, keySource } from './keys.js';
-import { listKeys, readKey, isKeyId, KEY_TYPE, GOOGLE_KEY_TYPE, OPENROUTER_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
+import { listKeys, readKey, isKeyId, keyEnabled, KEY_TYPE, GOOGLE_KEY_TYPE, OPENROUTER_KEY_TYPE, KEY_TYPES, TYPE_OF_VENDOR, vendorOfKey } from './api-keys.js';
 import { createOpenRouterKeyProvider } from './openrouter-key.js';
 import { aidaHome } from '../config.js';
 import { existsSync } from 'node:fs';
@@ -356,7 +356,8 @@ export function createRegistry(config) {
           // its card, it stays built — a conversation already on it goes on.
           ...(SUB_NAMES.has(p.type) ? { handle: accountHandle(p.name), enabled: accountEnabled(p.name, config.home ? { home: config.home } : {}) } : {}),
           // A key's name from Model → Keys (D379), as an endpoint's label is.
-          ...(KEY_TYPES.has(p.type) ? { label: p.label } : {}),
+          // And its Enabled box (D589), as an account's (D496).
+          ...(KEY_TYPES.has(p.type) ? { label: p.label, enabled: keyEnabled(readKey(p.name, { home: keyHome() })) } : {}),
         })),
         ...[...broken.entries()].map(([name, why]) => ({
           name,

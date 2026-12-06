@@ -8,7 +8,7 @@ import { condense } from './compact-tools.js';
 import { ensureWorkdir, sessionWorkdir } from '../sessions/workdir.js';
 import { estimateTokens } from '../providers/tokenizer.js';
 import { log } from '../logger.js';
-import { SUB_IDS, accountSwitchedOff, SWITCHED_OFF } from '../subs/index.js';
+import { SUB_IDS, accountSwitchedOff, switchedOffText } from '../subs/index.js';
 import { accountHandle } from '../subs/accounts.js';
 import { wantsCompact } from './auto-compact.js';
 import { WRITE_HANDOVER, handoverFor, handoverText, writeHandoverTool } from './handover.js';
@@ -806,7 +806,7 @@ export async function askAgent(ctx, { parentTurn, parentSession, parentTools = [
   // Switched off on its card (D550): the agent answers nothing until its
   // model is changed or the account is enabled.
   if (accountSwitchedOff(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})) {
-    return finish({ status: 'no_model', agent: who.name, detail: `"${child.title}" can't answer. ${SWITCHED_OFF}` });
+    return finish({ status: 'no_model', agent: who.name, detail: `"${child.title}" can't answer. ${switchedOffText(provider.name)}` });
   }
   const own = !found.provider;
   const model = (own ? child.model : found.model) ?? provider.model;

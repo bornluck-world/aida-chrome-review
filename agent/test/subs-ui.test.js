@@ -553,6 +553,7 @@ function cardDom() {
     handlers: {},
     classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     append(...kids) { this.children.push(...kids); },
+    prepend(...kids) { this.children.unshift(...kids); },
     insertBefore(kid, ref) {
       const i = this.children.indexOf(ref);
       this.children.splice(i < 0 ? this.children.length : i, 0, kid);
@@ -571,7 +572,7 @@ function liftCard({ reply = async () => ({ ok: true }), seen = { sent: [], loads
   const lifted = new Function(
     'document', 'send', 'MSG', 'subFolds', 'subStartsOpen', 'connectSub', 'flushSubModels', 'loadSubs', 'loadProviders',
     'renderSubDetail', 'showError', 'explainReply', 'subRefetchNote', 'chrome',
-    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\n${slice('subUserAgentLines')}\n${slice('subUserAgentRow')}\n${slice('subSharedLine')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
+    `let subSwapNote = null;\n${slice('subName')}\n${slice('drawSubState')}\n${slice('subSwapQuestion')}\n${slice('subSwappedNote')}\n${slice('subUserAgentLines')}\n${slice('subUserAgentRow')}\n${slice('subSharedLine')}\n${slice('enabledBox')}\nconst SUB_SWAP_ARM_MS = 8_000;\n${slice('subCard')}\n`
       + 'return { subCard, note: { get: () => subSwapNote, set: (v) => { subSwapNote = v; } } };',
   )(document, send, { SUB_SWAP: 'aida/subSwap', SUB_REFETCH: 'aida/subRefetch', SUB_SET_ENABLED: 'aida/subSetEnabled', SUBS: 'aida/subs', SUB_RELOAD: 'aida/subReload' }, new Map(), () => false, () => {}, async () => {},
     (opts) => { seen.loads.push(opts); }, () => { seen.providers += 1; },
@@ -616,16 +617,20 @@ test('a Codex or Claude card says its User-Agent under the state line, and a con
   assert.equal(nodeOf(subCard(base), 'sub-ua'), undefined, 'none said, none drawn');
 });
 
-test('a signed-in card has Enabled in its header; switched off it is grey and says why (D496)', () => {
+test('a signed-in card has Enabled in front of its title; switched off it is grey and says why (D496, D589)', () => {
   const subCard = liftCard();
   const base = { built: true, connected: true, label: 'OpenAI Codex', type: 'codex', accounts: 2, cliFile: null, email: 'two@example.com' };
 
   const on = subCard({ ...base, id: 'codex-2', handle: '#m2' });
   const toggle = nodeOf(on, 'sub-enabled');
   assert.ok(toggle, 'in the header');
+  const summary = on.children[0];
+  assert.equal(summary.children[0], toggle, 'first in the header, before the title (D589)');
+  assert.equal(summary.children[1].className, 'sub-title');
+  assert.equal(toggle.children.length, 1, 'a box, no word beside it (D589)');
   assert.equal(toggle.children[0].type, 'checkbox');
   assert.equal(toggle.children[0].checked, true, 'no flag reads enabled');
-  assert.equal(toggle.children[1].textContent, 'Enabled');
+  assert.equal(toggle.title, 'Enabled — offer this account’s models in Chat, Agents and the Scheduler');
   assert.equal(nodeOf(on, 'sub-state').textContent, 'Connected · two@example.com');
   assert.equal(nodeOf(on, 'sub-dot').dataset.tone, 'ok');
   let stopped = 0;
@@ -639,8 +644,13 @@ test('a signed-in card has Enabled in its header; switched off it is grey and sa
   assert.equal(nodeOf(off, 'sub-dot').dataset.tone, 'muted');
   assert.equal(nodeOf(off, 'sub-dot').title, 'Signed in, disabled');
 
+  // Signed out (D589): a greyed, unticked box in the same place, so the titles line up.
   const out = subCard({ ...base, id: 'codex', handle: '#m1', connected: false, email: null });
-  assert.equal(nodeOf(out, 'sub-enabled'), undefined, 'nothing to switch on a signed-out card');
+  const greyed = nodeOf(out, 'sub-enabled');
+  assert.equal(out.children[0].children[0], greyed, 'in front of the title');
+  assert.equal(greyed.children[0].checked, false);
+  assert.equal(greyed.children[0].disabled, true);
+  assert.equal(greyed.title, 'Connect first, then it can be enabled');
   assert.equal(nodeOf(out, 'sub-state').textContent, 'Not connected');
 });
 
@@ -681,7 +691,7 @@ test('a locked card shows Enabled off and greyed, and says why; an unlocked one 
 
   const open = nodeOf(subCard({ ...base, id: 'codex', type: 'codex', label: 'OpenAI Codex', enabled: false }), 'sub-enabled');
   assert.notEqual(open.children[0].disabled, true);
-  assert.equal(open.title, 'Offer this account’s models in Chat, Agents and the Scheduler');
+  assert.equal(open.title, 'Enabled — offer this account’s models in Chat, Agents and the Scheduler');
 });
 
 test('switching Enabled saves it, redraws the line and the pickers; a refusal puts the box back (D496)', async () => {

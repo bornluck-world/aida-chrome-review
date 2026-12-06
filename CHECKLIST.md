@@ -36,6 +36,8 @@ Difficulty, on each point:
 
 - **easy** · On your OpenAI key, pick an effort on a model that is not its first ticked one, Apply, send: Overview shows that effort, and the reply's thinking matches it — D587
 
+- **easy** · Untick the box in front of one of your keys on Model → Keys: Chat no longer offers its models and a conversation on it can't send, saying the key is switched off; tick it again and it sends — D589
+
 - **easy** · Look at D585's Settings → Cache on an Antigravity or agy chat and on OpenRouter: the id shown is the one sent (agy says "none yet" before its first turn), and Renew changes it — D585
 
 ## test(scheduler)
