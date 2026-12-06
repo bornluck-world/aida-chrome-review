@@ -273,7 +273,8 @@ test('Load: the route returns a moved record\'s messages in order, pictures as l
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const store = agent.ctx.sessions;
-  const s = store.create({ title: 'Pictures' });
+  // Untitled, so the save names it from a first line that has a picture (D590).
+  const s = store.create();
   const data = compacted(33);
   data.messages[0].content = [{ type: 'image', mediaType: 'image/png', data: PNG }, { type: 'text', text: 'what is this' }];
   store.update(s.id, data);

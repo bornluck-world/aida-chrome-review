@@ -47,6 +47,30 @@ const MEMORY_FILE = 'memory.json';
 const TITLE_LIMIT = 60;
 
 /**
+ * The name a conversation gives itself (D590): the words of its first line of
+ * yours that has any, on one line, cut to `TITLE_LIMIT`; `''` while none has.
+ *
+ * A line with a picture attached is a list (the pictures, then a text part),
+ * not a string, so its words are its text parts joined and the pictures are
+ * passed over. A picture sent with no words is skipped rather than ending the
+ * search: the rule names a conversation once, from its first words, and a
+ * conversation that opened with a bare picture would otherwise never be named.
+ */
+export function titleFrom(messages) {
+  for (const m of Array.isArray(messages) ? messages : []) {
+    if (m?.role !== 'user') continue;
+    const words = typeof m.content === 'string'
+      ? m.content
+      : (Array.isArray(m.content)
+        ? m.content.filter((p) => p?.type === 'text' && typeof p.text === 'string').map((p) => p.text).join(' ')
+        : '');
+    const title = words.trim().replace(/\s+/g, ' ').slice(0, TITLE_LIMIT);
+    if (title) return title;
+  }
+  return '';
+}
+
+/**
  * `c-` for conversation, then time in base 36 and four random characters.
  *
  * Time first so a directory listing sorts roughly by age; random suffix so two
@@ -687,10 +711,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // `update`, because the agent writing the question is now the ordinary
       // road to a conversation's first line.
       if (session.title === 'New session') {
-        const first = session.messages.find((m) => m.role === 'user')?.content;
-        if (typeof first === 'string' && first.trim()) {
-          session.title = first.trim().replace(/\s+/g, ' ').slice(0, TITLE_LIMIT);
-        }
+        const title = titleFrom(session.messages);
+        if (title) session.title = title;
       }
       session.at = nextStamp();
       if (metaOf(session) !== metaBefore) session.metaAt = nextStamp();
@@ -840,8 +862,8 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         // A conversation names itself from its first line, once, so a title
         // someone typed is never overwritten by a later edit of the history.
         if (session.title === 'New session') {
-          const first = session.messages.find((m) => m.role === 'user')?.content;
-          if (first) session.title = first.trim().replace(/\s+/g, ' ').slice(0, TITLE_LIMIT);
+          const title = titleFrom(session.messages);
+          if (title) session.title = title;
         }
       }
 

@@ -31,6 +31,7 @@ Difficulty, on each point:
 ## test(sessions)
 
 - **easy** · When one of your conversations passes 32 compactions (the most is 17 now): its oldest summaries say "N messages in jsonl", Load shows them, `.aida/conversation/<id>.jsonl` and one `.aida/sessions/backup-<date>/` copy exist, and its message count did not drop — D583
+- **easy** · Start a new chat with a picture attached and a few words: once the reply is in, the chat is named from the words (not "New session"); then edit or delete a line in it, and it saves — D590
 
 ## test(net-proxy)
 

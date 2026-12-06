@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A conversation that starts with a picture — D590, 2026-12-06
+
+[D590](SUMMARIZE.md#d590): a first line with a picture attached names the
+conversation from its words, and a whole save of it no longer fails on
+`first.trim`.
+
 ### An Enabled box on every key; the box in front of the title — D589, 2026-12-06
 
 [D589](SUMMARIZE.md#d589): Models → Keys has an Enabled box on each key, as

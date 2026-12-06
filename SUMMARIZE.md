@@ -586,6 +586,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D587](#d587) | An OpenAI key's every ticked model has the Chat effort control: the key publishes its rungs per model (`options.byModel`), as an API provider does; before, only its first ticked model had one, the rest greyed out and sending none | 2026-12-06 |
 | [D588](#d588) | **Manage → Net Proxy**: **Outgoing** sends everything the agent sends (models, sign-ins, model lists, downloads, skill installs) and agy, and with a box shell commands, through an HTTP, HTTPS or SOCKS5 proxy, with a No-proxy list and Check; **Incoming** makes this PC an HTTP and SOCKS5 proxy on 8788 for a whitelist (default every private address) less a blacklist, never to this PC itself, with Recent; switching it on asks Windows for a firewall rule for the whitelist on Private networks. No login on either side; changed only on this PC; `.aida/net-proxy.json` | 2026-12-06 |
 | [D589](#d589) | Models → Keys: every key has an Enabled box, as a subscription account has; off, its models are not offered in Chat, Agents, the Scheduler or a chat's Settings, and it answers nothing (`account_disabled`), its ticks and Fast kept. On Subs and Keys the box is now in front of the title, with no word beside it; a signed-out Sub's is greyed and unticked | 2026-12-06 |
+| [D590](#d590) | A conversation whose first line has a picture attached is named from that line's words, and a whole save of it works: before, the agent's write of the question left it "New session", and every later save of the full list (an edit, a delete, a compaction) failed on `first.trim`. A picture sent with no words is passed over and the conversation is named from its first words | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31561,3 +31562,41 @@ sat 2px above the middle of the title: `ui.css` gives every `<label>` a 4px
 bottom margin, and the box is a label. `.sub-enabled` now has no bottom
 margin; measured in the real panel, the box, the title and the dot share one
 middle (198.3px on the first card, before 196.3 against 198.3).
+
+## D590
+
+**A conversation that starts with a picture.** 2026-12-06.
+
+Found while building D583 and asked for: "recommended fix", the plan shown
+first, then "ok go". A line with a picture attached is sent as a list (the
+pictures, then a text part), not a string. Two places name a conversation
+from its first line of yours, once, while it is still "New session", and
+they disagreed: the agent writing a turn's question (`writeMessage`) named
+it only from a string, so the list left it unnamed; a whole save
+(`update`, the panel's `PATCH /sessions/:id` with `messages`) called
+`.trim()` on the list and threw. With the title still "New session", every
+later whole save of that conversation failed the same way, while its turns,
+written line by line, went on working. Pictures a tool returns are on the
+reply's `sent` (D463), not in a line of yours, so they never reached it; no
+other place reads a line's words as a string without checking.
+
+Fixed in `sessions/store.js`: one `titleFrom(messages)` for both places,
+the words of the first line of yours that has any, its text parts joined
+and its pictures passed over, on one line and cut to 60 characters. A
+picture sent with no words is skipped rather than ending the search, so a
+conversation that opened with one is named from its first words instead of
+staying "New session" for good. A name you gave is never replaced, as
+before.
+
+Checked: `session-title.test.js` (new, 5 tests): `titleFrom` on a string, a
+picture with words, words in two parts, a bare picture then words, nothing
+yet; a whole save with a picture first kept, named and saved again; a bare
+picture first, unnamed until words come, by either road; a name you gave
+kept; a turn whose question has a picture named as it is written, and the
+panel's save after it (pictures as links) filled back and kept. D583's Load
+test no longer sets a title to get past the crash. With the old line put
+back, 3 of these fail. The full suite: 3272 tests, 3230 passing; of the 7
+failing, 4 (`install-mac.sh` ×3, Swap) fail the same without this change
+and 3 in `scheduler-command.test.js` ran into its 60-second limit with the
+whole suite running (6 Windows temp-folder `EPERM`s in the same run), and
+pass alone (7 of 7).
