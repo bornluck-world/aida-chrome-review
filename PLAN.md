@@ -18,7 +18,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ### Planned, not started: proxies, outgoing and incoming — D588
 
-[docs/net-proxy.md](docs/net-proxy.md): Manage → Proxy. Outgoing sends
+[docs/net-proxy.md](docs/net-proxy.md): Manage → Net Proxy. Outgoing sends
 AIDA's own `fetch` and agy (and, ticked, shell commands) through an HTTP,
 HTTPS or SOCKS5 proxy; Incoming makes this PC a proxy on 8788 (HTTP and
 SOCKS5, whitelist and blacklist, Windows firewall rule on switch-on). No

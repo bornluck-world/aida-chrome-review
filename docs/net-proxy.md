@@ -8,7 +8,7 @@ Asked:
 - "socks need to support too";
 - "no need username and password, only the on off will do": no login on
   either side;
-- the settings in **Manage → Proxy**, shown first as a text mockup.
+- the settings in **Manage → Net Proxy**, shown first as a text mockup.
 
 **Every address in this plan is an example.** `192.168.0.230` stands for
 "the other PC" and `192.168.0.12` for "this PC"; nothing is built in. The
@@ -355,15 +355,17 @@ PC A — AIDA, Part A: socks5h://192.168.0.230:8788
 Each part works alone too: Part A with any proxy (Squid, a company proxy,
 an SSH `-D` tunnel), Part B for any browser or OS on the other PC.
 
-## Manage → Proxy
+## Manage → Net Proxy
 
 A new tab after Debugging Ports: `Chat List · Scheduler List · Files ·
-Memory · Image · Debugging Ports · Proxy`. Read again on each open and after
+Memory · Image · Debugging Ports · Net Proxy` (2026-12-06: "[Proxy] ->
+[Net Proxy]"). Read again on each open and after
 each save.
 
 ```
 ┌ Manage ───────────────────────────────────────────────────────────────┐
-│ Chat List  Scheduler List  Files  Memory  Image  Debugging Ports [Proxy]│
+│ Chat List  Scheduler List  Files  Memory  Image  Debugging Ports      │
+│ [Net Proxy]                                                           │
 ├───────────────────────────────────────────────────────────────────────┤
 │ Outgoing — AIDA's own requests through a proxy              [ On  ●○] │
 │                                                                       │
@@ -481,7 +483,7 @@ each save.
   Incoming over SOCKS5 and HTTP, a stub provider's request travelling
   through B, and B's Incoming chained to a third local proxy (HTTP and
   SOCKS5 upstream) with a target on B's No-proxy list going direct; the
-  panel in headless Chrome showing Manage → Proxy, Save,
+  panel in headless Chrome showing Manage → Net Proxy, Save,
   Check against a local target, Recent filling in.
 - **Firewall**: with the seam, switch-on asks for the rule once with the
   port, addresses, profile and program above; a port or list change
@@ -503,7 +505,7 @@ each save.
 - **Where the code goes**: `agent/src/net/` (outgoing, incoming, socks5,
   firewall). Not the repo's `proxy/` folder, which is the mitmproxy capture
   tool for the traffic-capture skill and stays as it is.
-- **Docs**: README (a Proxy section), SUMMARIZE, PLAN.
+- **Docs**: README (a Net Proxy section), SUMMARIZE, PLAN.
 
 ## Open
 
