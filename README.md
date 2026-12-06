@@ -1982,8 +1982,11 @@ to plan something and remind you, or to move a reminder to Friday.
 
 - **Times.** The model writes times in this machine's local time; the
   instructions tell it the time now, after the cached part.
-- **What it is told.** A time already past, a time it can't read and a bad cron
-  line are each refused with a reason.
+- **What it is told.** A time it can't read and a bad cron line are each
+  refused with a reason, and so is a time already past for a new task. Changing
+  a task to a time already past is saved, as in the Scheduler tab, and the
+  model is told it won't run at it; its list marks such a task *passed*
+  ([D594](SUMMARIZE.md#d594)).
 - **Limits.** At most 5 tasks per turn, and the usual limits per conversation.
 - **Prompt tasks** it adds are on and fire on their time.
 - **Command tasks** it adds follow your shell settings for the model's

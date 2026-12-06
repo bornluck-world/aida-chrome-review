@@ -589,6 +589,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D590](#d590) | A conversation whose first line has a picture attached is named from that line's words, and a whole save of it works: before, the agent's write of the question left it "New session", and every later save of the full list (an edit, a delete, a compaction) failed on `first.trim`. A picture sent with no words is passed over and the conversation is named from its first words | 2026-12-06 |
 | [D591](#d591) | A compaction to fit that is stopped or fails partway no longer sends the queued message anyway with the whole conversation: it goes back to the front of the queue, held (`held · too big for <model>`), the card says why, and it goes once the conversation fits (a Compact that finishes, or a model with a bigger window); the queue does not compact again on its own. The line under the model names the queue's compaction to fit and its part, not "another device", and the chat gets one note when it ends | 2026-12-07 |
 | [D592](#d592) | Settings → Compact, after Cache: the model that writes this conversation's summary. Default, the one it chats with; chosen, every compaction of it is written by that model (Compact, the one at 70%, compacting to fit a smaller model, a task's, an agent's), in its window's parts. Gone, no longer offered or switched off, the own model writes it again. And Renew takes a second press within 4 s | 2026-12-07 |
+| [D594](#d594) | The model's `update_task` saves a time that has passed instead of refusing it, as the Scheduler tab does: the rest of the change is kept, and the answer says the task will not run at that time (a later time, or Send now). The task list the model reads marks such a task *(passed: runs only with a later time, or Send now)* | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31745,3 +31746,29 @@ Chrome, stubs): Settings reads Cache, Compact, Image, TTS, Fallback; Claude
 chosen and saved; Compact written by Claude (Codex asked for no summary);
 one press of Renew left the key as it was and read *Renew — press again*,
 the second changed it; one press and 4.5 s changed nothing.
+
+## D594
+
+**`update_task` saves a time that has passed.** 2026-12-07.
+
+Asked, after `update_task` answered `past_time` ("2026-12-07 06:17 has already
+passed; it is 2026-12-07 06:18 now", *Not changed: that time has passed*):
+"even time pass need to success update too".
+
+- `update_task` keeps the time, as the Scheduler tab and the routes do
+  (`checkAt`): status `updated`, the other fields of the change saved with it,
+  `next: null`, and `detail`: *06:17 has already passed (it is 06:18 now), so
+  the task is saved but will not run at it. Give a later time for it to run,
+  or the user can press Send now.* The rule for running is as before: a time
+  runs at most once and is never sent late; a later time arms it again.
+- The list in `schedule_task`'s description (*Tasks here now:*) marks a
+  one-time task whose time has gone by, fired or missed: `at 2026-12-07 06:17
+  (passed: runs only with a later time, or Send now) — prompt "…" (on)`. The
+  same words follow the time in *Changed task · … · at …*.
+- `update_task`'s description says a past time is saved but never runs.
+  `schedule_task` still refuses a past time for a new task.
+
+Checked: `house-tools.test.js`, a new test: a time a minute ago is saved with
+the new text, `next` is null, the detail says it will not run; a conversation
+with a passed and a coming task lists only the passed one as passed. The test
+that refused it now expects `updated`.

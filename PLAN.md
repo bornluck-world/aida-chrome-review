@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### `update_task` saves a time that has passed — D594, 2026-12-07
+
+[D594](SUMMARIZE.md#d594): the model's change to a task keeps a time that has
+gone by, as the Scheduler tab does, and is told it will not run at it; its task
+list marks such a task as passed.
+
 ### Settings → Compact; Renew takes two presses — D592, 2026-12-07
 
 [D592](SUMMARIZE.md#d592): a conversation can name the model that writes its

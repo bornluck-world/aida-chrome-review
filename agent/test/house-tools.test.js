@@ -637,7 +637,7 @@ test('update_task changes only what it is given, and refuses what it cannot read
   // An id from list_tasks, with no list in the schema to move (D462).
   assert.equal(offered.input_schema.properties.id.enum, undefined);
   const results = model.seen.results[0];
-  assert.deepEqual(results.map((r) => r.status), ['updated', 'updated', 'updated', 'refused', 'past_time', 'invalid_time', 'invalid_cron']);
+  assert.deepEqual(results.map((r) => r.status), ['updated', 'updated', 'updated', 'refused', 'updated', 'invalid_time', 'invalid_cron']);
   assert.match(results[5].detail, /needs `at`, a local time/, 'told what to send, not the route\'s milliseconds');
   assert.equal(results[0].text, 'check the inbox twice');
   assert.equal(results[0].when, 'at', 'the time kept');
@@ -645,6 +645,47 @@ test('update_task changes only what it is given, and refuses what it cannot read
   assert.equal(results[2].enabled, false);
   const [task] = agent.ctx.scheduler.list(a.id);
   assert.deepEqual([task.text, task.description, task.when, task.cron, task.enabled], ['check the inbox twice', 'inbox', 'every', '30 8 * * *', false]);
+});
+
+test('update_task saves a time that has passed, says it will not run at it, and the list marks it (D594)', async (t) => {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const past = new Date(Date.now() - 60_000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}T${pad(past.getHours())}:${pad(past.getMinutes())}`;
+  const model = scripted([
+    [{ name: 'update_task', input: { id: '__task__', at: stamp, text: 'check the inbox now' } }],
+  ]);
+  withProviders(agent, [model]);
+  const a = conversation(agent, { autoTasks: true });
+  const added = agent.ctx.scheduler.add({ sessionId: a.id, text: 'check the inbox', when: 'at', at: Date.now() + 3_600_000 });
+  const stream = model.stream;
+  model.stream = async function* (args) {
+    for await (const e of stream.call(model, args)) {
+      if (e.type === 'tool_use' && e.input?.id === '__task__') yield { ...e, input: { ...e.input, id: added.id } };
+      else yield e;
+    }
+  };
+
+  await send(agent, a.id);
+  const [result] = model.seen.results[0];
+  assert.equal(result.status, 'updated');
+  assert.equal(result.text, 'check the inbox now', 'the rest of the change is saved too');
+  assert.equal(result.next, null);
+  assert.match(result.detail, /has already passed \(it is .* now\), so the task is saved but will not run at it\. Give a later time/);
+  const [task] = agent.ctx.scheduler.list(a.id);
+  assert.ok(task.at <= Date.now(), 'the time is the one given');
+  assert.equal(task.next, null, 'it never runs at it');
+
+  // A conversation opened with such a task: its list says so.
+  const b = conversation(agent, { autoTasks: true });
+  const gone = agent.ctx.scheduler.add({ sessionId: b.id, text: 'stand-up', when: 'at', at: Date.now() - 60_000 });
+  const ahead = agent.ctx.scheduler.add({ sessionId: b.id, text: 'review', when: 'at', at: Date.now() + 3_600_000 });
+  await send(agent, b.id);
+  const listed = model.seen.defs.at(-1).find((d) => d.name === 'schedule_task').description;
+  const line = (id) => listed.split(`${id}: at `)[1].split('\n')[0];
+  assert.match(line(gone.id), /^\S+ \S+ \(passed: runs only with a later time, or Send now\) — prompt "stand-up" \(on\)$/);
+  assert.match(line(ahead.id), /^\S+ \S+ — prompt "review" \(on\)$/);
 });
 
 test('a command the user turned on is turned off by any change to what, where or when it runs, and the model cannot turn it on', async (t) => {

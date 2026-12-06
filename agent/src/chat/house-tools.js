@@ -333,7 +333,9 @@ function taskModelWords(task) {
 /** When a task runs, in words (D567: a next task runs after another). */
 function taskWhenWords(task) {
   if (task.when === 'next') return task.after ? `next after ${task.after}` : 'next after nothing (runs only when the user presses Send now)';
-  return task.when === 'every' ? `every \`${task.cron}\`` : `at ${localStamp(task.at)}`;
+  if (task.when === 'every') return `every \`${task.cron}\``;
+  // A time gone by stays a task, but never runs at it (D594).
+  return `at ${localStamp(task.at)}${task.at <= Date.now() ? ' (passed: runs only with a later time, or Send now)' : ''}`;
 }
 
 function taskLine(task) {
@@ -465,7 +467,8 @@ function updateTool(ctx, session) {
     name: UPDATE_TOOL,
     description:
       'Change a scheduled task in this conversation, by its id. Pass only what changes; the rest is '
-      + 'kept. Times are as for schedule_task, and a time already past is refused. A prompt task can '
+      + 'kept. Times are as for schedule_task; a time already past is saved, but the task never runs at '
+      + 'it (the answer says so): give a later time for it to run. A prompt task can '
       + 'be switched on or off. `then` names the task (set to "next") that runs when this one ends, '
       + 'or "" for none; a chain never holds a task twice. '
       + (shells.length
@@ -813,6 +816,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
 
       const given = (key) => input?.[key] !== undefined && input?.[key] !== null;
       const patch = {};
+      let passed = null;
       if (given('kind')) {
         if (!['prompt', 'ping', 'command'].includes(input.kind)) return done({ status: 'refused', detail: '`kind` must be "prompt", "ping" or "command".' }, 'Not changed');
         patch.kind = input.kind;
@@ -838,9 +842,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       if (given('at')) {
         const at = parseTaskTime(input.at);
         if (at === null) return done({ status: 'invalid_time', detail: 'Give `at` as a local time like 2026-10-14T09:00.' }, 'Not changed: no time');
-        if (at <= Date.now()) {
-          return done({ status: 'past_time', detail: `${localStamp(at)} has already passed; it is ${localStamp(Date.now())} now.` }, 'Not changed: that time has passed');
-        }
+        // Saved as the Scheduler tab saves it (D594): it never runs at it.
+        if (at <= Date.now()) passed = `${localStamp(at)} has already passed (it is ${localStamp(Date.now())} now), so the task is saved but will not run at it. Give a later time for it to run, or the user can press Send now.`;
         patch.at = at;
       }
       if (given('cron')) patch.cron = input.cron;
@@ -898,8 +901,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       return done({
         status: 'updated',
         ...taskRead(fresh),
-        ...(switchedOff
-          ? { detail: `The command changed and ${offBecause(verdict?.mode).replace(/^The/, 'the').replace(/^Running/, 'running')}, so it is switched off. It runs again only after the user turns it on in the Scheduler tab.` }
+        ...(switchedOff || passed
+          ? { detail: [passed, switchedOff ? `The command changed and ${offBecause(verdict?.mode).replace(/^The/, 'the').replace(/^Running/, 'running')}, so it is switched off. It runs again only after the user turns it on in the Scheduler tab.` : null].filter(Boolean).join(' ') }
           : {}),
       }, `Changed task · ${oneLine(fresh.description || fresh.text, 60)} · ${where}${switchedOff ? ' (command switched off)' : ''}`);
     });
