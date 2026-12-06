@@ -589,6 +589,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D590](#d590) | A conversation whose first line has a picture attached is named from that line's words, and a whole save of it works: before, the agent's write of the question left it "New session", and every later save of the full list (an edit, a delete, a compaction) failed on `first.trim`. A picture sent with no words is passed over and the conversation is named from its first words | 2026-12-06 |
 | [D591](#d591) | A compaction to fit that is stopped or fails partway no longer sends the queued message anyway with the whole conversation: it goes back to the front of the queue, held (`held · too big for <model>`), the card says why, and it goes once the conversation fits (a Compact that finishes, or a model with a bigger window); the queue does not compact again on its own. The line under the model names the queue's compaction to fit and its part, not "another device", and the chat gets one note when it ends | 2026-12-07 |
 | [D592](#d592) | Settings → Compact, after Cache: the model that writes this conversation's summary. Default, the one it chats with; chosen, every compaction of it is written by that model (Compact, the one at 70%, compacting to fit a smaller model, a task's, an agent's), in its window's parts. Gone, no longer offered or switched off, the own model writes it again. And Renew takes a second press within 4 s | 2026-12-07 |
+| [D593](#d593) | Gemini key caching, checked against Google's caching page: it matches (implicit caching only, nothing cache-related sent, cached tokens read from `cachedContentTokenCount`, cached prices as the page). Two wordings fixed: Settings → Cache on a Gemini key says *none sent — Google caches by prefix (implicit)*, and the price hover's storage line says it is explicit caching's, which AIDA does not use | 2026-12-07 |
 | [D594](#d594) | The model's `update_task` saves a time that has passed instead of refusing it, as the Scheduler tab does: the rest of the change is kept, and the answer says the task will not run at that time (a later time, or Send now). The task list the model reads marks such a task *(passed: runs only with a later time, or Send now)* | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
@@ -31772,3 +31773,27 @@ Checked: `house-tools.test.js`, a new test: a time a minute ago is saved with
 the new text, `next` is null, the detail says it will not run; a conversation
 with a passed and a coming task lists only the passed one as passed. The test
 that refused it now expects `updated`.
+
+## D593
+
+**Gemini key caching: checked; two wordings.** 2026-12-07.
+
+Asked: "check on Models -> keys -> gemini [Google's caching page] the caching
+is match". Checked against the page: a Gemini key (the Antigravity adapter in
+key mode) uses Google's implicit caching only and sends nothing cache-related;
+`usageMetadata.cachedContentTokenCount` is read as the cached part of
+`promptTokenCount`; the cached prices in `key-prices.js` are the page's
+(Neon, Hydrogen, 3.8/3.6 Flash with their 2027-01-01 change, 3.5 Flash-Lite,
+3.1 Pro). Nothing to change in what is sent or billed. Two wordings, shown and
+then "go":
+
+- Settings → Cache (and Overview's `cache id:`) on a Gemini key read *none
+  sent*, as for a provider that does not cache. Now *none sent — Google caches
+  by prefix (implicit)* (`cacheIdNote`), as Claude's *…caches by prefix*. The
+  Antigravity subscription keeps *none sent*.
+- The key card's price hover read *Cache storage $0.50 per 1M tokens an hour*,
+  as if AIDA paid it. Now *Explicit cache storage $0.50 per 1M tokens an hour
+  (AIDA uses implicit caching, which has no storage fee)*.
+
+Checked: `cache-ids.test.js` (the Gemini key's note; the subscription's
+unchanged), `api-keys-ui.test.js` (the hover line).

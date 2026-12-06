@@ -163,10 +163,14 @@ export function cacheIdsOf(session, provider) {
   }));
 }
 
-/** What to say for a provider that sends no such id (D585): Claude caches by the prompt's prefix. */
+/**
+ * What to say for a provider that sends no such id (D585): Claude caches by
+ * the prompt's prefix; so does Google for a Gemini key, implicitly (D593).
+ */
 export function cacheIdNote(provider) {
   if (!provider) return null;
-  return /^(claude|anthropic)/.test(provider.type ?? '') ? 'none sent — Claude caches by prefix' : 'none sent';
+  if (/^(claude|anthropic)/.test(provider.type ?? '')) return 'none sent — Claude caches by prefix';
+  return provider.type === 'gemini-key' ? 'none sent — Google caches by prefix (implicit)' : 'none sent';
 }
 
 /**

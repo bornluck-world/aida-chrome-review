@@ -545,7 +545,7 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   assert.equal(h.keyPriceText(ahead), '$0.75 in · $0.075 cached · $3.75 out per 1M tokens · changes 1 Jan 2027');
   assert.match(h.keyPriceTitle(ahead), /^From 1 Jan 2027: input \$1\.50, cached \$0\.15, output \$7\.50; Fast \$2\.70 in \/ \$13\.50 out$/m);
   const flash = modelPrice('google', 'gemini-3.8-flash', day('2026-11-12'));
-  assert.match(h.keyPriceTitle(flash), /^Cache storage \$0\.50 per 1M tokens an hour$/m);
+  assert.match(h.keyPriceTitle(flash), /^Explicit cache storage \$0\.50 per 1M tokens an hour \(AIDA uses implicit caching, which has no storage fee\)$/m);
   assert.match(h.keyPriceTitle(flash), /^On the free tier too/m);
   const pro = modelPrice('google', 'gemini-2.5-pro', day('2026-11-12'));
   assert.match(h.keyPriceTitle(pro), /^From 1 Dec 2026 it runs on gemini-3\.8-flash, billed at its rates\.$/m);

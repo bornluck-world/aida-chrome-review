@@ -23547,7 +23547,8 @@ function keyPriceTitle(price, source = null) {
   if (price.imageIn != null) lines.push(`Image input ${usd(price.imageIn)}, cached ${usd(price.imageCached)} per 1M tokens`);
   if (price.textOut != null) lines.push(`Text output ${usd(price.textOut)} per 1M tokens`);
   if (price.perImage) lines.push(`A picture: ${sizes(price.perImage)}`);
-  if (price.storage != null) lines.push(`Cache storage ${usd(price.storage)} per 1M tokens an hour`);
+  // Google's explicit caches only (D593): AIDA's caching is implicit, with no storage.
+  if (price.storage != null) lines.push(`Explicit cache storage ${usd(price.storage)} per 1M tokens an hour (AIDA uses implicit caching, which has no storage fee)`);
   // OpenRouter's other lines (D416): each, not per token.
   if (price.imageTokenIn != null) lines.push(`Image tokens ${usd(price.imageTokenIn)} per 1M`);
   if (price.reasoning != null) lines.push(`Reasoning ${usd(price.reasoning)} per 1M tokens`);

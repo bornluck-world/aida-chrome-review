@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Gemini key caching checked; two wordings — D593, 2026-12-07
+
+[D593](SUMMARIZE.md#d593): a Gemini key's caching matches Google's page
+(implicit only). Settings → Cache says Google caches by prefix, and the price
+hover's storage line is marked as explicit caching's.
+
 ### `update_task` saves a time that has passed — D594, 2026-12-07
 
 [D594](SUMMARIZE.md#d594): the model's change to a task keeps a time that has

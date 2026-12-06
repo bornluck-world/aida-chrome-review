@@ -34,7 +34,8 @@ test('each provider\'s ids as its requests send them: stored, else derived; none
   // None: and what is said instead.
   for (const type of ['claude', 'anthropic', 'gemini-key', 'openai-compat', 'local']) assert.deepEqual(cacheIdsOf(bare, { type }), [], type);
   assert.equal(cacheIdNote({ type: 'claude' }), 'none sent — Claude caches by prefix');
-  assert.equal(cacheIdNote({ type: 'gemini-key' }), 'none sent');
+  assert.equal(cacheIdNote({ type: 'gemini-key' }), 'none sent — Google caches by prefix (implicit)');
+  assert.equal(cacheIdNote({ type: 'antigravity' }), 'none sent', 'the subscription is not told so');
   assert.equal(cacheIdNote(null), null);
   assert.deepEqual(cacheIdsOf(null, { type: 'codex' }), []);
   assert.deepEqual(cacheIdsOf(bare, null), []);

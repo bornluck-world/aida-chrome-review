@@ -1582,7 +1582,8 @@ besides the one it chats with, kept on the conversation like its other settings
   agy ("none yet" before its first turn), `session_id` on OpenRouter, and
   any an endpoint's custom headers send. **Renew** beside it draws a new one
   (below); what it does is said under it. A model that sends none says so:
-  Claude "none sent — Claude caches by prefix". Overview's parameters start
+  Claude "none sent — Claude caches by prefix", a Gemini key "none sent —
+  Google caches by prefix (implicit)" ([D593](SUMMARIZE.md#d593)). Overview's parameters start
   with the same: `conversation: c-…`, then `cache id: …`.
 - **Compact** ([D592](SUMMARIZE.md#d592)) — the model that writes this
   conversation's summary. **Default** is the one it chats with; choose any
@@ -2463,7 +2464,9 @@ subscription, and it doesn't use up Codex limits.
 - **Prices** ([D384](SUMMARIZE.md#d384)): a model row shows what it costs per
   1M tokens, `$2.00 in · $0.10 cached · $10.00 out per 1M tokens`, or a picture's price by
   size, and the Fast price while Fast is on. Hover for the rest: prompts above
-  272K (OpenAI) or 200K (Google), cache writes or cache storage, the free tier,
+  272K (OpenAI) or 200K (Google), cache writes or cache storage (Google's
+  explicit caching, which AIDA doesn't use: its caching is implicit, with no
+  storage fee, [D593](SUMMARIZE.md#d593)), the free tier,
   and a price change or reroute the page has announced (Gemini 4 doubles on
   1 Dec 2026; 2.5 Pro runs on 3.8 Flash from that day). The prices are copied
   by hand from [OpenAI's](https://developers.openai.com/api/docs/pricing) and
