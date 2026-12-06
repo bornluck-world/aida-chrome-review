@@ -28,26 +28,6 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
-## test(cdp)
-
-- **easy** · Try D370 on a real headed Chrome, which a headless one cannot show: a tab left in the background long enough to be frozen, and Chrome behind another app on macOS and Windows. Check that `cdp.mjs eval` and a relay poll go through without anyone clicking on Chrome, and that a tab already showing is not raised. On Windows, check whether the raised window comes to the front or only flashes in the taskbar — D370
-
-## test(chat)
-
-- **easy** · On your OpenAI key, pick an effort on a model that is not its first ticked one, Apply, send: Overview shows that effort, and the reply's thinking matches it — D587
-
-- **easy** · Untick the box in front of one of your keys on Model → Keys: Chat no longer offers its models and a conversation on it can't send, saying the key is switched off; tick it again and it sends — D589
-
-- **easy** · Look at D585's Settings → Cache on an Antigravity or agy chat and on OpenRouter: the id shown is the one sent (agy says "none yet" before its first turn), and Renew changes it — D585
-
-## test(scheduler)
-
-- **easy** · Try D584 with a real model: a conversation with two agents, #t1 a prompt asking it to queue a task for each (`ask_agent` with queue), #t2 set to Next after it. #t2's row reads "waiting for 2 agents", then 1; #t2's prompt goes only after both answers have had their turns — D584
-
-## test(electron)
-
-- **easy** · Try D582's **Paste** with text on the app PC's clipboard: the probe could not, as this PC's clipboard held no text (a picture or files cannot be put back, so it is never written). In the viewer, type into Remote clipboard, click into a field in the app, press **Paste**: the text lands at the cursor. On a Mac app, check it is Cmd+V — D582
-
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414
