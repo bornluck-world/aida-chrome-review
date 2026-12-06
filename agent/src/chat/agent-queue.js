@@ -73,6 +73,19 @@ const DONE_KEPT = 50;
 
 const isQueueId = (id) => typeof id === 'string' && /^q-[0-9a-f-]{36}$/.test(id);
 
+/**
+ * What a held message's fit depends on (D591): the conversation as stored
+ * (saved at, how many lines) and the model it goes to. A message held under
+ * one key is not measured again until the key changes.
+ */
+const fitKey = (session, provider, model) => `${provider?.name ?? ''}|${model ?? ''}|${session?.at ?? ''}|${session?.messages?.length ?? 0}`;
+
+/** A conversation's newest compaction of its transcript, or null. */
+const lastCompaction = (session) => (Array.isArray(session?.compactions) ? session.compactions : []).filter((g) => (g.kind ?? 'transcript') === 'transcript').at(-1) ?? null;
+
+/** "gpt-4o's 128,000-token window". */
+const windowOf = (model, window) => `${model ?? 'this model'}'s ${Number.isFinite(window) ? `${window.toLocaleString('en-US')}-token ` : ''}window`;
+
 export function createAgentQueue(ctx, { runTurn, validate, compact = null, home = ctx.config?.home ?? aidaHome(), every = PUMP_MS } = {}) {
   const path = join(home, FILE);
   const writer = createWriter();
@@ -89,6 +102,12 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
   const sending = new Map();
   /** Per parent, paused until the person resumes it (D475): `{ since, reason }`. */
   const paused = new Map();
+  /**
+   * Per parent, how its last compaction to fit ended (D591), for the panel's
+   * note: `{ at, outcome: 'done' | 'stopped' | 'failed', model, window,
+   * covers, parts, of }`. Not saved: it is news, not state.
+   */
+  const fitted = new Map();
   let timer = null;
   let pumping = false;
   let woken = false;
@@ -578,8 +597,36 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       }
       return;
     }
-    delete item.blocked;
     const model = session.model ?? provider.model;
+    /*
+     * Held (D591): its compaction to fit was stopped or failed, and the
+     * conversation is still too big for the model. Not compacted again from
+     * here — that is the person's to start — only measured, and only when
+     * something that could change the answer has: the conversation (a
+     * Compact finished, a line removed) or its model. It goes once it fits.
+     */
+    if (item.unfit) {
+      const key = fitKey(session, provider, model);
+      if (item.unfit.key === key) return;
+      const measured = ctx.fitOf?.(session, provider, model) ?? { fits: true };
+      if (!measured.fits) {
+        const last = lastCompaction(session);
+        // The words it was held with stay until there is something new to
+        // say: another model, or another compaction since.
+        const same = item.unfit.model === model && item.unfit.window === measured.window && (last?.id ?? null) === (item.unfit.last ?? null);
+        const said = same && item.blocked ? item.blocked : stillTooBig(model, measured.window, Number.isInteger(last?.of) ? last : null);
+        item.unfit = { ...item.unfit, key, model, window: measured.window };
+        if (said !== item.blocked) {
+          item.blocked = said;
+          save();
+          announce(parentId);
+        }
+        return;
+      }
+      delete item.unfit;
+      log.info('agent_queue_released', { sessionId: parentId, model });
+    }
+    delete item.blocked;
     // Answers waiting at the front go in together, as one turn (D478), with
     // the agents' notes among them that are ready (D487).
     const fromAgent = (i) => i?.kind === 'answer' || i?.kind === 'note';
@@ -615,7 +662,11 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     items = items.filter((i) => !group.includes(i));
     if (items.length) inbox.set(parentId, items);
     else inbox.delete(parentId);
-    sending.set(parentId, answers.length > 1 ? { ...item, taskIds: answers.map((i) => i.taskId) } : item);
+    const now = answers.length > 1 ? { ...item, taskIds: answers.map((i) => i.taskId) } : item;
+    // Compacted to fit first (D591): the card and the line under the box say so.
+    const measured = ctx.fitOf?.(session, provider, model) ?? { fits: true };
+    if (!measured.fits) now.fitting = { model, window: measured.window };
+    sending.set(parentId, now);
     save();
     announce(parentId);
     /*
@@ -623,24 +674,61 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
      * prompt is (D467): the panel's Send hands a message here when it needs
      * that, and one queued behind a long turn may need it too. Under the hold
      * just taken, and sent on what is stored after.
+     *
+     * Not sent when that compaction did not finish (D591): stopped or failed
+     * partway, the conversation is still too big for the model, and sending
+     * it anyway sent every message to a model that cannot take them. It goes
+     * back to the front of the line, held, and the card says why.
      */
-    Promise.resolve(ctx.fitForModel ? ctx.fitForModel(session, provider, model, { held: true }) : session)
-      .catch(() => session)
-      .then((fitted) => runHeadless({
-        // Built again on what is stored now: the store changes the conversation in place.
-        body: fitted ? headlessBody(fitted, { provider, model, effort: fitted.effort ?? null, ask: text }) : body,
-        provider,
-        runTurn,
-        answer,
-        // Answers to a scheduled run's agents are that run's work: what this
-        // turn queues belongs to it too (D584).
-        ...(chain ? { onTurn: (t) => { t.chain = chain; } } : {}),
-      }))
+    let held = false;
+    Promise.resolve(ctx.fitForModel ? ctx.fitForModel(session, provider, model, { held: true, report: true }) : null)
+      .catch((err) => {
+        log.warn('agent_queue_fit_failed', { sessionId: parentId, message: err?.message });
+        return null;
+      })
+      .then((got) => {
+        // A caller's own `fitForModel` may answer the conversation alone.
+        const result = got && typeof got === 'object' && 'fits' in got ? got : { session: got ?? session, fits: true, compacted: false };
+        const ended = result.compacted || !result.fits
+          ? (result.fits ? 'done' : (result.stopped ? 'stopped' : 'failed'))
+          : null;
+        if (ended) {
+          fitted.set(parentId, {
+            at: Date.now(),
+            outcome: ended,
+            model: result.model ?? model,
+            window: result.window ?? measured.window ?? null,
+            ...(Number.isInteger(result.covers) ? { covers: result.covers } : {}),
+            ...(Number.isInteger(result.parts) ? { parts: result.parts } : {}),
+            ...(Number.isInteger(result.of) ? { of: result.of } : {}),
+            ...(result.compaction ? { compaction: result.compaction } : {}),
+          });
+          // Said now, before the turn it was for: the panel's note goes above its reply.
+          announce(parentId);
+        }
+        if (!result.fits) {
+          held = true;
+          hold(parentId, group, provider, model, result);
+          return null;
+        }
+        const fittedSession = result.session;
+        return runHeadless({
+          // Built again on what is stored now: the store changes the conversation in place.
+          body: fittedSession ? headlessBody(fittedSession, { provider, model, effort: fittedSession.effort ?? null, ask: text }) : body,
+          provider,
+          runTurn,
+          answer,
+          // Answers to a scheduled run's agents are that run's work: what this
+          // turn queues belongs to it too (D584).
+          ...(chain ? { onTurn: (t) => { t.chain = chain; } } : {}),
+        });
+      })
       .catch((err) => log.warn('agent_queue_send_failed', { sessionId: parentId, message: err?.message }))
       .finally(() => {
         unclaim(ctx, parentId);
         sending.delete(parentId);
-        if (answer) {
+        delete now.fitting;
+        if (answer && !held) {
           for (const sent of answers) {
             const done = tasks.find((t) => t.id === sent.taskId);
             if (done) done.state = 'handled';
@@ -653,7 +741,41 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       });
   }
 
-  /** What a turn of answers and notes says first (D478, D487). */
+  /**
+   * Back to the front of the line, unsent (D591), after a compaction to fit
+   * that did not finish. The first of what was taken carries the reason and
+   * what it is waiting for: the conversation and model as they are now, so
+   * it is measured again only once one of them changes.
+   */
+  function hold(parentId, group, provider, model, result) {
+    for (const i of group) delete i.fitting;
+    const [first] = group;
+    const now = ctx.sessions?.get(parentId) ?? null;
+    first.unfit = { key: fitKey(now, provider, model), model: result.model ?? model, window: result.window ?? null, last: lastCompaction(now)?.id ?? null };
+    first.blocked = heldText(result, model);
+    inbox.set(parentId, [...group, ...(inbox.get(parentId) ?? [])]);
+    log.info('agent_queue_held', {
+      sessionId: parentId, model, stopped: Boolean(result.stopped), error: result.error ?? null, parts: result.parts ?? 0, of: result.of ?? null,
+    });
+  }
+
+  /** What a held message's card says (D591): why it was not sent, and what sends it. */
+  function heldText(result, model) {
+    const what = `compacting to fit ${windowOf(result.model ?? model, result.window)}`;
+    const kept = Number.isInteger(result.of) ? ` (${result.parts} of ${result.of} parts kept)` : '';
+    const then = 'Press Compact to carry on, or choose a model with a bigger window, and it goes.';
+    if (result.stopped) return `Not sent: ${what} was stopped${kept || ' before a part was done'}. ${then}`;
+    const why = String(result.detail || result.error || 'it failed').trim().replace(/\.$/, '');
+    return `Not sent: ${what} could not finish — ${why}${kept}. ${then}`;
+  }
+
+  /** Said once a held message has been measured again and still does not fit (D591). */
+  function stillTooBig(model, window, last) {
+    const kept = last ? ` (the last compaction kept ${last.parts ?? 0} of ${last.of} parts)` : '';
+    return `Not sent: the conversation is still too big for ${windowOf(model, window)}${kept}. Press Compact to carry on, or choose a model with a bigger window, and it goes.`;
+  }
+
+  /** What a batch of answers and notes says first (D478, D487). */
   function batchHead(answered, noted) {
     const notes = noted === 1 ? 'a note' : `${noted} notes`;
     if (!answered) return `${noted === 1 ? 'A note' : `${noted} notes`} from agents working on tasks you queued.`;
@@ -822,8 +944,14 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
     });
     const items = inbox.get(parentId) ?? [];
     const now = sending.get(parentId);
-    // What waits to be sent into it, in the order it will be (D475).
-    const lineOf = (i) => {
+    // What waits to be sent into it, in the order it will be (D475), with
+    // whether it is held after a compaction to fit, or being fitted (D591).
+    const lineOf = (i) => ({
+      ...lineBase(i),
+      ...(i.unfit ? { held: { model: i.unfit.model ?? null, window: i.unfit.window ?? null } } : {}),
+      ...(i.fitting ? { fitting: i.fitting } : {}),
+    });
+    const lineBase = (i) => {
       if (i.kind === 'prompt') return { id: i.id, kind: 'prompt', text: i.text, at: i.at, ...(i.steer ? { steer: true } : {}) };
       if (i.kind === 'note') {
         return {
@@ -853,6 +981,8 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       sending: now ? lineOf(now) : null,
       blocked: items[0]?.blocked ?? null,
       paused: pause ? { since: pause.since, reason: pause.reason } : null,
+      // How its last compaction to fit ended (D591), for the note in the chat.
+      fitted: fitted.get(parentId) ?? null,
       scheduledTasks: scheduled,
     };
   }

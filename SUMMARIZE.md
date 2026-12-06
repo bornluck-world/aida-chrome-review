@@ -587,6 +587,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D588](#d588) | **Manage → Net Proxy**: **Outgoing** sends everything the agent sends (models, sign-ins, model lists, downloads, skill installs) and agy, and with a box shell commands, through an HTTP, HTTPS or SOCKS5 proxy, with a No-proxy list and Check; **Incoming** makes this PC an HTTP and SOCKS5 proxy on 8788 for a whitelist (default every private address) less a blacklist, never to this PC itself, with Recent; switching it on asks Windows for a firewall rule for the whitelist on Private networks. No login on either side; changed only on this PC; `.aida/net-proxy.json` | 2026-12-06 |
 | [D589](#d589) | Models → Keys: every key has an Enabled box, as a subscription account has; off, its models are not offered in Chat, Agents, the Scheduler or a chat's Settings, and it answers nothing (`account_disabled`), its ticks and Fast kept. On Subs and Keys the box is now in front of the title, with no word beside it; a signed-out Sub's is greyed and unticked | 2026-12-06 |
 | [D590](#d590) | A conversation whose first line has a picture attached is named from that line's words, and a whole save of it works: before, the agent's write of the question left it "New session", and every later save of the full list (an edit, a delete, a compaction) failed on `first.trim`. A picture sent with no words is passed over and the conversation is named from its first words | 2026-12-06 |
+| [D591](#d591) | A compaction to fit that is stopped or fails partway no longer sends the queued message anyway with the whole conversation: it goes back to the front of the queue, held (`held · too big for <model>`), the card says why, and it goes once the conversation fits (a Compact that finishes, or a model with a bigger window); the queue does not compact again on its own. The line under the model names the queue's compaction to fit and its part, not "another device", and the chat gets one note when it ends | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31600,3 +31601,93 @@ failing, 4 (`install-mac.sh` ×3, Swap) fail the same without this change
 and 3 in `scheduler-command.test.js` ran into its 60-second limit with the
 whole suite running (6 Windows temp-folder `EPERM`s in the same run), and
 pass alone (7 of 7).
+
+## D591
+
+**A compaction to fit, stopped partway, holds the message.** 2026-12-07.
+
+The bug D467's checklist line kept (found in a headless check on
+2026-12-03): switch a long conversation to a model with a smaller window and
+press Send, and the message goes to the agent's queue (D490), which compacts
+the conversation to fit and then sends it. Press Stop partway and the queue
+sent it anyway, with the whole oversized conversation (seen: 2 of 20 parts
+kept, 37 messages to a small-window model). Asked: "the interrupted
+compact-to-fit bug remains open"; the plan shown, a sample asked for (with
+128,000 tokens, the smallest window a model has now, not the stub's 20,000;
+no floor was added, the sample only), then "go".
+
+The cause: the queue took the message off the line, called `fitForModel`,
+and sent on whatever was stored when that returned, finished or not.
+
+**Agent.**
+- `fitForModel(…, { report: true })` (routes/chat.js) answers
+  `{ session, fits, compacted, stopped, error, detail, parts, of, covers,
+  compaction }`; without `report` every other caller (scheduled prompts,
+  agent tasks, the API) has the conversation as before and keeps sending
+  on it. `fitOf` measures without compacting (`ctx.fitOf`).
+  `compactStoredSession` answers the failure's own words as `why`, and wakes
+  the queue once a compaction is saved.
+- The queue (chat/agent-queue.js): when the fit did not finish, what was
+  taken goes back to the front of the line, unsent. Its first item carries
+  `blocked` (the card's line) and `unfit` (the model, the window, and the key
+  it was held under: the provider, the model, the conversation's `at` and
+  line count). The words: *Not sent: compacting to fit gpt-4o's
+  128,000-token window was stopped (1 of 5 parts kept). Press Compact to
+  carry on, or choose a model with a bigger window, and it goes.* A failure
+  says *could not finish — <the model's reason>* instead.
+- Held, it is not compacted again from the queue. At each pump it is
+  measured again only when the key has changed; it goes once it fits. On
+  another model it still does not fit, the card says *still too big for
+  <model>'s window (the last compaction kept k of n parts)*. Answers held
+  with it are not marked handled.
+- A session save that changes the model or the conversation wakes the queue
+  (routes/sessions.js), so a bigger model sends it at once, not at the next
+  pump.
+- The view: a line item held carries `held: { model, window }`, the item
+  being fitted `fitting: { model, window }`, and `fitted` says how the last
+  compaction to fit ended (`done`, `stopped`, `failed`, with covers, parts,
+  of and the record's id), announced before the turn it was for. In memory
+  only.
+
+**Panel.**
+- The line under the model, while the queue fits this conversation's
+  message: *Compacting to fit gpt-4o's 128,000-token window — part 2 of 5.
+  Your message goes when it is done.*, not *Being compacted on another
+  device*. Redrawn as the part moves on.
+- The row: `held · too big for gpt-4o`; the card's first line is the reason.
+- A Send while one is held is queued behind it, never sent ahead of it:
+  *Queued behind the message that is held: nothing is sent until the
+  conversation fits gpt-4o's 128,000-token window. Press Compact, or choose a
+  model with a bigger window.*
+- One note in the chat when the queue's compaction to fit ends: *Compacted
+  410 messages in 7 parts to fit gpt-4o's 128,000-token window before
+  sending. …*, or *Compacting to fit … was stopped: the first 118 messages
+  (2 of 7 parts) were compacted and kept. Your message was not sent; it
+  waits in the queue.* (or *could not finish*). Said once, only when fresh
+  (under a minute old when first seen), after the redraw that brings its
+  compaction, or after 3 seconds when that redraw does not come (a
+  compaction stopped partway changes nothing at the transcript's end, which
+  is what a sync looks at). Notes are not saved, as before: a later redraw
+  clears them.
+
+Checked: `queue-fit-held.test.js` (7, 128,000-token stub window, ~300k-token
+conversation): stopped on part 2, held, nothing sent, the card's words, 1
+part kept, no compaction started in 2.5 s of pumps; then Compact sends it on
+the summary; then a model chosen with a bigger window (by `PATCH`) sends it
+with no compaction; another model still too small keeps it held and names
+it; a failure on part 2 holds it with the model's reason; one that finishes
+is sent and `fitted` says so; `fitForModel` with `report` on one that fits.
+With the queue's old code back, 6 of the 7 fail.
+`queue-fit-held-ui.test.js` (4): the line under the model, the row, Send
+behind a held one, the notes, said once, waiting for the redraw or 3 s.
+`compact-fit`, `agents-ui` and `chat-model-binding` updated for the new
+call and helpers. A headless check (throwaway agent, headless Chrome,
+stubs; 400 lines, ~600k tokens, moved from a 1,050,000 window to
+128,000): the line read *part 2 of 5*; Stop held it with the card's words
+and the row; nothing sent 4 s later and nothing compacted again; a second
+Send queued behind it; Compact sent it on the summary. A second
+conversation, held, then the bigger model chosen: sent with 313 messages
+at once, nothing compacted. The full suite: 3282 tests, 3242 passing; of
+the 6 failing, 4 (`install-mac.sh` ×3, Swap) fail the same without this
+change, and 2 (`scheduler-command`, `scheduler-model`) ran into the load
+of the whole suite and pass alone.

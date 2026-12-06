@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A compaction to fit, stopped partway, holds the message — D591, 2026-12-07
+
+[D591](SUMMARIZE.md#d591): the queue no longer sends a message whose
+compaction to fit was stopped or failed; it holds it until the conversation
+fits (a Compact that finishes, or a bigger model). The line under the model
+and a note in the chat say what the queue's compaction did.
+
 ### A conversation that starts with a picture — D590, 2026-12-06
 
 [D590](SUMMARIZE.md#d590): a first line with a picture attached names the

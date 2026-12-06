@@ -66,6 +66,8 @@ function liftPicker({
       slice('compactModelRefusal'),
       slice('displayChoiceLabel'),
       slice('providerShown'),
+      // No queue here, so never the queue's compaction to fit (D591).
+      'const queueFitting = () => null;',
       slice('sendRefusal'),
       slice('whyCannotSend'),
       slice('pinModelPrompt'),

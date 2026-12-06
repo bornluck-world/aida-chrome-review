@@ -1046,6 +1046,11 @@ export function sessionRoutes(ctx) {
         req.get('x-aida-client') ?? null,
       );
     }
+    /*
+     * Another model, or the conversation itself changed: a message the queue
+     * holds until it fits is measured again now (D591), not at the next pump.
+     */
+    if (switched || session.at !== before) ctx.agentQueue?.wake?.();
     // Which conversations it may ask is not a setting `session_meta` carries,
     // and Manage counts them on each row.
     if (Object.hasOwn(req.body ?? {}, 'agents')) ctx.live?.announceActivity?.(req.params.id, 'agents');

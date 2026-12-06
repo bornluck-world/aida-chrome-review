@@ -5328,6 +5328,14 @@ el('composer').addEventListener('submit', async (e) => {
     queueMessage(text);
     return;
   }
+  // The queue holds one that did not fit (D591): this goes behind it, never ahead.
+  const heldHead = queueHeld();
+  if (heldHead) {
+    if (await queueMessage(text, { quiet: true })) {
+      notice(`Queued behind the message that is held: nothing is sent until the conversation fits ${fitWindowWords(heldHead)}. Press Compact, or choose a model with a bigger window.`);
+    }
+    return;
+  }
   // Nothing is answered on a guess. The button is already disabled for both of
   // these, so this is the second gate — Enter reaches `requestSubmit` without
   // going near the button ([D188](../../SUMMARIZE.md#d188)).
@@ -8626,7 +8634,8 @@ function noteCompacting(id, on, progress = null) {
   else compactingElsewhere.delete(id);
   // What it was doing goes with it (D563), unless this panel's own is still running.
   if (!on && !compactingHere.has(id)) forgetCompactProgress(id);
-  if (was !== Boolean(on) && id === session?.id) syncChatBar();
+  // The queue's compaction to fit names its part under the row (D591): redrawn as it moves on.
+  if (id === session?.id && (was !== Boolean(on) || (on && queueFitting()))) syncChatBar();
   if (id === session?.id) renderCompactCard();
 }
 
@@ -8778,7 +8787,9 @@ function sendRefusal() {
       // Not a refusal since D528: Send queues the message, and it goes when
       // the compaction is done. Said under the row; nothing pinned, nothing off.
       queues: true,
-      detail: `Being compacted ${ownCompaction() ? 'here' : 'on another device'} — what you send now is queued and goes when it is done.`,
+      detail: queueFitting() && !ownCompaction()
+        ? queueFittingWords()
+        : `Being compacted ${ownCompaction() ? 'here' : 'on another device'} — what you send now is queued and goes when it is done.`,
     };
   }
   /*
@@ -10891,6 +10902,8 @@ function renderTranscript({ from = null, keep = false } = {}) {
   const grew = messages.length > 0 && !keep;
   // A compaction running in it is drawn at the foot again (D563): the log was emptied above.
   renderCompactCard();
+  // The queue's compaction to fit, said once the log shows it (D591).
+  sayFitNote();
   if (grew) log.scrollTop = log.scrollHeight;
   renderRails();
 }
@@ -14959,6 +14972,90 @@ function queueEntries(view) {
   return out;
 }
 
+/** The queue's message being compacted to fit before it is sent (D591), or null. */
+function queueFitting(view = queueView) {
+  return view?.sending?.fitting ?? null;
+}
+
+/** The first waiting entry when it is held after a compaction to fit did not finish (D591), or null. */
+function queueHeld(view = queueView) {
+  const head = Array.isArray(view?.line) ? view.line[0] : null;
+  return head?.held ?? null;
+}
+
+/** "gpt-4o's 128,000-token window" (D591). */
+function fitWindowWords(fit) {
+  return `${fit?.model ?? 'this model'}'s ${Number.isFinite(fit?.window) ? `${fit.window.toLocaleString()}-token ` : ''}window`;
+}
+
+/** The line under the row while the queue compacts its message to fit (D591): which part, and that it goes after. */
+function queueFittingWords(fit = queueFitting(), part = compactParts.get(session?.id)) {
+  const at = Number.isInteger(part?.part) && Number.isInteger(part?.parts) ? ` — part ${part.part} of ${part.parts}` : '';
+  return `Compacting to fit ${fitWindowWords(fit)}${at}. Your message goes when it is done.`;
+}
+
+/**
+ * A compaction to fit the queue ran, said once in the chat (D591): finished,
+ * or stopped or failed with the message held. Waits for the log to show the
+ * compaction it made, since the redraw that brings it empties the log.
+ */
+const fitNotes = new Map();
+/** The ones already said, `<conversation>:<at>`. */
+const fitsSaid = new Set();
+/** Older than this when first seen, it is history, not news: not said. */
+const FIT_NOTE_FRESH_MS = 60_000;
+/** How long a note waits for the redraw that brings its compaction, at most. */
+const FIT_NOTE_WAIT_MS = 3_000;
+
+function noteQueueFit(id, view) {
+  const fit = view?.fitted;
+  if (!id || !fit || !Number.isFinite(fit.at)) return;
+  const key = `${id}:${fit.at}`;
+  if (fitsSaid.has(key)) return;
+  fitsSaid.add(key);
+  if (Date.now() - fit.at > FIT_NOTE_FRESH_MS) return;
+  const pending = { text: queueFitNote(fit), compaction: fit.compaction ?? null };
+  fitNotes.set(id, pending);
+  sayFitNote();
+  /*
+   * A redraw that brings the compaction may never come: one stopped partway
+   * changes nothing at the end of the transcript, which is what a sync looks
+   * at. Said after a moment all the same; a redraw before then says it after.
+   */
+  if (fitNotes.get(id) === pending) {
+    setTimeout(() => {
+      if (fitNotes.get(id) !== pending) return;
+      pending.compaction = null;
+      sayFitNote();
+    }, FIT_NOTE_WAIT_MS);
+  }
+}
+
+/** The waiting note, once this conversation's log has the compaction it is about. */
+function sayFitNote() {
+  const id = session?.id;
+  const pending = id ? fitNotes.get(id) : null;
+  if (!pending) return;
+  if (pending.compaction && !compactions.some((g) => g.id === pending.compaction)) return;
+  fitNotes.delete(id);
+  turn('note', pending.text);
+}
+
+/** What the note says (D591). */
+function queueFitNote(fit) {
+  const window = fitWindowWords(fit);
+  const lines = (n) => `${n} message${n === 1 ? '' : 's'}`;
+  if (fit.outcome === 'done') {
+    const inParts = Number.isInteger(fit.parts) && fit.parts > 1 ? ` in ${fit.parts} parts` : '';
+    return `Compacted ${lines(fit.covers ?? 0)}${inParts} to fit ${window} before sending. The summary is under Memory as #smf1, where Refine rewrites it; the messages themselves are kept.`;
+  }
+  const how = fit.outcome === 'stopped' ? 'was stopped' : 'could not finish';
+  const kept = Number.isInteger(fit.of) && fit.covers
+    ? `: the first ${lines(fit.covers)} (${fit.parts} of ${fit.of} parts) were compacted and kept`
+    : (fit.outcome === 'stopped' ? ' before a part was done' : '');
+  return `Compacting to fit ${window} ${how}${kept}. Your message was not sent; it waits in the queue.`;
+}
+
 /**
  * What the Queue button says (D473, D475): `Queue (n)`, with `· approval`
  * when a task waits for one, else `· paused` after a restart; `Close Queue`
@@ -15096,6 +15193,8 @@ function queueTaskState(row, view = queueView) {
 
 /** Where one entry of the line is (D475): the next one says so; after a restart, all are held. */
 function queueEntryState(entry, next, view = queueView) {
+  // Its compaction to fit did not finish (D591): it waits until the conversation fits.
+  if (entry.held) return `held · too big for ${entry.held.model ?? 'this model'}`;
   // Sent once the agent has compacted it to fit (D490).
   if (entry.now && entry.kind === 'prompt' && conversationLocked()) return 'compacting to fit, then sent';
   if (entry.now) return 'sending now';
@@ -15279,7 +15378,11 @@ function sizeQueueCard(host) {
  * are folded behind "Show N handled", under the line.
  */
 function renderQueueCard(view) {
+  const wasFitting = queueFitting();
   queueView = view;
+  // The line under the row names the queue's compaction to fit (D591).
+  if (wasFitting !== queueFitting()) syncChatBar();
+  noteQueueFit(session?.id, view);
   const host = el('queueCard');
   const button = el('queueToggle');
   if (!host) return;

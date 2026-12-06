@@ -109,7 +109,7 @@ test('1M to 500k: only past the line of the new window, and not on a model whose
 test('the turns no panel drives fit first, a fallback too small is not moved to, and the cap is a guard', async () => {
   const src = (p) => readFileSync(new URL(`../src/${p}`, import.meta.url), 'utf8');
   assert.match(src('chat/scheduler.js'), /await ctx\.fitForModel\?\.\(session, provider, model, \{ held: true \}\)/, 'under the hold its fire took (D490)');
-  assert.match(src('chat/agent-queue.js'), /ctx\.fitForModel \? ctx\.fitForModel\(session, provider, model, \{ held: true \}\) : session/, 'and what the queue sends (D490)');
+  assert.match(src('chat/agent-queue.js'), /ctx\.fitForModel \? ctx\.fitForModel\(session, provider, model, \{ held: true, report: true \}\) : null/, 'and what the queue sends (D490), told whether it fits (D591)');
   assert.match(src('chat/delegate.js'), /await ctx\.fitForModel\?\.\(child, provider, model\)/);
   assert.match(src('routes/api.js'), /await ctx\.fitForModel\?\.\(session, provider, model\)/);
   assert.match(src('server.js'), /ctx\.fitForModel = \(session, provider, model, options\) => fitForModel\(ctx, session, provider, model, options\);/);

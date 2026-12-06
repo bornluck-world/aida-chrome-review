@@ -1067,6 +1067,10 @@ function liftQueue({ view = null, sent = [], open = true, next = null, room = nu
     ${source('resumeQueue')}
     ${source('queueRow')}
     ${source('holdQueuePlace')}
+    ${source('queueFitting')}
+    // The bar and the chat's note follow the queue's compaction to fit (D591): not drawn here.
+    const syncChatBar = () => {};
+    const noteQueueFit = () => {};
     ${source('renderQueueCard')}
     return { renderQueueCard, queueTaskState, queueEntryState, queueLabel, queueEntries, toggleQueue, isOpen: () => queueOpen, showHandled: () => queueShowHandled, tipItem: () => queueTipItem };
   `)(page, (id) => ({ queueCard: host, queueToggle: button })[id] ?? null, scope);

@@ -622,6 +622,15 @@ if you open another conversation before it is done, it is not sent there but
 put back in its own box when you return (closing the panel before then loses
 it). A message queued while a turn runs is compacted to fit the same way, and
 one queued during a compaction goes as soon as the compaction ends.
+While the queue compacts your message to fit, the line under the model says
+so: "Compacting to fit gpt-4o's 128,000-token window — part 2 of 5. Your
+message goes when it is done." **If you press Stop, or the compaction fails,
+the message is not sent** ([D591](SUMMARIZE.md#d591)): it stays at the front
+of the queue as `held · too big for gpt-4o`, the card says why, and a note in
+the chat says what was kept. It goes once the conversation fits: press
+Compact and let it finish, or choose a model with a bigger window. The queue
+does not start another compaction by itself, and anything you send meanwhile
+is queued behind it.
 
 **A compaction stopped partway keeps what it finished.** If part 4 of 5 fails,
 or you press Stop there, parts 1–3 are kept: their summary replaces the

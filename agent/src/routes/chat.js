@@ -505,21 +505,61 @@ export function nextPromptTokens(ctx, session) {
  *
  * `held` (D490): the caller holds the conversation already (the queue's
  * send, a scheduled prompt), so its own hold does not refuse the compaction.
+ *
+ * `report` (D591): answered as `{ session, fits, … }` instead, so the queue
+ * can tell a compaction that finished from one stopped or failed partway,
+ * and hold the person's message rather than send the whole conversation to a
+ * model it does not fit. `fits` is false only when a compaction was needed
+ * and did not finish; then `stopped`, `error`, `detail` (the compaction's
+ * own words), and `parts` of `of` kept when some were.
  */
-export async function fitForModel(ctx, session, provider, model, { held = false } = {}) {
-  if (!session?.id || !provider) return session;
-  const window = statedWindowFor(provider, model);
-  if (!window) return session;
-  const used = nextPromptTokens(ctx, session);
-  if (used <= window * AUTO_COMPACT_AT) return session;
+export async function fitForModel(ctx, session, provider, model, { held = false, report = false } = {}) {
+  const answer = (extra) => (report ? { session: extra.session ?? session, fits: true, compacted: false, ...extra } : (extra.session ?? session));
+  if (!session?.id || !provider) return answer({});
+  const { window, used, fits } = fitOf(ctx, session, provider, model);
+  if (fits) return answer({});
   log.info('compact_to_fit', { sessionId: session.id, provider: provider.name, model, used, window });
   const done = await compactStoredSession(ctx, session.id, { provider: provider.name, model, held });
+  const now = ctx.sessions.get(session.id) ?? session;
   if (done?.error) {
     log.warn('compact_to_fit_failed', { sessionId: session.id, provider: provider.name, model, error: done.error, detail: done.detail });
-    // The parts done were kept (D468): the turn goes on what is stored now.
-    return done.compaction ? (ctx.sessions.get(session.id) ?? session) : session;
+    // The parts done were kept (D468): a caller that sends anyway goes on what is stored now.
+    return answer({
+      session: done.compaction ? now : session,
+      fits: false,
+      compacted: Boolean(done.compaction),
+      window,
+      model: model ?? provider.model ?? null,
+      stopped: done.error === 'compact_stopped',
+      error: done.error,
+      detail: done.why ?? done.detail ?? null,
+      ...(done.compaction && Number.isInteger(done.compaction.of) ? { parts: done.compaction.parts ?? 0, of: done.compaction.of } : {}),
+      // What the parts kept stand for, and the record they are in.
+      ...(done.compaction ? { covers: Array.isArray(done.compaction.covers) ? done.compaction.covers.length : 0, compaction: done.compaction.id } : {}),
+    });
   }
-  return ctx.sessions.get(session.id) ?? session;
+  return answer({
+    session: now,
+    compacted: true,
+    window,
+    model: model ?? provider.model ?? null,
+    covers: Array.isArray(done?.compaction?.covers) ? done.compaction.covers.length : 0,
+    parts: done?.compaction?.parts ?? 1,
+    compaction: done?.compaction?.id ?? null,
+  });
+}
+
+/**
+ * Whether a conversation's next request fits the model about to answer it
+ * (D467): at or under the auto-compact line of the window it states. A model
+ * that states none fits, as nothing can be measured against it. Measured
+ * only, nothing compacted: the queue asks it of a message it holds (D591).
+ */
+export function fitOf(ctx, session, provider, model) {
+  const window = provider ? statedWindowFor(provider, model) : null;
+  if (!window || !session) return { window: window ?? null, used: 0, fits: true };
+  const used = nextPromptTokens(ctx, session);
+  return { window, used, fits: used <= window * AUTO_COMPACT_AT };
 }
 
 /** The session a request names, or null. A bad id is not an error here — it is no session. */
@@ -2422,9 +2462,12 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   // checked once, when the whole compaction has finished, not at each part.
   await moveOlder(ctx, sessionId);
   log.info('session_compacted', { id: sessionId, covers: group.covers.length, ...(partly.length ? { partly: true } : {}) });
+  // Saved now, not only stopped: a message the queue holds until it fits is measured again (D591).
+  ctx.agentQueue?.wake?.();
   if (partly.length) {
     const note = `The first ${partly.length} message${partly.length === 1 ? '' : 's'} (${written.parts} of ${written.of} parts) were compacted and kept; compacting again carries on from there.`;
-    return { ...refuse(done.status, done.error, `${done.detail ?? ''} ${note}`.trim()), compaction: group, replaced: group.covers.length, at };
+    // `why`: the failure in its own words, without the note (D591).
+    return { ...refuse(done.status, done.error, `${done.detail ?? ''} ${note}`.trim()), why: done.detail ?? null, compaction: group, replaced: group.covers.length, at };
   }
   return { ok: true, compaction: group, replaced: group.covers.length, at };
 }
