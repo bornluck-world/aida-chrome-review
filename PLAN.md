@@ -16,6 +16,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Planned, not started: proxies, outgoing and incoming — D588
+
+[docs/net-proxy.md](docs/net-proxy.md): Manage → Proxy. Outgoing sends
+AIDA's own `fetch` and agy (and, ticked, shell commands) through an HTTP,
+HTTPS or SOCKS5 proxy; Incoming makes this PC a proxy on 8788 (HTTP and
+SOCKS5, whitelist and blacklist, Windows firewall rule on switch-on). No
+login on either side. Waiting for the go.
+
 ### Effort on every model of an OpenAI key — D587, 2026-12-06
 
 [D587](SUMMARIZE.md#d587): an OpenAI key's ticked models all have the Chat
