@@ -56,6 +56,9 @@ import { electronPageRoutes, debugPortRoutes } from './routes/electron.js';
 import { createElectronSockets } from './electron/debug.js';
 import { moveFromConfig } from './electron/apps.js';
 import { apiRoutes } from './routes/api.js';
+import { netProxyRoutes } from './routes/net-proxy.js';
+import { createNetProxy } from './net/index.js';
+import { log } from './logger.js';
 
 export const VERSION = '0.0.1';
 
@@ -69,7 +72,7 @@ export const VERSION = '0.0.1';
  *   run on one — a suite that only passes where PowerShell happens to be
  *   installed is a suite that tests the developer's laptop.
  */
-export function createContext(config, { pairing, shells, peerAddress } = {}) {
+export function createContext(config, { pairing, shells, peerAddress, firewall } = {}) {
   let paired = readPairedOrigins(config.home);
   // The web panel is served from the agent's own origin, so it is same-origin
   // by construction — and `originGuard` now says so for any address it is
@@ -246,6 +249,19 @@ export function createContext(config, { pairing, shells, peerAddress } = {}) {
     validate: validateBody,
     compact: (id, options) => compactStoredSession(ctx, id, options),
   });
+  /**
+   * Manage → Net Proxy (D588): Outgoing put into effect here, before any
+   * request is made (the `fetch` wrapper is installed and its settings
+   * applied); Incoming started by `index.js` once the agent listens. The
+   * firewall's commands go through `firewall`, which tests replace.
+   */
+  ctx.net = createNetProxy({
+    home: config.home,
+    log,
+    announce: () => ctx.live?.announceActivity?.('net-proxy', 'net-proxy'),
+    agentPort: config.port,
+    ...(firewall ? { firewall } : {}),
+  });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;
@@ -341,6 +357,7 @@ export function createApp(ctx) {
   app.use(schedulerRoutes(ctx));
   app.use(manageRoutes(ctx));
   app.use(debugPortRoutes(ctx));
+  app.use(netProxyRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
   app.use(boardRoutes(ctx));

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 
 import { findAgy } from './find.js';
+import { proxyEnv } from '../net/outgoing.js';
 
 /**
  * One short `agy` command — `agy models`, `agy -p /usage`, `agy conversations
@@ -42,7 +43,8 @@ export function runAgy(args, { config = {}, timeoutMs = DEFAULT_TIMEOUT_MS, cwd 
     try {
       child = spawn(file, [...pre, ...args], {
         cwd,
-        env: env ?? process.env,
+        // Outgoing's proxy (D588), when on: agy reads HTTP(S)_PROXY.
+        env: proxyEnv('agy', env ?? process.env),
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       });

@@ -11730,6 +11730,11 @@ function startLive() {
       refreshManageSoon();
       return;
     }
+    if (event?.type === 'activity' && event.change === 'net-proxy') {
+      // Incoming's Recent list moved (D588): only the tab showing it reads again.
+      if (activeView === 'manage' && manageSection === 'net') loadNetRecent();
+      return;
+    }
     if (event?.type === 'activity') {
       // Any conversation's turn started or ended, its tasks changed, or its
       // agents did: Manage's business, whatever is open here. Another
@@ -20231,6 +20236,7 @@ function setManageSection(name) {
     ['memory', 'manageTabMemory', 'manageMemoryPanel'],
     ['images', 'manageTabImages', 'manageImagesPanel'],
     ['debug', 'manageTabDebug', 'manageDebugPanel'],
+    ['net', 'manageTabNet', 'manageNetPanel'],
   ]) {
     const selected = id === name;
     if (!el(panel)) continue;
@@ -20243,6 +20249,7 @@ function setManageSection(name) {
   if (name === 'images') loadManageImages();
   else if (left === 'images') leaveManageImages();
   if (name === 'debug') loadManageDebug();
+  if (name === 'net') loadManageNet();
 }
 
 function setManageTaskView(view) {
@@ -21387,6 +21394,243 @@ el('manageDebugForm')?.addEventListener('submit', async (event) => {
   el('manageDebugArgs').value = '';
   manageDebugSaid = new Map();
   renderManageDebug(res.data.ports ?? []);
+});
+
+/* ---------- Manage → Net Proxy (D588) ---------- */
+
+/** What `/net-proxy` last said. */
+let netView = null;
+
+const netLines = (text) => String(text ?? '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+
+/** Bytes as the Recent list shows them: 2.1k, 48k, 3.2M. */
+function netBytes(n) {
+  if (!Number.isFinite(n) || n < 1000) return String(n ?? 0);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+function netOutForm() {
+  return {
+    on: el('netOutOn').checked,
+    kind: el('netOutKind').value,
+    host: el('netOutHost').value.trim(),
+    port: Number(el('netOutPort').value),
+    shell: el('netOutShell').checked,
+    noProxy: netLines(el('netOutNoProxy').value),
+  };
+}
+
+function netInForm() {
+  return {
+    on: el('netInOn').checked,
+    listen: el('netInListen').value,
+    port: Number(el('netInPort').value),
+    whitelist: netLines(el('netInWhite').value.replace(/,/g, '\n')),
+    blacklist: netLines(el('netInBlack').value.replace(/,/g, '\n')),
+    anyPort: el('netInAnyPort').checked,
+  };
+}
+
+function netSay(id, text, tone = '') {
+  const node = el(id);
+  if (!node) return;
+  node.textContent = text;
+  node.dataset.tone = tone;
+}
+
+/** Whitelist warnings, as typed: empty lets nobody in; `*` is everyone who can reach the port. */
+function netInWarnings() {
+  const white = netLines(el('netInWhite').value.replace(/,/g, '\n'));
+  const port = el('netInPort').value || '8788';
+  const say = !white.length
+    ? 'Whitelist is empty: nobody can connect.'
+    : white.includes('*') ? `* lets every address in: anyone who can reach port ${port} can use this PC as a proxy.` : '';
+  el('netInWarn').textContent = say;
+  el('netInWarn').hidden = !say;
+}
+
+function renderNet(view) {
+  netView = view;
+  const out = view.out ?? {};
+  const inn = view.in ?? {};
+  el('netOutOn').checked = out.on === true;
+  el('netOutKind').value = out.kind ?? 'socks5h';
+  el('netOutHost').value = out.host ?? '';
+  el('netOutPort').value = String(out.port ?? 8788);
+  el('netOutShell').checked = out.shell === true;
+  el('netOutShellNote').textContent = view.shellNote ?? '';
+  el('netOutNoProxy').value = (out.noProxy ?? []).join(', ');
+  const system = Object.entries(view.system ?? {});
+  el('netOutSystem').hidden = !system.length;
+  el('netOutSystem').textContent = system.length
+    ? `This PC also sets ${system.map(([k, v]) => `${k}=${v}`).join(', ')}; AIDA's own requests do not use it unless Outgoing is on.`
+    : '';
+
+  el('netInOn').checked = inn.on === true;
+  const listen = el('netInListen');
+  const choices = [['0.0.0.0', 'every address'], ...(view.addresses ?? []).map((ip) => [ip, ip])];
+  if (inn.listen && !choices.some(([v]) => v === inn.listen)) choices.push([inn.listen, inn.listen]);
+  listen.replaceChildren(...choices.map(([value, label]) => {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = label;
+    return o;
+  }));
+  listen.value = inn.listen ?? '0.0.0.0';
+  el('netInPort').value = String(inn.port ?? 8788);
+  el('netInWhite').value = (inn.whitelist ?? []).join('\n');
+  el('netInBlack').value = (inn.blacklist ?? []).join('\n');
+  el('netInAnyPort').checked = inn.anyPort !== false;
+  netInWarnings();
+
+  // Where Incoming is: listening, or why not.
+  const status = view.incoming ?? {};
+  netSay('netInResult', status.error ? status.error : status.listening ? `Listening on ${status.listening.host}:${status.listening.port}` : inn.on ? 'Not listening' : '', status.error ? 'bad' : '');
+  // The addresses to type on the other PC.
+  const typing = el('netInTyping');
+  typing.replaceChildren();
+  if (inn.on && (view.addresses ?? []).length) {
+    const head = document.createElement('div');
+    head.textContent = 'On the other PC, set its proxy to:';
+    typing.append(head);
+    for (const ip of view.addresses) {
+      for (const kind of ['HTTP', 'SOCKS5']) {
+        const line = document.createElement('code');
+        line.textContent = `${kind.padEnd(7)} ${ip} : ${inn.port}   (no login)`;
+        typing.append(line);
+      }
+    }
+  }
+
+  // From another machine: shown, not changed (D210).
+  const local = view.local !== false;
+  el('manageNetRemote').hidden = local;
+  for (const node of el('manageNetPanel').querySelectorAll('input, select, textarea, button')) node.disabled = !local;
+}
+
+function renderNetRecent(recent, incoming) {
+  const list = el('netInRecent');
+  if (!list) return;
+  const rows = (recent ?? []).map((r) => {
+    const row = document.createElement('div');
+    row.className = 'net-recent-row';
+    row.dataset.state = r.state ?? '';
+    const cell = (text) => {
+      const span = document.createElement('span');
+      span.textContent = text;
+      return span;
+    };
+    const when = new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const bytes = r.kind && !String(r.state).startsWith('refused') ? `\u2191${netBytes(r.up)} \u2193${netBytes(r.down)}` : '';
+    row.append(cell(when), cell(r.who ?? ''), cell(r.kind ?? '\u2014'), cell(r.target ?? '\u2014'), cell(`${bytes ? `${bytes}  ` : ''}${r.state ?? ''}`));
+    return row;
+  });
+  list.replaceChildren(...rows);
+  if (!rows.length) list.textContent = 'Nothing yet.';
+  const open = incoming?.open ?? 0;
+  el('netInOpen').textContent = open ? `\u00b7 ${open} now open` : '';
+}
+
+async function loadNetRecent() {
+  const res = await send(MSG.NET_PROXY_RECENT);
+  if (res.ok) renderNetRecent(res.data.recent, res.data.incoming);
+}
+
+/** The firewall's lines and the button each offers (Windows' prompt, macOS' prompt). */
+async function loadNetFirewall() {
+  const box = el('netFirewall');
+  if (!box) return;
+  const res = await send(MSG.NET_PROXY_FIREWALL);
+  box.replaceChildren();
+  if (!res.ok) return;
+  const local = netView?.local !== false;
+  for (const line of res.data.lines ?? []) {
+    const row = document.createElement('div');
+    row.dataset.state = line.state ?? '';
+    const text = document.createElement('span');
+    text.textContent = `Firewall: ${line.text}`;
+    row.append(text);
+    for (const command of line.commands ?? []) {
+      const code = document.createElement('code');
+      code.textContent = command;
+      row.append(document.createElement('br'), code);
+    }
+    const label = { add: 'Add rule', update: 'Update rule', remove: 'Remove rule', allow: 'Allow node' }[line.action];
+    if (label && local) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'linky';
+      button.textContent = label;
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        const done = await send(MSG.NET_PROXY_FIREWALL_DO, { action: line.action === 'remove' ? 'remove' : 'add' });
+        button.disabled = false;
+        if (!done.ok || done.data?.ok === false) netSay('netInResult', done.data?.detail ?? `Could not change the firewall: ${explainReply(done)}`, 'bad');
+        loadNetFirewall();
+      });
+      row.append(' ', button);
+    }
+    box.append(row);
+  }
+}
+
+async function loadManageNet() {
+  const res = await send(MSG.NET_PROXY);
+  if (!res.ok) {
+    netSay('netOutResult', `Could not read the net proxy: ${explainReply(res)}`, 'bad');
+    return;
+  }
+  renderNet(res.data);
+  loadNetRecent();
+  loadNetFirewall();
+}
+
+async function saveNetOut() {
+  el('netOutSave').disabled = true;
+  const res = await send(MSG.NET_PROXY_OUT, netOutForm());
+  el('netOutSave').disabled = false;
+  if (!res.ok) {
+    netSay('netOutResult', explainReply(res), 'bad');
+    if (netView) el('netOutOn').checked = netView.out?.on === true;
+    return;
+  }
+  renderNet(res.data);
+  netSay('netOutResult', res.data.out?.on ? 'Saved: AIDA\u2019s requests go through it now.' : 'Saved: off, AIDA\u2019s requests go direct.', 'ok');
+}
+
+async function saveNetIn() {
+  el('netInSave').disabled = true;
+  const res = await send(MSG.NET_PROXY_IN, netInForm());
+  el('netInSave').disabled = false;
+  if (!res.ok) {
+    netSay('netInResult', explainReply(res), 'bad');
+    if (netView) el('netInOn').checked = netView.in?.on === true;
+    return;
+  }
+  renderNet(res.data);
+  if (res.data.firewall && res.data.firewall.ok === false) netSay('netInResult', res.data.firewall.detail ?? 'The firewall was not changed.', 'bad');
+  loadNetRecent();
+  loadNetFirewall();
+}
+
+el('manageTabNet')?.addEventListener('click', () => setManageSection('net'));
+el('netOutSave')?.addEventListener('click', () => saveNetOut());
+el('netOutOn')?.addEventListener('change', () => saveNetOut());
+el('netInSave')?.addEventListener('click', () => saveNetIn());
+el('netInOn')?.addEventListener('change', () => saveNetIn());
+el('netInWhite')?.addEventListener('input', () => netInWarnings());
+el('netOutCheck')?.addEventListener('click', async () => {
+  const form = netOutForm();
+  el('netOutCheck').disabled = true;
+  netSay('netOutResult', 'Checking\u2026');
+  const res = await send(MSG.NET_PROXY_CHECK, { kind: form.kind, host: form.host, port: form.port, noProxy: form.noProxy });
+  el('netOutCheck').disabled = false;
+  if (!res.ok) return netSay('netOutResult', explainReply(res), 'bad');
+  const r = res.data;
+  return netSay('netOutResult', r.ok
+    ? `\u2713 through ${form.host}:${form.port} \u00b7 ${r.status} \u00b7 ${r.ms} ms`
+    : `\u2717 ${r.error} (${r.ms} ms)`, r.ok ? 'ok' : 'bad');
 });
 
 /* ---------- Manage → Memory (D399) ---------- */

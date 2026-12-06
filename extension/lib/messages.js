@@ -92,6 +92,13 @@ export const MSG = {
   // One picture of a conversation, by its link (D483).
   SESSION_PICTURE: 'aida/sessionPicture',
   SESSION_MOVED: 'aida/sessionMoved',
+  NET_PROXY: 'aida/netProxy',
+  NET_PROXY_OUT: 'aida/netProxyOut',
+  NET_PROXY_IN: 'aida/netProxyIn',
+  NET_PROXY_CHECK: 'aida/netProxyCheck',
+  NET_PROXY_RECENT: 'aida/netProxyRecent',
+  NET_PROXY_FIREWALL: 'aida/netProxyFirewall',
+  NET_PROXY_FIREWALL_DO: 'aida/netProxyFirewallDo',
   SESSION_RENEW: 'aida/sessionRenew',
   DEBUG_PORTS: 'aida/debugPorts',
   DEBUG_ADD: 'aida/debugPortAdd',

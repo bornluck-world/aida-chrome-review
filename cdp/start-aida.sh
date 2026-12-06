@@ -234,6 +234,7 @@ REQUIRED=(
   "$ROOT/node_modules/@modelcontextprotocol/sdk/package.json"
   "$ROOT/node_modules/node-llama-cpp/package.json"
   "$ROOT/node_modules/ws/package.json"
+  "$ROOT/node_modules/undici/package.json"
 )
 missing=0
 for f in "${REQUIRED[@]}"; do [ -f "$f" ] || missing=1; done

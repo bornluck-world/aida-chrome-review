@@ -32,6 +32,13 @@ Difficulty, on each point:
 
 - **easy** · When one of your conversations passes 32 compactions (the most is 17 now): its oldest summaries say "N messages in jsonl", Load shows them, `.aida/conversation/<id>.jsonl` and one `.aida/sessions/backup-<date>/` copy exist, and its message count did not drop — D583
 
+## test(net-proxy)
+
+- **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588
+- **easy** · From another PC on your network, set its browser's proxy to the address the page shows (HTTP, then SOCKS5, port 8788) and open `www.google.com`: it loads both ways, and Recent lists that PC with `www.google.com:443` — D588
+- **easy** · Outgoing to a real proxy (the other PC's, or any you have): Check says it went through; then, with your OK for a few live turns, one Chat turn on a subscription and one agy turn go through it (the proxy's own log, or Incoming's Recent if it is another AIDA) — D588
+- **easy** · On a Mac, if there is one: the Firewall line, Allow node, and Outgoing to a proxy on the LAN with Local Network on and off (off: Check says the Local Network permission) — D588
+
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414

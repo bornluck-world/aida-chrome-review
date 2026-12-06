@@ -1,6 +1,8 @@
 # Plan D588 (net-proxy): proxies — AIDA through a proxy, and AIDA as a proxy (HTTP and SOCKS5)
 
-Status: **planned, not started.** Waiting for the go. Written 2026-12-06.
+Status: **built** 2026-12-06 ([D588](../SUMMARIZE.md#d588)). Written 2026-12-06.
+The real firewall prompt and another PC through Incoming are CHECKLIST
+items (`test(net-proxy)`).
 
 Asked:
 - "allow aida to add proxy; aida -> proxy ip -> real url";
@@ -509,10 +511,14 @@ each save.
 
 ## Open
 
-1. **Where Outgoing applies**: everything the agent sends (above,
-   recommended), or a choice per provider or key as well?
+Nothing.
 
 ## Decided
+
+- **Outgoing applies to everything the agent sends** (2026-12-06, the
+  recommended answer, taken with "both plan need to proceed to
+  development"): one proxy for every provider, key, sign-in and download;
+  no choice per provider or key.
 
 - **`undici`** is added as a dependency (2026-12-06: "undici@6 dependency
   is OK"), **with its own `fetch`** behind a wrapper, so it need not match

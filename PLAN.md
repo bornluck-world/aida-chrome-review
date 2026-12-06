@@ -22,13 +22,15 @@ AI assistant that lives in Chrome and can reach the local machine.
 Subs has; off, the key is not offered and answers nothing. On both tabs the
 box sits in front of the title; a signed-out Sub's is greyed.
 
-### Planned, not started: proxies, outgoing and incoming — D588
+### Proxies, outgoing and incoming — D588, 2026-12-06
 
-[docs/net-proxy.md](docs/net-proxy.md): Manage → Net Proxy. Outgoing sends
-AIDA's own `fetch` and agy (and, ticked, shell commands) through an HTTP,
-HTTPS or SOCKS5 proxy; Incoming makes this PC a proxy on 8788 (HTTP and
-SOCKS5, whitelist and blacklist, Windows firewall rule on switch-on). No
-login on either side. Waiting for the go.
+[D588](SUMMARIZE.md#d588), planned in [docs/net-proxy.md](docs/net-proxy.md):
+Manage → Net Proxy. Outgoing sends everything the agent sends, and agy (and,
+ticked, shell commands), through an HTTP, HTTPS or SOCKS5 proxy; Incoming
+makes this PC an HTTP and SOCKS5 proxy on 8788 for its whitelist, less its
+blacklist, with Windows' firewall rule asked for on switch-on. No login on
+either side. The real firewall prompt and another PC through it are on
+CHECKLIST.
 
 ### Effort on every model of an OpenAI key — D587, 2026-12-06
 

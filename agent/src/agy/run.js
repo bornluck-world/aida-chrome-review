@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { log } from '../logger.js';
 import { agyError, commandFor } from './cli.js';
 import { findAgy } from './find.js';
+import { proxyEnv } from '../net/outgoing.js';
 
 /**
  * One `agy` turn, streamed (D514).
@@ -155,7 +156,8 @@ export async function* streamAgy(args, { config = {}, cwd, env, message, message
   const { file, pre } = commandFor(found.path);
   const child = spawn(file, [...pre, ...args], {
     cwd,
-    env: env ?? process.env,
+    // Outgoing's proxy (D588), when on: agy reads HTTP(S)_PROXY.
+    env: proxyEnv('agy', env ?? process.env),
     windowsHide: true,
     // Its own process group elsewhere, so a Stop can end the tree.
     detached: process.platform !== 'win32',

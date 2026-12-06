@@ -584,6 +584,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
 | [D586](#d586) | `docs/web-mirror.md` removed: the planned `/web-mirror` (A's tab mirrored to B as DOM over CDP, B's input replayed on A) was never built, and the Electron viewer (D503, D506) does the job | 2026-12-06 |
 | [D587](#d587) | An OpenAI key's every ticked model has the Chat effort control: the key publishes its rungs per model (`options.byModel`), as an API provider does; before, only its first ticked model had one, the rest greyed out and sending none | 2026-12-06 |
+| [D588](#d588) | **Manage → Net Proxy**: **Outgoing** sends everything the agent sends (models, sign-ins, model lists, downloads, skill installs) and agy, and with a box shell commands, through an HTTP, HTTPS or SOCKS5 proxy, with a No-proxy list and Check; **Incoming** makes this PC an HTTP and SOCKS5 proxy on 8788 for a whitelist (default every private address) less a blacklist, never to this PC itself, with Recent; switching it on asks Windows for a firewall rule for the whitelist on Private networks. No login on either side; changed only on this PC; `.aida/net-proxy.json` | 2026-12-06 |
 | [D589](#d589) | Models → Keys: every key has an Enabled box, as a subscription account has; off, its models are not offered in Chat, Agents, the Scheduler or a chat's Settings, and it answers nothing (`account_disabled`), its ticks and Fast kept. On Subs and Keys the box is now in front of the title, with no word beside it; a signed-out Sub's is greyed and unticked | 2026-12-06 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
@@ -31417,6 +31418,90 @@ stubbed in-process so nothing left the machine): on `gpt-5.4-mini`, the
 second ticked model, the control is on with all six rungs; `low` with Apply
 is stored on the conversation and the request went out with
 `reasoning.effort: low`.
+
+## D588
+
+**Proxies: AIDA through a proxy, and this PC as one.** 2026-12-06.
+
+Asked: "allow aida to add proxy; aida -> proxy ip -> real url", "aida as
+proxy from another pc", "socks need to support too", "no need username and
+password, only the on off will do"; planned in
+[docs/net-proxy.md](docs/net-proxy.md), its settings shown first as a text
+mockup, and built on "both plan need to proceed to development". Its one
+open question, where Outgoing applies, took the recommended answer:
+everything the agent sends.
+
+- **Manage → Net Proxy**, the sixth tab, has two halves with an On box each.
+  Read anywhere; changed only on this PC (any other method on `/net-proxy`
+  from another machine is `403 local_only`, and the page is read-only
+  there, saying so). Kept in `.aida/net-proxy.json`, mode 0600, not in
+  `config.json`.
+- **Outgoing** (`agent/src/net/outgoing.js`): Kind (HTTP, HTTPS, SOCKS5, or
+  SOCKS5 with names resolved by the proxy, the default), address and port,
+  a No-proxy list (this PC, the private blocks and `.local` to start with;
+  addresses, blocks and name suffixes), Save and Check (asks
+  `https://www.google.com/generate_204` through it, once, and says what
+  failed: refused, a login asked for, a timeout). `globalThis.fetch` is
+  wrapped once, at start: off, it is Node's own `fetch`; on, it is the
+  `undici` package's `fetch` (the new dependency, `^6`) with a dispatcher,
+  `ProxyAgent` for HTTP and HTTPS and an `Agent` whose connect does the
+  SOCKS5 handshake and then TLS. Every client built earlier follows a switch,
+  and a stream already open is left alone. agy gets `HTTP_PROXY`,
+  `HTTPS_PROXY` and `NO_PROXY` as it starts, in Go's form (`socks5://` for
+  either SOCKS kind); shell commands get those and `ALL_PROXY` only with
+  **Also for commands it runs** ticked. They are never set on the agent
+  itself, so Chrome and the Electron apps never see them. Proxy variables
+  this PC already sets are kept with Outgoing off (and named on the page)
+  and replaced with it on. Pointing it at this PC's own Incoming is refused
+  on Save, either way round.
+- **Incoming** (`agent/src/net/incoming.js`, `tunnel.js`): one listener on
+  8788 (every address, or one of this PC's) serves both kinds, told apart by
+  the first byte: SOCKS5 (no-login method only; SOCKS4 refused) and HTTP,
+  `CONNECT` and plain. The whitelist (`network`, `*`, an address, a block, a
+  span) and blacklist are matched on the caller, `::ffff:` as IPv4, the
+  blacklist winning; a change applies to the next connection. Never to this
+  PC itself (its own addresses and loopback, checked on the address a name
+  resolves to); with **Allow any port** unticked, 80 and 443 only. 64
+  connections at most, 10 per caller, 5 minutes idle. Recent keeps the last
+  50: when, who, kind, host and port (never a path), how much, and why one
+  was refused. With Outgoing on, Incoming's connections go on through that
+  proxy too, the No-proxy list going direct.
+- **Firewall** (`agent/src/net/firewall.js`), every command through one
+  runner that refuses under the test runner: on Windows, switching Incoming
+  on, or a port or whitelist change, asks for one rule (`AIDA proxy
+  (<port>)`, TCP in, the whitelist's addresses, Private profile, `node.exe`)
+  through Windows' own elevation prompt; No leaves the proxy running and
+  says so; switching off removes it. The page's Firewall line reads the
+  state (no rule, ours, an older whitelist, another port, `node.exe` blocked,
+  allowed everywhere, a Public network) with Add, Update or Remove. On macOS
+  it reads `socketfilterfw` and offers Allow node; on Linux it shows the
+  `ufw` or `firewalld` lines to run and changes nothing.
+
+Checked: `net-proxy.test.js` (new, 20 tests, everything on 127.0.0.1): the
+lists and their edges, `network`, `*`, spans, blacklist over `*`, an empty
+whitelist; SOCKS5 with and without a login method, SOCKS4 refused, HTTP
+`CONNECT` and plain each reaching a local server; this PC refused, by
+address and by a name resolving to loopback; port 22 with and without Allow
+any port; limits and idle close; Recent with hosts and no paths; Outgoing
+over HTTP and both SOCKS5 kinds, `socks5h` sending the name, a 407 said
+as a login asked for, the No-proxy list direct, a client built before a
+switch following it, a stream open across a switch left where it started,
+off giving back Node's `fetch` (the HTTPS kind, the same `ProxyAgent` over
+TLS, has no test of its own); agy's variables in
+Go's form, shell's only with the box; the loop refused; the routes,
+`403 local_only` from another machine; the firewall's scripts and every
+status line from made-up answers, Windows, macOS and Linux. The full suite:
+3266 tests, 3225 passing; of the 7 failing, 4 (`install-mac.sh` ×3, Swap)
+fail the same without this change and 3 were the Windows temp-folder
+cleanup (`EPERM`), passing alone (37 of 37). End to end (a throwaway agent,
+headless Chrome, a stub provider, two more proxies on this PC, nothing
+leaving it and no firewall touched): Check said "through"; with Outgoing on
+over SOCKS5 a provider's request went A → B → C → the site, a target on B's
+No-proxy list went from B direct; HTTP the same; `curl` and `git` went
+through B only with the shell box ticked, the agent's own environment
+unchanged; off went direct; A's own Incoming switched on in the panel, a
+client asking it for `127.0.0.1:8787` was refused, and Recent said
+"refused: this PC".
 
 ## D589
 

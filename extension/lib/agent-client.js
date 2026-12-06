@@ -801,6 +801,42 @@ export async function sessionMoved(id, kid) {
   return request(`/sessions/${encodeURIComponent(id)}/moved/${encodeURIComponent(kid)}`);
 }
 
+/** Manage → Net Proxy (D588): both halves, and this PC's addresses to type on another. */
+export async function netProxy() {
+  return request('/net-proxy');
+}
+
+/** Outgoing's settings, saved and put into effect at once. */
+export async function netProxyOut(body = {}) {
+  const { type: _type, ...rest } = body ?? {};
+  return request('/net-proxy/out', { method: 'PUT', body: rest });
+}
+
+/** Incoming's settings: the listener started, moved or stopped; the firewall asked when it needs to be. */
+export async function netProxyIn(body = {}) {
+  const { type: _type, ...rest } = body ?? {};
+  return request('/net-proxy/in', { method: 'PUT', body: rest });
+}
+
+/** Check: one request through the proxy as typed (made only when pressed). */
+export async function netProxyCheck(body = {}) {
+  const { type: _type, ...rest } = body ?? {};
+  return request('/net-proxy/out/check', { method: 'POST', body: rest });
+}
+
+export async function netProxyRecent() {
+  return request('/net-proxy/in/recent');
+}
+
+export async function netProxyFirewall() {
+  return request('/net-proxy/firewall');
+}
+
+/** `add` (or update) or `remove` the rule: the system's own prompt. */
+export async function netProxyFirewallDo(action) {
+  return request(`/net-proxy/firewall/${action === 'remove' ? 'remove' : 'add'}`, { method: 'POST', body: {} });
+}
+
 /** Renew (D500): a new trajectory id or cache key for this conversation, by its provider's type. */
 export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });

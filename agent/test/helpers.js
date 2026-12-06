@@ -113,6 +113,8 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       ctx.live.close();
       // A sign-in's own port (Codex's 1455), when a test opened one.
       closeCallbackPorts();
+      // Net Proxy's Incoming listener, and Outgoing back to off (D588).
+      await ctx.net?.close?.().catch(() => {});
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.

@@ -313,6 +313,29 @@ body.panel { min-width: 360px; }
 .session-pick select:focus { outline: none; }
 
 /* Manage → Debugging Ports (D505): the path, the port or arguments, and Add. */
+/* Manage → Net Proxy (D588). */
+.net-block { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.net-sub { font-weight: normal; color: var(--muted); font-size: 11px; }
+.net-switch, .net-check { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; color: var(--fg); cursor: pointer; }
+.net-switch input, .net-check input { width: auto; margin: 0; }
+.net-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; }
+.net-label { font-size: 11.5px; color: var(--muted); }
+.net-hostport { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.net-hostport input[type="text"], .net-hostport select { flex: 1; min-width: 0; }
+.net-hostport input[type="number"] { width: 76px; flex: none; }
+.net-block textarea { font: 11.5px var(--mono); resize: vertical; }
+.net-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.net-result { font-size: 11.5px; color: var(--muted); }
+.net-result[data-tone="ok"] { color: var(--ok, inherit); }
+.net-result[data-tone="bad"] { color: var(--bad); }
+.net-firewall, .net-typing { font-size: 11.5px; display: flex; flex-direction: column; gap: 3px; }
+.net-firewall code, .net-typing code { font-size: 11px; }
+.net-recent-head { margin-top: 4px; font-size: 12px; }
+.net-recent { font: 10.5px var(--mono); display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto; }
+.net-recent-row { display: grid; grid-template-columns: auto auto auto 1fr auto; gap: 6px; white-space: nowrap; }
+.net-recent-row > span:nth-child(4) { overflow: hidden; text-overflow: ellipsis; }
+.net-recent-row[data-state^="refused"] { color: var(--muted); }
+
 .debug-add { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin: 6px 0; }
 .debug-add #manageDebugPath { grid-column: 1 / -1; }
 .debug-add input { min-width: 0; font-size: 11.5px; padding: 5px 8px; }

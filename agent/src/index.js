@@ -94,6 +94,9 @@ function main() {
   ctx.subLimits.check();
   // Queued agent tasks and their answers (D459), from where they were.
   ctx.agentQueue.start();
+  // Manage → Net Proxy's Incoming (D588), listening if it was on. A port
+  // already taken is said on the page and in the log; the agent runs anyway.
+  ctx.net.start().catch((err) => log.warn('net_proxy_start_failed', { message: err?.message }));
   // Past 32 compactions, the older ones' messages move to the `.jsonl`
   // (D583): every conversation checked once at start, one at a time, not awaited.
   moveOlderAll(ctx)

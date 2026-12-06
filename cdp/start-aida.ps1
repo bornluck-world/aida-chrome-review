@@ -214,7 +214,8 @@ $requiredPackages = @(
     (Join-Path $Root 'node_modules\@anthropic-ai\sdk\package.json'),
     (Join-Path $Root 'node_modules\@modelcontextprotocol\sdk\package.json'),
     (Join-Path $Root 'node_modules\node-llama-cpp\package.json'),
-    (Join-Path $Root 'node_modules\ws\package.json')
+    (Join-Path $Root 'node_modules\ws\package.json'),
+    (Join-Path $Root 'node_modules\undici\package.json')
 )
 $dependenciesReady = -not ($requiredPackages | Where-Object { -not (Test-Path -LiteralPath $_) })
 if ($dependenciesReady) {

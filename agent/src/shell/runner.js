@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { SHELLS, PS_CAPTURE_PREAMBLE, PS_UTF8_PREAMBLE, psPath, visibleFor } from './shells.js';
 import { runTerminalCommand } from './terminal.js';
 import { createCapture, readNew } from './capture.js';
+import { proxyEnv } from '../net/outgoing.js';
 
 /**
  * Shell process runner.
@@ -66,6 +67,9 @@ export function runCommand({
   scriptPath = null,
   background = false,
 }) {
+  // Outgoing's proxy (D588) with "Also for commands it runs" ticked: added to
+  // this command as it starts, never to the agent itself.
+  env = proxyEnv('shell', env);
   // A visible console is a Windows PowerShell feature and says so, rather than
   // being silently ignored or silently attempted. `visibleFor` is two
   // conditions — the shell has such a runner, and this is the platform it was

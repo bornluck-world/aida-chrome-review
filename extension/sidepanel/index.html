@@ -1425,6 +1425,7 @@
         <button class="chat-tab" id="manageTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image</button>
         <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debugging Ports</button>
+        <button class="chat-tab" id="manageTabNet" type="button" aria-selected="false">Net Proxy</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1577,6 +1578,70 @@
         </form>
         <p class="task-error" id="manageDebugNote" hidden></p>
         <div class="section-list" id="manageDebugList"></div>
+      </section>
+
+      <!--
+        Net Proxy (D588): Outgoing sends AIDA's own requests (its fetch and
+        agy, and with the box ticked shell commands that read HTTP_PROXY)
+        through a proxy; Incoming makes this PC an HTTP and SOCKS5 proxy for
+        other PCs, with a whitelist and a blacklist. No login on either side.
+        Changed only on the PC AIDA runs on.
+      -->
+      <section class="chat-section" id="manageNetPanel" hidden>
+        <p class="task-error" id="manageNetRemote" hidden>Change this on the PC AIDA runs on.</p>
+        <div class="net-block" id="netOut">
+          <div class="models-head">
+            <strong>Outgoing <span class="net-sub">AIDA's own requests through a proxy</span></strong>
+            <label class="net-switch"><input type="checkbox" id="netOutOn" /> On</label>
+          </div>
+          <div class="net-grid">
+            <span class="net-label">Kind</span>
+            <select id="netOutKind" aria-label="Kind of proxy">
+              <option value="http">HTTP</option>
+              <option value="https">HTTPS</option>
+              <option value="socks5">SOCKS5</option>
+              <option value="socks5h">SOCKS5 (names resolved by the proxy)</option>
+            </select>
+            <span class="net-label">Address</span>
+            <span class="net-hostport"><input type="text" id="netOutHost" placeholder="192.168.0.230" aria-label="Proxy address" spellcheck="false" autocomplete="off" /> : <input type="number" id="netOutPort" min="1" max="65535" aria-label="Proxy port" /></span>
+          </div>
+          <label class="net-check"><input type="checkbox" id="netOutShell" /> Also for commands it runs (shell)</label>
+          <span class="models-caption" id="netOutShellNote"></span>
+          <span class="net-label">No proxy for</span>
+          <textarea id="netOutNoProxy" rows="3" spellcheck="false" aria-label="No proxy for"></textarea>
+          <div class="net-actions">
+            <button type="button" class="icon-button" id="netOutSave">Save</button>
+            <button type="button" class="icon-button" id="netOutCheck" title="Asks https://www.google.com/generate_204 through the proxy, once">Check</button>
+            <span class="net-result" id="netOutResult"></span>
+          </div>
+          <span class="models-caption">Applies to: models, sign-ins and their refreshes, model lists, pictures and speech, downloads, skill installs, and agy (HTTP and SOCKS5). Not Chrome, the extension or the Electron apps.</span>
+          <span class="models-caption" id="netOutSystem" hidden></span>
+        </div>
+        <div class="net-block" id="netIn">
+          <div class="models-head">
+            <strong>Incoming <span class="net-sub">this PC as a proxy for other PCs</span></strong>
+            <label class="net-switch"><input type="checkbox" id="netInOn" /> On</label>
+          </div>
+          <div class="net-grid">
+            <span class="net-label">Listen on</span>
+            <span class="net-hostport"><select id="netInListen" aria-label="Listen on"></select> : <input type="number" id="netInPort" min="1" max="65535" aria-label="Incoming port" /> <span class="net-sub">HTTP and SOCKS5</span></span>
+          </div>
+          <span class="net-label">Whitelist <span class="net-sub">who may connect; anyone else is blocked</span></span>
+          <textarea id="netInWhite" rows="2" spellcheck="false" aria-label="Whitelist"></textarea>
+          <span class="models-caption">network = every private address (LAN, Wi-Fi, Tailscale) · * = every address · 192.168.0.5 · 192.168.0.0/24 · 192.168.0.100-192.168.0.150, one a line</span>
+          <span class="net-label">Blacklist <span class="net-sub">blocked even when the whitelist lets them in</span></span>
+          <textarea id="netInBlack" rows="2" spellcheck="false" aria-label="Blacklist"></textarea>
+          <label class="net-check"><input type="checkbox" id="netInAnyPort" /> Allow any port (unticked: 80 and 443 only)</label>
+          <p class="task-error" id="netInWarn" hidden></p>
+          <div class="net-actions">
+            <button type="button" class="icon-button" id="netInSave">Save</button>
+            <span class="net-result" id="netInResult"></span>
+          </div>
+          <div class="net-firewall" id="netFirewall"></div>
+          <div class="net-typing" id="netInTyping"></div>
+          <div class="net-recent-head"><strong>Recent</strong> <span class="net-sub" id="netInOpen"></span></div>
+          <div class="net-recent" id="netInRecent"></div>
+        </div>
       </section>
     </section>
 

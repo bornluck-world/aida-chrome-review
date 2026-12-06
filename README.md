@@ -1991,7 +1991,7 @@ to plan something and remind you, or to move a reminder to Friday.
 
 ### Manage
 
-**Manage**, beside Chat, lists everything at once in five tabs: **Chat List**
+**Manage**, beside Chat, lists everything at once in six tabs: **Chat List**
 (every conversation), **Scheduler List** (every task), **Files**, with
 **Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
 or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)),
@@ -2091,6 +2091,40 @@ idle) aren't counted. Nothing shows when nothing was counted
 - **× deletes** a conversation. It sits at the right end of the chips line,
   asks first, and is greyed out while a turn runs and for the last
   conversation.
+
+**Net Proxy** ([D588](SUMMARIZE.md#d588), planned in
+[docs/net-proxy.md](docs/net-proxy.md)) has two halves, each with an **On**
+box. Neither asks for a user or password. It can be read from any device
+and changed only on the PC AIDA runs on. It is kept in
+`.aida/net-proxy.json`.
+
+- **Outgoing** sends AIDA's own requests through a proxy: models, sign-ins
+  and their refreshes, model lists, pictures and speech, downloads, skill
+  installs, and agy. Choose **Kind** (HTTP, HTTPS, SOCKS5, or SOCKS5 with
+  names resolved by the proxy), then the address and port.
+  - **No proxy for**: what goes direct. It starts with this PC, the private
+    blocks and `.local`.
+  - **Also for commands it runs**: tick it and shell commands that read
+    `HTTP_PROXY` / `HTTPS_PROXY` (curl, git, npm…) go through the proxy too.
+  - **Check** asks `https://www.google.com/generate_204` through the proxy
+    once and says what happened.
+  - It does not apply to Chrome, the extension or the Electron apps. Proxy
+    variables this PC already sets are left for agy while Outgoing is off,
+    and replaced while it is on.
+- **Incoming** makes this PC an HTTP and SOCKS5 proxy, on port 8788 by
+  default, for other PCs.
+  - **Whitelist** says who may connect: `network` (every private address:
+    LAN, Wi-Fi, Tailscale; the default), `*`, an address, a block or a span.
+  - **Blacklist** blocks callers even when the whitelist lets them in.
+  - It never connects to this PC itself. With **Allow any port** unticked,
+    it serves ports 80 and 443 only.
+  - **Recent** lists the last 50 connections: who, the host and port, and
+    why one was refused.
+  - On Windows, switching it on asks (through Windows' own prompt) for a
+    firewall rule for the whitelist on Private networks. Switching it off
+    removes the rule. The Firewall line says what the firewall does with the
+    port, with Add, Update or Remove.
+  - On macOS it offers Allow node. On Linux it shows the lines to run.
 
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
