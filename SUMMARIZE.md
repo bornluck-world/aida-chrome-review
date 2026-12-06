@@ -31410,3 +31410,9 @@ reads "Disabled · not offered in Chat · 1 ticked · Fast", the record keeps
 `disabled: true`, the Chat picker shows the model "— disabled" with Send off
 naming the key, `/chat` answers 409 `account_disabled` with nothing asked;
 ticked again, all comes back and Send is on.
+
+Then: "the checkbox and the height of label is not vertical align". The box
+sat 2px above the middle of the title: `ui.css` gives every `<label>` a 4px
+bottom margin, and the box is a label. `.sub-enabled` now has no bottom
+margin; measured in the real panel, the box, the title and the dot share one
+middle (198.3px on the first card, before 196.3 against 198.3).
