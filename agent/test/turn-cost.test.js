@@ -145,7 +145,7 @@ const lift = (name) => {
 };
 
 test('the panel says a turn\'s cost after its time, explains it on hover, and sums the conversation\'s', () => {
-  const h = new Function(`${lift('duration')}\n${lift('tookLabel')}\n${lift('costLabel')}\n${lift('costTitle')}\n${lift('drawTook')}\n${lift('conversationCost')}\nreturn { costLabel, costTitle, drawTook, conversationCost };`)();
+  const h = new Function(`let messages = null; let compactions = [];\n${lift('duration')}\n${lift('tookLabel')}\n${lift('costLabel')}\n${lift('costTitle')}\n${lift('drawTook')}\n${lift('movedTotals')}\n${lift('conversationCost')}\nreturn { costLabel, costTitle, drawTook, conversationCost, own: (list, groups) => { messages = list; compactions = groups; return conversationCost(); } };`)();
   assert.equal(h.costLabel({ usd: 0.001234 }), '$0.0012');
   assert.equal(h.costLabel({ usd: 0.0567 }), '$0.057');
   assert.equal(h.costLabel({ usd: 12.345, approx: true }), '~$12.35');
@@ -166,5 +166,9 @@ test('the panel says a turn\'s cost after its time, explains it on hover, and su
   const sum = h.conversationCost([{ spend: { cost: { usd: 0.5 } } }, { spend: { in: 3 } }, { spend: { cost: { usd: 0.25, approx: true } } }, {}]);
   assert.deepEqual(sum, { usd: 0.75, approx: true });
   assert.equal(h.conversationCost([{ spend: { in: 1 } }]), null);
+  // What moved to the `.jsonl` (D583) is still in the conversation's cost.
+  const moved = [{ id: 'k-1', moved: { spend: { total: 3, cost: { usd: 0.5, approx: true } } } }];
+  assert.deepEqual(h.own([{ spend: { cost: { usd: 0.25 } } }], moved), { usd: 0.75, approx: true });
+  assert.deepEqual(h.own([], moved), { usd: 0.5, approx: true });
   assert.match(panelJs, /const cost = conversationCost\(\);/);
 });

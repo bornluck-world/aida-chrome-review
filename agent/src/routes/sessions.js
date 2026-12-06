@@ -892,16 +892,42 @@ export function sessionRoutes(ctx) {
     if (!REF_PATTERN.test(req.params.ref)) return res.status(400).json({ error: 'invalid_request', detail: 'not a picture link' });
     const session = ctx.sessions.get(req.params.id);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
-    const found = pictureIndex(session.messages ?? []).get(req.params.ref);
+    // A picture of a message moved to the `.jsonl` (D583) is looked for there too.
+    const found = pictureIndex(session.messages ?? []).get(req.params.ref)
+      ?? pictureIndex(ctx.sessions.allMovedLines?.(req.params.id) ?? []).get(req.params.ref);
     if (!found) return res.status(404).json({ error: 'unknown_picture', detail: 'This conversation has no such picture.' });
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     return res.json({ mediaType: found.mediaType ?? 'image/png', data: found.data });
+  });
+
+  /**
+   * The messages a moved compaction covers (D583), read from the
+   * conversation's `.jsonl` in order, each picture a link as
+   * `GET /sessions/:id` sends them. 404 for a record that has not moved.
+   */
+  router.get('/sessions/:id/moved/:kid', (req, res) => {
+    if (!isSessionId(req.params.id)) {
+      return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
+    }
+    if (!/^k[a-z]*-[A-Za-z0-9-]{1,80}$/.test(req.params.kid)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'not a compaction id' });
+    }
+    if (!ctx.sessions.get(req.params.id)) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    const lines = ctx.sessions.movedLines(req.params.id, req.params.kid);
+    if (!lines) return res.status(404).json({ error: 'not_moved', detail: 'This conversation has no such moved compaction.' });
+    res.json({ id: req.params.kid, messages: linkPictures(lines) });
   });
 
   router.patch('/sessions/:id', async (req, res) => {
     if (!isSessionId(req.params.id)) {
       return res.status(400).json({ error: 'invalid_session_id', detail: 'not a session id' });
     }
+    // A branch names where its moved records came from (D583): their `.jsonl` is copied.
+    if (req.body?.movedFrom !== undefined && !isSessionId(req.body.movedFrom)) {
+      return res.status(400).json({ error: 'invalid_request', detail: 'movedFrom must be a session id' });
+    }
+    const movedFrom = req.body?.movedFrom ?? null;
+    if (req.body && typeof req.body === 'object') delete req.body.movedFrom;
     /*
      * Pictures by link (D483): a panel holds each as a link, and saves its
      * lines that way. Filled from what this conversation has stored — and, for
@@ -978,6 +1004,7 @@ export function sessionRoutes(ctx) {
     if ((compacted || switched) && pendingNow) patch = { ...patch, ...pendingPatch({ pending: pendingNow }) };
     const session = ctx.sessions.update(req.params.id, patch);
     if (!session) return res.status(404).json({ error: 'unknown_session', detail: `No session ${req.params.id}.` });
+    if (movedFrom && movedFrom !== req.params.id && ctx.sessions.get(movedFrom)) ctx.sessions.copyMovedFrom?.(movedFrom, req.params.id);
     /*
      * The write is queued rather than synchronous now, so the response waits
      * for it. Not politeness — `GET /sessions/:id` calls `reload()`, which

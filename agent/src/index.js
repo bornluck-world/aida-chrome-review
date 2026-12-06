@@ -6,6 +6,7 @@ import { log } from './logger.js';
 import { hasPassword } from './web/password.js';
 import { webPanelUrls } from './web/urls.js';
 import { reapLeftovers } from './agy/run.js';
+import { moveOlderAll } from './chat/move-older.js';
 
 function banner(ctx) {
   const { host, port, home, shellMode } = ctx.config;
@@ -93,6 +94,11 @@ function main() {
   ctx.subLimits.check();
   // Queued agent tasks and their answers (D459), from where they were.
   ctx.agentQueue.start();
+  // Past 32 compactions, the older ones' messages move to the `.jsonl`
+  // (D583): every conversation checked once at start, one at a time, not awaited.
+  moveOlderAll(ctx)
+    .then((records) => { if (records) log.info('sessions_moved_at_start', { records }); })
+    .catch((err) => log.warn('sessions_move_at_start_failed', { message: err?.message }));
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

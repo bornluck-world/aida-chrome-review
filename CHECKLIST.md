@@ -28,6 +28,10 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
+## test(sessions)
+
+- **easy** · When one of your conversations passes 32 compactions (the most is 17 now): its oldest summaries say "N messages in jsonl", Load shows them, `.aida/conversation/<id>.jsonl` and one `.aida/sessions/backup-<date>/` copy exist, and its message count did not drop — D583
+
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414

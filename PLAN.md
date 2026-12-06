@@ -35,12 +35,13 @@ login on either side. Waiting for the go.
 [D587](SUMMARIZE.md#d587): an OpenAI key's ticked models all have the Chat
 effort control; before, only the first did.
 
-### Planned, not started: conversations past 32 compactions — D583
+### Conversations past 32 compactions — D583, 2026-12-06
 
+[D583](SUMMARIZE.md#d583), planned in
 [docs/conversation-jsonl.md](docs/conversation-jsonl.md): at 33 or more
 transcript compactions, the messages of all but the newest 16 move from
 `.aida/sessions/<c-id>.json` to `.aida/conversation/<c-id>.jsonl`; every
-record stays, marked `moved`. Waiting for the go.
+record stays, marked `moved`, and the chat's Load reads them back.
 
 ### web-mirror plan dropped — D586, 2026-12-06
 

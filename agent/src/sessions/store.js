@@ -7,6 +7,9 @@ import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, newConversationKeys, freshKey, isUuid } from './keys.js';
 import {
+  MOVE_KEEP, MOVE_OVER, appendMoved, backupOnce, isTranscriptGroup, movedIds, movedTotals, readMoved, spendOfLines, copyMoved,
+} from './moved.js';
+import {
   CORE_ID, SUMMARY_ID, SHORT_LINE_MAX, readLong, readShort, nextNumber, longOffOf, memoryLists, memoryText, fragmentText, newFragmentId, reordered,
 } from './memory.js';
 
@@ -382,7 +385,8 @@ function summarise(session) {
   // each one carries a whole summary, so twenty sessions in a dropdown would
   // drag every summary they have ever produced along with them.
   // Lines of the chat only: a scheduled ping's or command's (D394) is not one.
-  return { ...rest, messageCount: chatCount(messages), compactionCount: compactions?.length ?? 0, chattedAt: chattedAt(session) };
+  // A moved record's chat lines still count (D583): they are in the `.jsonl` now.
+  return { ...rest, messageCount: chatCount(messages) + movedTotals(compactions).chat, compactionCount: compactions?.length ?? 0, chattedAt: chattedAt(session) };
 }
 
 export function createSessionStore({ home = aidaHome() } = {}) {
@@ -788,16 +792,31 @@ export function createSessionStore({ home = aidaHome() } = {}) {
           ...(typeof stored.wire === 'string' && m.role === stored.role && m.content === stored.content ? { wire: stored.wire } : {}),
         };
       };
+      /*
+       * A save can't bring moved messages back (D583). A panel open before a
+       * move still holds them and saves the whole list: the lines a moved
+       * record covers are dropped, and every record keeps its `moved` mark
+       * whatever the save sends — a moved record the save left out entirely
+       * is kept too, at the front where the oldest are.
+       */
+      const storedGroups = Array.isArray(session.compactions) ? session.compactions : [];
+      const goneIds = movedIds(storedGroups);
       const nextMessages = Array.isArray(patch.messages)
-        ? inTimeOrder(patch.messages.map(keepOwn))
+        ? inTimeOrder(patch.messages.filter((m) => !goneIds.has(m?.id)).map(keepOwn))
         : null;
       // The cached head (D462), the agent's alone; the route never passes one.
       if (patch.head === null || (patch.head && typeof patch.head === 'object' && !Array.isArray(patch.head))) session.head = patch.head;
       // When the waiting changes were last put into effect from Overview, and
       // the last compaction record then (D469): the agent's alone, like the head.
       if (patch.applied && typeof patch.applied === 'object' && !Array.isArray(patch.applied)) session.applied = patch.applied;
+      const marks = new Map(storedGroups.filter((g) => g?.moved).map((g) => [g.id, g]));
       const nextCompactions = Array.isArray(patch.compactions)
-        ? patch.compactions
+        ? (() => {
+          const given = new Set(patch.compactions.map((g) => g?.id));
+          const kept = [...marks.values()].filter((g) => !given.has(g.id));
+          const marked = patch.compactions.map((g) => (marks.has(g?.id) ? { ...g, moved: marks.get(g.id).moved } : g));
+          return kept.length || marked.some((g, i) => g !== patch.compactions[i]) ? [...kept, ...marked] : patch.compactions;
+        })()
         : null;
       const moved = (nextMessages !== null && !sameLines(session.messages, nextMessages))
         || (nextCompactions !== null && !sameLines(session.compactions, nextCompactions));
@@ -832,6 +851,92 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       session.updatedAt = Date.now();
       persist(session);
       return session;
+    },
+
+    /**
+     * Move the older compactions' messages to the `.jsonl` (D583).
+     *
+     * Past `MOVE_OVER` transcript compactions, every one but the newest
+     * `MOVE_KEEP` not moved yet has the messages its `covers` names that are
+     * still here appended to `.aida/conversation/<id>.jsonl`, flushed; only
+     * then is the `.json` saved without them, each record marked
+     * `moved: { to, at, count, chat, spend }`. Before the first move the
+     * `.json` is copied to `sessions/backup-<date>/`. A hidden conversation
+     * is not checked. Answers `{ records, lines, at }`, or null when nothing
+     * moved. The caller holds the compaction lock and announces.
+     */
+    async moveCompacted(id, { now = Date.now() } = {}) {
+      const session = visible(id);
+      if (!session) return null;
+      const groups = Array.isArray(session.compactions) ? session.compactions : [];
+      const transcript = groups.filter(isTranscriptGroup);
+      if (transcript.length <= MOVE_OVER) return null;
+      const due = transcript.slice(0, transcript.length - MOVE_KEEP).filter((g) => !g.moved);
+      if (!due.length) return null;
+      // What is on the disk is what is copied: a write still queued lands first.
+      await writer.flush(file(id));
+      const fresh = visible(id);
+      if (!fresh) return null;
+      if (!readMoved(home, id).length) {
+        try { backupOnce(home, DIR, id, new Date(now)); } catch (err) {
+          log.warn('session_backup_failed', { id, message: err?.message });
+          return null;
+        }
+      }
+      const already = new Set(readMoved(home, id).map((m) => m.id));
+      const dueIds = new Set(due.map((g) => g.id));
+      const list = Array.isArray(fresh.messages) ? fresh.messages : [];
+      const covering = new Map();
+      for (const g of (fresh.compactions ?? []).filter((x) => dueIds.has(x.id))) {
+        for (const mid of g.covers ?? []) covering.set(mid, g.id);
+      }
+      const going = list.filter((m) => covering.has(m?.id));
+      appendMoved(home, id, going.filter((m) => !already.has(m.id)));
+      const byGroup = new Map();
+      for (const m of going) {
+        const gid = covering.get(m.id);
+        if (!byGroup.has(gid)) byGroup.set(gid, []);
+        byGroup.get(gid).push(m);
+      }
+      fresh.compactions = (fresh.compactions ?? []).map((g) => {
+        if (!dueIds.has(g.id)) return g;
+        const lines = byGroup.get(g.id) ?? [];
+        return {
+          ...g,
+          moved: { to: 'jsonl', at: now, count: lines.length, chat: chatCount(lines), spend: spendOfLines(lines) },
+        };
+      });
+      const goneSet = new Set(going.map((m) => m.id));
+      fresh.messages = list.filter((m) => !goneSet.has(m?.id));
+      fresh.at = nextStamp();
+      fresh.updatedAt = Date.now();
+      persist(fresh);
+      await writer.flush(file(id));
+      log.info('session_moved', { id, records: due.length, lines: going.length });
+      return { records: due.length, lines: going.length, at: fresh.at };
+    },
+
+    /** The messages a moved record covers, read from the `.jsonl` in order (D583); null for no such record. */
+    movedLines(id, groupId) {
+      const session = visible(id);
+      const group = session?.compactions?.find((g) => g?.id === groupId);
+      if (!group?.moved) return null;
+      const covers = new Set(group.covers ?? []);
+      return readMoved(home, id).filter((m) => covers.has(m.id));
+    },
+
+    /** Every message in the `.jsonl` (D583), for the readers that look through all of a conversation's lines. */
+    allMovedLines(id) {
+      return visible(id) ? readMoved(home, id) : [];
+    },
+
+    /** A branch takes a copy of its source's `.jsonl` (D583). */
+    copyMovedFrom(from, to) {
+      if (!isSessionId(from) || !isSessionId(to)) return false;
+      try { return copyMoved(home, from, to); } catch (err) {
+        log.warn('session_moved_copy_failed', { from, to, message: err?.message });
+        return false;
+      }
     },
 
     /**

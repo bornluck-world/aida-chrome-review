@@ -72,6 +72,7 @@ export function createHandlers(extras = {}) {
     [MSG.SESSION_NEW]: ({ title } = {}) => agent.createSession(title),
     [MSG.SESSION_GET]: ({ id }) => agent.getSession(id),
     [MSG.SESSION_PICTURE]: ({ id, ref }) => agent.sessionPicture(id, ref),
+    [MSG.SESSION_MOVED]: ({ id, kid }) => agent.sessionMoved(id, kid),
     [MSG.SESSION_RENEW]: ({ id, provider }) => agent.renewSessionKey(id, provider),
     [MSG.DEBUG_PORTS]: () => agent.debugPorts(),
     [MSG.DEBUG_ADD]: ({ path, args }) => agent.addDebugPort({ path, args }),

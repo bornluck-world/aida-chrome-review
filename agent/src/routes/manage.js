@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { TURN_STATE } from '../chat/turns.js';
 import { liveTail, wireMessages } from '../chat/wire.js';
 import { workingFor, summaryState } from '../chat/delegate.js';
+import { movedTotals } from '../sessions/moved.js';
 
 const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
@@ -30,6 +31,12 @@ export function spentOf(session) {
     total += counted;
     replies += 1;
   }
+  // What moved to the `.jsonl` keeps counting (D583): the totals only go up.
+  const moved = movedTotals(session?.compactions).spend;
+  input += moved.in;
+  output += moved.out;
+  total += moved.total;
+  replies += moved.replies;
   return total ? { in: input, out: output, total, replies } : null;
 }
 

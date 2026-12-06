@@ -1,6 +1,6 @@
 # Plan D583: over 32 compactions, the older ones' messages move to JSONL
 
-Status: **planned, not started.** Waiting for the go.
+Status: **built** 2026-12-06 ([D583](../SUMMARIZE.md#d583)).
 Written 2026-12-06, revised the same day (fifth version: the gaps found
 in a check of every reader and writer of a conversation's messages, below
 under "What else has to change").

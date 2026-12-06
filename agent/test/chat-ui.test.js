@@ -298,7 +298,7 @@ test('Delete asks first, and names what goes', () => {
   // The same dialog serves Manage's rows, so it deletes what it named, not only the one on screen.
   assert.match(panelJs, /el\('sessionDeleteConfirmBtn'\)\?\.addEventListener\('click', confirmDeleteSession\)/);
   // "Are you sure?" on its own asks you to confirm something you cannot see.
-  assert.match(panelJs, /const item = target \?\? \{ id: session\.id, title: session\.title, messageCount: chatCount\(messages\) \}/);
+  assert.match(panelJs, /const item = target \?\? \{ id: session\.id, title: session\.title, messageCount: chatCount\(messages\) \+ movedTotals\(compactions\)\.chat \}/);
   assert.match(panelJs, /el\('sessionDeleteWhat'\)\.textContent = item\.title/);
   assert.match(panelJs, /message\$\{count === 1 \? '' : 's'\} go with it/);
   // The button keeps the strong word and the agent hides, so the dialog is
@@ -2067,12 +2067,16 @@ test('the line above the composer counts the send and totals the conversation', 
   // and a regex cannot check arithmetic.
   const spendOf = panelJs.match(/function spendOf\(spend\) \{[\s\S]*?\n\}/)?.[0];
   const total = panelJs.match(/function conversationSpend\(list = messages\) \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(spendOf && total, 'both are liftable');
+  const moved = panelJs.match(/function movedTotals\(groups\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(spendOf && total && moved, 'all three are liftable');
   const ctx = {};
-  const sum = (list) => runInNewContext(
-    `{ ${spendOf}\n${total}\nresult = conversationSpend(list); }`,
-    Object.assign(ctx, { list, result: null }),
+  const sum = (list, { own = false, compactions = [] } = {}) => runInNewContext(
+    `{ ${spendOf}\n${moved}\n${total}\nresult = conversationSpend(${own ? '' : 'list'}); }`,
+    Object.assign(ctx, { list, messages: list, compactions, result: null }),
   ) ?? ctx.result;
+  // What moved to the `.jsonl` (D583) keeps counting, on the conversation's own total.
+  const movedGroup = { id: 'k-1', covers: ['m-1'], moved: { count: 1, chat: 1, spend: { in: 40, out: 2, total: 42, replies: 1 } } };
+  assert.equal(sum([{ spend: { in: 100, out: 20 } }], { own: true, compactions: [movedGroup] }), 162);
 
   // A hosted vendor reports both halves and the turn cost both.
   assert.equal(sum([{ spend: { in: 100, out: 20 } }]), 120);

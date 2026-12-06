@@ -42,6 +42,7 @@ import {
   SUMMARY_PARTS_MAX, entriesText, entriesTokens, fitParts, inputBudget, summaryTokens, partLimit, reachedLine, splitInTwo, tooLongForModel, transcriptEntries, wholeLines,
 } from '../chat/compact-split.js';
 import { log } from '../logger.js';
+import { moveOlder } from '../chat/move-older.js';
 
 /**
  * The weight of one request, images included — `contentChars` counts decoded
@@ -2417,6 +2418,9 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   if (!partly.length) closeAgyConversation(ctx, sessionId);
   if (!put) return refuse(404, 'unknown_session', 'The conversation was deleted while it was compacted.');
   const { group, at } = put;
+  // Past 32 compactions, the older ones' messages move to the `.jsonl` (D583):
+  // checked once, when the whole compaction has finished, not at each part.
+  await moveOlder(ctx, sessionId);
   log.info('session_compacted', { id: sessionId, covers: group.covers.length, ...(partly.length ? { partly: true } : {}) });
   if (partly.length) {
     const note = `The first ${partly.length} message${partly.length === 1 ? '' : 's'} (${written.parts} of ${written.of} parts) were compacted and kept; compacting again carries on from there.`;

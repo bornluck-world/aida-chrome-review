@@ -295,14 +295,18 @@ export function shownRecord(ctx, sessionId, path) {
   if (typeof path !== 'string' || !path) return null;
   const live = recent.get(sessionId)?.get(path);
   if (live) return live;
-  const messages = ctx.sessions?.get?.(sessionId)?.messages ?? [];
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    for (const run of messages[i]?.tools ?? []) {
-      const found = (run?.shown?.files ?? []).find((f) => f?.path === path);
-      if (found && typeof found.real === 'string') return found;
+  const look = (messages) => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      for (const run of messages[i]?.tools ?? []) {
+        const found = (run?.shown?.files ?? []).find((f) => f?.path === path);
+        if (found && typeof found.real === 'string') return found;
+      }
     }
-  }
-  return null;
+    return null;
+  };
+  // Then the messages moved to the `.jsonl` (D583), for a card in a loaded one.
+  return look(ctx.sessions?.get?.(sessionId)?.messages ?? [])
+    ?? look(ctx.sessions?.allMovedLines?.(sessionId) ?? []);
 }
 
 /**

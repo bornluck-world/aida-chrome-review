@@ -116,8 +116,8 @@ test('counted, compacted and metered without lines written aside', () => {
   assert.match(source('compactChat'), /if \(!provider \|\| forWire\(tail\)\.length === 0 \|\| !session\?\.id\) return false;/);
   assert.match(source('syncChatBar'), /const empty = chatCount\(liveView\(\)\.tail\) === 0;/);
   assert.match(source('maybeAutoCompact'), /chatCount\(liveView\(\)\.tail\) === 0\) return;/);
-  assert.match(panelJs, /row\.messageCount = chatCount\(target\.messages\);/);
-  assert.match(source('askDeleteSession'), /messageCount: chatCount\(messages\)/);
+  assert.match(panelJs, /row\.messageCount = chatCount\(target\.messages\) \+ movedTotals\(target\.compactions\)\.chat;/);
+  assert.match(source('askDeleteSession'), /messageCount: chatCount\(messages\) \+ movedTotals\(compactions\)\.chat/);
 });
 
 test('wired: kept on load and on the turn\'s own record; a ping\'s usage and a scheduled turn\'s compaction left to the agent', () => {

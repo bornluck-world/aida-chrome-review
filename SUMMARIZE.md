@@ -579,6 +579,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D580](#d580) | The live socket asks the agent's `/health` before every handshake, so an agent stopped or restarting no longer fills `chrome://extensions` → Errors with "WebSocket connection … failed: ERR_CONNECTION_REFUSED", one per retry; same backoff and cooldown | 2026-12-06 |
 | [D581](#d581) | Manage → Memory: **Short-term \| Long-term**, Short-term first and open by default (was Long-term first) | 2026-12-06 |
 | [D582](#d582) | The viewer's bottom bar: its label switches **Remote clipboard** (Copy + new **Paste**: onto the remote clipboard, then Ctrl+V in the app) and **Input Sender** (**Send** / Ctrl+Enter writes the text at the app's cursor with `Input.insertText`, no clipboard); the mode is remembered | 2026-12-06 |
+| [D583](#d583) | Past 32 transcript compactions, the messages under all but the newest 16 move from `.aida/sessions/<id>.json` to `.aida/conversation/<id>.jsonl`; every record stays, marked `moved` with its count and spend; the chat says "N messages in jsonl" with Load; a save cannot bring them back; checked at start and after each compaction | 2026-12-06 |
 | [D584](#d584) | A next task waits for the first task's work: the agent tasks its turn queued (and what their answer turns queue) answered, failed or cancelled and their answers taken in; the next row says "waiting for 2 agents". A run the agent's restart cut counts as failed: its next is queued, held for Resume. Stop still ends the chain | 2026-12-06 |
 | [D585](#d585) | Renew moves from beside the conversation's name to **Settings → Cache**, which shows the id the conversation's requests are cached under, as sent (`prompt_cache_key`, `trajectory_id`, the agy conversation, `session_id`, header ids), or "none sent" (Claude: by prefix); Overview's parameters start with `conversation:` and `cache id:` | 2026-12-06 |
 | [D586](#d586) | `docs/web-mirror.md` removed: the planned `/web-mirror` (A's tab mirrored to B as DOM over CDP, B's input replayed on A) was never built, and the Electron viewer (D503, D506) does the job | 2026-12-06 |
@@ -31216,6 +31217,65 @@ Checked:
   text, so it was never written: Paste was checked against an in-memory
   clipboard given to the agent, which it set to the box's text before the
   app's field got Ctrl+V. (D555 showed a Ctrl+V sent this way pastes.)
+
+## D583
+
+**Past 32 compactions, the older ones' messages move to JSONL.** 2026-12-06.
+
+Asked: "chat need to move to jsonl ./aida/conversation/<c-id>.jsonl"; "keep
+only 32 compaction …; check on every aida start / click compact; when click
+compact + over 32 compact, keep latest 16 compaction, but not removing
+compaction portion from session, just move lines to jsonl". The plan,
+[docs/conversation-jsonl.md](docs/conversation-jsonl.md), was written and
+checked first; built on "both plan need to proceed to development".
+
+- **The move** (`sessions/store.js` `moveCompacted`, `sessions/moved.js`):
+  at 33 or more transcript compactions (`k-…` and agy's `kagy-…`; run
+  records not counted), every one but the newest 16 not moved yet has the
+  messages its `covers` names that are still in the `.json` appended to
+  `.aida/conversation/<id>.jsonl`, flushed; only then is the `.json` saved
+  without them. Each record stays, `covers` and `summary` included, and is
+  marked `moved: { to: "jsonl", at, count, chat, spend }`: `count` the lines
+  that moved (less than `covers.length` when a line was removed earlier),
+  `chat` the same without asides, `spend` added up as the totals add it,
+  cost included. Before the first move the `.json` is copied to
+  `sessions/backup-<date>/`. A crash between the two writes leaves the
+  messages in both; the next move skips the ones the file has, by id.
+- **When** (`chat/move-older.js`): at the agent's start, every conversation
+  one at a time, not awaited; and at the end of every compaction
+  (`compactStoredSession`, which every Compact goes through), once the whole
+  compaction is saved. Under the conversation's compaction lock; one
+  compacting is left to its own compaction's check. Every open panel is told
+  (`announce`). A deleted conversation is not checked.
+- **A save can't bring them back**: the store's `update` drops any given
+  line a moved record covers and keeps every `moved` mark, a moved record
+  left out of a save included; the panel's merge after a 409 does the same.
+- **Load** (`GET /sessions/:id/moved/:kid`): the record's messages from the
+  `.jsonl` in order, pictures as links; the picture route, a shown file's
+  record and Manage → Files' "used by" look in the `.jsonl` too.
+- **Totals**: the list's message count adds `moved.chat`; Manage's spend and
+  the Chat tab's spent and cost add `moved.spend`.
+- **Branch** keeps the moved records and names `movedFrom`, and the agent
+  copies the `.jsonl` to the new conversation.
+
+Checked: `conversation-jsonl.test.js` (new, 14): 32 left alone; 33 moves the
+oldest 17 in order, all 33 records kept and 17 marked, what is sent, the
+count and the spend unchanged, the backup once and not read as a
+conversation; a second move below the first; a crash between the writes; run
+records and `kagy-`; a line removed earlier; a deleted conversation; a stale
+save (moved lines dropped, marks kept, a dropped moved record kept, a new
+line still taken; fails with the guard taken out); the lock and the
+announce; a shown file; Load with a picture, 404 unmoved or elsewhere; Branch
+copying the file; Compact making 33 and moving; an upload named only in the
+`.jsonl`. The panel's lifted spend, cost and count tests extended. The full
+suite: only the failures already there before this (`install-mac.sh` ×3,
+Swap) and the Windows temp-folder `EPERM`. In the real panel (throwaway
+agent, headless Chrome, a made-up conversation of 32 compactions): Compact
+made 33, 17 moved and the `.jsonl` held 34 lines; 33 blocks, the first 17
+reading "Compacted 2 messages into a summary · 2 messages in jsonl"; Load
+drew question 1 and answer 1 under it with no actions, Hide put them away; a
+send after brought none back; the list said 70 messages; Branch kept 33
+records (17 moved) and a 34-line copy of the file; a reload showed the same.
 
 ## D584
 

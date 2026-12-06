@@ -640,6 +640,20 @@ you open it again. A compaction in parts is saved after each part, so if the
 agent itself is stopped partway, the finished parts are kept and the next
 Compact carries on ([D489](SUMMARIZE.md#d489)).
 
+**Past 32 compactions, the older messages move out.** A conversation is
+kept in `.aida/sessions/<id>.json`. Once it has more than 32 compactions,
+the messages under all but the newest 16 move to
+`.aida/conversation/<id>.jsonl`, one message a line
+([D583](SUMMARIZE.md#d583)). Nothing the model is sent changes: those
+messages were already summarised, and every summary stays where it was. Each
+moved summary in the chat says **N messages in jsonl** with **Load**, which
+shows them under it (read-only, no Branch); **Hide** puts them away. The
+message count and the tokens and cost spent still include them. It is
+checked when the agent starts and after every compaction; before a
+conversation's first move its `.json` is copied to
+`.aida/sessions/backup-<date>/`. A branch keeps the moved summaries and gets
+a copy of the `.jsonl`.
+
 **The rung is held until you Apply.** Once a conversation has sent a message,
 its messages keep the reasoning effort they started with until you Apply,
 compact or pick another model, because another rung would miss the cache. You

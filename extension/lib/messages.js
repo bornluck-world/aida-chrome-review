@@ -91,6 +91,7 @@ export const MSG = {
   SESSION_GET: 'aida/sessionGet',
   // One picture of a conversation, by its link (D483).
   SESSION_PICTURE: 'aida/sessionPicture',
+  SESSION_MOVED: 'aida/sessionMoved',
   SESSION_RENEW: 'aida/sessionRenew',
   DEBUG_PORTS: 'aida/debugPorts',
   DEBUG_ADD: 'aida/debugPortAdd',

@@ -1888,6 +1888,23 @@ h4.md-h, h5.md-h, h6.md-h { font-size: 12px; color: var(--muted); }
   opacity: 0.8;
 }
 
+/* A moved compaction (D583): "N messages in jsonl", Load, and what it read. */
+.compacted-moved {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 6px;
+  font-size: 11px;
+}
+.compacted-problem { margin-top: 4px; font-size: 11px; }
+.compacted-loaded {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+  color: var(--fg);
+}
+.compacted-loaded .turn { opacity: 0.9; }
+
 .cursor::after {
   content: '▍';
   animation: blink 1.1s steps(2, start) infinite;

@@ -71,7 +71,8 @@ function transcriptsOf(ctx) {
   return ctx.sessions.list().map((s) => ({
     id: s.id,
     title: s.title,
-    text: JSON.stringify(ctx.sessions.get(s.id)?.messages ?? []),
+    // And the messages moved to its `.jsonl` (D583).
+    text: JSON.stringify(ctx.sessions.get(s.id)?.messages ?? []) + JSON.stringify(ctx.sessions.allMovedLines?.(s.id) ?? []),
   }));
 }
 

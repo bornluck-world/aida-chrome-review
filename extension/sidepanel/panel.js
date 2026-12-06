@@ -656,7 +656,34 @@ function spendOf(spend) {
  * rather than a zero - which would be a measurement, and nobody took it.
  */
 function conversationSpend(list = messages) {
-  return list.reduce((total, m) => total + spendOf(m.spend), 0);
+  // And what moved to the `.jsonl` (D583): the total only goes up.
+  const moved = list === messages ? movedTotals(compactions).spend : null;
+  return list.reduce((total, m) => total + spendOf(m.spend), 0) + (moved?.total ?? 0);
+}
+
+/**
+ * What a conversation's moved records add to its totals (D583): the chat
+ * lines and the spend counted when their messages moved to the `.jsonl`.
+ */
+function movedTotals(groups) {
+  let chat = 0;
+  let total = 0;
+  let usd = 0;
+  let priced = false;
+  let approx = false;
+  for (const g of Array.isArray(groups) ? groups : []) {
+    const m = g?.moved;
+    if (!m) continue;
+    if (Number.isFinite(m.chat)) chat += m.chat;
+    if (Number.isFinite(m.spend?.total)) total += m.spend.total;
+    const cost = m.spend?.cost;
+    if (cost && Number.isFinite(cost.usd)) {
+      usd += cost.usd;
+      priced = true;
+      approx ||= cost.approx === true;
+    }
+  }
+  return { chat, spend: { total, ...(priced ? { cost: { usd, ...(approx ? { approx: true } : {}) } } : {}) } };
 }
 
 /**
@@ -677,9 +704,10 @@ function spentTail() {
  * over every turn it has had; null when none was priced. About, when any was.
  */
 function conversationCost(list = messages) {
-  let usd = 0;
-  let priced = false;
-  let approx = false;
+  const moved = list === messages ? movedTotals(compactions).spend.cost : null;
+  let usd = moved?.usd ?? 0;
+  let priced = Boolean(moved);
+  let approx = moved?.approx === true;
   for (const m of list) {
     const cost = m?.spend?.cost;
     if (!cost || !Number.isFinite(cost.usd)) continue;
@@ -1927,9 +1955,12 @@ async function branchFrom(id) {
   // runs rather than off the record, which is the only direction the link is
   // written in — and the reason a branch cannot leave one dangling.
   const pointedAt = new Set(upto.flatMap((m) => (m.tools ?? []).map((run) => run.compactId).filter(Boolean)));
+  // A moved record (D583) comes along too: its messages are all older than
+  // any line still here, and the branch gets a copy of the `.jsonl`.
   const groups = compactions.filter((g) => (g.kind === 'run'
     ? pointedAt.has(g.id)
-    : g.covers.every((c) => carried.has(c))));
+    : g.moved || g.covers.every((c) => carried.has(c))));
+  const movedAlong = groups.some((g) => g.moved);
 
   const created = await send(MSG.SESSION_NEW, {});
   if (!created.ok) {
@@ -1943,6 +1974,7 @@ async function branchFrom(id) {
     messages: upto,
     // Its pictures are links to this conversation's (D483): filled from here.
     ...(session?.id ? { picturesFrom: session.id } : {}),
+    ...(movedAlong && session?.id ? { movedFrom: session.id } : {}),
     ...(groups.length ? { compactions: groups } : {}),
     ...(conversationSummary ? { shortMemory: conversationSummary } : {}),
     // Named after where it came from, so the picker does not fill with
@@ -10254,6 +10286,9 @@ function compactedBlock(group) {
   const head = document.createElement('summary');
   const many = `${group.covers.length} message${group.covers.length === 1 ? '' : 's'}`;
   head.textContent = `Compacted ${many} into a summary`;
+  // Its messages moved to the `.jsonl` (D583): said, and Load reads them back.
+  const moved = group.moved ? movedRow(group) : null;
+  if (moved) head.textContent += ` \u00b7 ${moved.many} in jsonl`;
 
   const body = document.createElement('div');
   body.className = 'compacted-body';
@@ -10278,8 +10313,75 @@ function compactedBlock(group) {
 
   details.append(head, body, run.box);
   if (by.textContent) details.append(by);
+  if (moved) details.append(moved.row);
   details.parts = run;
   return details;
+}
+
+/**
+ * A moved compaction's row (D583): "N messages in jsonl" and Load, which
+ * reads them from the agent and draws them under it, read-only: no Branch,
+ * and not kept loaded — Hide, or the next redraw, puts them away.
+ */
+function movedRow(group) {
+  const count = Number.isFinite(group.moved?.count) ? group.moved.count : 0;
+  const many = `${count.toLocaleString()} message${count === 1 ? '' : 's'}`;
+  const row = document.createElement('div');
+  row.className = 'compacted-moved';
+  const say = document.createElement('span');
+  say.textContent = `${many} in jsonl`;
+  const load = document.createElement('button');
+  load.type = 'button';
+  load.className = 'linky compacted-load';
+  load.textContent = 'Load';
+  load.title = 'Read them from .aida/conversation/<id>.jsonl and show them here';
+  const shown = document.createElement('div');
+  shown.className = 'compacted-loaded';
+  shown.hidden = true;
+  const problem = document.createElement('div');
+  problem.className = 'compacted-problem';
+  problem.hidden = true;
+  const from = session?.id ?? null;
+  load.addEventListener('click', async () => {
+    if (!shown.hidden) {
+      shown.hidden = true;
+      shown.replaceChildren();
+      load.textContent = 'Load';
+      return;
+    }
+    if (!from) return;
+    load.disabled = true;
+    load.textContent = 'Loading\u2026';
+    problem.hidden = true;
+    const res = await send(MSG.SESSION_MOVED, { id: from, kid: group.id });
+    load.disabled = false;
+    if (!res.ok) {
+      load.textContent = 'Load';
+      showError(problem, `Could not load them: ${explainReply(res)}`);
+      problem.hidden = false;
+      return;
+    }
+    const lines = Array.isArray(res.data?.messages) ? res.data.messages : [];
+    shown.replaceChildren(...lines.map(movedTurn));
+    if (!lines.length) shown.textContent = 'None of them is in the file.';
+    shown.hidden = false;
+    load.textContent = 'Hide';
+    renderRails();
+  });
+  row.append(say, load);
+  const box = document.createElement('div');
+  box.append(row, problem, shown);
+  return { row: box, many };
+}
+
+/** One moved message, drawn read-only (D583): who, when and what was said, no actions. */
+function movedTurn(m) {
+  const t = turn(m.role === 'user' ? 'user' : 'assistant', m.content ?? '', m.model ?? '', null, m.at ?? null);
+  stampWho(t, m);
+  t.wrap.querySelector(':scope > .turn-actions')?.remove();
+  t.wrap.classList.add('turn-moved');
+  if (m.aside) t.wrap.classList.add('turn-aside');
+  return t.wrap;
 }
 
 /**
@@ -10996,7 +11098,7 @@ function askDeleteSession(target = null) {
   } else if (!session || sessionList.length <= 1 || turnInFlight) {
     return;
   }
-  const item = target ?? { id: session.id, title: session.title, messageCount: chatCount(messages) };
+  const item = target ?? { id: session.id, title: session.title, messageCount: chatCount(messages) + movedTotals(compactions).chat };
   deleteTarget = item.id;
   const modal = el('sessionDeleteConfirm');
   if (!modal) return void confirmDeleteSession();
@@ -11145,7 +11247,7 @@ async function flushTranscript(target) {
   const row = sessionList.find((s) => s.id === target.session.id);
   if (row) {
     row.title = res.data?.title ?? row.title;
-    row.messageCount = chatCount(target.messages);
+    row.messageCount = chatCount(target.messages) + movedTotals(target.compactions).chat;
   }
   renderSessionPicker();
   return true;
@@ -11272,9 +11374,17 @@ async function mergeFromAgent(target) {
   // What is on screen now, so the redraw below changes only what differs.
   const shown = [...target.messages];
   const shownGroups = [...target.compactions];
-  const lines = mergeById(res.data?.messages ?? [], target.messages);
+  /*
+   * What moved to the `.jsonl` (D583) stays there: a line a moved record
+   * covers is not put back, and the agent's `moved` mark is taken over this
+   * panel's copy of the record.
+   */
+  const theirGroups = Array.isArray(res.data?.compactions) ? res.data.compactions : [];
+  const marks = new Map(theirGroups.filter((g) => g?.moved).map((g) => [g.id, g.moved]));
+  const gone = new Set(theirGroups.filter((g) => g?.moved).flatMap((g) => g.covers ?? []));
+  const lines = mergeById(res.data?.messages ?? [], target.messages.filter((m) => !gone.has(m?.id)));
   target.messages.splice(0, target.messages.length, ...lines);
-  const groups = mergeById(res.data?.compactions ?? [], target.compactions);
+  const groups = mergeById(theirGroups, target.compactions).map((g) => (marks.has(g?.id) ? { ...g, moved: marks.get(g.id) } : g));
   target.compactions.splice(0, target.compactions.length, ...groups);
   noteStamp(id, res.data?.at);
   if (id === session?.id && target.messages === messages) {

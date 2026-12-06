@@ -796,6 +796,11 @@ export async function sessionPicture(id, ref) {
   return request(`/sessions/${encodeURIComponent(id)}/pictures/${encodeURIComponent(ref)}`);
 }
 
+/** A moved compaction's messages (D583), read from the conversation's `.jsonl`: `{ id, messages }`. */
+export async function sessionMoved(id, kid) {
+  return request(`/sessions/${encodeURIComponent(id)}/moved/${encodeURIComponent(kid)}`);
+}
+
 /** Renew (D500): a new trajectory id or cache key for this conversation, by its provider's type. */
 export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });
