@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### An OpenAI or a Google key's chat sends its pictures — D597, 2026-12-07
+
+[D597](SUMMARIZE.md#d597): a picture attached on an OpenAI or a Google key's
+model is no longer dropped with *cannot read images*; checked live on both.
+
 ### Settings → Compact's Effort — D596, 2026-12-07
 
 [D596](SUMMARIZE.md#d596): an Effort beside the Compact model. Default is this

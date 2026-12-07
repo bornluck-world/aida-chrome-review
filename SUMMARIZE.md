@@ -593,6 +593,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D594](#d594) | The model's `update_task` saves a time that has passed instead of refusing it, as the Scheduler tab does: the rest of the change is kept, and the answer says the task will not run at that time (a later time, or Send now). The task list the model reads marks such a task *(passed: runs only with a later time, or Send now)* | 2026-12-07 |
 | [D595](#d595) | A scheduled command runs in the background, with no window, unless its task's **Show window** is ticked (a box at the right of its timing, Command tasks only, off by default — tasks saved before it run in the background too). Ticked, it opens in a window as before (PowerShell on Windows, Terminal on macOS). In the background its output and exit code still come into the conversation, a task after it still waits for it, it has no time limit, and Stop on its card ends it; the PowerShell window setting for the model's commands does not open one | 2026-12-07 |
 | [D596](#d596) | Settings → Compact has an Effort, to the right of its model: the rung the summary is written at. Default is this chat's own effort while the Compact model is on Default, and the chosen model's lowest once one is chosen (each named, e.g. *Default — lowest (low)*); any rung the writing model offers can be picked, and one it does not offer falls back to Default. A model with no rungs shows *none*, greyed out. Another Compact model starts it over. Before, every summary was written at the lowest rung | 2026-12-07 |
+| [D597](#d597) | A picture attached in a chat on an OpenAI or a Google key's model is sent: the panel had dropped it with *cannot read images*, because it took only a subscription's models as seeing, or a model that said `images: true`, which only OpenRouter's list says. Those two keys' models now see unless one says `images: false`, as the agent's `canSee` already had them. Checked live: gpt-5.4-mini and gemini-3.8-flash read the words in an attached picture | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31884,3 +31885,38 @@ its own list, a picked rung, a rung not offered; `compactEffortFor` case by
 case), `chat-settings-ui.test.js` (the place, both Defaults, the rungs, the
 greyed none, *not offered*, the save, the reset, the notes). 17 mutants, all
 caught.
+
+## D597
+
+**An OpenAI or a Google key's chat sends its attached pictures.** 2026-12-07.
+
+Found by the checklist's headless run: attaching a picture in a chat on
+gemini-3.8-flash (a Google key) said *gemini-3.8-flash cannot read images —
+it will not be sent*, and the message went without it. Asked: "fix with plan
+and check live"; the plan shown first.
+
+`modelTakesImages` (panel) took a subscription's models as seeing unless one
+said `images: false`, and any other model only if it said `images: true`. A
+key's model list says neither, except OpenRouter's, which reads it from its
+catalogue (D416). So on an OpenAI or a Google key the panel stripped the
+picture from the message (`composeUserContent`), warned under it, and greyed
+out Attach image and the screenshots. The agent's `canSee` (show.js) already
+has `codex-key` and `gemini-key` seeing, and both adapters send a picture
+(`input_image`, `inlineData`).
+
+Now `SEEING_KEY_TYPES` (`codex-key`, `gemini-key`) default to seeing as a
+subscription does; a model that says `images: false` still does not.
+OpenRouter, endpoints and local models are as they were. An old text-only
+OpenAI model, if ticked, is now sent a picture and OpenAI says it cannot take
+one, as `see` and `ready_images` already assumed.
+
+Checked: `key-pictures.test.js` (new: both keys see, `images: false` wins,
+the rest unchanged, a key chat's message carries the picture before its
+words, the panel's seeing keys are the agent's), `chat-ui.test.js`; 4
+mutants caught; every panel-reading test file. Live, on a test agent with its
+shell off: a picture with words on it, attached on gpt-5.4-mini (an OpenAI
+key) and gemini-3.8-flash (a Google key): no warning, the picture in the
+message, and each answered *BAKERY 7AM-3PM*.
+
+Found on the way: gpt-5.4-mini at its default effort, `max`, answers
+nothing and no error is shown; at `low` it answers. In CHECKLIST.md.

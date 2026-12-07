@@ -5914,6 +5914,9 @@ function displayModelName(providerName, model = selectedModel) {
  *
  * Measured, from OpenRouter's own `input_modalities`, not from a model card.
  */
+/** The API keys whose models read pictures, as the agent's `SEEING_TYPES` (show.js) has them (D597). */
+const SEEING_KEY_TYPES = new Set(['codex-key', 'gemini-key']);
+
 function modelTakesImages(providerName = selectedProvider ?? defaultProvider, model = selectedModel) {
   const item = providerCache.find((p) => p.name === providerName);
   if (!item || item.type === 'local') return false;
@@ -5921,8 +5924,10 @@ function modelTakesImages(providerName = selectedProvider ?? defaultProvider, mo
   const entry = item.models?.find((m) => (m.id ?? m) === chosen);
   // Subscriptions default to seeing: their models are stored as bare names
   // with no catalogue entry to say so, and every one the three adapters serve
-  // takes images. A model entry that says `images: false` still wins.
-  if (SUB_TYPES.has(item.type)) return entry?.images !== false;
+  // takes images. An OpenAI or a Google key's models too (D597), as the
+  // agent's `canSee` has them: their list says nothing either way, and both
+  // adapters send a picture. A model entry that says `images: false` still wins.
+  if (SUB_TYPES.has(item.type) || SEEING_KEY_TYPES.has(item.type)) return entry?.images !== false;
   return entry?.images === true;
 }
 

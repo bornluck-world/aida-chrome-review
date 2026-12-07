@@ -34,7 +34,7 @@ Difficulty, on each point:
 
 ## fix(keys)
 
-- **easy** · A picture attached in a chat on an OpenAI or Google key model is dropped: the panel says *cannot read images — it will not be sent*. `modelTakesImages` defaults to seeing only for subscriptions and wants `images: true` on a key's model, which only OpenRouter's set; the agent's `canSee` counts `codex-key` and `gemini-key` as seeing. Found 2026-12-07 — D379, D380, D418
+- **easy** · gpt-5.4-mini on an OpenAI key at its default effort, `max`, answers nothing, and no error is shown (the turn ends at once, 0 characters, no stop reason); at `low` it answers. Find what the platform says to `max` on this model, show it as an error, and offer only the rungs the model takes. Found 2026-12-07 — D379, D597
 
 ## test(net-proxy)
 

@@ -858,7 +858,8 @@ test('an image is offered only to a model that can read one', () => {
   assert.match(body, /\.images === true/);
   // A subscription model is a bare name with no catalogue entry, and every one
   // the adapters serve reads images — so it sees unless a model says it cannot.
-  assert.match(body, /SUB_TYPES\.has\(item\.type\)\) return entry\?\.images !== false/);
+  // An OpenAI or a Google key's models likewise (D597, key-pictures.test.js).
+  assert.match(body, /SUB_TYPES\.has\(item\.type\) \|\| SEEING_KEY_TYPES\.has\(item\.type\)\) return entry\?\.images !== false/);
   // And it is said where the attachment is, not at send time — you should find
   // out while you are still choosing a model.
   assert.match(panelJs, /function strandedImages\(\)/);
