@@ -28,21 +28,24 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
-## test(sessions)
+## fix(chat)
 
-- **easy** · When one of your conversations passes 32 compactions (the most is 17 now): its oldest summaries say "N messages in jsonl", Load shows them, `.aida/conversation/<id>.jsonl` and one `.aida/sessions/backup-<date>/` copy exist, and its message count did not drop — D583
-- **easy** · Start a new chat with a picture attached and a few words: once the reply is in, the chat is named from the words (not "New session"); then edit or delete a line in it, and it saves — D590
+- **easy** · Stop pressed while `pack_files` packs: the partial file is removed and the record says *Stopped… nothing was kept*, but the live card keeps reading "1 command · running: pack_files" until the conversation is reopened (then "1 command · 1 failed"). Found 2026-12-07 — D390
+
+## fix(keys)
+
+- **easy** · A picture attached in a chat on an OpenAI or Google key model is dropped: the panel says *cannot read images — it will not be sent*. `modelTakesImages` defaults to seeing only for subscriptions and wants `images: true` on a key's model, which only OpenRouter's set; the agent's `canSee` counts `codex-key` and `gemini-key` as seeing. Found 2026-12-07 — D379, D380, D418
 
 ## test(net-proxy)
 
 - **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588
 - **easy** · From another PC on your network, set its browser's proxy to the address the page shows (HTTP, then SOCKS5, port 8788) and open `www.google.com`: it loads both ways, and Recent lists that PC with `www.google.com:443` — D588
-- **easy** · Outgoing to a real proxy (the other PC's, or any you have): Check says it went through; then, with your OK for a few live turns, one Chat turn on a subscription and one agy turn go through it (the proxy's own log, or Incoming's Recent if it is another AIDA) — D588
+- **easy** · Outgoing, live turns: with your OK for a few, one Chat turn on a subscription and one agy turn through a proxy (the proxy's own log, or Incoming's Recent if it is another AIDA). Check through a proxy passed (2026-12-07, a loopback CONNECT proxy: 204, and a reason when none answers) — D588
 - **easy** · On a Mac, if there is one: the Firewall line, Allow node, and Outgoing to a proxy on the LAN with Local Network on and off (off: Check says the Local Network permission) — D588
 
 ## feat(subagents)
 
-- **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside; then the Agents tab at 32 rows ("32 of 32", Add off) and the turn's prompt size with that many — D414
+- **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside. The Agents tab at 32 rows passed (2026-12-07: "32 of 32", Add off; 32 agents add about 6,200 characters to a request) — D414
 - **medium** · Attach mode on the model's own judgement. Since D350, `add_agent` creates a new conversation by default and attaches an existing one only when the user asks for it. For the model to pick a fitting existing conversation itself, it needs: a hint from what the conversation holds (its summary, `shortMemory`) instead of the first line of the default instruction, which most conversations share; a way to reach conversations past the 30 most recent (`AGENT_CHOICES`); and then the description changed to offer attach when one fits — D350
 - **hard** · Fork mode: run a call on a copy of the child, so its history is left alone and a busy child can still be asked — D265
 - **hard** · `ask_agent` for an MCP peer, outside → AIDA: Claude Code or Codex, connected to AIDA's `/mcp` server, gets a tool to ask one of AIDA's conversations and get its answer back. Today a peer gets only shell and browser tools (`agent/src/mcp/server.js`), set per peer in `config.mcp.peers`, so it needs its own per-peer switch, and a say in which conversations a peer may ask — D265
@@ -61,9 +64,7 @@ Difficulty, on each point:
 
 - **easy** · If `count` goes past 4 (`IMAGE_COUNT_MAX`): ask a Google key one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`, which every picture model tried refuses), say so in Settings → Image's Pictures row, and measure the key's per-minute limit with 8 at once — D438
 - **easy** · Try `count` on the Google key's other picture models (`gemini-2.5-flash-image`, `gemini-3.1-flash-lite-image`, the previews): whether any takes `candidateCount` — D438
-- **easy** · Try D433 live after an agent restart: a 60 MB picture in Manage → Image (tile, preview, ⧉) and a 60 MB video shown by show_files (behind its eye, then plays). Left from the headless run (B): it needs made-up shown-file cards and pictures set up first — D433
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
-- **easy** · After an agent restart, ↓ on a picture sent to a model (Uploaded or Working folder) in Manage → Image saves it under its own name. Left from the headless run (B): it needs made-up shown-file cards and pictures set up first — D432
 - **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
 - **easy** · Try ready_images live on the backends D430 did not: an Anthropic key, an OpenAI key, a Google key, OpenRouter and Antigravity IDE; and on Codex and Antigravity CLI, many pictures at once and one near their size (neither documents its limits) — D429, D430
@@ -86,13 +87,7 @@ Difficulty, on each point:
 - **easy** · Minimize Antigravity, then press **○ Inactive** in the viewer: the window comes back on the PC and the button reads **● Active**. With two Antigravity windows minimized, the one restored is the tab's — D509
 - **easy** · In the viewer on Antigravity: the boxes read 1280 × 720 and nothing changes until **Apply**; type 1600 × 900 and Apply, the page is laid out at that size; **⟲ Default** gives it its own size back. Minimize Antigravity: within 3 s the button reads **○ Inactive** with a card over the page; press it and the window comes back (if it does not, note whether the agent's note appears) — D508
 - **easy** · In the viewer on Antigravity with two windows open, click the other window's tab: besides the viewer switching, that window comes to the front on the PC (or flashes in the taskbar if another program is in front) — D507
-- **easy** · After a restart and reload, open the conversation whose "Ready for the model" cards said moved or deleted and press Refresh or Show preview on them: each picture shows. Copy path gives its full path — D498
-- **easy** · After a reload, press a shown file's Copy path twice quickly: it says Copied, then goes back to Copy path about a second later. Left from the headless run (B): it needs made-up shown-file cards and pictures set up first — D497
-- **easy** · After a restart, with the hosted shell mode on auto (or an allowlist entry for `echo`), ask the model in a conversation with "Let the model manage tasks" on to schedule `echo hi` as a command in two minutes: its row should read **Switched on by the model** and the command should run in a window at that time. With the mode on approve, the same ask should save it off, and the model should say only you can turn it on — D479
-- **easy** · In a long conversation, switch to a model whose window it is well past 70% of (a 128k model) and press Send: the line under the model reads "Compacting to fit <model>'s 128,000-token window — part 2 of N". Press Stop there: the message stays in the queue as `held · too big for <model>`, the card says why, a note in the chat says what was kept, and nothing is sent. Then press Compact and let it finish: the message goes — D591
-- **easy** · In a conversation on one model, choose another under Settings → Compact (one with a bigger window) and press Compact: the summary card names the chosen model as the writer. Then press Renew once: it reads "Renew — press again" and the id under Cache stays; press again within 4 seconds and the id changes — D592
-- **easy** · In a conversation with a task, ask the model to move it to a minute ago: the tool line reads *Changed task · … (passed: runs only with a later time, or Send now)*, not *Not changed*, the task keeps the new time in the Scheduler tab, and it does not run — D594
-- **easy** · In a conversation on a Gemini key model, open Settings: Cache reads *none sent — Google caches by prefix (implicit)*. On Models → Keys → Gemini, hover a Flash model's price: the storage line reads *Explicit cache storage … (AIDA uses implicit caching, which has no storage fee)* — D593
+- **easy** · After a restart, with the hosted shell mode on auto (or an allowlist entry for `echo`), ask the model in a conversation with "Let the model manage tasks" on to schedule `echo hi` as a command in two minutes: its row should read **Switched on by the model** and the command should run at that time, in the background (D595: a window only with Show window ticked), its output in the chat. With the mode on approve, the same ask should save it off, and the model should say only you can turn it on — D479
 - **watch** · In a conversation past half its window (the context line over 50%) that runs commands, Overview's **last reply · cache** for the next message should still read most of the prompt back until the compaction at 70% — D466
 - **easy** · After a restart and reload, send an ordinary message: Overview should show no `Local time now` anywhere. Then ask "remind me in two hours to stretch": the reply should call `current_time` before `schedule_task`, and the task's time should be two hours from now — D465
 - **easy** · After a restart and reload, on the Claude subscription, ask for something that runs a command, then ask a follow-up within five minutes: Overview's **last reply · cache** for the follow-up should read nearly all of its prompt back (only the answer and the new question written), and Overview should show the earlier turn as `[tool_use …]` and `[tool_result]` lines — D463
@@ -101,10 +96,9 @@ Difficulty, on each point:
 - **easy** · After a restart, in a conversation with commands in it, ask for something that needs a listing then a change; the reply should run the listing rather than write one, and Overview should show `[record]` lines on the user side, none inside a reply. If a model still writes a `[ran]` block, its round's calls should not run and the reply should say "Made-up command results" — D456
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
-- **easy** · Try `pack_files` live: a large folder (several GB, past 4 GB for ZIP64) opened in Finder/Archive Utility and Windows Explorer, a Download from the web panel on another computer, and Stop mid-pack. Tested with Python's `zipfile` and `unzip`, and ZIP64 forced on small files only — D390
+- **easy** · Open a `pack_files` zip past 4 GB in Finder/Archive Utility and in Windows Explorer, and Download one from the web panel on another computer. Passed 2026-12-07: a 4.5 GB folder made a ZIP64 zip that `unzip -t` and Python's `zipfile` read clean, and Stop mid-pack kept nothing — D390
 - **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
-- **easy** · Try `show_files` live: a picture, a long log, a PDF, an mp4, and a 50 MB video (Download only today); from the web panel on another computer; then move one and reopen the conversation — D392
-- **easy** · Look at the covered card in the panel (light and dark, narrowest width): the 👁 cover, its balloon, and Refresh on an unloaded card; reload a conversation with several shown files and press one. Left from the headless run (B): it needs made-up shown-file cards and pictures set up first — D393
+- **easy** · `show_files` from the web panel on another computer: a picture, a log and a video shown and downloaded there. On this machine it passed 2026-12-07 (picture, log, PDF, mp4, 60 MB video, a moved file) — D392
 
 ## feat(keys)
 
