@@ -107,6 +107,11 @@ function invalidPatch(body) {
   if (body.compactModel !== undefined && body.compactModel !== null && !isModelRef(body.compactModel)) {
     return 'compactModel must be null or { provider, model }';
   }
+  // Its rung (D596): a rung's name, or null for Default.
+  if (body.compactEffort !== undefined && body.compactEffort !== null
+    && (typeof body.compactEffort !== 'string' || !/^[a-z]{1,16}$/.test(body.compactEffort))) {
+    return 'compactEffort must be null or a rung, such as "low" or "high"';
+  }
   if (body.useLongMemory !== undefined && typeof body.useLongMemory !== 'boolean') {
     return 'useLongMemory must be a boolean';
   }

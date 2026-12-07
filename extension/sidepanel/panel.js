@@ -17466,6 +17466,8 @@ async function chooseChatMedia(field, value) {
     return;
   }
   session = { ...session, ...res.data, [field]: next };
+  // Another Compact model starts its Effort over, as the agent does (D596).
+  if (field === 'compactModel') session.compactEffort = null;
   await loadChatMedia();
   if (overviewOpen()) refreshSentBody();
 }
@@ -17474,6 +17476,29 @@ el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageMod
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
 el('settingsCompact')?.addEventListener('change', (e) => chooseChatMedia('compactModel', e.target.value));
+el('settingsCompactEffort')?.addEventListener('change', (e) => chooseCompactEffort(e.target.value));
+
+/** Save Settings → Compact's Effort (D596): a rung, or '' for Default. */
+async function chooseCompactEffort(value) {
+  if (!session) return;
+  const next = value || null;
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, compactEffort: next });
+  if (!res.ok) {
+    showError(el('settingsCompactNote'), `Could not save: ${explainReply(res)}`);
+    return;
+  }
+  session = { ...session, ...res.data, compactEffort: next };
+  renderCompactSetting();
+}
+
+/** The order rungs climb in, as the agent's `EFFORT_ORDER`. */
+const COMPACT_EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The least a model offers, as the agent's `lowestEffort` picks it. */
+function lowestRung(efforts) {
+  if (!Array.isArray(efforts) || efforts.length === 0) return null;
+  return COMPACT_EFFORT_ORDER.find((rung) => efforts.includes(rung)) ?? efforts[0];
+}
 
 /** A model's window as the Chat picker's catalogue states it, or null. */
 function choiceWindow(provider, model) {
@@ -17511,17 +17536,55 @@ function renderCompactSetting() {
   if (!isOffered) options.push(option(value, `${chosen.model} · no longer offered`));
   select.replaceChildren(...options);
   select.value = value;
-  el('settingsCompactNote').textContent = compactSettingWords(chosen, { own, ownLabel, isOffered });
+  const effort = renderCompactEffort({ chosen: chosen && isOffered ? chosen : null, own });
+  el('settingsCompactNote').textContent = compactSettingWords(chosen, { own, ownLabel, isOffered, effort });
+}
+
+/**
+ * Settings → Compact's Effort (D596): the rungs of the model that writes the
+ * summary, Default first. Default is this chat's own effort while the Compact
+ * model is on Default, and the chosen model's lowest once one is chosen. A
+ * model with no rungs shows `none`, greyed out. Returns the words for the
+ * rung it is written at, or '' when there are none.
+ */
+function renderCompactEffort({ chosen, own }) {
+  const select = el('settingsCompactEffort');
+  const writer = chosen ?? (own ? { provider: selectedProvider, model: selectedModel } : null);
+  const offered = writer
+    ? effortOptionsFor(providerCache ?? [], writer.provider, writer.model)
+    : { efforts: ['none'], effort: 'none', disabled: true };
+  const picked = typeof session?.compactEffort === 'string' && session.compactEffort ? session.compactEffort : null;
+  if (!select) return '';
+  if (offered.disabled) {
+    select.replaceChildren(new Option('none', ''));
+    select.value = '';
+    select.disabled = true;
+    return '';
+  }
+  // This chat's own rung: the one it chose on this model, else the model's.
+  const chats = session?.effort && session.provider === selectedProvider && session.model === selectedModel ? session.effort : offered.effort;
+  const fallback = chosen ? lowestRung(offered.efforts) : chats;
+  const options = [new Option(chosen ? `Default — lowest (${fallback})` : `Default — this chat's effort (${fallback})`, '')];
+  if (picked && !offered.efforts.includes(picked)) options.push(new Option(`${picked} (not offered)`, picked));
+  for (const rung of offered.efforts) options.push(new Option(rung, rung));
+  select.replaceChildren(...options);
+  select.value = picked ?? '';
+  select.disabled = false;
+  if (picked && offered.efforts.includes(picked)) return `at ${picked} effort`;
+  return chosen ? `at its lowest effort (${fallback})` : `at this chat's effort (${fallback})`;
 }
 
 /** What Settings → Compact means with this choice (D592). */
-function compactSettingWords(chosen, { own, ownLabel, isOffered }) {
+function compactSettingWords(chosen, { own, ownLabel, isOffered, effort = '' }) {
+  // How hard it thinks (D596): '' for a model with no rungs.
+  const at = effort ? ` ${effort}` : '';
   if (!chosen) {
-    return `The summary is written by ${ownLabel ? `this chat's own model, ${ownLabel},` : "this chat's own model"} at its lowest effort. Choose another to write it instead.`;
+    const who = ownLabel ? `this chat's own model, ${ownLabel}${at ? ',' : ''}` : "this chat's own model";
+    return `The summary is written by ${who}${at}. Choose another model or effort to write it instead.`;
   }
   if (!isOffered) return "No longer offered in the Chat picker, so it is not used: this chat's own model writes the summary.";
-  if (mediaKey(chosen) === own) return "The same as this chat's model.";
-  const said = `Every compaction of this chat is written by ${chosen.model} at its lowest effort: Compact, the one at 70%, and compacting to fit a smaller model.`;
+  if (mediaKey(chosen) === own) return `The same as this chat's model${at ? `, written${at}` : ''}.`;
+  const said = `Every compaction of this chat is written by ${chosen.model}${at}: Compact, the one at 70%, and compacting to fit a smaller model.`;
   const mine = choiceWindow(chosen.provider, chosen.model);
   const theirs = own ? choiceWindow(selectedProvider, selectedModel) : null;
   if (!mine) return said;

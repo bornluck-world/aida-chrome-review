@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings → Compact's Effort — D596, 2026-12-07
+
+[D596](SUMMARIZE.md#d596): an Effort beside the Compact model. Default is this
+chat's own effort on the Default model, and the chosen model's lowest once one
+is chosen; any rung it offers can be picked.
+
 ### A scheduled command runs in the background unless Show window is ticked — D595, 2026-12-07
 
 [D595](SUMMARIZE.md#d595): a Command task opens no PowerShell (or Terminal)

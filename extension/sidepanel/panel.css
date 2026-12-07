@@ -345,6 +345,11 @@ body.panel { min-width: 360px; }
 
 /* Settings → Cache (D585): each id as sent, then Renew (D500, was beside the name). */
 .settings-cache-row { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+/* Compact's model and, to its right, its Effort (D596). */
+.settings-compact-row { display: flex; gap: 6px; align-items: center; }
+.settings-compact-row .settings-select { flex: 1 1 auto; width: auto; min-width: 0; }
+.settings-compact-effort-label { flex: none; font-size: 11px; color: var(--muted); }
+.settings-compact-effort { flex: none; max-width: 45%; font-family: var(--mono); font-size: 11px; }
 .settings-cache-ids { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .settings-cache-id { display: flex; gap: 6px; font-family: var(--mono); font-size: 11px; min-width: 0; }
 .settings-cache-label { flex: 0 0 auto; color: var(--muted); }

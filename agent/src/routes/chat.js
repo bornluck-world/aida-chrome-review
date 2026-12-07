@@ -861,7 +861,7 @@ function outputCeilingFor(provider, model) {
     ?? 8_192;
 }
 
-async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, workdir = null, conversationIds = null, progress = null }) {
+async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, effort = undefined, workdir = null, conversationIds = null, progress = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
@@ -912,8 +912,12 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
        * facts are all in the text and the task is to compress them, not to work
        * anything out. An override, so the model's own setting is untouched for
        * the next real turn.
+       *
+       * Unless a compaction names one (D596): a rung, or null for the model's
+       * own standing one. The lowest is the writing model's own, not the one
+       * the provider was last pointed at.
        */
-      effort: lowestEffort(provider.options?.efforts),
+      effort: effort === undefined ? lowestEffort(effortsOf(provider, asked)) : (effort ?? undefined),
       maxTokens,
     })) {
       // Shown in the chat as it comes (D563): the reasoning, and the summary
@@ -1077,6 +1081,32 @@ export function fallbackFor(ctx, session, provider, model) {
  * that is gone, or a model it no longer offers. Then the writer is what it
  * was: the model asked for, or the conversation's own.
  */
+/** The rungs a provider offers on one of its models: its own list, else the provider's. */
+function effortsOf(provider, model) {
+  const options = provider?.options;
+  return options?.byModel?.[model]?.efforts ?? options?.efforts ?? null;
+}
+
+/**
+ * The rung a compaction of this conversation is written at (D596), as
+ * `askForSummary` takes it: a rung, null for the model's own standing one, or
+ * undefined for the least it offers.
+ *
+ * Settings → Compact's Effort, when the writing model offers it. Default, or a
+ * rung it does not offer: with a Compact model chosen, its lowest; on Default,
+ * this chat's own effort, as a turn sends it — the one it chose, on its own
+ * provider, else the model's standing one.
+ */
+export function compactEffortFor(session, provider, model, { chosen = false } = {}) {
+  const offered = effortsOf(provider, model);
+  const picked = session?.compactEffort;
+  if (typeof picked === 'string' && Array.isArray(offered) && offered.includes(picked)) return picked;
+  if (chosen) return undefined;
+  const own = session?.provider === provider?.name && typeof session?.effort === 'string' && session.effort ? session.effort : null;
+  if (own && own !== 'none' && (!Array.isArray(offered) || offered.includes(own))) return own;
+  return null;
+}
+
 export function compactModelFor(ctx, session) {
   const chosen = session?.compactModel;
   if (!isModelRef(chosen)) return null;
@@ -2128,6 +2158,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   // names the model that wrote the summary, not whatever the shared provider
   // points at now.
   const model = namedModel(body, provider) ?? null;
+  // The rung (D596): a rung, or null for the model's own; unsent, its lowest.
+  const effort = typeof body.effort === 'string' && body.effort ? body.effort : (body.effort === null ? null : undefined);
   /*
    * What it is doing, for the chat (D563): every device on this conversation
    * is sent a snapshot at most four times a second, and the registry keeps
@@ -2235,6 +2267,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         advice: 'Compact a shorter conversation, or switch to a faster model for this.',
         signal: control.signal,
         model,
+        // Settings → Compact's Effort, when a stored conversation's (D596).
+        ...(effort !== undefined ? { effort } : {}),
         maxTokens,
         workdir: provider.type === 'agy' && sessionId ? sessionWorkdir(ctx.config, sessionId) : null,
         conversationIds: sessionId ? conversationIdsOf(ctx.sessions?.get?.(sessionId)) : null,
@@ -2395,6 +2429,10 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   if (!writer) return refuse(409, 'no_model', 'It has no model to write the summary with. Choose one first.');
   const named = chosen ? chosen.model : (provider ? model : session.model);
   if (chosen) log.info('compact_model_chosen', { id: sessionId, provider: chosen.provider, model: chosen.model });
+  // Settings → Compact's Effort (D596), for the model that writes it.
+  let writerProvider = null;
+  try { writerProvider = ctx.providers.resolve(writer); } catch { writerProvider = null; }
+  const effort = writerProvider ? compactEffortFor(session, writerProvider, named ?? writerProvider.model, { chosen: Boolean(chosen) }) : undefined;
   /*
    * The model's memory lines folded into the summary (D568): short-term, its
    * own, on, never one the person saved (D579). Ticked off, not removed, by
@@ -2462,6 +2500,7 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   const done = await compactTranscript(ctx, {
     provider: writer,
     ...(named ? { model: named } : {}),
+    ...(effort !== undefined ? { effort } : {}),
     messages,
     ...(session.shortMemory?.trim() ? { summary: session.shortMemory } : {}),
     ...(folding.length ? { memory: folding.map(({ label, text }) => ({ label, text })) } : {}),

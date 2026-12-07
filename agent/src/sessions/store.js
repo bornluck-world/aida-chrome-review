@@ -230,6 +230,11 @@ function emptySession(id, now) {
     /** The model that writes this conversation's summary, or null: its own (D592). */
     compactModel: null,
     /**
+     * The rung its summary is written at, or null (D596): with the Compact
+     * model on Default, this chat's own effort; with one chosen, its lowest.
+     */
+    compactEffort: null,
+    /**
      * Which model answers here, and at what rung.
      *
      * Bound to the conversation rather than held once for the whole panel: the
@@ -318,7 +323,7 @@ const metaOf = (s) => JSON.stringify([
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
   s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
-  s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.compactModel ?? null,
+  s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.compactModel ?? null, s.compactEffort ?? null,
   // Held ticks are settings too: another device draws them (D471).
   s.pending ?? null,
 ]);
@@ -770,6 +775,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       else if (isModelRef(patch.fallback)) session.fallback = { provider: patch.fallback.provider, model: patch.fallback.model };
       if (patch.compactModel === null) session.compactModel = null;
       else if (isModelRef(patch.compactModel)) session.compactModel = { provider: patch.compactModel.provider, model: patch.compactModel.model };
+      // Its rung (D596): another Compact model starts it over, unless sent with it.
+      if (patch.compactEffort === null || (typeof patch.compactEffort === 'string' && patch.compactEffort)) session.compactEffort = patch.compactEffort;
+      else if (patch.compactModel !== undefined) session.compactEffort = null;
       if (patch.ttsModel === null) session.ttsModel = null;
       else if (isModelRef(patch.ttsModel)) session.ttsModel = { provider: patch.ttsModel.provider, model: patch.ttsModel.model };
       // `'5m'` and `null` are the same choice, kept as `null`.

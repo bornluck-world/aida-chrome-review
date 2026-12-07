@@ -592,6 +592,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D593](#d593) | Gemini key caching, checked against Google's caching page: it matches (implicit caching only, nothing cache-related sent, cached tokens read from `cachedContentTokenCount`, cached prices as the page). Two wordings fixed: Settings → Cache on a Gemini key says *none sent — Google caches by prefix (implicit)*, and the price hover's storage line says it is explicit caching's, which AIDA does not use | 2026-12-07 |
 | [D594](#d594) | The model's `update_task` saves a time that has passed instead of refusing it, as the Scheduler tab does: the rest of the change is kept, and the answer says the task will not run at that time (a later time, or Send now). The task list the model reads marks such a task *(passed: runs only with a later time, or Send now)* | 2026-12-07 |
 | [D595](#d595) | A scheduled command runs in the background, with no window, unless its task's **Show window** is ticked (a box at the right of its timing, Command tasks only, off by default — tasks saved before it run in the background too). Ticked, it opens in a window as before (PowerShell on Windows, Terminal on macOS). In the background its output and exit code still come into the conversation, a task after it still waits for it, it has no time limit, and Stop on its card ends it; the PowerShell window setting for the model's commands does not open one | 2026-12-07 |
+| [D596](#d596) | Settings → Compact has an Effort, to the right of its model: the rung the summary is written at. Default is this chat's own effort while the Compact model is on Default, and the chosen model's lowest once one is chosen (each named, e.g. *Default — lowest (low)*); any rung the writing model offers can be picked, and one it does not offer falls back to Default. A model with no rungs shows *none*, greyed out. Another Compact model starts it over. Before, every summary was written at the lowest rung | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31838,3 +31839,48 @@ refused), `scheduler-routes.test.js` (both ways, the refusal),
 `scheduler-ui.test.js` (the place, a command only, the save, the redraw),
 `scheduler-untimed.test.js` (an untimed job runs past the limit; others are
 stopped). 17 mutants, all caught.
+
+## D596
+
+**Settings → Compact's Effort.** 2026-12-07.
+
+Asked: "Settings -> compact, effort is missing". A plan shown, then "default
+still own conversation model and effort; default at its lowest effort - if
+with model selected", then "settings compact need to have effort selection",
+with a sample of the row, then "go ahead".
+
+Before, every summary was asked at the writing model's lowest rung
+(`lowestEffort`, read from the provider's current model's list).
+
+- **The setting**: `compactEffort` on the conversation, null (Default) or a
+  rung. `PATCH /sessions/:id` takes null or a short lowercase word
+  (`compactEffort must be null or a rung, such as "low" or "high"`); a
+  `compactModel` saved without it puts it back to null.
+- **The rung sent** (`compactEffortFor`, routes/chat.js), for the model that
+  writes it: the one picked, when that model offers it; else, with a Compact
+  model chosen, its lowest (from its own list, `byModel` first, then the
+  provider's); on Default, this chat's own effort as a turn sends it — the one
+  it chose, on its own provider — else nothing, so the model's standing rung.
+  Every compaction of the stored conversation: Compact, the one at 70%,
+  compacting to fit a smaller model, a task's, an agent child's. A run's
+  description and `/chat/compact` without one keep the lowest, now the writing
+  model's own.
+- **The panel**: *Effort* and its select to the right of the Compact model,
+  on one line. *Default — this chat's effort (high)* or *Default — lowest
+  (low)*, then the writing model's rungs; a stored rung it does not offer is
+  listed as *(not offered)*; a model with none shows *none*, greyed out. A
+  choice saves at once; another model starts it over. The note says the rung
+  used: *…at this chat's effort (high)*, *…at its lowest effort (low)*, *…at
+  high effort*.
+
+On Default, a summary is now written at the chat's effort, not the lowest. A
+model on a high rung spends more of the reply thinking; the reply is up to 80%
+of the model's output limit (D558), and an empty answer still says it spent
+the reply thinking. A lower Effort is then the fix.
+
+Checked: `compact-effort.test.js` (saved, refused, cleared, reset by another
+model; Default's chat effort, the model's own, a chosen model's lowest from
+its own list, a picked rung, a rung not offered; `compactEffortFor` case by
+case), `chat-settings-ui.test.js` (the place, both Defaults, the rungs, the
+greyed none, *not offered*, the save, the reset, the notes). 17 mutants, all
+caught.

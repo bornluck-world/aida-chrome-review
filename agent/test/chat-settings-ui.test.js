@@ -52,9 +52,11 @@ const MEDIA = {
 };
 
 // The providers behind PICKER, with the windows Settings → Compact says (D592).
+// And the rungs its Effort offers (D596): a subscription's for all its
+// models, a key's for each model.
 const PROVIDERS = [
-  { name: 'codex', type: 'codex', models: [{ id: 'gpt-5.6-sol', contextTokens: 400_000 }] },
-  { name: 'google-studio', type: 'gemini-key', models: [{ id: 'gemini-3.8-flash', contextTokens: 1_048_576 }] },
+  { name: 'codex', type: 'codex', models: [{ id: 'gpt-5.6-sol', contextTokens: 400_000 }], options: { efforts: ['low', 'medium', 'high', 'xhigh'], effort: 'medium' } },
+  { name: 'google-studio', type: 'gemini-key', models: [{ id: 'gemini-3.8-flash', contextTokens: 1_048_576 }], options: { byModel: { 'gemini-3.8-flash': { efforts: ['low', 'medium', 'high'], effort: 'high' } } } },
 ];
 
 const PICKER = [
@@ -70,6 +72,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     settingsCacheIds: new Node('div'),
     // Settings → Compact (D592).
     settingsCompact: new Node('select'), settingsCompactNote: new Node('div'),
+    // Its Effort (D596).
+    settingsCompactEffort: new Node('select'),
   };
   const sent = [];
   const scope = {
@@ -94,16 +98,19 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     providerShown: (name) => `shown:${name}`,
     // Renew's state (D585) is held by session-renew.test.js.
     syncRenew: () => {},
+    SUB_TYPES: new Set(['codex', 'claude', 'antigravity']),
+    Option: function Option(text, value) { return Object.assign(new Node('option'), { own: text, value }); },
   };
   const code = [
     'let session = __session;',
     'let chatMedia = null;',
     constLine('mediaKey'),
     constLine('choiceKey'),
+    constLine('COMPACT_EFFORT_ORDER'),
     // The reasons a fallback's line names (D542), an object over several lines.
     panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
-    'return { loadChatMedia, chooseChatMedia, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'effortOptionsFor', 'lowestRung', 'renderCompactEffort', 'chooseCompactEffort', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    'return { loadChatMedia, chooseChatMedia, chooseCompactEffort, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
   return { ...api, nodes, sent };
@@ -417,15 +424,15 @@ test('Settings → Compact: Default names this chat\'s own model; a choice says 
     ['google-studio::gemini-3.8-flash', 'key · Studio · gemini-3.8-flash'],
   ]);
   assert.equal(h.nodes.settingsCompact.value, '');
-  assert.equal(h.nodes.settingsCompactNote.textContent, "The summary is written by this chat's own model, subs · codex · gpt-5.6-sol, at its lowest effort. Choose another to write it instead.");
+  assert.equal(h.nodes.settingsCompactNote.textContent, "The summary is written by this chat's own model, subs · codex · gpt-5.6-sol, at this chat's effort (medium). Choose another model or effort to write it instead.");
 
   await h.chooseChatMedia('compactModel', 'google-studio::gemini-3.8-flash');
   assert.deepEqual(h.sent.find(([kind]) => kind === 'patch'), ['patch', { id: 's1', compactModel: { provider: 'google-studio', model: 'gemini-3.8-flash' } }]);
   assert.equal(h.nodes.settingsCompact.value, 'google-studio::gemini-3.8-flash');
-  assert.equal(h.nodes.settingsCompactNote.textContent, "Every compaction of this chat is written by gemini-3.8-flash at its lowest effort: Compact, the one at 70%, and compacting to fit a smaller model. Its 1,048,576-token window sets the part size, so fewer parts than gpt-5.6-sol's 400,000.");
+  assert.equal(h.nodes.settingsCompactNote.textContent, "Every compaction of this chat is written by gemini-3.8-flash at its lowest effort (low): Compact, the one at 70%, and compacting to fit a smaller model. Its 1,048,576-token window sets the part size, so fewer parts than gpt-5.6-sol's 400,000.");
 
   await h.chooseChatMedia('compactModel', 'codex::gpt-5.6-sol');
-  assert.equal(h.nodes.settingsCompactNote.textContent, "The same as this chat's model.");
+  assert.equal(h.nodes.settingsCompactNote.textContent, "The same as this chat's model, written at its lowest effort (low).");
 
   // No longer offered: kept in the list, said, and not used.
   h.setSession({ ...h.session(), compactModel: { provider: 'gone', model: 'old-1' } });
@@ -436,4 +443,58 @@ test('Settings → Compact: Default names this chat\'s own model; a choice says 
 
   await h.chooseChatMedia('compactModel', '');
   assert.deepEqual(h.sent.filter(([kind]) => kind === 'patch').at(-1), ['patch', { id: 's1', compactModel: null }]);
+});
+
+test('Settings → Compact\'s Effort, beside the model: this chat\'s effort on Default, a chosen model\'s lowest, any rung; saved as compactEffort (D596)', async () => {
+  const row = panelHtml.slice(panelHtml.indexOf('<div class="settings-compact-row">'), panelHtml.indexOf('id="settingsCompactNote"'));
+  assert.ok(row.indexOf('id="settingsCompactEffort"') > row.indexOf('id="settingsCompact"'), 'to the right of the model');
+  assert.match(row, /<label class="settings-compact-effort-label" for="settingsCompactEffort">Effort<\/label>/);
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\.settings-compact-row \{ display: flex;/, 'one line');
+
+  // Default model: this chat's effort, the one it chose on its model.
+  const h = lift({ session: { id: 's1', imageModel: null, ttsModel: null, fallback: null, provider: 'codex', model: 'gpt-5.6-sol', effort: 'high' } });
+  await h.loadChatMedia();
+  const effort = h.nodes.settingsCompactEffort;
+  assert.deepEqual(options(effort), [['', "Default — this chat's effort (high)"], ['low', 'low'], ['medium', 'medium'], ['high', 'high'], ['xhigh', 'xhigh']]);
+  assert.equal(effort.value, '');
+  assert.equal(effort.disabled, false);
+  assert.match(h.nodes.settingsCompactNote.textContent, /gpt-5\.6-sol, at this chat's effort \(high\)\./);
+
+  // A rung: saved, and said.
+  await h.chooseCompactEffort('xhigh');
+  assert.deepEqual(h.sent.at(-1), ['patch', { id: 's1', compactEffort: 'xhigh' }]);
+  assert.equal(effort.value, 'xhigh');
+  assert.match(h.nodes.settingsCompactNote.textContent, /gpt-5\.6-sol, at xhigh effort\./);
+
+  // Another model: its rungs, Default its lowest, and the rung starts over.
+  await h.chooseChatMedia('compactModel', 'google-studio::gemini-3.8-flash');
+  assert.equal(h.session().compactEffort, null);
+  assert.deepEqual(options(effort), [['', 'Default — lowest (low)'], ['low', 'low'], ['medium', 'medium'], ['high', 'high']]);
+  assert.match(h.nodes.settingsCompactNote.textContent, /written by gemini-3\.8-flash at its lowest effort \(low\):/);
+  await h.chooseCompactEffort('high');
+  assert.match(h.nodes.settingsCompactNote.textContent, /written by gemini-3\.8-flash at high effort:/);
+
+  // A rung the model does not offer: shown as such, and the note says its Default.
+  h.setSession({ ...h.session(), compactEffort: 'max' });
+  h.renderChatSettings();
+  assert.deepEqual(options(effort)[1], ['max', 'max (not offered)']);
+  assert.match(h.nodes.settingsCompactNote.textContent, /at its lowest effort \(low\):/);
+
+  // Back to Default for the rung.
+  await h.chooseCompactEffort('');
+  assert.deepEqual(h.sent.at(-1), ['patch', { id: 's1', compactEffort: null }]);
+
+  // A model with no rungs: none, greyed out, and nothing said of effort.
+  const bare = lift({ bound: ['codex', 'gpt-5.6-sol'] });
+  bare.nodes.settingsCompactEffort.disabled = false;
+  PROVIDERS[0].options.efforts = [];
+  try {
+    await bare.loadChatMedia();
+    assert.deepEqual(options(bare.nodes.settingsCompactEffort), [['', 'none']]);
+    assert.equal(bare.nodes.settingsCompactEffort.disabled, true);
+    assert.equal(bare.nodes.settingsCompactNote.textContent, "The summary is written by this chat's own model, subs · codex · gpt-5.6-sol. Choose another model or effort to write it instead.");
+  } finally {
+    PROVIDERS[0].options.efforts = ['low', 'medium', 'high', 'xhigh'];
+  }
 });
