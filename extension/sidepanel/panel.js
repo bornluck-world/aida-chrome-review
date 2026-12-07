@@ -15761,6 +15761,8 @@ function nextLabel(task) {
  */
 function paintTaskShape(row, { kind, when }) {
   row.querySelector('.task-shell').hidden = kind !== 'command';
+  // Only a command opens a window, or not (D595).
+  row.querySelector('.task-window').hidden = kind !== 'command';
   // A command runs no model: no model to choose.
   row.querySelector('.task-sendwith').hidden = kind === 'command';
   row.querySelector('.task-time').hidden = when !== 'at';
@@ -16202,9 +16204,23 @@ function taskRow(task) {
   copy.addEventListener('click', () => copyTask(row));
   remove.addEventListener('click', () => removeTask(row));
 
+  // A command runs in the background unless this is ticked (D595): at the
+  // right of the timing, saved at once, as the on/off tick is.
+  const windowBox = document.createElement('label');
+  windowBox.className = 'task-window';
+  windowBox.title = 'Run it in a window you can see (PowerShell on Windows, Terminal on macOS). Off: it runs in the background, and its output still comes here';
+  const windowTick = document.createElement('input');
+  windowTick.type = 'checkbox';
+  windowTick.className = 'task-window-tick';
+  windowTick.checked = task.showWindow === true;
+  const windowWord = document.createElement('span');
+  windowWord.textContent = 'Show window';
+  windowBox.append(windowTick, windowWord);
+  windowTick.addEventListener('change', chosen);
+
   const timing = document.createElement('div');
   timing.className = 'task-timing';
-  timing.append(when, cron, next, after);
+  timing.append(when, cron, next, after, windowBox);
   const actions = document.createElement('span');
   actions.className = 'task-actions';
   actions.append(by, chip, now, copy, remove);
@@ -16247,6 +16263,7 @@ function renderScheduler() {
         row.querySelector('.task-desc').value = task.description ?? '';
         row.querySelector('.task-kind').value = task.kind ?? 'prompt';
         row.querySelector('.task-shell').value = task.shell ?? '';
+        row.querySelector('.task-window-tick').checked = task.showWindow === true;
         row.querySelector('.task-model').value = taskModelKey(task);
         paintTaskTuning(row, task);
         row.querySelector('.task-when').value = task.when ?? 'at';
@@ -16393,6 +16410,7 @@ async function saveTaskRow(row) {
   const description = row.querySelector('.task-desc').value;
   const kind = row.querySelector('.task-kind').value;
   const shell = row.querySelector('.task-shell').value || null;
+  const showWindow = row.querySelector('.task-window-tick').checked;
   const modelKey = row.querySelector('.task-model').value;
   const [provider, model] = modelKey ? modelKey.split('::') : [null, null];
   const sendWith = { provider: provider || null, model: model || null };
@@ -16413,7 +16431,7 @@ async function saveTaskRow(row) {
       description,
       kind,
       text,
-      ...(kind === 'command' ? { shell } : { ...sendWith, ...taskTuningFields(row) }),
+      ...(kind === 'command' ? { shell, showWindow } : { ...sendWith, ...taskTuningFields(row) }),
       ...(when === 'at' ? { when, at: at ?? draftTask.at } : timing),
     });
     draftSaving = false;
@@ -16440,6 +16458,7 @@ async function saveTaskRow(row) {
   if (kind !== task.kind) fields.kind = kind;
   if (text !== task.text && text.trim()) fields.text = text;
   if (kind === 'command' && shell !== (task.shell ?? null)) fields.shell = shell;
+  if (kind === 'command' && showWindow !== (task.showWindow === true)) fields.showWindow = showWindow;
   if (kind !== 'command' && modelKey !== taskModelKey(task)) Object.assign(fields, { provider: sendWith.provider, model: sendWith.model });
   // Against the task's own for its own model; a model just picked starts from its defaults (D375).
   if (kind !== 'command') Object.assign(fields, taskTuningFields(row, modelKey === taskModelKey(task) ? task : {}));

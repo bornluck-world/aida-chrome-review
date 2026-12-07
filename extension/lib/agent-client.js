@@ -953,8 +953,8 @@ export async function listTasks(sessionId) {
  * ping may name its `provider` and `model` (D363, D366), and with them its
  * `effort` and `cacheTtl` (D375).
  */
-export async function addTask({ sessionId, kind, text, shell, provider, model, effort, cacheTtl, when, at, cron, enabled, description }) {
-  return request('/scheduler', { method: 'POST', body: { sessionId, kind, text, shell, provider, model, effort, cacheTtl, when, at, cron, enabled, description } });
+export async function addTask({ sessionId, kind, text, shell, showWindow, provider, model, effort, cacheTtl, when, at, cron, enabled, description }) {
+  return request('/scheduler', { method: 'POST', body: { sessionId, kind, text, shell, showWindow, provider, model, effort, cacheTtl, when, at, cron, enabled, description } });
 }
 
 /** Change any of a task's fields: only the fields given are sent. */

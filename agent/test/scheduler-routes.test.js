@@ -162,6 +162,20 @@ test('the routes take a command, a shell, and a cron line, and list the shells t
   assert.equal(shell.body.error, 'unknown_shell');
 });
 
+test('the routes carry a command\'s Show window, both ways, and refuse what is not true or false (D595)', async (t) => {
+  const { kit, call } = await routes();
+  t.after(() => kit.close());
+  const plain = await call('POST', '/scheduler', { sessionId: kit.sessionId, kind: 'command', text: 'make', at: kit.clock.t + 60_500 });
+  assert.equal(plain.body.showWindow, false, 'in the background unless asked');
+  const added = await call('POST', '/scheduler', { sessionId: kit.sessionId, kind: 'command', text: 'make', at: kit.clock.t + 60_500, showWindow: true });
+  assert.equal(added.body.showWindow, true);
+  const off = await call('PATCH', `/scheduler/${added.body.id}`, { showWindow: false });
+  assert.equal(off.body.showWindow, false);
+  const bad = await call('PATCH', `/scheduler/${added.body.id}`, { showWindow: 'yes' });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, 'invalid_show_window');
+});
+
 test('the routes carry enabled, both ways (D291)', async (t) => {
   const { kit, call } = await routes();
   t.after(() => kit.close());

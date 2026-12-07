@@ -64,7 +64,7 @@ async function finishedLines(kit) {
   return kit.ctx.sessions.get(kit.sessionId).messages;
 }
 
-test('a command runs in a window, in the conversation directory, and is written as your line with its card (D321)', async (t) => {
+test('a command runs in the background, in the conversation directory, and is written as your line with its card (D321, D595)', async (t) => {
   const { kit, provider, jobs } = await commandKit(t);
   const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', at: kit.clock.t + 2_500 });
   assert.equal(task.kind, 'command');
@@ -74,7 +74,10 @@ test('a command runs in a window, in the conversation directory, and is written 
   const { options } = jobs.created[0];
   assert.equal(options.command, 'echo hi');
   assert.equal(options.origin, 'local');
-  assert.equal(options.visibleTerminal, true, 'in a window');
+  assert.equal(task.showWindow, false, 'no window unless ticked');
+  assert.equal(options.visibleTerminal, false, 'no window');
+  assert.equal(options.visiblePowerShell, false, 'not the model\'s PowerShell window either');
+  assert.equal(options.untimed, true, 'no time limit: Stop on its card ends it');
   assert.equal(options.cwd, sessionWorkdir(kit.ctx.config, kit.sessionId));
   assert.equal(options.scriptDirectory, options.cwd);
   assert.equal(options.shell, null, 'the default shell when none is picked');
@@ -89,6 +92,35 @@ test('a command runs in a window, in the conversation directory, and is written 
   assert.deepEqual([run.jobId, run.command, run.status, run.tone, run.output], ['job-1', 'echo hi', 'Exit 0', 'ok', 'hi\n']);
   assert.match(run.id, /^t-/);
   assert.equal(kit.scheduler.list(kit.sessionId)[0].lastError, null);
+});
+
+test('Show window ticked runs it in a window; kept on a change, a duplicate and a fire; only a command has it (D595)', async (t) => {
+  const { kit, jobs } = await commandKit(t);
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'echo hi', showWindow: true, at: kit.clock.t + 60_500 });
+  assert.equal(task.showWindow, true);
+  kit.scheduler.sendNow(task.id);
+  await kit.drain();
+  assert.equal(jobs.created[0].options.visibleTerminal, true, 'in a window');
+  assert.equal(jobs.created[0].options.untimed, true);
+  // Another change leaves it; a duplicate has it.
+  assert.equal(kit.scheduler.update(task.id, { text: 'echo again' }).showWindow, true);
+  assert.equal(kit.scheduler.copy(task.id).showWindow, true);
+  // Unticked: back to the background.
+  assert.equal(kit.scheduler.update(task.id, { showWindow: false }).showWindow, false);
+  kit.scheduler.sendNow(task.id);
+  await kit.drain();
+  assert.equal(jobs.created.at(-1).options.visibleTerminal, false);
+  // Only true or false.
+  for (const bad of ['yes', 1, null]) {
+    assert.throws(() => kit.scheduler.update(task.id, { showWindow: bad }), (err) => err.code === 'invalid_show_window');
+  }
+  assert.throws(() => kit.scheduler.add({ sessionId: kit.sessionId, kind: 'command', text: 'x', showWindow: 'yes', at: kit.clock.t + 60_500 }), (err) => err.code === 'invalid_show_window');
+  // A prompt, or a command made a prompt, has none.
+  assert.equal(kit.scheduler.add({ sessionId: kit.sessionId, text: 'hi', showWindow: true, at: kit.clock.t + 60_500 }).showWindow, false);
+  kit.scheduler.update(task.id, { showWindow: true });
+  assert.equal(kit.scheduler.update(task.id, { kind: 'prompt' }).showWindow, false);
+  // And made a command again, it starts unticked: the old tick is not kept under the prompt.
+  assert.equal(kit.scheduler.update(task.id, { kind: 'command' }).showWindow, false);
 });
 
 test('a picked shell is used; one the machine does not have is refused', async (t) => {

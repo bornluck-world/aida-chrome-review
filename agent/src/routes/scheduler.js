@@ -35,14 +35,14 @@ export function schedulerRoutes(ctx) {
   }));
 
   router.post('/scheduler', handle((req, res) => {
-    const { sessionId, kind, text, prompt, shell, provider, model, effort, cacheTtl, when, at, cron, enabled, description, after } = req.body ?? {};
+    const { sessionId, kind, text, prompt, shell, showWindow, provider, model, effort, cacheTtl, when, at, cron, enabled, description, after } = req.body ?? {};
     // `after` (D567): the task it runs after, for a next task.
-    return res.status(201).json(ctx.scheduler.add({ sessionId, kind, text, prompt, shell, provider, model, effort, cacheTtl, when, at, cron, enabled, description, after }));
+    return res.status(201).json(ctx.scheduler.add({ sessionId, kind, text, prompt, shell, showWindow, provider, model, effort, cacheTtl, when, at, cron, enabled, description, after }));
   }));
 
   router.patch('/scheduler/:id', handle((req, res) => {
     const patch = {};
-    for (const key of ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then']) {
+    for (const key of ['kind', 'text', 'prompt', 'shell', 'showWindow', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then']) {
       if (Object.hasOwn(req.body ?? {}, key)) patch[key] = req.body[key];
     }
     return res.json(ctx.scheduler.update(req.params.id, patch));

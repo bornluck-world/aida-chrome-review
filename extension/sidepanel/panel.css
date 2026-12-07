@@ -4398,6 +4398,9 @@ html[data-web] header.bar { position: relative; }
 .task-cron { min-width: 0; width: 16ch; font-family: var(--mono); font-size: 12px; }
 .task-next { font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 .task-head [hidden], .task-timing [hidden] { display: none; }
+/* A command's Show window (D595), at the right end of the timing. */
+.task-window { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.task-window input { margin: 0; }
 /* A chain (D567): what a next task runs after, and what runs when a task ends. */
 .task-after { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
 .task-after-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

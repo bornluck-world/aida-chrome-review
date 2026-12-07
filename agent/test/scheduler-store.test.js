@@ -19,7 +19,7 @@ test('tasks survive a restart, field for field', async (t) => {
 
   const onDisk = JSON.parse(readFileSync(join(kit.ctx.config.home, 'scheduler.json'), 'utf8'));
   assert.deepEqual(Object.keys(onDisk.tasks[0]).sort(),
-    ['armedBy', 'at', 'cacheTtl', 'createdAt', 'createdBy', 'cron', 'description', 'effort', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'runs', 'sessionId', 'shell', 'text', 'then', 'updatedAt', 'when']);
+    ['armedBy', 'at', 'cacheTtl', 'createdAt', 'createdBy', 'cron', 'description', 'effort', 'enabled', 'firedFor', 'id', 'kind', 'lastError', 'lastFiredAt', 'model', 'provider', 'runs', 'sessionId', 'shell', 'showWindow', 'text', 'then', 'updatedAt', 'when']);
   assert.deepEqual(onDisk.tasks[0].runs, [], 'a run over for its chain is not kept (D584)');
   assert.equal(onDisk.tasks[0].state, undefined, 'the live state is never stored');
 
@@ -78,6 +78,21 @@ test('a prompt saved as Prompt only (D363) reads back as a ping (D366)', async (
   const tasks = kit.scheduler.list('c-x-1');
   assert.deepEqual(tasks.map((x) => x.kind), ['ping', 'prompt', 'command']);
   assert.ok(tasks.every((x) => !('bare' in x)), 'bare is not kept');
+});
+
+test('Show window reads back for a command alone; a task saved before it runs in the background (D595)', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'aida-sched-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const base = { sessionId: 'c-x-1', text: 'hello', when: 'at', at: 2e12, createdAt: 1e12 };
+  writeFileSync(join(home, 'scheduler.json'), JSON.stringify({ tasks: [
+    { ...base, id: 't-abc123-0001', kind: 'command', showWindow: true },
+    { ...base, id: 't-abc123-0002', kind: 'command' },
+    { ...base, id: 't-abc123-0003', kind: 'prompt', showWindow: true },
+    { ...base, id: 't-abc123-0004', kind: 'command', showWindow: 'yes' },
+  ] }));
+  const kit = await schedulerAgent({ home });
+  t.after(() => kit.close());
+  assert.deepEqual(kit.scheduler.list('c-x-1').map((x) => x.showWindow), [true, false, false, false]);
 });
 
 test('the limits: per conversation and in all', async (t) => {

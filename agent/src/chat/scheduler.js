@@ -74,8 +74,9 @@ import { accountSwitchedOff, switchedOffText } from '../subs/index.js';
  *     or working directory; an empty one sends `ping`. The question and the
  *     reply are still written into the conversation, so the result can be
  *     read there. A task stored with `bare: true` reads as a ping.
- *     **`kind: "command"`** is run by the chosen shell, with no model, in a
- *     window the user can see, with no approval asked (the task is the
+ *     **`kind: "command"`** is run by the chosen shell, with no model, in the
+ *     background, or in a window the user can see when its `showWindow` is
+ *     ticked (D595), with no approval asked (the task is the
  *     person's; execution off still refuses it). One the model switched on
  *     (`armedBy`, D479) runs only if the shell mode for the model still lets
  *     that command run unattended at the fire. What it prints is copied
@@ -200,6 +201,8 @@ function stored(task) {
     kind: task.kind,
     text: task.text,
     shell: task.kind === 'command' ? (task.shell ?? null) : null,
+    // A command runs in the background unless this is ticked (D595).
+    showWindow: task.kind === 'command' && task.showWindow === true,
     // A command runs no model, so it has neither.
     provider: task.kind !== 'command' ? (task.provider ?? null) : null,
     model: task.kind !== 'command' && task.provider ? (task.model ?? null) : null,
@@ -427,6 +430,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       // The kind and model as they were at the fire, like the text.
       const entry = {
         taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null,
+        showWindow: stored(task).showWindow,
         provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null, how, firedAt: t,
         // Switched on by the model (D479): checked against the shell mode for
@@ -709,8 +713,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
   }
 
   /**
-   * Run a command: the chosen shell, in a window, with what it prints copied
-   * back and written into the conversation as the person's own line (D321).
+   * Run a command: the chosen shell, with what it prints copied back and
+   * written into the conversation as the person's own line (D321).
+   *
+   * **In the background** unless the task's Show window is ticked (D595): no
+   * window, no time limit, and Stop on its card ends it. Ticked, it opens in a
+   * window of its own (PowerShell on Windows, Terminal on macOS), as D289 had
+   * every command task do, and the window is the person's to close.
    *
    * **No approval.** The task is the person's, set up by them, so it runs as
    * a command they started themselves, as Rerun does: approve and allowlist
@@ -758,7 +767,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       cwd,
       scriptDirectory: cwd,
       scriptName: 'scheduled',
-      visibleTerminal: true,
+      // In a window only when the task says so (D595); otherwise hidden,
+      // whatever the PowerShell window setting for the model's commands is.
+      visibleTerminal: entry.showWindow === true,
+      visiblePowerShell: false,
+      // No time limit, as in a window: Stop on its card ends it.
+      untimed: true,
     });
     if (job.state === STATE.DENIED) {
       return failed(entry, job.reason === 'execution_disabled'
@@ -905,6 +919,11 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       throw new SchedulerError(`${what}_too_long`, `The ${what} is longer than ${PROMPT_LIMIT.toLocaleString('en-US')} characters.`);
     }
     return text;
+  }
+
+  function checkShowWindow(showWindow) {
+    if (typeof showWindow !== 'boolean') throw new SchedulerError('invalid_show_window', 'showWindow must be true or false.');
+    return showWindow;
   }
 
   function checkEnabled(enabled) {
@@ -1071,11 +1090,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
 
     /**
      * Add a task. `kind` (prompt, the default, ping or command), `text` — or
-     * `prompt`, the name before D289 — `shell` for a command, and `when` (at,
+     * `prompt`, the name before D289 — `shell` and `showWindow` (D595) for a
+     * command, and `when` (at,
      * the default, or every) with `at` or `cron`. `createdBy` and `armedBy`
      * are the agent's own to set (D313, D479): the route never passes them.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null, after = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, showWindow = false, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null, after = null } = {}) {
       checkConversation(sessionId);
       // The task it runs after (D567): this conversation's, with no next yet.
       const before = after === null || after === undefined || after === '' ? null : (isTaskId(after) ? tasks.get(after) : null);
@@ -1086,12 +1106,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       const words = checkText(text ?? prompt, kind);
       const timing = checkWhen(when, { at, cron });
       const picked = kind === 'command' ? checkShell(shell) : null;
+      const shown = checkShowWindow(showWindow ?? false) && kind === 'command';
       const chosen = kind !== 'command' ? checkModel(provider, model) : { provider: null, model: null };
       const tuning = checkTuning(chosen.provider, effort, cacheTtl);
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      const made = created(sessionId, { kind, text: words, shell: picked, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
+      const made = created(sessionId, { kind, text: words, shell: picked, showWindow: shown, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
       if (!before) return made;
       before.then = made.id;
       before.updatedAt = now();
@@ -1113,11 +1134,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     update(id, patch = {}, { by = 'user', armedBy = null } = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      const keys = ['kind', 'text', 'prompt', 'shell', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then'];
+      const keys = ['kind', 'text', 'prompt', 'shell', 'showWindow', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then'];
       if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
       const kind = has('kind') ? checkKind(patch.kind) : task.kind;
       const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
       const shell = kind === 'command' ? (has('shell') ? checkShell(patch.shell) : (task.shell ?? null)) : null;
+      const showWindow = (has('showWindow') ? checkShowWindow(patch.showWindow) : task.showWindow === true) && kind === 'command';
       const when = has('when') ? patch.when : task.when;
       const timing = has('when') || has('at') || has('cron')
         ? checkWhen(when, { at: has('at') ? patch.at : task.at, cron: has('cron') ? patch.cron : task.cron })
@@ -1139,7 +1161,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         has('effort') ? patch.effort : (sameModel ? task.effort : null),
         has('cacheTtl') ? patch.cacheTtl : (sameModel ? task.cacheTtl : null),
       );
-      Object.assign(task, { kind, text, shell, ...chosen, ...tuning, ...timing, enabled, description, then });
+      Object.assign(task, { kind, text, shell, showWindow, ...chosen, ...tuning, ...timing, enabled, description, then });
       // No longer a next task: the one before it lets it go (D567).
       if (task.when !== 'next') {
         const before = parentOf(task.id);
@@ -1165,7 +1187,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       checkRoom(task.sessionId);
       const { kind, text, shell, when, at, cron } = task;
       return created(task.sessionId, {
-        kind, text, shell, provider: task.provider ?? null, model: task.model ?? null,
+        kind, text, shell, showWindow: task.showWindow === true, provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null,
         when, at, cron, enabled: false, description: task.description ?? '',
       });

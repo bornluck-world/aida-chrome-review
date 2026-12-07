@@ -107,6 +107,7 @@ export function createJobs({ config, policy, audit, shells }) {
     scriptDirectory = null,
     scriptName = null,
     background = false,
+    untimed = false,
   }) {
     const verdict = policy.decide(command, origin, mode);
     const id = randomUUID();
@@ -157,6 +158,8 @@ export function createJobs({ config, policy, audit, shells }) {
       visiblePowerShell: visibleFor(resolved, visiblePowerShell ?? config.visiblePowerShell ?? false),
       // A window on any platform, for a command a person scheduled (D289).
       visibleTerminal: Boolean(visibleTerminal),
+      // No time limit (D595): a scheduled command, which has a Stop of its own.
+      untimed: Boolean(untimed),
       awaitingWindowClose: false,
       // The command's own exit, which for a visible job happens well before
       // the job's: the console stays alive at its "press Enter to close"
@@ -301,7 +304,7 @@ export function createJobs({ config, policy, audit, shells }) {
         bin: job.shell.bin,
         command: job.command,
         cwd: job.cwd,
-        timeoutMs: job.background ? null : (config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS),
+        timeoutMs: job.background || job.untimed ? null : (config.commandTimeoutMs ?? DEFAULT_TIMEOUT_MS),
         maxOutputBytes: config.maxOutputBytes ?? DEFAULT_MAX_OUTPUT,
         // Everything past the shown part, whole, in `.aida/run-logs` (D389).
         logPath: config.home ? join(config.home, RUN_LOGS_DIR, `${job.id}.log`) : null,

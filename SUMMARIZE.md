@@ -591,6 +591,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D592](#d592) | Settings → Compact, after Cache: the model that writes this conversation's summary. Default, the one it chats with; chosen, every compaction of it is written by that model (Compact, the one at 70%, compacting to fit a smaller model, a task's, an agent's), in its window's parts. Gone, no longer offered or switched off, the own model writes it again. And Renew takes a second press within 4 s | 2026-12-07 |
 | [D593](#d593) | Gemini key caching, checked against Google's caching page: it matches (implicit caching only, nothing cache-related sent, cached tokens read from `cachedContentTokenCount`, cached prices as the page). Two wordings fixed: Settings → Cache on a Gemini key says *none sent — Google caches by prefix (implicit)*, and the price hover's storage line says it is explicit caching's, which AIDA does not use | 2026-12-07 |
 | [D594](#d594) | The model's `update_task` saves a time that has passed instead of refusing it, as the Scheduler tab does: the rest of the change is kept, and the answer says the task will not run at that time (a later time, or Send now). The task list the model reads marks such a task *(passed: runs only with a later time, or Send now)* | 2026-12-07 |
+| [D595](#d595) | A scheduled command runs in the background, with no window, unless its task's **Show window** is ticked (a box at the right of its timing, Command tasks only, off by default — tasks saved before it run in the background too). Ticked, it opens in a window as before (PowerShell on Windows, Terminal on macOS). In the background its output and exit code still come into the conversation, a task after it still waits for it, it has no time limit, and Stop on its card ends it; the PowerShell window setting for the model's commands does not open one | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31797,3 +31798,43 @@ then "go":
 
 Checked: `cache-ids.test.js` (the Gemini key's note; the subscription's
 unchanged), `api-keys-ui.test.js` (the hover line).
+
+## D595
+
+**A scheduled command runs in the background unless Show window is ticked.** 2026-12-07.
+
+Asked: "when scheduler is running, a visible powershell will popout; need a
+checkbox put right side of class=task-timing to show powershell or run in
+background, default no need show powershell". Plan shown, then "go ahead".
+
+Since D289 every Command task opened a window of its own (`visibleTerminal:
+true`): PowerShell with `-NoExit` on Windows, Terminal on macOS.
+
+- **The task** has `showWindow`, a command's only: false unless ticked, true
+  or false only (`invalid_show_window`), kept on a change and a Duplicate,
+  cleared when the task becomes a prompt or a ping. A task saved before it reads
+  as false: it runs in the background. The fire carries it as it was.
+- **Running it** (`runCommand`): `visibleTerminal` is the task's `showWindow`;
+  `visiblePowerShell` is false, so the setting for the model's commands does
+  not open a console for it. In the background it is the hidden runner, as
+  `run_shell`'s: the line, the card, the output and the exit come as before, a
+  Then task waits for it, and Stop on its card ends it (a window's Stop never
+  did). Neither way has a time limit: `jobs.create({ untimed: true })` skips
+  `commandTimeoutMs`, which the model's commands keep.
+- **The routes** take `showWindow` on add and on change; the extension's
+  `addTask` and its handler pass it.
+- **The panel**: *☐ Show window* at the right end of `.task-timing`
+  (`margin-left: auto`), shown for a command only, saved at once as the on/off
+  tick is, put back by a redraw unless in use. Its hover: *Run it in a window
+  you can see (PowerShell on Windows, Terminal on macOS). Off: it runs in the
+  background, and its output still comes here*.
+- The model's `schedule_task` / `update_task` do not set it: a task the model
+  adds runs in the background.
+
+Checked: `scheduler-command.test.js` (background by default with no time
+limit and no PowerShell window; ticked, a window; kept, copied, cleared,
+refused), `scheduler-routes.test.js` (both ways, the refusal),
+`scheduler-store.test.js` (on disk; read back for a command alone),
+`scheduler-ui.test.js` (the place, a command only, the save, the redraw),
+`scheduler-untimed.test.js` (an untimed job runs past the limit; others are
+stopped). 17 mutants, all caught.

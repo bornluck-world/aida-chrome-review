@@ -253,7 +253,8 @@ test('each row: kind, shell, when; the text; the time or cron line; chip, Send n
   assert.deepEqual(head, ['task-handle', 'task-enabled', 'task-kind', 'task-shell', 'task-when', 'linky task-up', 'linky task-down']);
   const timing = row.querySelector('.task-timing').children.map((c) => c.className);
   // A next task's "After" line stands where the time would (D567).
-  assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next', 'task-after']);
+  // A command's Show window last, at the right (D595).
+  assert.deepEqual(timing, ['task-time', 'task-cron', 'task-next', 'task-after', 'task-window']);
   assert.deepEqual(row.children.map((c) => c.className), ['task-head', 'task-sendwith', 'task-desc', 'task-timing', 'task-prompt', 'task-then', 'task-actions'],
     'the head, the model line, the description, the timing, the text, what runs next, the actions; nothing else');
 });
@@ -472,6 +473,44 @@ test('kind and timing pick the controls: the shell for a command, the cron line 
   kind.value = 'command';
   kind.handlers.change();
   assert.equal(a.querySelector('.task-shell').hidden, false);
+});
+
+test('Show window, at the right of a command\'s timing, off unless ticked; a tick saves at once, and a new command sends it (D595)', async () => {
+  const t = tab({
+    tasks: [task(), task({ id: 't-b-0002', kind: 'command', text: 'make', showWindow: false })],
+    replies: { patch: (body) => ({ ok: true, data: task({ id: 't-b-0002', kind: 'command', text: 'make', showWindow: body.showWindow }) }) },
+  });
+  t.api.renderScheduler();
+  const a = t.row('t-a-0001');
+  const b = t.row('t-b-0002');
+  assert.equal(a.querySelector('.task-window').hidden, true, 'a prompt opens no window');
+  assert.equal(b.querySelector('.task-window').hidden, false);
+  const tick = b.querySelector('.task-window-tick');
+  assert.equal(tick.checked, false, 'off: in the background');
+  assert.equal(b.querySelector('.task-window').title.startsWith('Run it in a window you can see'), true);
+  tick.checked = true;
+  await tick.handlers.change();
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-b-0002', showWindow: true } }), 'at once, alone');
+  // The agent's list puts it back as it is stored.
+  t.api.tasks = [task(), task({ id: 't-b-0002', kind: 'command', text: 'make', showWindow: true })];
+  t.api.renderScheduler();
+  assert.equal(tick.checked, true);
+  // Unticked elsewhere (another device): this row follows.
+  t.api.tasks = [task(), task({ id: 't-b-0002', kind: 'command', text: 'make', showWindow: false })];
+  t.api.renderScheduler();
+  assert.equal(tick.checked, false);
+  // A prompt saves no showWindow, ticked or not.
+  a.querySelector('.task-window-tick').checked = true;
+  a.querySelector('.task-desc').value = 'x';
+  await t.api.saveTaskRow(a);
+  assert.equal('showWindow' in t.sent.at(-1).body, false);
+  // A new command sends it with its shell.
+  assert.match(panelJs, /\.\.\.\(kind === 'command' \? \{ shell, showWindow \} : \{ \.\.\.sendWith, \.\.\.taskTuningFields\(row\) \}\),/);
+  for (const file of ['worker-handlers.js', 'agent-client.js']) {
+    assert.match(readFileSync(new URL(`../../extension/lib/${file}`, import.meta.url), 'utf8'), /kind, text, shell, showWindow, provider/, file);
+  }
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  assert.match(css, /\n\.task-window \{ margin-left: auto;/, 'pushed to the right');
 });
 
 test('a command waiting on the shell settings shows Allow and Deny, which answer through the chat card route', async () => {

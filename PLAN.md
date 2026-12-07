@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A scheduled command runs in the background unless Show window is ticked — D595, 2026-12-07
+
+[D595](SUMMARIZE.md#d595): a Command task opens no PowerShell (or Terminal)
+window unless its Show window box, at the right of its timing, is ticked. Off
+by default; its output still comes into the conversation, and Stop ends it.
+
 ### Gemini key caching checked; two wordings — D593, 2026-12-07
 
 [D593](SUMMARIZE.md#d593): a Gemini key's caching matches Google's page
