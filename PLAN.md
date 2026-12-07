@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A run going when its turn is stopped ends with it — D598, 2026-12-07
+
+[D598](SUMMARIZE.md#d598): Stop mid-`pack_files` no longer leaves its card
+reading "running"; any run with no end yet is ended as the turn was.
+
 ### An OpenAI or a Google key's chat sends its pictures — D597, 2026-12-07
 
 [D597](SUMMARIZE.md#d597): a picture attached on an OpenAI or a Google key's

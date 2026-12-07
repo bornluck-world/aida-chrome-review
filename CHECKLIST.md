@@ -28,10 +28,6 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
-## fix(chat)
-
-- **easy** · Stop pressed while `pack_files` packs: the partial file is removed and the record says *Stopped… nothing was kept*, but the live card keeps reading "1 command · running: pack_files" until the conversation is reopened (then "1 command · 1 failed"). Found 2026-12-07 — D390
-
 ## fix(keys)
 
 - **easy** · gpt-5.4-mini on an OpenAI key at its default effort, `max`, answers nothing, and no error is shown (the turn ends at once, 0 characters, no stop reason); at `low` it answers. Find what the platform says to `max` on this model, show it as an error, and offer only the rungs the model takes. Found 2026-12-07 — D379, D597

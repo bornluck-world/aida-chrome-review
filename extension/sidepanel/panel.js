@@ -4664,6 +4664,26 @@ function runTurn({ followId = null } = {}) {
       case 'ended': {
         if (Number.isFinite(event.ms)) turnMs = event.ms;
         if (event.state === 'stopped' || event.state === 'failed') turnEnded = event.state;
+        /*
+         * A run still going when the turn was stopped or failed (D598). The
+         * stream closes on `ended` (D308), and a tool that notices the stop a
+         * moment later (`pack_files` cleaning up its part file) sends its end
+         * to nobody: its card read "running" until the conversation was opened
+         * again. Ended here as the turn did, before the record is written.
+         */
+        if (turnEnded) {
+          const said = turnEnded === 'stopped' ? 'Stopped' : 'Failed';
+          for (const [jobId, card] of cards) {
+            const run = runFor(jobId);
+            if (run.status) continue;
+            Object.assign(run, { status: said, tone: 'bad' });
+            if (card) {
+              setToolStatus(card, said, 'bad');
+              card.open = false;
+            }
+            working.result.end(jobId, said, 'bad');
+          }
+        }
         // Written down again, because the record was made before this was
         // known — `recordTurn` rewrites the same message in place.
         recordTurn();

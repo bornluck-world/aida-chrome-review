@@ -594,6 +594,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D595](#d595) | A scheduled command runs in the background, with no window, unless its task's **Show window** is ticked (a box at the right of its timing, Command tasks only, off by default — tasks saved before it run in the background too). Ticked, it opens in a window as before (PowerShell on Windows, Terminal on macOS). In the background its output and exit code still come into the conversation, a task after it still waits for it, it has no time limit, and Stop on its card ends it; the PowerShell window setting for the model's commands does not open one | 2026-12-07 |
 | [D596](#d596) | Settings → Compact has an Effort, to the right of its model: the rung the summary is written at. Default is this chat's own effort while the Compact model is on Default, and the chosen model's lowest once one is chosen (each named, e.g. *Default — lowest (low)*); any rung the writing model offers can be picked, and one it does not offer falls back to Default. A model with no rungs shows *none*, greyed out. Another Compact model starts it over. Before, every summary was written at the lowest rung | 2026-12-07 |
 | [D597](#d597) | A picture attached in a chat on an OpenAI or a Google key's model is sent: the panel had dropped it with *cannot read images*, because it took only a subscription's models as seeing, or a model that said `images: true`, which only OpenRouter's list says. Those two keys' models now see unless one says `images: false`, as the agent's `canSee` already had them. Checked live: gpt-5.4-mini and gemini-3.8-flash read the words in an attached picture | 2026-12-07 |
+| [D598](#d598) | A command or tool still running when its turn is stopped (or fails) is ended with the turn, as *Stopped* (or *Failed*): `pack_files` stopped mid-pack read "1 command · running" until the conversation was opened again, because its own end came after the stream had closed | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31920,3 +31921,28 @@ message, and each answered *BAKERY 7AM-3PM*.
 
 Found on the way: gpt-5.4-mini at its default effort, `max`, answers
 nothing and no error is shown; at `low` it answers. In CHECKLIST.md.
+
+## D598
+
+**A run going when its turn is stopped ends with the turn.** 2026-12-07.
+
+Found by the checklist's headless run: Stop pressed while `pack_files`
+packed a 4.5 GB folder removed the part file, and the record said *Stopped…
+nothing was kept*, but the card kept reading "1 command · running:
+pack_files" until the conversation was reopened. Asked: "fix".
+
+Why: a stop ends the turn for every reader at once, and the stream closes on
+`ended` (D308). `pack_files` notices the stop a moment later, cleaning up, and
+its `tool_finished` reached nobody.
+
+Now the panel's `ended`, for a turn stopped or failed, ends every run it drew
+that has no end yet: its record *Stopped* (or *Failed*), tone bad, before the
+turn is written down; its card the same and folded, so the box's line counts
+it as failed; and the line under the turn ends it. A run that ended is left
+as it is, and a turn that finished the ordinary way touches nothing.
+
+Checked: `stop-ends-runs.test.js` (new: the `ended` case lifted and run:
+stopped, failed, done, a finished run left alone, set before the record is
+written); 6 mutants caught; every panel-reading test file. Live on the test
+agent: Stop mid-pack, and within half a second the box reads "1 command · 1
+failed", as it does after a reopen.
