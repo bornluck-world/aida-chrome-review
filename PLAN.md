@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### An OpenAI key's Effort is the platform's — D599, 2026-12-07
+
+[D599](SUMMARIZE.md#d599): no `max` on an OpenAI key, medium by default; a
+rung its model does not take is sent at the nearest it does, and said.
+
 ### A run going when its turn is stopped ends with it — D598, 2026-12-07
 
 [D598](SUMMARIZE.md#d598): Stop mid-`pack_files` no longer leaves its card

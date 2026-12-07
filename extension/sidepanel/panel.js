@@ -561,6 +561,31 @@ function turn(role, text = '', modelName = '', index = null, at = null) {
  * nothing to set, so showing it would put a reasoning budget against a model
  * that has none.
  */
+/**
+ * The line a turn gets when its key's model did not take the rung asked
+ * (D599): "gpt-5.4-mini takes up to xhigh, not max: sent at xhigh".
+ */
+function effortLoweredWords({ from, to, top } = {}, model = null) {
+  const name = model ?? 'This model';
+  if (!to || to === 'none') return `${name} takes no reasoning effort, not ${from}: sent without one.`;
+  // Over its most, it is said as its most; a rung missing from the middle, as missing.
+  if ((top ?? to) === to) return `${name} takes up to ${to}, not ${from}: sent at ${to}.`;
+  return `${name} does not take ${from} (it takes up to ${top}): sent at ${to}.`;
+}
+
+/** That line, above the reply, once (D599); kept on the record, so a redraw draws it again. */
+function markEffortLowered(t, lowered, model = null) {
+  if (!t?.wrap || !t.bubble || !lowered?.from) return;
+  const line = t.effortLine ?? document.createElement('div');
+  line.className = 'turn-note turn-effort-lowered';
+  line.textContent = effortLoweredWords(lowered, model);
+  line.title = 'The Effort chosen for this chat is one this model does not take, so the reply was asked at the nearest it does. Choose one it takes in the Effort control to stop seeing this.';
+  if (!t.effortLine) {
+    t.wrap.insertBefore(line, t.bubble);
+    t.effortLine = line;
+  }
+}
+
 function stampWho(t, { provider = null, model = null, effort = null } = {}) {
   // A note has a line where a turn has a row. Nothing to stamp.
   if (!t?.provider || !t?.model) return;
@@ -3659,6 +3684,8 @@ function runTurn({ followId = null } = {}) {
       ...(turnFallback ? { fallback: turnFallback } : {}),
       // As the agent counts it (D456), so a save does not unmark it.
       ...(turnMadeUp ? { madeUp: turnMadeUp } : {}),
+      // As the agent writes it (D599), so a save keeps the line.
+      ...(turnEffortLowered ? { effortLowered: turnEffortLowered } : {}),
       // Kept as the agent wrote it (D394), so a save does not unmark it.
       ...(turnAside ? { aside: turnAside } : {}),
       at,
@@ -3715,6 +3742,7 @@ function runTurn({ followId = null } = {}) {
   let turnFallback = null;
   // Rounds of this turn whose words made up a command record (D456).
   let turnMadeUp = 0;
+  let turnEffortLowered = null;
   // A scheduled ping's turn (D394), as the agent says: its reply is written
   // aside, and its usage is not the conversation's.
   let turnAside = null;
@@ -3763,6 +3791,7 @@ function runTurn({ followId = null } = {}) {
         if (snap.effort !== undefined) turnEffort = snap.effort;
         if (snap.fallback?.from) turnFallback = snap.fallback;
         if (Number.isInteger(snap.madeUp) && snap.madeUp > 0) turnMadeUp = snap.madeUp;
+        if (snap.effortLowered?.from) turnEffortLowered = snap.effortLowered;
         if (snap.aside === 'ping') turnAside = 'ping';
         if (snap.scheduled === true) turnScheduled = true;
         // What reached it before this panel was watching (D478).
@@ -3801,6 +3830,7 @@ function runTurn({ followId = null } = {}) {
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
         markFallback(first, turnFallback);
         markMadeUp(first, turnMadeUp);
+        markEffortLowered(first, turnEffortLowered, turnModel);
         /*
          * The reasoning. An agent that gives each command its round's reasoning
          * (`thought` on the run) also says what no command has claimed yet —
@@ -4321,6 +4351,16 @@ function runTurn({ followId = null } = {}) {
        * with the reply, so the transcript names who said it — and a line says
        * why, so a reply from Haiku under an Opus conversation is not a mystery.
        */
+      // A rung an OpenAI key's model does not take (D599): sent at its nearest, and said.
+      case 'effort_lowered': {
+        turnEffort = event.to === 'none' ? null : (event.to ?? turnEffort);
+        stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
+        const top = Array.isArray(event.offered) && event.offered.length ? event.offered.at(-1) : event.to;
+        turnEffortLowered = { from: event.from, to: event.to ?? 'none', top: top ?? 'none' };
+        markEffortLowered(first, turnEffortLowered, event.model ?? turnModel);
+        break;
+      }
+
       case 'model_fallback': {
         turnModel = event.to ?? turnModel;
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
@@ -9705,6 +9745,8 @@ async function openSessionNow(id, { inPlace = false } = {}) {
       ...(m.fallback?.from ? { fallback: m.fallback } : {}),
       // Named here for the same reason (D456).
       ...(Number.isInteger(m.madeUp) && m.madeUp > 0 ? { madeUp: m.madeUp } : {}),
+      // Named here for the same reason (D599).
+      ...(m.effortLowered?.from ? { effortLowered: m.effortLowered } : {}),
       ...(Number.isFinite(m.at) ? { at: m.at } : {}),
       // Every field the store keeps has to be named here, and this list is the
       // reason the comment above it exists — `rounds` was written to disk,
@@ -10688,6 +10730,7 @@ function drawTurns(list, from = 0, { before = null, trailing = false } = {}) {
     stampWho(t, m);
     if (m.role === 'assistant' && m.fallback?.from) markFallback(t, m.fallback);
     if (m.role === 'assistant' && m.madeUp) markMadeUp(t, m.madeUp);
+    if (m.role === 'assistant' && m.effortLowered?.from) markEffortLowered(t, m.effortLowered, m.model);
     if (m.role === 'user' && m.from?.sessionId) askedBy(t, m.from);
     if (m.role === 'user' && m.answer?.sessionId) answeredBy(t, m.answer);
     if (m.role === 'user' && m.continued === true) markContinued(t, { auto: m.autoContinued === true });

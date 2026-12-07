@@ -263,6 +263,15 @@ function invalidPatch(body) {
       if (m.madeUp !== undefined && (m.role !== 'assistant' || !Number.isInteger(m.madeUp) || m.madeUp < 1 || m.madeUp > 1000)) {
         return 'message madeUp must be a positive whole number on an assistant line';
       }
+      // The rung asked and the one sent (D599), which the agent writes and a
+      // panel saves back unchanged.
+      if (m.effortLowered !== undefined) {
+        const e = m.effortLowered;
+        const rung = (v) => typeof v === 'string' && /^[a-z]{1,16}$/.test(v);
+        if (m.role !== 'assistant' || !e || typeof e !== 'object' || !rung(e.from) || !rung(e.to) || !rung(e.top)) {
+          return 'message effortLowered must be { from, to, top } rungs on an assistant line';
+        }
+      }
       // What AIDA told the model in front of a question (D462), which the
       // agent writes and a panel saves back unchanged.
       if (m.update !== undefined && (m.role !== 'user' || typeof m.update !== 'string' || m.update.length > 400_000)) {

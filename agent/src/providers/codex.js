@@ -4,6 +4,7 @@ import { subUserAgent } from '../subs/user-agent.js';
 import { ProviderError, textEvent, thinkingEvent, doneEvent, errorEvent } from './base.js';
 import { accessToken } from '../subs/codex/auth.js';
 import { DEFAULT_EFFORT, EFFORTS, MODEL_EFFORTS } from '../subs/codex/constants.js';
+import { EFFORT_ORDER } from './api-catalog.js';
 import { readSub, subSelection, subLimits, subEffort } from '../subs/store.js';
 import { estimateTokens } from './tokenizer.js';
 import { createLoopGuard, stuckMessage, REPEAT_LIMIT } from '../tools/loop-guard.js';
@@ -113,6 +114,40 @@ function toResponsesToolChoice(choice) {
   return 'auto';
 }
 
+/**
+ * An OpenAI key's rungs (D599): the platform's own, which has no `max` — that
+ * is the Codex backend's. Its default is OpenAI's, `medium`; the subscription's
+ * `max` was refused with HTTP 400 on every model of a key.
+ */
+export const PLATFORM_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'];
+export const PLATFORM_DEFAULT_EFFORT = 'medium';
+
+/** The rung to send for `asked` among `offered`: itself, else the nearest at or below it, else the least. */
+export function fitRung(asked, offered) {
+  if (!asked || !Array.isArray(offered) || offered.length === 0 || offered.includes(asked)) return asked;
+  const at = EFFORT_ORDER.indexOf(asked);
+  const ranked = offered.filter((r) => EFFORT_ORDER.includes(r)).sort((a, b) => EFFORT_ORDER.indexOf(a) - EFFORT_ORDER.indexOf(b));
+  if (!ranked.length) return offered[0];
+  return ranked.filter((r) => at >= 0 && EFFORT_ORDER.indexOf(r) <= at).at(-1) ?? ranked[0];
+}
+
+/**
+ * What the platform says a model takes, from its refusal of a rung (D599):
+ * `{ offered }`, the list after "Supported values are:", or `{ offered:
+ * ['none'] }` when it takes no reasoning at all; null for any other 400.
+ */
+export function effortRefusal(text) {
+  let error;
+  try { error = JSON.parse(text)?.error; } catch { return null; }
+  if (!error || !/^reasoning(\.effort)?$/.test(String(error.param ?? ''))) return null;
+  const message = String(error.message ?? '');
+  const list = message.match(/Supported values are:([^.]*)/i)?.[1];
+  const offered = list ? [...list.matchAll(/'([a-z]+)'/g)].map((m) => m[1]) : [];
+  if (offered.length) return { offered, message };
+  if (/not supported/i.test(message) && !/value/i.test(message)) return { offered: ['none'], message };
+  return { offered: null, message };
+}
+
 export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
   const home = config.home;
   const storeOpts = home ? { home } : {};
@@ -153,9 +188,15 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * key is billed by the token and keeps its single default.
    */
   function currentEffort(model = null) {
-    if (platform) return config.effort ?? DEFAULT_EFFORT;
+    if (platform) return fitRung(config.effort ?? PLATFORM_DEFAULT_EFFORT, effortsFor(model));
     return config.effort ?? modelEffort(model) ?? subEffort(account, { ...storeOpts, fallback: DEFAULT_EFFORT });
   }
+  /**
+   * The rungs offered on a model: a key's are the platform's, narrowed to
+   * what the platform said the model takes once it refused one (D599).
+   */
+  const learnedEfforts = new Map();
+  const effortsFor = (model = null) => (platform ? (learnedEfforts.get(model) ?? PLATFORM_EFFORTS) : EFFORTS);
   const modelEffort = (model) => (!platform && model && Object.hasOwn(MODEL_EFFORTS, model) ? MODEL_EFFORTS[model] : null);
 
   const limitsNow = () => (platform ? {} : subLimits(account, currentModel(), storeOpts) ?? {});
@@ -194,7 +235,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     if (!platform && !viaKey && model === 'gpt-5.6-turbo') {
       model = offered().find((m) => m.startsWith('gpt-5.6-')) || 'gpt-5.6-sol';
     }
-    const effort = reqEffort ?? currentEffort(forModel || currentModel());
+    // A key sends only a rung its model takes (D599): `max`, or one the
+    // platform refused, goes as the nearest it does.
+    const asked = reqEffort ?? currentEffort(forModel || currentModel());
+    const effort = platform ? fitRung(asked, effortsFor(model)) : asked;
     const rung = effort && effort !== 'none' ? effort : null;
     return {
       model,
@@ -256,6 +300,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // temperature are read off `describe`, never worked out again here.
     const params = describe({ model: reqModel, effort: turnEffort, temperature, viaKey, serviceTier });
     const { model, effort } = params;
+    // Asked for a rung this key's model does not take (D599): said, then sent at its nearest.
+    if (platform && turnEffort && turnEffort !== 'none' && (effort ?? 'none') !== turnEffort) {
+      yield { type: 'effort_lowered', model, from: turnEffort, to: effort ?? 'none', offered: effortsFor(model) };
+    }
     // Two questions, and they had one answer between them. *Whether to send the
     // tools* is about the request; *who runs them* is about who owns the
     // machine they run on. Tying both to `executeTool` meant a caller that owns
@@ -434,6 +482,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
          */
         let res;
         let currentCalls;
+        // One ask again per round for a refused rung (D599).
+        let effortRetried = false;
         let roundUsage;
         lastText = '';
         for (let streamTry = 0; ; streamTry += 1) {
@@ -472,6 +522,25 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
             // A platform key's refusals that trying again cannot mend (D379).
             if (platform && [400, 401, 403, 429].includes(res.status)) {
               spentText = await res.text().catch(() => '');
+              // A rung the model does not take (D599): the platform lists the
+              // ones it does. Asked once more at the nearest, remembered for
+              // the model, and said; a refusal that names none is said plainly.
+              const refusal = res.status === 400 && reqBody.reasoning ? effortRefusal(spentText) : null;
+              if (refusal?.offered && !effortRetried) {
+                effortRetried = true;
+                learnedEfforts.set(model, refusal.offered);
+                const from = reqBody.reasoning.effort;
+                const to = fitRung(from, refusal.offered);
+                if (to && to !== 'none') reqBody.reasoning.effort = to;
+                else delete reqBody.reasoning;
+                yield { type: 'effort_lowered', model, from, to: to ?? 'none', offered: refusal.offered };
+                attempt -= 1;
+                continue;
+              }
+              if (refusal) {
+                yield errorEvent(new ProviderError('effort_refused', `${who()}: ${model} does not take effort ${reqBody.reasoning.effort}. ${refusal.message} Choose another Effort.`));
+                return;
+              }
               if (res.status === 400 && !summaryRefused && reqBody.reasoning?.summary && /summar/i.test(spentText) && /verif/i.test(spentText)) {
                 // An unverified organization may not have reasoning summaries:
                 // asked without, at once, and never again from this provider.
@@ -1215,9 +1284,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // panel reads a non-subscription's rungs per model, so a key that named
       // none had a control on its first model alone.
       const byModel = Object.fromEntries(offered().filter((id) => platform || modelEffort(id))
-        .map((id) => [id, { efforts: EFFORTS, effort: currentEffort(id) }]));
+        .map((id) => [id, { efforts: effortsFor(id), effort: currentEffort(id) }]));
       return {
-        efforts: EFFORTS,
+        efforts: platform ? PLATFORM_EFFORTS : EFFORTS,
         effort: currentEffort(),
         ...(Object.keys(byModel).length ? { byModel } : {}),
         // A key's Fast is its own switch on Model → Keys, not the Chat

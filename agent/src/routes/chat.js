@@ -1107,6 +1107,12 @@ export function compactEffortFor(session, provider, model, { chosen = false } = 
   return null;
 }
 
+/** `{ from, to, top }` from an `effort_lowered` event (D599): asked, sent, and the most the model takes. */
+function effortLoweredOf(event) {
+  const top = Array.isArray(event.offered) && event.offered.length ? event.offered.at(-1) : event.to;
+  return { from: String(event.from), to: String(event.to ?? 'none'), top: String(top ?? 'none') };
+}
+
 export function compactModelFor(ctx, session) {
   const chosen = session?.compactModel;
   if (!isModelRef(chosen)) return null;
@@ -1803,6 +1809,12 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
             }
           }
           continue;
+        }
+        // A rung the key's model does not take (D599): the one sent is the turn's,
+        // and the record keeps what was asked and why, for the line under the reply.
+        if (event.type === 'effort_lowered') {
+          turn.effort = event.to === 'none' ? null : event.to;
+          turn.effortLowered = effortLoweredOf(event);
         }
         if (event.type === 'text') {
           textChars += event.text.length;

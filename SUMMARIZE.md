@@ -595,6 +595,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D596](#d596) | Settings → Compact has an Effort, to the right of its model: the rung the summary is written at. Default is this chat's own effort while the Compact model is on Default, and the chosen model's lowest once one is chosen (each named, e.g. *Default — lowest (low)*); any rung the writing model offers can be picked, and one it does not offer falls back to Default. A model with no rungs shows *none*, greyed out. Another Compact model starts it over. Before, every summary was written at the lowest rung | 2026-12-07 |
 | [D597](#d597) | A picture attached in a chat on an OpenAI or a Google key's model is sent: the panel had dropped it with *cannot read images*, because it took only a subscription's models as seeing, or a model that said `images: true`, which only OpenRouter's list says. Those two keys' models now see unless one says `images: false`, as the agent's `canSee` already had them. Checked live: gpt-5.4-mini and gemini-3.8-flash read the words in an attached picture | 2026-12-07 |
 | [D598](#d598) | A command or tool still running when its turn is stopped (or fails) is ended with the turn, as *Stopped* (or *Failed*): `pack_files` stopped mid-pack read "1 command · running" until the conversation was opened again, because its own end came after the stream had closed | 2026-12-07 |
+| [D599](#d599) | An OpenAI key's Effort is the platform's: none, low, medium, high, xhigh, default medium. It had the Codex subscription's, whose default `max` OpenAI refuses on every model (HTTP 400), so a new key chat failed. A rung its model does not take is sent at the nearest it does — `max` at once, and one the platform refuses asked once more at the rung it lists, remembered for that model — and the reply says so: *gpt-5.4-mini takes up to xhigh, not max: sent at xhigh.* | 2026-12-07 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31946,3 +31947,50 @@ stopped, failed, done, a finished run left alone, set before the record is
 written); 6 mutants caught; every panel-reading test file. Live on the test
 agent: Stop mid-pack, and within half a second the box reads "1 command · 1
 failed", as it does after a reopen.
+
+## D599
+
+**An OpenAI key's Effort is the platform's.** 2026-12-07.
+
+Found by the checklist's live run: gpt-5.4-mini on an OpenAI key, at the
+Effort it starts on, `max`, answered nothing; at `low` it answered. Asked:
+"fix … show plan", then "go ahead" (with a probe on the key).
+
+Measured, one request each: `max` is refused with HTTP 400, `code:
+unsupported_value`, `param: reasoning.effort`, *"Unsupported value: 'max' is
+not supported with the 'gpt-5.4-mini' model. Supported values are: 'none',
+'low', 'medium', 'high', and 'xhigh'."*; `xhigh` and `low` answer. The
+refusal did reach the panel, as the raw JSON, after one needless retry.
+
+Why: a key runs on the Codex adapter (`platform`), which took the Codex
+subscription's rungs and default (`EFFORTS`, `DEFAULT_EFFORT = 'max'`). `max`
+is the Codex backend's rung; the platform has none.
+
+- **The rungs** (`codex.js`): a key offers `PLATFORM_EFFORTS` (none, low,
+  medium, high, xhigh) and starts at `medium`, OpenAI's own default. The Codex
+  subscription keeps its list and its `max`.
+- **Sent at the nearest it takes** (`fitRung`): a rung the model does not
+  take goes at the nearest at or below it, else the least. `max` is fitted
+  before anything is sent, so a conversation saved on `max` costs no refusal.
+- **A refusal read** (`effortRefusal`): HTTP 400 on `reasoning.effort` with
+  "Supported values are: …" is asked once more at the nearest listed, and the
+  list is kept for that model, so its Effort control offers only those. "Not
+  supported" with no list asks again without reasoning. A refusal naming no
+  rungs, or a second one, is an error: *… does not take effort high. … Choose
+  another Effort.* No generic retry.
+- **Said** (`effort_lowered`): the turn's rung is the one sent, and a line
+  above the reply says why — *gpt-5.4-mini takes up to xhigh, not max: sent at
+  xhigh.*, or *… does not take medium (it takes up to high): sent at low.*, or
+  *… takes no reasoning effort, not medium: sent without one.* Kept on the
+  reply (`effortLowered: { from, to, top }`, written by the agent, checked by
+  a save, carried by a reattach), so a redraw draws it again.
+
+Checked: `key-effort.test.js` (new, 9: the rungs and default, the subscription
+unchanged, `max` sent as `xhigh` with one request, a listed refusal asked once
+more and remembered for that model only, no reasoning, an unlisted refusal
+and a second one as errors, the words, the line kept by the agent and by a
+save); 20 mutants, all caught but one equivalent (`attempt -= 1`, which only
+matters on the last overload attempt). Live on the test agent (shell off): a
+new chat offers none…xhigh at medium and answers; a conversation saved on
+`max` shows *max (not offered)*, is answered at xhigh with the line, and the
+line is still there on reopen.

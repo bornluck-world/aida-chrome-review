@@ -183,6 +183,8 @@ export function createTurns({ jobs = null, awake = null, onChange = null, onStop
       ...(turn.fallback ? { fallback: turn.fallback } : {}),
       // Rounds whose words made up a command record (D456).
       ...(turn.madeUp ? { madeUp: turn.madeUp } : {}),
+      // The rung asked and the one sent, when the model did not take it (D599).
+      ...(turn.effortLowered ? { effortLowered: turn.effortLowered } : {}),
       ...(turn.scheduled ? { scheduled: true } : {}),
       ...(turn.aside ? { aside: turn.aside } : {}),
       startedAt: turn.startedAt,
