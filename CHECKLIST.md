@@ -28,6 +28,12 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
+## fix(drawboard)
+
+- **easy** · `board_layer` refuses a call that carries another kind's field with an empty or default value: gpt-5.4-mini sends every field, so `color: "#000000"` on a text layer reads *not a mask* and `text: ""` on a mask reads *not a text layer*. Eight tries (2026-12-07): nothing renamed, moved, recoloured, re-worded or re-fonted. Ignore a field that is empty, null, or the layer's own value — D452
+- **easy** · `board_export` with `layer: ""` answers *is not a layer with pixels*: an empty layer should read as none (the whole board, or ask) — D454
+- **easy** · `board_read` of another conversation needs its id, and the model cannot find it from the title ("I need the conversation's ID", 2026-12-07). Let it name the conversation by title, or list the ones with a board — D452
+
 ## test(net-proxy)
 
 - **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588
@@ -45,34 +51,27 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
-- **easy** · Try D454 with a real model after a restart: with the board open, ask the chat to draw a shape and a stroke, to mark a mask's area with a lasso, and to export the board and show it in the chat; then with the board closed, and open it — D454
-- **easy** · Try D453 after a restart: ask the chat to add a mask, a text layer (then change its words and font) and a Tray picture, with the board open and with it closed (then open it: the text and picture appear) — D453
-- **easy** · Try D452 after a restart: tick Drawboard in Chat → Tools, ask the chat to read the board and another conversation's, rename a layer, move one, recolour a mask, add a generator and change its parameters, grow the board, take a Tray picture out; with the board open and closed — D452
-- **easy** · Try D446 with a real model: a conversation with two or three agents of different instructions, asked a task that only one fits by its memory; it should call list_agents, then ask that one — D446
-- **easy** · Try D441's page with real keys at /drawboard (the agent side was tried live from the side panel): a picture asked in the board's chat, the Tray's tiles, + Add to layering, ↪ Go to chat, and the queued board_place and board_tick applied on opening — D441
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 
 ## feat(images)
 
-- **easy** · If `count` goes past 4 (`IMAGE_COUNT_MAX`): ask a Google key one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`, which every picture model tried refuses), say so in Settings → Image's Pictures row, and measure the key's per-minute limit with 8 at once — D438
-- **easy** · Try `count` on the Google key's other picture models (`gemini-2.5-flash-image`, `gemini-3.1-flash-lite-image`, the previews): whether any takes `candidateCount` — D438
+- **easy** · A Google key asks one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`): every picture model tried refuses it — gemini-3.1-flash-image (D437), and gemini-2.5-flash-image, gemini-3.1-flash-lite-image and gemini-3-pro-image-preview (HTTP 400 *Multiple candidates is not enabled for this model*, 2026-12-07) — so each count above 1 now spends one refused request first. Say so in Settings → Image's Pictures row — D438
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
-- **easy** · Try D418 live on each backend: attach a photo and ask "what's written on it?", check the model calls show_files with `see` and answers from the picture. Untried on the wire: Antigravity (a picture part beside a function response) and the Codex backend (a picture message mid-turn); Claude, an OpenAI key and an OpenRouter vision model too — D418
+- **easy** · Try D418 live on Antigravity, Codex and Claude, with the shell on: `show_files` is offered only where the chat can run commands. On the OpenAI, Google and OpenRouter keys with the shell off (2026-12-07) the models looked with `ready_images` instead and read the picture; Claude Haiku said it was "shown above" when nothing was shown — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
-- **easy** · Try ready_images live on the backends D430 did not: an Anthropic key, an OpenAI key, a Google key, OpenRouter and Antigravity IDE; and on Codex and Antigravity CLI, many pictures at once and one near their size (neither documents its limits) — D429, D430
-- **easy** · Look at the picture cards' new facts (D417) at the narrowest width, light and dark: a made picture with a long model name, an old picture measured on load, a shown camera JPEG. Left from the headless run (B): it needs made-up shown-file cards and pictures set up first — D417
-- **easy** · Try D415 live: a Claude chat's Settings → Image (Default says none), choose a Google key's and then an OpenAI key's image model, ask for a picture, and check the parameter table marks the family that draws — D415
+- **easy** · Try ready_images live on Antigravity IDE, and on Codex and Antigravity CLI with many pictures at once and one near their size (neither documents its limits). Passed on the OpenAI, Google and OpenRouter keys (2026-12-07: three at once, all read) — D429, D430
+- **easy** · Look at the picture cards' facts (D417) for an old picture measured on load and a shown camera JPEG (`show_files`, so with the shell on). A made picture with a long model name passed at 360 px, light and dark (2026-12-07) — D417
+- **easy** · Try D415 on a Claude subscription chat: Settings → Image's Default says it draws nothing. Choosing a Google key's and then an OpenAI key's image model, drawing with each, and the table marking who draws passed (2026-12-07, in an OpenRouter chat) — D415
 - **easy** · The Codex client's other ways: GIF output (`output_format: "gif"`, `frame_count`, `frame_duration_ms`) and "the last N pictures in the conversation" as references (`num_last_images_to_include`) — D378
-- **easy** · Measure how many references each backend takes (Codex sign-in `/codex/images/edits`, OpenAI `/v1/images/edits`, Antigravity and a Google key on `gemini-3.1-flash-image`), and say each limit in the tool so the model doesn't learn it from a refusal — D409
+- **easy** · Measure how many references the Codex sign-in (`/codex/images/edits`) and Antigravity take, and say each backend's limit in the tool. An OpenAI key (`/v1/images/edits`) and a Google key (`gemini-3.1-flash-image`) each took 16 and 40 small references without refusing (2026-12-07); whether all are used cannot be seen — D409
 - **easy** · Try D411 live:
   - Antigravity with `resolution: "4K"` and `aspect_ratio: "21:9"`: does its backend honour `imageSize`? Check the saved picture's pixels.
   - The Codex sign-in with `quality: "high"`, `output_format: "webp"` and `output_compression: 70`: accepted, and a WebP back?
-  - A Gemini cutout (a logo, a product, a person with hair): how clean the edge is, and whether the green prompt is followed. — D411
-- **medium** · A Gemini cutout with a softer edge: key from the border's actual colour rather than fixed #00FF00, or ask for a second, white-background picture and difference-matte the two — D411
-- **easy** · Try D410 live on an OpenAI key: attach a photo and a mask PNG with a transparent hole, ask for something in the hole, and check only that part changed — D410
+- **medium** · A Gemini cutout with a softer edge: key from the border's actual colour rather than fixed #00FF00, or ask for a second, white-background picture and difference-matte the two — D411 Seen 2026-12-07: on curly hair (gemini-3.1-flash-image) the background is gone but a green fringe stays along the hair.
+- **easy** · An OpenAI key's mask edit keeps everything outside the hole (measured: 0.00 mean change, 2026-12-07) but the hole is filled without continuing the picture: a red bird on black inside a yellow sign. Try telling the model to match the surroundings, or send the picture with the hole filled from its neighbours — D410
 - **medium** · A mask for the Codex sign-in: one test call to `/codex/images/edits` with a `mask` (`{ "image_url": "data:…" }`, as `images` takes), and offer `mask_image` there if it is honoured — D410
 - **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
-- **easy** · Try D408 live: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture" on Antigravity, a Google key and Codex. If a model still draws from words alone, consider passing the picture attached to the same message by default — D408
+- **easy** · Try D408 on Antigravity and Codex: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture". Passed on a Google key (2026-12-07: the photo went as the reference) — D408
 
 ## feat(chat)
 
@@ -81,9 +80,7 @@ Difficulty, on each point:
 - **easy** · In the viewer on Antigravity with two windows open, click the other window's tab: besides the viewer switching, that window comes to the front on the PC (or flashes in the taskbar if another program is in front) — D507
 - **easy** · After a restart, with the hosted shell mode on auto (or an allowlist entry for `echo`), ask the model in a conversation with "Let the model manage tasks" on to schedule `echo hi` as a command in two minutes: its row should read **Switched on by the model** and the command should run at that time, in the background (D595: a window only with Show window ticked), its output in the chat. With the mode on approve, the same ask should save it off, and the model should say only you can turn it on — D479
 - **watch** · In a conversation past half its window (the context line over 50%) that runs commands, Overview's **last reply · cache** for the next message should still read most of the prompt back until the compaction at 70% — D466
-- **easy** · After a restart and reload, send an ordinary message: Overview should show no `Local time now` anywhere. Then ask "remind me in two hours to stretch": the reply should call `current_time` before `schedule_task`, and the task's time should be two hours from now — D465
 - **easy** · After a restart and reload, on the Claude subscription, ask for something that runs a command, then ask a follow-up within five minutes: Overview's **last reply · cache** for the follow-up should read nearly all of its prompt back (only the answer and the new question written), and Overview should show the earlier turn as `[tool_use …]` and `[tool_result]` lines — D463
-- **easy** · After a restart and reload, send three messages in one conversation a minute or more apart, adding a memory line between the first two: Overview's **last reply · cache** for the third should read most of its prompt back, and the second message should carry an `[update]` naming the memory line — D462
 - **easy** · After a restart and reload, send two messages on the Claude subscription within five minutes, then open Overview: **last reply · cache** should list each call, the second message's first call reading most of its prompt back ("…% from cache"); a call reading 0 is a miss — D461
 - **easy** · After a restart, in a conversation with commands in it, ask for something that needs a listing then a change; the reply should run the listing rather than write one, and Overview should show `[record]` lines on the user side, none inside a reply. If a model still writes a `[ran]` block, its round's calls should not run and the reply should say "Made-up command results" — D456
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
@@ -94,7 +91,7 @@ Difficulty, on each point:
 
 ## feat(keys)
 
-- **easy** · Try D416 with a real OpenRouter key: add it, check the list (about 720 models), tick a text model and chat with it (cached tokens on a second turn), tick a picture model and draw with a ratio, a resolution and a reference, then a transparent one on a model with `background` and one without; check the cost on the card against OpenRouter's activity page — D416
+- **easy** · Check D416's costs on the cards against OpenRouter's activity page (in your browser). The rest passed (2026-12-07): 689 models listed, a text model's second turn read 15,585 of 15,609 tokens from cache, a picture at 3:2 high with a transparent background (native on gpt-image-2.5-flare) and one with a reference and a transparent background where the model has none (emulated, cut out on flux-3-image) — D416
 - **easy** · Show an OpenRouter key's credit on its card: `/api/v1/key` already returns `limit`, `limit_remaining` and `usage` at every check — D416
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter). Left for now (2026-12-02). Found then: `providers/anthropic.js` answers with its configured model whatever a turn names, and sends no `cache_control`, so it needs a per-turn model and Claude's caching (as `claude.js` does) first; then the key vendor (`/v1/models` for the list and windows), Anthropic's prices with cache-write rates for D540's cost, and the Add form — D379, D380
 - **medium** · Show the API organization's credit balance and grant expiry on a key's card. A project key can't read billing; it needs an admin key or the billing page — D379
