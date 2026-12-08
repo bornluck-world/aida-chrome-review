@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A chat turn takes no browser power hold — D601, 2026-12-09
+
+[D601](SUMMARIZE.md#d601): the agent's native hold is the only one for a
+turn; the panel, the Setup tick and Flow keep `chrome.power`.
+
 ### The MCP page tools read over CDP — D600, 2026-12-09
 
 [D600](SUMMARIZE.md#d600): `get_page_content`, `list_tabs` and `open_url` go

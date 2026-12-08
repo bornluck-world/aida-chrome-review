@@ -1,12 +1,11 @@
-import { MSG, PORT_AWAKE, PORT_CHAT, PORT_TURN } from './lib/messages.js';
+import { MSG, PORT_AWAKE } from './lib/messages.js';
 import { createHandlers, dispatch, servePort } from './lib/worker-handlers.js';
 import * as agent from './lib/agent-client.js';
 import { startBridge, stopBridge } from './lib/bridge.js';
-import { keepAwake, panelAwake, restoreKeepAwake } from './lib/power.js';
-// `page.js` still serves the bridge — Flow and the relay drive a page through
-// the extension, where a host permission is exactly what makes that possible.
-// What left is the panel's own Page and Tabs buttons, which now go through the
-// agent over CDP.
+import { panelAwake, restoreKeepAwake } from './lib/power.js';
+// Only for opening the side panel on the tab in front. Reading pages — the
+// panel's Page and Tabs buttons and the MCP tools — goes through the agent
+// over CDP (D600).
 import { activeTab } from './lib/page.js';
 
 /**
@@ -129,23 +128,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true; // keep the channel open for the async reply
 });
 
-/**
- * A turn that is still going after 15 seconds keeps the machine up.
- *
- * Taken on the ping rather than at `start`, which makes the rule fall out for
- * free: pings only begin once a turn has run longer than the agent's
- * heartbeat, so an ordinary question never touches the power state and an
- * hour-long agentic run holds it the whole way.
- *
- * Refreshed, never released. The hold is one request shared with Flow
- * ([D57](../SUMMARIZE.md#d57)) and releasing here would drop a Flow run's hold
- * along with this turn's. Its 5-minute TTL is the designed way out: stop
- * refreshing and the keepalive alarm drops it.
- *
- * Chat and turn-follow ports only, as before: a job or a browser step is not a
- * turn, and neither ever held the machine.
+/*
+ * A chat turn is not held awake here. It used to be: each heartbeat `ping` on
+ * a chat or turn port refreshed `chrome.power` at `system`. The agent already
+ * holds the machine for every turn past 15 seconds, natively and at `display`
+ * (`chat/turns.js`, `desktop/awake.js`), and that hold lasts with Chrome
+ * closed — so this one only ever duplicated it. Flow's hold and the open
+ * panel's below are the extension's own (D601).
  */
-const holdAwake = () => keepAwake({ level: 'system' }).catch((err) => console.warn('[aida] keepAwake', err));
 
 /**
  * An open panel keeps the screen on (`display`). Counted, because each window
@@ -168,6 +158,5 @@ function serveAwake(port) {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name === PORT_AWAKE) return serveAwake(port);
-  const turnLike = port.name === PORT_CHAT || port.name === PORT_TURN;
-  servePort(port, { onPing: turnLike ? holdAwake : null });
+  servePort(port);
 });

@@ -253,13 +253,13 @@ const failed = (err) => ({ type: 'error', code: err?.code ?? 'failed', message: 
  * Drive one port to its end. Returns false for a port name that is not ours,
  * so a host can let another listener have it.
  *
- * `onPing` runs on every `ping` event, after it is forwarded. The worker uses it
- * to hold the machine awake through a long turn; the web panel passes nothing.
  * Everything is forwarded, `ping` included: in the worker a port message is an
  * extension API call, which is what resets its ~30 s idle timer, and a turn
- * that shells out has no other traffic for as long as the command runs.
+ * that shells out has no other traffic for as long as the command runs. A
+ * ping no longer takes a power hold as well; the agent holds the machine for
+ * its turns itself (D601).
  */
-export function servePort(port, { onPing = null } = {}) {
+export function servePort(port) {
   const spec = PORTS[port.name];
   if (!spec) return false;
 
@@ -276,7 +276,6 @@ export function servePort(port, { onPing = null } = {}) {
       for await (const event of spec.stream(msg, controller.signal)) {
         if (controller.signal.aborted) break;
         port.postMessage(event);
-        if (event.type === 'ping') onPing?.();
       }
     } catch (err) {
       if (!controller.signal.aborted) port.postMessage((spec.failure ?? failed)(err));

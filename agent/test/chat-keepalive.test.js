@@ -89,20 +89,21 @@ test('the ping is forwarded over the port, because the post is the keepalive', (
   const shared = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
   assert.match(shared, /\[PORT_CHAT\]: \{[^}]*agent\.chat\(/);
   const loop = shared.slice(shared.indexOf('for await (const event of spec.stream('));
-  const post = loop.indexOf('port.postMessage(event)');
-  const pingCheck = loop.indexOf("event.type === 'ping'");
+  const body = loop.slice(0, loop.indexOf('} catch'));
 
-  assert.ok(post > -1, 'the loop still forwards events');
-  assert.ok(pingCheck > post, 'every event is posted before the ping is singled out, so pings are never filtered');
+  assert.match(body, /port\.postMessage\(event\)/, 'the loop still forwards events');
+  assert.doesNotMatch(body, /continue|event\.type\s*[!=]==/, 'no event, ping included, is filtered out before the post');
 });
 
-test('a turn still running after the heartbeat holds the machine awake', () => {
-  // Taken on the ping and not at `start`, which is what keeps a three-second
-  // question from touching the power state at all.
+test('a chat turn takes no chrome.power hold: the agent holds the machine for it (D601)', () => {
+  // The worker used to refresh `chrome.power` at `system` on every heartbeat,
+  // beside the agent's own native hold at `display`. It added nothing, and a
+  // hold in the browser ends with the browser; the agent's does not.
   const bg = readFileSync(new URL('../../extension/background.js', import.meta.url), 'utf8');
-  assert.match(bg, /keepAwake\(\{ level: 'system' \}\)/);
-  assert.ok(
-    !/releaseKeepAwake|keepAwake\(\{ level: null \}\)/.test(bg),
-    'the hold is shared with Flow, so this path refreshes it and never releases it',
-  );
+  const shared = readFileSync(new URL('../../extension/lib/worker-handlers.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(bg, /\bkeepAwake\(/, 'the worker never takes the run hold; Flow takes it through the bridge');
+  assert.doesNotMatch(shared, /onPing|keepAwake/);
+
+  const turns = readFileSync(new URL('../src/chat/turns.js', import.meta.url), 'utf8');
+  assert.match(turns, /awake\.hold\(turn\.id/, 'the agent still holds each long turn itself');
 });

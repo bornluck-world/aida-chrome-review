@@ -6,7 +6,7 @@
  * alternative is `SetThreadExecutionState`, which Node cannot reach without a
  * native addon or a PowerShell process held alive for the whole run.
  *
- * **`system` for a run, `display` while the panel is open or when the Setup
+ * **`system` for a Flow run, `display` while the panel is open or when the Setup
  * page's "Always keep the display on" is ticked (D302).** The machine
  * staying up is what an unattended run needs; keeping the screen lit all night
  * is a separate and far more intrusive thing to do to someone's hardware. A
@@ -14,8 +14,10 @@
  * on for as long as it is open, and drops back to the run's hold (or none) the
  * moment it closes.
  *
- * The screen while a chat turn runs or a scheduled task fires is the agent's
- * to hold (`agent/src/desktop/awake.js`), since those run without Chrome.
+ * A chat turn or a scheduled task is the agent's to hold, machine and screen
+ * both (`agent/src/desktop/awake.js`), since those run without Chrome. The
+ * worker used to add a `system` hold here on each chat heartbeat as well; it
+ * only duplicated the agent's, and is gone (D601).
  *
  * Chrome keeps one request per extension, so the two are never sent apart:
  * every change goes through `settle`, which asks for the strongest live one.

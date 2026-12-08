@@ -597,6 +597,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D598](#d598) | A command or tool still running when its turn is stopped (or fails) is ended with the turn, as *Stopped* (or *Failed*): `pack_files` stopped mid-pack read "1 command · running" until the conversation was opened again, because its own end came after the stream had closed | 2026-12-07 |
 | [D599](#d599) | An OpenAI key's Effort is the platform's: none, low, medium, high, xhigh, default medium. It had the Codex subscription's, whose default `max` OpenAI refuses on every model (HTTP 400), so a new key chat failed. A rung its model does not take is sent at the nearest it does — `max` at once, and one the platform refuses asked once more at the rung it lists, remembered for that model — and the reply says so: *gpt-5.4-mini takes up to xhigh, not max: sent at xhigh.* | 2026-12-07 |
 | [D600](#d600) | The MCP tools `get_page_content`, `list_tabs` and `open_url` read and open over CDP, as the panel's Page and Tabs buttons do, not over the extension bridge. They now work in `aida mcp` over stdio, which has no bridge and failed them every time, and need Chrome with a debug port rather than the extension. Same output; a tab's id is its CDP target id, and `*` marks a tab in front of its window. The bridge drops `page.content`, `tabs.list` and `tabs.open`, and the extension its page extractor | 2026-12-09 |
+| [D601](#d601) | A chat turn no longer takes a `chrome.power` hold in the extension. The worker refreshed one at `system` on every heartbeat of a turn past 15 s, beside the agent's own native hold at `display` (caffeinate, `SetThreadExecutionState`, systemd-inhibit), which also lasts with Chrome closed — so it only duplicated it. The open panel's display hold, the Setup page's *Always keep the display on*, and Flow's hold through the bridge are unchanged | 2026-12-09 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32035,3 +32036,29 @@ connecting); the bridge tests in `mcp.test.js` use `webchat.poll` and `ping`
 as their examples. Live, a throwaway headless Chrome on a random port: the
 page text with its selection, `file:` refused, `https://example.com/`
 opened, and both tabs listed with the new one marked.
+
+## D601
+
+**A chat turn takes no `chrome.power` hold.** 2026-12-09.
+
+Asked with D600: "both show plan first", then "proceed with both".
+
+A turn past 15 seconds was held awake twice. The agent's `chat/turns.js`
+takes a native hold through `desktop/awake.js` at `display` (dropping to
+`system` while parked on an approval), and the worker, on each heartbeat
+`ping` on a chat or turn port, refreshed `chrome.power` at `system` with its
+5-minute TTL. The native one is the stronger, and the only one that outlives
+Chrome; the browser's added nothing.
+
+- **Removed**: `holdAwake` in `background.js`, and `servePort`'s `onPing`
+  option, which only it used. Pings are still forwarded over the port, since
+  that post is what keeps the worker alive through a long tool call.
+- **Unchanged**: `power.js`; the open panel's `display` hold (`PORT_AWAKE`);
+  the Setup page's *Always keep the display on*, which calls `chrome.power`
+  from the options page; Flow's `power.keepAwake` over the bridge; and
+  `restoreKeepAwake` on start.
+
+Checked: `chat-keepalive.test.js` (the ping is still posted unfiltered; the
+worker and the port loop take no `keepAwake`; the agent's turns still hold),
+with `power`, `worker-handlers`, `flow-ui`, `message-skew`, `web-panel` and
+`keep-awake` tests, 86 passing.
