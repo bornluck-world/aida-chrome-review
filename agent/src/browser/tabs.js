@@ -167,7 +167,11 @@ function byHint(candidates, hint) {
 }
 
 /**
- * Read a page's text the same way the extension's own extractor does.
+ * Read a page's text, and whatever the user has selected in it.
+ *
+ * The selection is for the MCP `get_page_content` tool, which used to ask the
+ * extension over the bridge and showed it; the panel's Page button reads
+ * identity only and never sees it.
  *
  * Deliberately plain text and not the DOM: this is going into a prompt, and
  * markup is tokens spent on angle brackets. `innerText` follows what is
@@ -175,7 +179,8 @@ function byHint(candidates, hint) {
  */
 const READ_PAGE = `(() => {
   const text = (document.body?.innerText ?? '').replace(/\\n{3,}/g, '\\n\\n').trim();
-  return { title: document.title, url: location.href, text: text.slice(0, 40000), chars: text.length };
+  const selection = String(window.getSelection?.() ?? '').trim().slice(0, 40000);
+  return { title: document.title, url: location.href, text: text.slice(0, 40000), chars: text.length, selection };
 })()`;
 
 /** How long the page waits for a click before giving up and cleaning itself up. */
@@ -721,6 +726,26 @@ export function createBrowserTabs(config, { connect: connectFn = connect } = {})
         const { success } = await session.send('Target.closeTarget', { targetId: id });
         if (success === false) throw fail('close_failed', 'Chrome would not close that tab.');
         return { port: resolved, id, closed: true, opened };
+      });
+    },
+
+    /**
+     * Open an http(s) URL in a new tab — the MCP `open_url` tool.
+     *
+     * Only http and https: a peer model naming `file:` or `chrome://` would be
+     * reaching past the web into the machine or the browser's own settings,
+     * and nothing that asks for a page needs either.
+     */
+    async open({ port, url } = {}) {
+      let parsed = null;
+      try { parsed = new URL(String(url ?? '')); } catch { /* checked below */ }
+      if (!parsed || !/^https?:$/.test(parsed.protocol)) {
+        throw fail('invalid_url', 'Only http(s) URLs may be opened.');
+      }
+      return withSession(port, async (session, resolved) => {
+        const { targetId } = await session.send('Target.createTarget', { url: parsed.href });
+        log.info('tab_opened', { port: resolved, id: targetId });
+        return { port: resolved, id: targetId, url: parsed.href };
       });
     },
 

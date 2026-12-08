@@ -42,7 +42,7 @@ test('bridge fails fast when nothing is connected', async () => {
   assert.equal(bridge.connected, false);
 
   await assert.rejects(
-    () => bridge.call('page.content'),
+    () => bridge.call('webchat.poll'),
     (err) => {
       assert.equal(err.code, 'browser_not_connected');
       return true;
@@ -56,7 +56,7 @@ test('bridge resolves when the extension answers', async () => {
   const sent = [];
   bridge.attach({ send: (msg) => { sent.push(msg); return true; } });
 
-  const pending = bridge.call('tabs.list');
+  const pending = bridge.call('ping');
   await new Promise((r) => setImmediate(r));
 
   assert.equal(sent.length, 1);
@@ -108,7 +108,7 @@ test('bridge surfaces an extension-side error as an error, not a hang', async ()
   const sent = [];
   bridge.attach({ send: (msg) => { sent.push(msg); return true; } });
 
-  const pending = bridge.call('page.content');
+  const pending = bridge.call('webchat.poll');
   await new Promise((r) => setImmediate(r));
   bridge.settle({ id: sent[0].id, error: { code: 'restricted_page', message: 'cannot read chrome: pages' } });
 
@@ -120,7 +120,7 @@ test('bridge times out rather than blocking forever', async () => {
   bridge.attach({ send: () => true }); // connected, but never replies
 
   await assert.rejects(
-    () => bridge.call('page.content', {}, { timeoutMs: 60 }),
+    () => bridge.call('webchat.poll', {}, { timeoutMs: 60 }),
     (err) => err.code === 'browser_timeout',
   );
   assert.equal(bridge.pendingCount, 0, 'a timed-out request must not leak');
@@ -131,7 +131,7 @@ test('a late reply after a timeout is dropped', async () => {
   const sent = [];
   bridge.attach({ send: (msg) => { sent.push(msg); return true; } });
 
-  await assert.rejects(() => bridge.call('page.content', {}, { timeoutMs: 40 }));
+  await assert.rejects(() => bridge.call('webchat.poll', {}, { timeoutMs: 40 }));
   assert.equal(bridge.settle({ id: sent[0].id, result: {} }), false);
 });
 

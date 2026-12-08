@@ -13,10 +13,10 @@ import { createMcpServer } from './server.js';
  * Nothing may be written to stdout except MCP frames — stdout *is* the
  * transport. Diagnostics go to stderr.
  *
- * Browser tools are unavailable here unless an agent is separately running
- * and holding the extension bridge; a spawned stdio process has no bridge of
- * its own, so those tools fail fast with `browser_not_connected` rather than
- * hanging. Shell tools work standalone.
+ * Browser tools read over CDP, so they work here as long as Chrome is running
+ * with a debug port — no agent or extension bridge needed. With no such
+ * Chrome they fail fast with `browser_not_connected` rather than hanging.
+ * Shell tools work standalone.
  */
 async function main() {
   const config = loadConfig();

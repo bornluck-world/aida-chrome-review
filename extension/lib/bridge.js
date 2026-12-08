@@ -1,5 +1,5 @@
 import { getSettings, agentBase } from './storage.js';
-import { getPageContext, activeTab, assertScriptable, listTabs, openUrl } from './page.js';
+import { listTabs } from './page.js';
 import { pairIfKnown } from './agent-client.js';
 import * as webchat from './webchat.js';
 import { keepAwake } from './power.js';
@@ -27,13 +27,6 @@ const METHODS = {
     const { instance } = await getSettings();
     return { instance, nonce, from, at: Date.now(), tabs: (await listTabs()).length };
   },
-  'page.content': async () => {
-    const tab = await activeTab();
-    assertScriptable(tab);
-    return getPageContext(tab.id);
-  },
-  'tabs.list': () => listTabs(),
-  'tabs.open': ({ url }) => openUrl(url),
   'webchat.sites': () => webchat.sites(),
   'webchat.bind': (p) => webchat.bind(p),
   'webchat.open': (p) => webchat.openSite(p),

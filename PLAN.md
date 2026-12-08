@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The MCP page tools read over CDP — D600, 2026-12-09
+
+[D600](SUMMARIZE.md#d600): `get_page_content`, `list_tabs` and `open_url` go
+to Chrome's debug port, not the extension; they now work over stdio too.
+
 ### An OpenAI key's Effort is the platform's — D599, 2026-12-07
 
 [D599](SUMMARIZE.md#d599): no `max` on an OpenAI key, medium by default; a
@@ -3365,9 +3370,9 @@ Build against the official TypeScript SDK (`@modelcontextprotocol/sdk`), which p
 | `run_shell` | `shell/runner.js` | Same policy gate as `/exec`. Names a shell, or takes the machine default. Long jobs return a `jobId`. |
 | `get_job_output` | `shell/jobs.js` | Poll a running job; MCP has no long-lived SSE equivalent here. |
 | `kill_job` | `shell/runner.js` | |
-| `get_page_content` | extension bridge | Active tab: URL, title, readable text, selection. |
-| `list_tabs` | extension bridge | |
-| `open_url` | extension bridge | |
+| `get_page_content` | `browser/tabs.js` (CDP) | Tab in front: URL, title, readable text, selection. Was the extension bridge until [D600](SUMMARIZE.md#d600). |
+| `list_tabs` | `browser/tabs.js` (CDP) | |
+| `open_url` | `browser/tabs.js` (CDP) | http(s) only. |
 
 Resources (read-only, no side effects) are the right shape for a couple of these — `aida://tabs` and `aida://tabs/{id}/content` as resources, with `get_page_content` kept as a tool for the explicit-fetch case. Resources are cheap for a client to enumerate; tools imply an action.
 

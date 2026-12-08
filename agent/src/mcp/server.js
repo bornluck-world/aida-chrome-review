@@ -185,13 +185,19 @@ function registerShellTools(server, ctx, profile) {
 }
 
 function registerBrowserTools(server, ctx) {
-  const viaBridge = async (method, params, render) => {
+  /*
+   * Over CDP, the same way the panel's Page and Tabs buttons read — not over
+   * the extension bridge, which these tools used to need. That made them fail
+   * in `aida mcp` over stdio, a process with no bridge of its own, and tied
+   * them to an extension that has no other reason to read pages.
+   */
+  const viaBrowser = async (work, render) => {
     try {
-      return ok(render(await ctx.bridge.call(method, params)));
+      return ok(render(await work()));
     } catch (err) {
       // Browser tools are the ones that can be structurally unavailable —
-      // Chrome closed, extension not paired. Say which, so a calling model
-      // stops retrying something that cannot work right now.
+      // no Chrome with a debug port. Say which, so a calling model stops
+      // retrying something that cannot work right now.
       return fail(err.message ?? String(err));
     }
   };
@@ -201,17 +207,17 @@ function registerBrowserTools(server, ctx) {
     {
       title: 'Get page content',
       description:
-        'Read the active browser tab: URL, title, any selected text, and the readable page text. ' +
-        'Requires Chrome to be running with the AIDA extension connected.',
+        'Read the browser tab in front: URL, title, any selected text, and the readable page text. ' +
+        'Requires Chrome running with a debug port, as the AIDA launcher starts it.',
       inputSchema: {},
     },
     () =>
-      viaBridge('page.content', {}, (p) =>
+      viaBrowser(() => ctx.browser.read({}), (p) =>
         [
           `url: ${p.url}`,
           `title: ${p.title}`,
           p.selection ? `\nselection:\n${p.selection}` : '',
-          `\ntext${p.truncated ? ' (truncated)' : ''}:\n${p.text}`,
+          `\ntext${(p.chars ?? 0) > (p.text ?? '').length ? ' (truncated)' : ''}:\n${p.text ?? ''}`,
         ].join('\n'),
       ),
   );
@@ -220,12 +226,14 @@ function registerBrowserTools(server, ctx) {
     'list_tabs',
     {
       title: 'List tabs',
-      description: 'List the open browser tabs. Requires Chrome running with the AIDA extension connected.',
+      description:
+        'List the open browser tabs; * marks a tab in front of its window. ' +
+        'Requires Chrome running with a debug port, as the AIDA launcher starts it.',
       inputSchema: {},
     },
     () =>
-      viaBridge('tabs.list', {}, (tabs) =>
-        tabs.map((t) => `${t.active ? '*' : ' '} [${t.id}] ${t.title} — ${t.url}`).join('\n') || '(no tabs)',
+      viaBrowser(() => ctx.browser.list({}), ({ tabs }) =>
+        tabs.map((t) => `${t.focused || t.visible ? '*' : ' '} [${t.id}] ${t.title} — ${t.url}`).join('\n') || '(no tabs)',
       ),
   );
 
@@ -236,6 +244,6 @@ function registerBrowserTools(server, ctx) {
       description: 'Open an http(s) URL in a new browser tab.',
       inputSchema: { url: z.string().describe('An http or https URL.') },
     },
-    ({ url }) => viaBridge('tabs.open', { url }, (t) => `Opened tab ${t.id}: ${t.url}`),
+    ({ url }) => viaBrowser(() => ctx.browser.open({ url }), (t) => `Opened tab ${t.id}: ${t.url}`),
   );
 }

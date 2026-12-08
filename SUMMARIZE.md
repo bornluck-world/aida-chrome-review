@@ -596,6 +596,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D597](#d597) | A picture attached in a chat on an OpenAI or a Google key's model is sent: the panel had dropped it with *cannot read images*, because it took only a subscription's models as seeing, or a model that said `images: true`, which only OpenRouter's list says. Those two keys' models now see unless one says `images: false`, as the agent's `canSee` already had them. Checked live: gpt-5.4-mini and gemini-3.8-flash read the words in an attached picture | 2026-12-07 |
 | [D598](#d598) | A command or tool still running when its turn is stopped (or fails) is ended with the turn, as *Stopped* (or *Failed*): `pack_files` stopped mid-pack read "1 command · running" until the conversation was opened again, because its own end came after the stream had closed | 2026-12-07 |
 | [D599](#d599) | An OpenAI key's Effort is the platform's: none, low, medium, high, xhigh, default medium. It had the Codex subscription's, whose default `max` OpenAI refuses on every model (HTTP 400), so a new key chat failed. A rung its model does not take is sent at the nearest it does — `max` at once, and one the platform refuses asked once more at the rung it lists, remembered for that model — and the reply says so: *gpt-5.4-mini takes up to xhigh, not max: sent at xhigh.* | 2026-12-07 |
+| [D600](#d600) | The MCP tools `get_page_content`, `list_tabs` and `open_url` read and open over CDP, as the panel's Page and Tabs buttons do, not over the extension bridge. They now work in `aida mcp` over stdio, which has no bridge and failed them every time, and need Chrome with a debug port rather than the extension. Same output; a tab's id is its CDP target id, and `*` marks a tab in front of its window. The bridge drops `page.content`, `tabs.list` and `tabs.open`, and the extension its page extractor | 2026-12-09 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -31994,3 +31995,43 @@ matters on the last overload attempt). Live on the test agent (shell off): a
 new chat offers none…xhigh at medium and answers; a conversation saved on
 `max` shows *max (not offered)*, is answered at xhigh with the line, and the
 line is still there on reopen.
+
+## D600
+
+**The MCP page tools read over CDP, not the bridge.** 2026-12-09.
+
+Asked: what the extension still does besides Flow and relay, then "both show
+plan first", then "proceed with both".
+
+The three MCP browser tools were the last users of the bridge's page methods.
+`get_page_content` asked the extension to run an extractor in the active tab
+(`chrome.scripting`), `list_tabs` read `chrome.tabs`, and `open_url` called
+`chrome.tabs.create`. The panel's own Page and Tabs buttons had moved to the
+agent's CDP reader long before (`getMultiPageContext` was dropped for
+swallowing failures), so the extension was reading pages for MCP alone. And
+`aida mcp` over stdio is a process with no bridge, so all three failed there
+with `browser_not_connected`.
+
+- **Read** (`browser/tabs.js`): the page read returns `selection` as well,
+  capped at 40,000 characters like the text. Only a text read runs it; the
+  panel asks for identity only and never sees it.
+- **Open** (`open`): `Target.createTarget` at the URL. http(s) only, checked
+  before Chrome is touched (`invalid_url`), as the extension's `openUrl` did.
+- **The tools** (`mcp/server.js`): `ctx.browser.read/list/open`. Output is
+  the same text. Truncated is `chars` beyond the text read; `*` is a tab
+  focused or visible, CDP's nearest to `chrome.tabs`' active-in-its-window;
+  ids are CDP target ids. With no Chrome on the debug port the tool error
+  names the port.
+- **Removed**: the bridge's `page.content`, `tabs.list`, `tabs.open`;
+  `getPageContext`, `assertScriptable` and `openUrl` from `extension/lib/page.js`.
+  `activeTab` (opening the side panel) and `listTabs` (the bridge's `ping`)
+  stay.
+
+Checked: `mcp-browser.test.js` (new, 8: the three tools through a real MCP
+client with no bridge in the context, selection and truncation, the in-front
+mark, no tabs, the debug-port error on all three, `open` creating one target
+and refusing `file:`, `chrome:`, `javascript:` and non-URLs without
+connecting); the bridge tests in `mcp.test.js` use `webchat.poll` and `ping`
+as their examples. Live, a throwaway headless Chrome on a random port: the
+page text with its selection, `file:` refused, `https://example.com/`
+opened, and both tabs listed with the new one marked.
