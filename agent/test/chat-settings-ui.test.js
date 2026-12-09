@@ -313,7 +313,9 @@ test('Settings → Fallback\'s Effort, beside the model: Default is the model\'s
   const at = panelHtml.indexOf('id="settingsFallback"');
   const row = panelHtml.slice(panelHtml.lastIndexOf('<div class="settings-compact-row">', at), panelHtml.indexOf('id="settingsFallbackNote"'));
   assert.ok(row.indexOf('id="settingsFallbackEffort"') > row.indexOf('id="settingsFallback"'), 'to the right of the model');
-  assert.match(row, /<label class="settings-compact-effort-label" for="settingsFallbackEffort">Effort<\/label>/);
+  // No word beside it: the two boxes side by side say enough (D603).
+  assert.doesNotMatch(row, /<label/);
+  assert.match(row, /id="settingsFallbackEffort"[^>]*aria-label="Fallback effort"/);
 
   // No fallback: greyed out, nothing to choose.
   const h = lift({ session: { id: 's1', imageModel: null, ttsModel: null, fallback: null, provider: 'codex', model: 'gpt-5.6-sol', effort: 'xhigh' } });
@@ -518,7 +520,9 @@ test('Settings → Compact: Default names this chat\'s own model; a choice says 
 test('Settings → Compact\'s Effort, beside the model: this chat\'s effort on Default, a chosen model\'s lowest, any rung; saved as compactEffort (D596)', async () => {
   const row = panelHtml.slice(panelHtml.indexOf('<div class="settings-compact-row">'), panelHtml.indexOf('id="settingsCompactNote"'));
   assert.ok(row.indexOf('id="settingsCompactEffort"') > row.indexOf('id="settingsCompact"'), 'to the right of the model');
-  assert.match(row, /<label class="settings-compact-effort-label" for="settingsCompactEffort">Effort<\/label>/);
+  // No word beside it: the two boxes side by side say enough (D603).
+  assert.doesNotMatch(row, /<label/);
+  assert.match(row, /id="settingsCompactEffort"[^>]*aria-label="Compact effort"/);
   const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
   assert.match(css, /\.settings-compact-row \{ display: flex;/, 'one line');
 
@@ -567,4 +571,47 @@ test('Settings → Compact\'s Effort, beside the model: this chat\'s effort on D
   } finally {
     PROVIDERS[0].options.efforts = ['low', 'medium', 'high', 'xhigh'];
   }
+});
+
+test('Settings has a Refresh: the conversation, then the models and their rungs, then the media answer, from the agent (D603)', async () => {
+  const head = panelHtml.slice(panelHtml.indexOf('id="chatSettingsPanel"'), panelHtml.indexOf('<p class="section-note">', panelHtml.indexOf('id="chatSettingsPanel"')));
+  assert.match(head, /<button type="button" class="linky sent-refresh settings-refresh" id="settingsRefresh"[^>]*>Refresh<\/button>/);
+  assert.match(panelJs, /el\('settingsRefresh'\)\?\.addEventListener\('click', refreshChatSettings\);/);
+  // The session refresh hands its answer back, so a failure can be said.
+  const again = source('refreshSessionSettings');
+  assert.match(again, /if \(!res\.ok \|\| session\?\.id !== id\) return res;/);
+  assert.match(again, /return res;\n  \} finally/);
+
+  const run = (answer) => {
+    const calls = [];
+    const button = new Node('button');
+    button.textContent = 'Refresh';
+    const scope = {
+      el: (id) => (id === 'settingsRefresh' ? button : null),
+      refreshSessionSettings: async () => { calls.push(['session', button.textContent, button.disabled]); return answer; },
+      loadProviders: async () => { calls.push(['providers']); },
+      loadChatMedia: async () => { calls.push(['media']); },
+      notice: (text) => calls.push(['notice', text]),
+      explainReply: (res) => res.error,
+    };
+    const fn = new Function(...Object.keys(scope), `${source('refreshChatSettings')}\nreturn refreshChatSettings;`)(...Object.values(scope));
+    return { fn, calls, button };
+  };
+
+  const ok = run({ ok: true });
+  await ok.fn();
+  assert.deepEqual(ok.calls, [['session', 'Refreshing…', true], ['providers'], ['media']]);
+  assert.equal(ok.button.textContent, 'Refresh');
+  assert.equal(ok.button.disabled, false);
+
+  const down = run({ ok: false, error: 'agent away' });
+  await down.fn();
+  assert.deepEqual(down.calls.map((c) => c[0]), ['session', 'notice', 'providers', 'media']);
+  assert.equal(down.calls[1][1], 'Could not read this conversation again: agent away');
+
+  // Pressed while it runs: once.
+  const busy = run({ ok: true });
+  busy.button.disabled = true;
+  await busy.fn();
+  assert.deepEqual(busy.calls, []);
 });

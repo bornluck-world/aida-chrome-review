@@ -1574,7 +1574,12 @@ every turn, long-term first:
 
 The last of a conversation's tabs, **Settings**, holds the models that serve it
 besides the one it chats with, kept on the conversation like its other settings
-([D385](SUMMARIZE.md#d385)):
+([D385](SUMMARIZE.md#d385)). **Refresh**, on the right of its head, reads them
+all again from the agent: this conversation's choices, the models and the
+efforts each offers, and what each line says. A model ticked on Model → Keys,
+a config change or a choice made on another device shows at once
+([D603](SUMMARIZE.md#d603)). The Effort beside Compact and beside Fallback has
+no label of its own; its options say what it is:
 
 - **Cache** ([D585](SUMMARIZE.md#d585)), first — the id this conversation's
   requests are cached under, as they send it: `prompt_cache_key` on Codex

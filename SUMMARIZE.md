@@ -599,6 +599,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D600](#d600) | The MCP tools `get_page_content`, `list_tabs` and `open_url` read and open over CDP, as the panel's Page and Tabs buttons do, not over the extension bridge. They now work in `aida mcp` over stdio, which has no bridge and failed them every time, and need Chrome with a debug port rather than the extension. Same output; a tab's id is its CDP target id, and `*` marks a tab in front of its window. The bridge drops `page.content`, `tabs.list` and `tabs.open`, and the extension its page extractor | 2026-12-09 |
 | [D601](#d601) | A chat turn no longer takes a `chrome.power` hold in the extension. The worker refreshed one at `system` on every heartbeat of a turn past 15 s, beside the agent's own native hold at `display` (caffeinate, `SetThreadExecutionState`, systemd-inhibit), which also lasts with Chrome closed — so it only duplicated it. The open panel's display hold, the Setup page's *Always keep the display on*, and Flow's hold through the bridge are unchanged | 2026-12-09 |
 | [D602](#d602) | Settings → Fallback has an Effort, to the right of its model: the rung a turn that moved to the fallback is sent at. Default is the fallback model's own (as every fallback ran before), or any rung it offers; greyed out with no fallback in use or a model with no rungs. Another fallback model starts it over; a rung it does not offer is shown *(not offered)* and not sent. The reply is stamped with the rung, and the note says it: *…runs on it at high effort.* | 2026-12-09 |
+| [D603](#d603) | Settings has a Refresh, on the right of its head: this conversation's choices, the models and the efforts each offers, and the media answer, read again from the agent. The Effort boxes beside Compact and Fallback lose their "Effort" label; the options say what they are, and each has an aria-label. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32099,3 +32100,37 @@ test agent (shell off) with a stand-in answering 429: `high` sent as high,
 Default and `max` (not offered) sent as the model's own medium; in the panel,
 the Effort box, its note, and a reply stamped `stand-small · high` with
 "Answered by the fallback".
+
+## D603
+
+**Settings has a Refresh; the Effort boxes lose their label.** 2026-12-09.
+
+Asked: "Settings -> add a refresh button; Compact and Fallback Effort no need
+show label; like model side by side enough", then "go ahead" on the plan.
+
+Settings was read on opening it, and again on a settings timecode for the
+conversation's own choices; the models and their rungs only when the
+providers were read for another reason. A model ticked on Model → Keys or a
+config change showed only after leaving Settings and coming back.
+
+- **Refresh** (`refreshChatSettings`, `settingsRefresh`): Overview's Refresh
+  style, on the right of the head. In order: `refreshSessionSettings` (the
+  choices, Compact and Fallback with their Effort, Image, TTS),
+  `loadProviders` (the models and rungs), `loadChatMedia` (who draws, the
+  speech model, the cache ids), which redraws every select and note.
+  *Refreshing…* and disabled while it runs; a failed read of the
+  conversation is said in a notice. `refreshSessionSettings` now returns its
+  answer so it can be; its other callers ignore it.
+- **No label**: the "Effort" word beside Compact's and Fallback's Effort is
+  gone, and with it `.settings-compact-effort-label`; the two boxes stand side
+  by side. Each keeps its title and has an aria-label, "Compact effort" and
+  "Fallback effort".
+
+Checked: `chat-settings-ui.test.js` (no label in either row and the
+aria-labels; the button in the head and wired; the order session, providers,
+media; a failure's notice; once while it runs), 41 passing with the
+compact-effort, fallback-effort and chat-fallback tests, and 130 with the
+agents-ui, house-tools, session-sync, refresh-turn and session-renew tests.
+Live on the test agent (shell off), headless: Fallback's Effort set to `low`
+through the API was not shown until Refresh, then read `low` with the note
+"…runs on it at low effort."; the button read *Refreshing…* while it ran.

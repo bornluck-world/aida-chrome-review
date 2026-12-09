@@ -348,7 +348,6 @@ body.panel { min-width: 360px; }
 /* Compact's model and, to its right, its Effort (D596). */
 .settings-compact-row { display: flex; gap: 6px; align-items: center; }
 .settings-compact-row .settings-select { flex: 1 1 auto; width: auto; min-width: 0; }
-.settings-compact-effort-label { flex: none; font-size: 11px; color: var(--muted); }
 .settings-compact-effort { flex: none; max-width: 45%; font-family: var(--mono); font-size: 11px; }
 .settings-cache-ids { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .settings-cache-id { display: flex; gap: 6px; font-family: var(--mono); font-size: 11px; min-width: 0; }
@@ -1217,6 +1216,8 @@ body.panel { min-width: 360px; }
   font-weight: 500;
 }
 .sent-refresh:disabled { opacity: 0.5; cursor: default; }
+/* Settings' Refresh (D603), on the right of its head. */
+.settings-refresh { margin-left: auto; }
 
 .sent-text {
   margin: 6px 0 0;

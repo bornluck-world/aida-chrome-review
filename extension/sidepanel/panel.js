@@ -9210,7 +9210,8 @@ async function refreshSessionSettings() {
   refreshingSettings = true;
   try {
     const res = await send(MSG.SESSION_GET, { id });
-    if (!res.ok || session?.id !== id) return;
+    // The answer back to Settings' Refresh (D603), which says a failure.
+    if (!res.ok || session?.id !== id) return res;
     const next = res.data;
     // The settings only. The transcript has its own road here — the timecode,
     // the sync and the turn stream — and taking it from this answer would
@@ -9251,6 +9252,7 @@ async function refreshSessionSettings() {
     }
     if (chatSection === 'agents') renderAgents();
     if (overviewOpen()) refreshSentBody();
+    return res;
   } finally {
     refreshingSettings = false;
   }
@@ -17316,6 +17318,36 @@ async function loadChatMedia() {
   renderChatSettings();
   if (skillCatalog) renderTools();
 }
+
+/**
+ * Settings' Refresh (D603): read everything Settings shows again from the
+ * agent. This conversation's choices first (Compact, Fallback and their
+ * Effort, Image, TTS), then the models and the rungs each offers, then the
+ * media answer — who draws, the speech model, the cache ids — which redraws
+ * every select and note. A model ticked on Model → Keys, a config change or
+ * a choice made on another device used to show only on coming back here.
+ */
+async function refreshChatSettings() {
+  const button = el('settingsRefresh');
+  if (button?.disabled) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Refreshing…';
+  }
+  try {
+    const res = await refreshSessionSettings();
+    if (res && !res.ok) notice(`Could not read this conversation again: ${explainReply(res)}`);
+    await loadProviders();
+    await loadChatMedia();
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+}
+
+el('settingsRefresh')?.addEventListener('click', refreshChatSettings);
 
 /** `provider::model`, the value a Settings option carries. */
 const mediaKey = (ref) => `${ref.provider}::${ref.model}`;

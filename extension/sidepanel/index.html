@@ -1375,6 +1375,10 @@
       <section class="chat-section" id="chatSettingsPanel" hidden>
         <div class="section-head">
           <span>Settings</span>
+          <!-- Read it all again from the agent (D603): this conversation's
+               choices, the models and their rungs, and what each one says. -->
+          <button type="button" class="linky sent-refresh settings-refresh" id="settingsRefresh"
+            title="Read this conversation's settings, the models and their efforts again from the agent">Refresh</button>
         </div>
         <p class="section-note">
           Models this conversation uses besides the one it chats with. Image and
@@ -1398,12 +1402,12 @@
         <!-- Compact (D592): the model that writes this conversation's summary;
              Default, the one it chats with. -->
         <label class="memory-label" for="settingsCompact">Compact — the model that writes this conversation's summary</label>
-        <!-- Its Effort (D596): the writing model's rungs, Default first. -->
+        <!-- Its Effort (D596): the writing model's rungs, Default first; no
+             label beside it, the options say what it is (D603). -->
         <div class="settings-compact-row">
           <select id="settingsCompact" class="device-select settings-select"></select>
-          <label class="settings-compact-effort-label" for="settingsCompactEffort">Effort</label>
           <select id="settingsCompactEffort" class="device-select settings-compact-effort"
-            title="The reasoning effort the summary is written at"></select>
+            aria-label="Compact effort" title="The reasoning effort the summary is written at"></select>
         </div>
         <div class="section-item-note settings-note" id="settingsCompactNote" role="status"></div>
         <label class="memory-label" for="settingsImage">Image — what draws when the model calls <code>generate_image</code></label>
@@ -1416,12 +1420,12 @@
         <select id="settingsTts" class="device-select settings-select"></select>
         <div class="section-item-note settings-note" id="settingsTtsNote" role="status"></div>
         <label class="memory-label" for="settingsFallback">Fallback — the text model a turn moves to when this one is rate-limited</label>
-        <!-- Its Effort (D602): the fallback model's rungs, Default (its own) first. -->
+        <!-- Its Effort (D602): the fallback model's rungs, Default (its own)
+             first; no label beside it (D603). -->
         <div class="settings-compact-row">
           <select id="settingsFallback" class="device-select settings-select"></select>
-          <label class="settings-compact-effort-label" for="settingsFallbackEffort">Effort</label>
           <select id="settingsFallbackEffort" class="device-select settings-compact-effort"
-            title="The reasoning effort the fallback answers at"></select>
+            aria-label="Fallback effort" title="The reasoning effort the fallback answers at"></select>
         </div>
         <div class="section-item-note settings-note" id="settingsFallbackNote" role="status"></div>
       </section>
