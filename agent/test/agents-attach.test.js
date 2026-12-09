@@ -59,7 +59,7 @@ test('it refuses itself, a conversation that is not there, the same one twice, a
   assert.equal(agent.ctx.sessions.get(a.id).agents ?? null, null, 'nothing refused was written');
 });
 
-test("a row's own model takes a rung and an hour-long cache; 5m and unset are stored as nothing", async (t) => {
+test("a row's own model takes a rung and a five-minute cache; 1h and unset, the default hour (D604), are stored as nothing", async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const a = agent.ctx.sessions.create({ title: 'A' });
@@ -68,12 +68,12 @@ test("a row's own model takes a rung and an hour-long cache; 5m and unset are st
   const provider = agent.ctx.providers.default.name;
 
   const ok = await patch(agent, a.id, { agents: [
-    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '1h' },
-    { id: c.id, provider, model: 'm-2', effort: null, cacheTtl: '5m' },
+    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '5m' },
+    { id: c.id, provider, model: 'm-2', effort: null, cacheTtl: '1h' },
   ] });
   assert.equal(ok.status, 200);
   assert.deepEqual(agent.ctx.sessions.get(a.id).agents, [
-    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '1h' },
+    { id: b.id, provider, model: 'm-1', effort: 'max', cacheTtl: '5m' },
     { id: c.id, provider, model: 'm-2' },
   ]);
 

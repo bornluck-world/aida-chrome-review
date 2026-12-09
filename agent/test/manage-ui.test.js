@@ -822,7 +822,7 @@ test('a row\'s model is the Chat picker\'s list, with the rung and the cache len
   const t = tab({
     data: {
       sessions: [
-        chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h', updatedAt: T0 }),
+        chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m', updatedAt: T0 }),
         chat({ id: 'c-b', provider: 'claude', model: 'haiku', updatedAt: T0 - 1 }),
         chat({ id: 'c-c', provider: 'api', model: 'plain', updatedAt: T0 - 2 }),
         chat({ id: 'c-d', provider: 'gone', model: 'old', updatedAt: T0 - 3 }),
@@ -840,7 +840,7 @@ test('a row\'s model is the Chat picker\'s list, with the rung and the cache len
   assert.deepEqual(options(opus, '.manage-model'), ['claude::opus', 'claude::haiku', 'api::plain']);
   assert.equal(opus.querySelector('.manage-model').value, 'claude::opus');
   assert.equal(opus.querySelector('.manage-effort').value, 'low');
-  assert.equal(opus.querySelector('.manage-cache').value, '1h');
+  assert.equal(opus.querySelector('.manage-cache').value, '5m');
   assert.deepEqual(pick(haiku), ['manage-model', 'manage-effort'], 'no hour-long cache on a model not listed for it');
   assert.equal(haiku.querySelector('.manage-effort').value, 'high', 'the provider\'s rung when the conversation chose none');
   assert.deepEqual(pick(plain), ['manage-model'], 'nothing to choose: nothing drawn');
@@ -852,7 +852,7 @@ test('a row\'s model is the Chat picker\'s list, with the rung and the cache len
 
 test('a change in the model row is saved to that conversation at once, and the list is read again', async () => {
   const t = tab({
-    data: { sessions: [chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' })], tasks: [] },
+    data: { sessions: [chat({ id: 'c-a', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m' })], tasks: [] },
   });
   await t.api.loadManage();
   const row = () => t.chats()[0];
@@ -864,8 +864,8 @@ test('a change in the model row is saved to that conversation at once, and the l
   await row().querySelector('.manage-cache').handlers.change();
   assert.deepEqual(patches(), [{ id: 'c-a', effort: 'high' }, { id: 'c-a', cacheTtl: null }]);
 
-  // Another model: its default rung, the standard tier, and the hour kept
-  // only where the same provider still offers it.
+  // Another model: its default rung, the standard tier, and five minutes
+  // kept only where the same provider still offers the choice; else the hour.
   row().querySelector('.manage-model').value = 'claude::haiku';
   await row().querySelector('.manage-model').handlers.change();
   row().querySelector('.manage-model').value = 'api::plain';
@@ -922,7 +922,7 @@ test('Chat List: hovering the model shows it in full; its rung and cache length 
   assert.equal(pick('c-c').querySelector('.manage-model').title, 'No model chosen');
 
   assert.equal(pick('c-a').querySelector('.manage-effort').title, 'Reasoning effort for claude · opus');
-  assert.match(pick('c-a').querySelector('.manage-cache').title, /prompt cache, on claude · opus\. 5m/);
+  assert.match(pick('c-a').querySelector('.manage-cache').title, /prompt cache, on claude · opus\. 1h: the default/);
 });
 
 test('Chat List: a model cell under the pointer is not redrawn under it, and is drawn once let go', async () => {
@@ -975,14 +975,14 @@ test('the Scheduler List names a ping, and a task\'s own model', async () => {
       tasks: [
         task({ id: 't-1', kind: 'ping', provider: 'claude', model: 'opus' }),
         task({ id: 't-2', at: T0 + 2 * HOUR, next: T0 + 2 * HOUR, provider: null, model: null }),
-        // With its rung and an hour's cache (D375).
-        task({ id: 't-3', at: T0 + 3 * HOUR, next: T0 + 3 * HOUR, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }),
+        // With its rung and a five-minute cache (D375, D604).
+        task({ id: 't-3', at: T0 + 3 * HOUR, next: T0 + 3 * HOUR, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m' }),
       ],
     },
   });
   await t.api.loadManage();
   const kinds = t.tasks().map((r) => r.querySelector('.manage-task-kind').textContent);
-  assert.deepEqual(kinds.sort(), ['Ping · once · claude · opus', 'Prompt · once', 'Prompt · once · claude · opus · low · 1h cache']);
+  assert.deepEqual(kinds.sort(), ['Ping · once · claude · opus', 'Prompt · once', 'Prompt · once · claude · opus · low · 5m cache']);
 });
 
 test('Delete is × at the end of the chips line, named for a screen reader, off by the same rules (D371)', async () => {

@@ -207,7 +207,8 @@ function stored(task) {
     provider: task.kind !== 'command' ? (task.provider ?? null) : null,
     model: task.kind !== 'command' && task.provider ? (task.model ?? null) : null,
     effort: task.kind !== 'command' && task.provider ? (task.effort ?? null) : null,
-    cacheTtl: task.kind !== 'command' && task.provider && task.cacheTtl === '1h' ? '1h' : null,
+    // Null is the hour, the default (D604); five minutes is kept as `'5m'`.
+    cacheTtl: task.kind !== 'command' && task.provider && task.cacheTtl === '5m' ? '5m' : null,
     when: task.when,
     at: task.when === 'at' ? task.at : null,
     cron: task.when === 'every' ? task.cron : null,
@@ -963,7 +964,8 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
 
   /**
    * The rung and cache length a chosen model is sent with (D375): a rung's
-   * name or null for the model's default, and `1h` or null for 5 minutes.
+   * name or null for the model's default, and `5m`, or null for the hour
+   * (the default since D604).
    * With the conversation's model, neither.
    */
   function checkTuning(provider, effort, cacheTtl) {
@@ -976,7 +978,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     }
     return {
       effort: provider && effort ? effort : null,
-      cacheTtl: provider && cacheTtl === '1h' ? '1h' : null,
+      cacheTtl: provider && cacheTtl === '5m' ? '5m' : null,
     };
   }
 

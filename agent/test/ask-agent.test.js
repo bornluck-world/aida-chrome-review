@@ -283,14 +283,14 @@ test("a model chosen on the attachment answers at the row's rung and cache lengt
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
   withProviders(agent, [parent, claude]);
-  // The conversation itself is on Claude at `low` with five minutes; the row
-  // picks another Claude model at `max` with an hour.
+  // The conversation itself is on Claude at `low` with the hour, the default
+  // (D604); the row picks another Claude model at `max` with five minutes.
   const { a } = twoConversations(agent, {
     child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: null },
-    attach: { provider: 'claude', model: 'c-9', effort: 'max', cacheTtl: '1h' },
+    attach: { provider: 'claude', model: 'c-9', effort: 'max', cacheTtl: '5m' },
   });
   await ask(agent, a.id);
-  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: 'max', cacheTtl: '1h' });
+  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: 'max', cacheTtl: null });
 });
 
 test("a row on its own model keeps the conversation's rung and cache length", async (t) => {
@@ -299,23 +299,23 @@ test("a row on its own model keeps the conversation's rung and cache length", as
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
   withProviders(agent, [parent, claude]);
-  const { a } = twoConversations(agent, { child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '1h' } });
+  const { a } = twoConversations(agent, { child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '5m' } });
   await ask(agent, a.id);
-  assert.deepEqual(claude.calls[0], { model: 'own', effort: 'low', cacheTtl: '1h' });
+  assert.deepEqual(claude.calls[0], { model: 'own', effort: 'low', cacheTtl: null });
 });
 
-test("a row's chosen model with no rung or cache set sends neither, whatever the conversation has", async (t) => {
+test("a row's chosen model with no rung or cache set sends no rung and the hour, the default (D604), whatever the conversation has", async (t) => {
   const agent = await startTestAgent();
   t.after(() => agent.close());
   const parent = parentProvider({ call: { agent: '#a1', task: 'go' } });
   const claude = tunedProvider('claude', { cacheTtls: ['5m', '1h'] });
   withProviders(agent, [parent, claude]);
   const { a } = twoConversations(agent, {
-    child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '1h' },
+    child: { provider: 'claude', model: 'own', effort: 'low', cacheTtl: '5m' },
     attach: { provider: 'claude', model: 'c-9' },
   });
   await ask(agent, a.id);
-  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: null, cacheTtl: null });
+  assert.deepEqual(claude.calls[0], { model: 'c-9', effort: null, cacheTtl: '1h' });
 });
 
 test('a conversation running a turn of its own is waited for in its line, shown in the asker\'s Queue, then asked; so is one being compacted (D528, D577)', async (t) => {

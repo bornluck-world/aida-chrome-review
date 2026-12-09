@@ -1589,7 +1589,10 @@ no label of its own; its options say what it is:
   (below); what it does is said under it. A model that sends none says so:
   Claude "none sent — Claude caches by prefix", a Gemini key "none sent —
   Google caches by prefix (implicit)" ([D593](SUMMARIZE.md#d593)). Overview's parameters start
-  with the same: `conversation: c-…`, then `cache id: …`.
+  with the same: `conversation: c-…`, then `cache id: …`. How long Claude
+  keeps it is the dropdown beside the effort in the Chat picker: **1h** by
+  default on the models measured reading it back, or **5m**, which costs
+  less to write ([D604](SUMMARIZE.md#d604)).
 - **Compact** ([D592](SUMMARIZE.md#d592)) — the model that writes this
   conversation's summary. **Default** is the one it chats with; choose any
   model the Chat picker offers instead, and every compaction of it is written
@@ -1925,9 +1928,10 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   ping but can't choose a model: it follows the conversation's, and you can
   change it after.
   - With a chosen model, its **effort** and, on a Claude model that offers
-    it, its **cache length** (5m or 1h) sit beside it (D375), as on an Agents
-    row. Each starts at the model's default, and choosing another model
-    starts both over. With the conversation's model there are none: the
+    it, its **cache length** (1h or 5m) sit beside it (D375), as on an Agents
+    row. Each starts at the default — the model's rung, and an hour's cache
+    ([D604](SUMMARIZE.md#d604)) — and choosing another model starts both
+    over. With the conversation's model there are none: the
     conversation's own effort and cache length are used.
 - **At or Every.** **At** fires once, at a date and time to the second. **Every**
   takes a standard five-field cron line — `minute hour day-of-month month

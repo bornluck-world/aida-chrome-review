@@ -265,7 +265,7 @@ test("beside a row's model: Codex's rung, Claude's rung and cache length, nothin
     agents: [
       { id: 'c-b' },
       { id: 'c-c', provider: 'codex', model: 'gpt-x', effort: 'max' },
-      { id: 'c-d', provider: 'claude', model: 'opus', cacheTtl: '1h' },
+      { id: 'c-d', provider: 'claude', model: 'opus', cacheTtl: '5m' },
     ],
     list,
     choices: tunedChoices,
@@ -282,8 +282,8 @@ test("beside a row's model: Codex's rung, Claude's rung and cache length, nothin
   const [claudeEffort, claudeCache] = besideModel(rows[2]);
   assert.equal(claudeEffort.value, 'high', "no rung on the row: the subscription's default");
   assert.equal(claudeCache.className, 'agent-cache');
-  assert.deepEqual(claudeCache.children.map((o) => [o.textContent, o.value]), [['5m', ''], ['1h', '1h']]);
-  assert.equal(claudeCache.value, '1h');
+  assert.deepEqual(claudeCache.children.map((o) => [o.textContent, o.value]), [['1h', ''], ['5m', '5m']]);
+  assert.equal(claudeCache.value, '5m');
 });
 
 test('a model with no rungs and no cache choice has nothing beside it', () => {
@@ -300,9 +300,9 @@ test('changing the rung or cache saves it on the row; another model starts both 
   effort.handlers.change();
   assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'high' }]);
 
-  cache.value = '1h';
+  cache.value = '5m';
   cache.handlers.change();
-  assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }]);
+  assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m' }]);
 
   const model = modelOf(rows[0]);
   model.value = 'codex::gpt-x';
@@ -310,7 +310,7 @@ test('changing the rung or cache saves it on the row; another model starts both 
   assert.deepEqual(saved.at(-1), [{ id: 'c-b', provider: 'codex', model: 'gpt-x' }]);
 });
 
-test('saveAgents sends a rung and an hour-long cache only with a model the row chose', async () => {
+test('saveAgents sends a rung and a five-minute cache only with a model the row chose (the hour is the default, D604)', async () => {
   const sent = [];
   const fn = new Function('scope', `
     let session = { id: 'c-a' };
@@ -326,12 +326,12 @@ test('saveAgents sends a rung and an hour-long cache only with a model the row c
     MSG: { SESSION_PATCH: 'patch' },
   });
   await fn([
-    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '1h' },
+    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '5m' },
     { id: 'c-c', provider: 'codex', model: 'gpt-x', cacheTtl: null },
-    { id: 'c-d', effort: 'max', cacheTtl: '1h' },
+    { id: 'c-d', effort: 'max', cacheTtl: '5m' },
   ]);
   assert.deepEqual(sent[0].agents, [
-    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '1h' },
+    { id: 'c-b', provider: 'claude', model: 'opus', effort: 'high', cacheTtl: '5m' },
     { id: 'c-c', provider: 'codex', model: 'gpt-x' },
     { id: 'c-d', provider: null, model: null },
   ]);
@@ -856,7 +856,7 @@ test('an agent\'s rung and cache length name the model they are for', () => {
   });
   const cell = rows[0].children[2];
   assert.equal(cell.querySelector('.agent-effort').title, 'Reasoning effort for claude · opus');
-  assert.match(cell.querySelector('.agent-cache').title, /this agent’s prompt cache, on claude · opus\. 5m/);
+  assert.match(cell.querySelector('.agent-cache').title, /this agent’s prompt cache, on claude · opus\. 1h: the default/);
 });
 
 test('each row has an on/off tick: unticked is saved as off, greyed, counted, and kept through a change of conversation or model', () => {

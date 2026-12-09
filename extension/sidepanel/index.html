@@ -870,12 +870,13 @@
             <option value="">x1.0</option>
             <option value="priority">x1.5</option>
           </select>
-          <!-- Claude's prompt-cache length, per conversation (D306): 5m sends
-               no `ttl`; 1h sends `ttl: "1h"` on both cache breakpoints. -->
+          <!-- Claude's prompt-cache length, per conversation (D306): 1h, the
+               default since D604, sends `ttl: "1h"` on both cache
+               breakpoints; 5m sends no `ttl`. -->
           <select id="chatModelCache" aria-label="Claude cache length"
-            title="How long Claude keeps this conversation's prompt cache. 5m: the default. 1h: survives longer pauses; writing the cache costs more" hidden>
-            <option value="">5m</option>
-            <option value="1h">1h</option>
+            title="How long Claude keeps this conversation's prompt cache. 1h: the default; survives pauses of up to an hour. 5m: writing the cache costs less" hidden>
+            <option value="">1h</option>
+            <option value="5m">5m</option>
           </select>
         </div>
         <div class="btn-pair">

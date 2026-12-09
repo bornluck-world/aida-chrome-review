@@ -777,15 +777,16 @@ function serviceTierFor(session, provider, model) {
 }
 
 /**
- * The cache length a turn asks for: `1h` only when this conversation chose it
- * for **this provider**, and the provider offers it on **this model** (D306,
- * D326). Claude alone does, on the models in `cacheTtlModels`; a provider
- * that lists none offers it on all of its models. Bound to the provider as the
- * service tier is to the model, so a subagent call answered elsewhere does not
- * carry it there.
+ * The cache length a turn asks for: `1h` whenever the provider offers it on
+ * **this model** (D306, D326), the default since D604, unless this
+ * conversation chose five minutes for **this provider**. Claude alone offers
+ * it, on the models in `cacheTtlModels`; a provider that lists none offers it
+ * on all of its models. The five minutes is bound to the provider as the
+ * service tier is to the model, so a subagent call answered elsewhere takes
+ * that provider's default.
  */
 function cacheTtlFor(session, provider, model = null) {
-  if (session?.cacheTtl !== '1h' || session.provider !== provider.name) return null;
+  if (session?.cacheTtl === '5m' && session.provider === provider.name) return null;
   return hourOffered(provider, model) ? '1h' : null;
 }
 
@@ -805,7 +806,7 @@ function hourOffered(provider, model = null) {
  */
 function turnCacheTtl(session, provider, delegated, model = null, chosen = undefined) {
   const own = delegated && Object.hasOwn(delegated, 'cacheTtl') ? delegated.cacheTtl : chosen;
-  if (own !== undefined) return own === '1h' && hourOffered(provider, model) ? '1h' : null;
+  if (own !== undefined) return own !== '5m' && hourOffered(provider, model) ? '1h' : null;
   return cacheTtlFor(session, provider, model);
 }
 

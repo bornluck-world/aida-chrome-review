@@ -155,7 +155,8 @@ export function inTimeOrder(messages) {
 function agentRow(a) {
   const row = { id: a.id, provider: a.provider ?? null, model: a.model ?? null };
   if (a.provider && typeof a.effort === 'string' && a.effort) row.effort = a.effort;
-  if (a.provider && a.cacheTtl === '1h') row.cacheTtl = '1h';
+  // An hour is the default (D604): only five minutes is kept, as a choice.
+  if (a.provider && a.cacheTtl === '5m') row.cacheTtl = '5m';
   // Switched off in the Agents tab: kept, with its settings, and not offered.
   // Absent is on, so a list saved before this reads as it did.
   if (a.off === true) row.off = true;
@@ -264,7 +265,8 @@ function emptySession(id, now) {
     fast: false,
     /**
      * Claude's prompt-cache length for this conversation (D306): `null` for
-     * the five minutes the wire defaults to, `'1h'` for an hour.
+     * an hour, the default since D604, on the models that offer it; `'5m'`
+     * for the five minutes the wire defaults to.
      */
     cacheTtl: null,
     /**
@@ -788,9 +790,11 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       else if (patch.compactModel !== undefined) session.compactEffort = null;
       if (patch.ttsModel === null) session.ttsModel = null;
       else if (isModelRef(patch.ttsModel)) session.ttsModel = { provider: patch.ttsModel.provider, model: patch.ttsModel.model };
-      // `'5m'` and `null` are the same choice, kept as `null`.
-      if (patch.cacheTtl === null || patch.cacheTtl === '5m') session.cacheTtl = null;
-      if (patch.cacheTtl === '1h') session.cacheTtl = '1h';
+      // An hour is the default (D604): `'1h'` and `null` are the same choice,
+      // kept as `null`; five minutes is kept as `'5m'`. A `'1h'` stored
+      // before reads as the default it now is.
+      if (patch.cacheTtl === null || patch.cacheTtl === '1h') session.cacheTtl = null;
+      if (patch.cacheTtl === '5m') session.cacheTtl = '5m';
       /*
        * The transcript's timecode (D216, D233), which moves on **changes and
        * not on writes**.

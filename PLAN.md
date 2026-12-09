@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Claude's cache is an hour by default — D604, 2026-12-09
+
+[D604](SUMMARIZE.md#d604): `ttl: "1h"` unless 5m is chosen, on the models
+measured reading it back; Fable 5.2 not yet measured.
+
 ### Settings has a Refresh — D603, 2026-12-09
 
 [D603](SUMMARIZE.md#d603): reads the conversation, the models and their

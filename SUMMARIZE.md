@@ -600,6 +600,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D601](#d601) | A chat turn no longer takes a `chrome.power` hold in the extension. The worker refreshed one at `system` on every heartbeat of a turn past 15 s, beside the agent's own native hold at `display` (caffeinate, `SetThreadExecutionState`, systemd-inhibit), which also lasts with Chrome closed — so it only duplicated it. The open panel's display hold, the Setup page's *Always keep the display on*, and Flow's hold through the bridge are unchanged | 2026-12-09 |
 | [D602](#d602) | Settings → Fallback has an Effort, to the right of its model: the rung a turn that moved to the fallback is sent at. Default is the fallback model's own (as every fallback ran before), or any rung it offers; greyed out with no fallback in use or a model with no rungs. Another fallback model starts it over; a rung it does not offer is shown *(not offered)* and not sent. The reply is stamped with the rung, and the note says it: *…runs on it at high effort.* | 2026-12-09 |
 | [D603](#d603) | Settings has a Refresh, on the right of its head: this conversation's choices, the models and the efforts each offers, and the media answer, read again from the agent. The Effort boxes beside Compact and Fallback lose their "Effort" label; the options say what they are, and each has an aria-label. |
+| [D604](#d604) | Claude's prompt cache is an hour by default: `ttl: "1h"` on every turn of a model that offers it, unless five minutes is chosen, now the stored choice (`'5m'`). Conversations, Agents rows and scheduled tasks; every conversation not set to 1h before moves to it. The dropdowns list 1h first. Fable 5.2 not added: its stored access token had expired, and renewing it would rotate the live sign-in. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32134,3 +32135,43 @@ agents-ui, house-tools, session-sync, refresh-turn and session-renew tests.
 Live on the test agent (shell off), headless: Fallback's Effort set to `low`
 through the API was not shown until Refresh, then read `low` with the note
 "…runs on it at low effort."; the button read *Refreshing…* while it ran.
+
+## D604
+
+**Claude's cache is an hour by default.** 2026-12-09.
+
+Asked: "claude cache default change to 1h", then "yes" to the plan, which
+also offered to add `claude-fable-5-2` after measuring it.
+
+The cache length was null for five minutes (no `ttl`) and `'1h'` for an
+hour (D306), chosen per conversation, per Agents row and per scheduled task
+on its own model (D375), offered on the models measured reading it back
+(D326).
+
+- **The stored choice flips.** Null is the hour; `'5m'` is kept as the
+  choice. `'1h'` is still taken and kept as null, so a stored `'1h'` and
+  every client sending it read as the default. Since five minutes and "never
+  chosen" were stored alike, every conversation not on the hour moves to it.
+- **The wire** (`cacheTtlFor`, `turnCacheTtl`, `routes/chat.js`): `1h` on
+  any model whose provider offers it, unless five minutes was chosen; that
+  choice is bound to the conversation's provider, as the hour was, so a
+  subagent call answered on another provider takes that one's default. A
+  model not offered the hour (`claude-opus-5`, anything unlisted) still sends
+  no `ttl`.
+- **Kept as `'5m'`**: the session patch (`store.js`), an Agents row
+  (`agentRow`), a task (`checkTuning`, the task's public shape), the
+  meta other devices are told (`meta.js`) and Manage (`manage.js`).
+- **The panel**: the Chat picker's, an Agents row's, a task's and a Manage
+  row's dropdown read `1h` (value empty, the default) then `5m`, with the
+  hover text saying so; Apply, another device's choice, Manage's model
+  switch (five minutes kept only on the same provider where still offered)
+  and a task's line (`· 5m cache`) follow.
+- **Fable 5.2** is not in `CACHE_TTL_MODELS`. The probe (the adapter's own
+  `stream()`, an access token copied alone to a throwaway home, no refresh
+  token) stopped before sending: the stored access token had expired, and
+  renewing it would rotate the live agent's sign-in.
+
+Checked: `cache-ttl.test.js` (the stored choice, the old `'1h'`, the wire
+default, five minutes bound to its provider, the panel's dropdown), with the
+scheduler, agents, manage, ask-agent, house-tools, fast-mode, cache-order,
+session-sync and chat-settings tests: 336 passing.

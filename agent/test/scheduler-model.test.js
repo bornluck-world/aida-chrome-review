@@ -204,54 +204,55 @@ test('a task on its own model is sent with its own rung and cache length; on the
   const other = hourly('other');
   const kit = await schedulerAgent({ providers: [own, other] });
   t.after(() => kit.close());
-  kit.ctx.sessions.update(kit.sessionId, { effort: 'medium', cacheTtl: '1h' });
+  kit.ctx.sessions.update(kit.sessionId, { effort: 'medium', cacheTtl: '5m' });
 
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', provider: 'other', model: 'other-9', effort: 'low', cacheTtl: '1h', at: kit.clock.t + 60_500 });
-  assert.deepEqual([task.effort, task.cacheTtl], ['low', '1h']);
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', provider: 'other', model: 'other-9', effort: 'low', cacheTtl: '5m', at: kit.clock.t + 60_500 });
+  assert.deepEqual([task.effort, task.cacheTtl], ['low', '5m']);
   kit.scheduler.sendNow(task.id);
   await kit.drain();
-  assert.deepEqual(other.calls.at(-1), { model: 'other-9', effort: 'low', cacheTtl: '1h' });
+  assert.deepEqual(other.calls.at(-1), { model: 'other-9', effort: 'low', cacheTtl: null });
 
-  // Its own model at 5 minutes: not the conversation's hour, though that is set.
+  // Its own model at the hour, the default (D604): not the conversation's
+  // five minutes, though that is set.
   kit.scheduler.update(task.id, { cacheTtl: null });
   kit.scheduler.sendNow(task.id);
   await kit.drain();
-  assert.equal(other.calls.at(-1).cacheTtl ?? null, null);
+  assert.equal(other.calls.at(-1).cacheTtl, '1h');
   assert.equal(other.calls.at(-1).effort, 'low', 'the rung kept');
 
-  // The conversation's model: the conversation's rung and hour, and the task keeps neither.
+  // The conversation's model: the conversation's rung and five minutes, and the task keeps neither.
   const back = kit.scheduler.update(task.id, { provider: null });
   assert.deepEqual([back.effort, back.cacheTtl], [null, null]);
   kit.scheduler.sendNow(task.id);
   await kit.drain();
-  assert.deepEqual(own.calls.at(-1), { model: 'own-1', effort: 'medium', cacheTtl: '1h' });
+  assert.deepEqual(own.calls.at(-1), { model: 'own-1', effort: 'medium', cacheTtl: null });
 });
 
 test('another model starts the rung and cache length over, unless they come with it; what is refused', async (t) => {
   const kit = await schedulerAgent({ providers: [hourly('own'), hourly('other')] });
   t.after(() => kit.close());
   const at = kit.clock.t + 60_500;
-  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', provider: 'other', model: 'a', effort: 'low', cacheTtl: '1h', at });
+  const task = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', provider: 'other', model: 'a', effort: 'low', cacheTtl: '5m', at });
 
   // The same model: only what is sent changes.
-  assert.deepEqual(['effort', 'cacheTtl'].map((k) => kit.scheduler.update(task.id, { text: 'q' })[k]), ['low', '1h']);
-  assert.equal(kit.scheduler.update(task.id, { effort: 'medium' }).cacheTtl, '1h');
+  assert.deepEqual(['effort', 'cacheTtl'].map((k) => kit.scheduler.update(task.id, { text: 'q' })[k]), ['low', '5m']);
+  assert.equal(kit.scheduler.update(task.id, { effort: 'medium' }).cacheTtl, '5m');
   // Another model: both start over.
   const moved = kit.scheduler.update(task.id, { model: 'b' });
   assert.deepEqual([moved.effort, moved.cacheTtl], [null, null]);
   // Another model with its own.
-  const set = kit.scheduler.update(task.id, { model: 'c', effort: 'high', cacheTtl: '1h' });
-  assert.deepEqual([set.effort, set.cacheTtl], ['high', '1h']);
+  const set = kit.scheduler.update(task.id, { model: 'c', effort: 'high', cacheTtl: '5m' });
+  assert.deepEqual([set.effort, set.cacheTtl], ['high', '5m']);
   // A duplicate keeps both.
   const copy = kit.scheduler.copy(task.id);
-  assert.deepEqual([copy.effort, copy.cacheTtl], ['high', '1h']);
+  assert.deepEqual([copy.effort, copy.cacheTtl], ['high', '5m']);
 
   const add = (over) => kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'p', at, ...over });
   assert.throws(() => add({ effort: 'low' }), { code: 'invalid_effort' }, 'a rung needs a chosen model');
   assert.throws(() => add({ provider: 'other', effort: 7 }), { code: 'invalid_effort' });
   assert.throws(() => add({ provider: 'other', cacheTtl: '2h' }), { code: 'invalid_cache' });
-  // With the conversation's model an hour is no choice: not kept.
-  assert.equal(add({ cacheTtl: '1h' }).cacheTtl, null);
+  // With the conversation's model five minutes is no choice: not kept.
+  assert.equal(add({ cacheTtl: '5m' }).cacheTtl, null);
   // A command runs no model.
   const command = kit.scheduler.update(task.id, { kind: 'command' });
   assert.deepEqual([command.provider, command.effort, command.cacheTtl], [null, null, null]);
@@ -264,11 +265,11 @@ test('the routes take a task\'s rung and cache length', async (t) => {
   const added = await kit.agent.fetch('/scheduler', {
     method: 'POST',
     headers: auth,
-    body: JSON.stringify({ sessionId: kit.sessionId, kind: 'prompt', text: 'p', provider: 'other', model: 'a', effort: 'low', cacheTtl: '1h', when: 'at', at: kit.clock.t + 60_500 }),
+    body: JSON.stringify({ sessionId: kit.sessionId, kind: 'prompt', text: 'p', provider: 'other', model: 'a', effort: 'low', cacheTtl: '5m', when: 'at', at: kit.clock.t + 60_500 }),
   });
   assert.equal(added.status, 201);
   const task = await added.json();
-  assert.deepEqual([task.effort, task.cacheTtl], ['low', '1h']);
+  assert.deepEqual([task.effort, task.cacheTtl], ['low', '5m']);
   const patched = await kit.agent.fetch(`/scheduler/${task.id}`, { method: 'PATCH', headers: auth, body: JSON.stringify({ effort: 'high' }) });
   assert.equal((await patched.json()).effort, 'high');
 });

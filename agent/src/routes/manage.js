@@ -70,7 +70,8 @@ export function manageRoutes(ctx) {
         // The rest of the model row, which the list edits in place (D351).
         effort: s.effort ?? null,
         fast: s.fast === true,
-        cacheTtl: s.cacheTtl === '1h' ? '1h' : null,
+        // Null is the hour, the default (D604).
+        cacheTtl: s.cacheTtl === '5m' ? '5m' : null,
         // A summary being written for it, on any device: its Compact waits.
         compacting: ctx.compactions?.busy?.(s.id) === true,
         createdAt: s.createdAt ?? null,

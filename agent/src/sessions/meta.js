@@ -13,6 +13,7 @@ export function sessionMeta(session) {
     model: session.model ?? null,
     effort: session.effort ?? null,
     fast: session.fast === true,
-    cacheTtl: session.cacheTtl === '1h' ? '1h' : null,
+    // Null is the hour, the default (D604); `'5m'` the only choice kept.
+    cacheTtl: session.cacheTtl === '5m' ? '5m' : null,
   };
 }

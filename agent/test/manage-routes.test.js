@@ -41,10 +41,10 @@ test('every conversation with its model, counts and running state, and every tas
   assert.ok(Number.isFinite(row.updatedAt));
   // The rest of the model row, and whether a summary is being written (D351).
   assert.deepEqual({ effort: row.effort, fast: row.fast, cacheTtl: row.cacheTtl, compacting: row.compacting }, { effort: null, fast: false, cacheTtl: null, compacting: false });
-  await call('PATCH', `/sessions/${kit.sessionId}`, { effort: 'high', fast: true, cacheTtl: '1h' });
+  await call('PATCH', `/sessions/${kit.sessionId}`, { effort: 'high', fast: true, cacheTtl: '5m' });
   const release = kit.ctx.compactions.start('c-test', { sessionId: kit.sessionId });
   const tuned = (await call('GET', '/manage')).body.sessions.find((s) => s.id === kit.sessionId);
-  assert.deepEqual({ effort: tuned.effort, fast: tuned.fast, cacheTtl: tuned.cacheTtl, compacting: tuned.compacting }, { effort: 'high', fast: true, cacheTtl: '1h', compacting: true });
+  assert.deepEqual({ effort: tuned.effort, fast: tuned.fast, cacheTtl: tuned.cacheTtl, compacting: tuned.compacting }, { effort: 'high', fast: true, cacheTtl: '5m', compacting: true });
   kit.ctx.compactions.done(release ?? 'c-test');
   assert.equal(row.messages, undefined, 'no transcript on a row');
   assert.equal(row.instruction, undefined);

@@ -9328,13 +9328,13 @@ function applySessionMeta(meta) {
     // Codex's service tier, part of the same row (D277, D281).
     fast: meta.fast === true,
     // Claude's cache length, likewise (D306).
-    cacheTtl: meta.cacheTtl === '1h' ? '1h' : null,
+    cacheTtl: meta.cacheTtl === '5m' ? '5m' : null,
   };
   const modelMoved = next.provider !== (session.provider ?? null)
     || next.model !== (session.model ?? null)
     || next.effort !== (session.effort ?? null)
     || next.fast !== (session.fast === true)
-    || next.cacheTtl !== (session.cacheTtl === '1h' ? '1h' : null);
+    || next.cacheTtl !== (session.cacheTtl === '5m' ? '5m' : null);
   const titleMoved = next.title !== session.title;
   if (!titleMoved && !modelMoved && !renamed) return;
   session = { ...session, ...next };
@@ -13236,7 +13236,7 @@ function syncChatModelButtons() {
   const changed = (Boolean(select?.value) && select.value !== appliedChoice)
     || (Boolean(effort?.value) && !effort.disabled && effort.value !== appliedEffort)
     || (Boolean(tier) && !tier.hidden && (tier.value === 'priority') !== appliedFast)
-    || (Boolean(cache) && !cache.hidden && (cache.value === '1h') !== appliedCacheHour);
+    || (Boolean(cache) && !cache.hidden && (cache.value === '5m') !== appliedCacheShort);
   el('chatModelApply').disabled = !changed;
   el('chatModelCancel').disabled = !changed;
 }
@@ -13245,8 +13245,8 @@ function syncChatModelButtons() {
 let appliedEffort = null;
 /** Codex's Fast mode as this conversation has it (D277). */
 let appliedFast = false;
-/** Whether this conversation has Claude's hour-long cache (D306). */
-let appliedCacheHour = false;
+/** Whether this conversation chose Claude's five-minute cache over the hour (D306, D604). */
+let appliedCacheShort = false;
 
 /**
  * Apply the picker to *this conversation*.
@@ -13269,7 +13269,8 @@ async function applyChatModel() {
   const fast = Boolean(tier) && !tier.hidden && tier.value === 'priority';
   // Likewise the cache length: a provider without it goes back to five minutes.
   const cacheSelect = el('chatModelCache');
-  const cacheTtl = cacheSelect && !cacheSelect.hidden && cacheSelect.value === '1h' ? '1h' : null;
+  // Null is the hour, the default (D604); hidden, the provider's default.
+  const cacheTtl = cacheSelect && !cacheSelect.hidden && cacheSelect.value === '5m' ? '5m' : null;
   el('chatModelApply').disabled = true;
   el('chatModelCancel').disabled = true;
 
@@ -13284,7 +13285,7 @@ async function applyChatModel() {
   selectedModel = model;
   appliedEffort = effort;
   appliedFast = fast;
-  appliedCacheHour = cacheTtl === '1h';
+  appliedCacheShort = cacheTtl === '5m';
   session.cacheTtl = cacheTtl;
   session.provider = provider;
   session.model = model;
@@ -13463,9 +13464,10 @@ function renderChatFast(providers, provider, model) {
 /**
  * Claude's prompt-cache length, a dropdown beside the rung, shown only for a
  * model the provider offers the hour on (D306, D326): its `cacheTtlModels`,
- * or every model when it lists none. 5m sends no `ttl`; 1h sends
- * `ttl: "1h"`. Reads 1h when this conversation has it and is bound to this
- * provider. Stored as the conversation's `cacheTtl`.
+ * or every model when it lists none. 1h, the default since D604, sends
+ * `ttl: "1h"`; 5m sends no `ttl`. Reads 5m when this conversation chose it
+ * and is bound to this provider. Stored as the conversation's `cacheTtl`:
+ * `'5m'`, or null for the hour.
  */
 function renderChatCache(providers, provider, model) {
   const cache = el('chatModelCache');
@@ -13475,9 +13477,9 @@ function renderChatCache(providers, provider, model) {
   const offered = Array.isArray(item?.options?.cacheTtls) && item.options.cacheTtls.includes('1h')
     && (!Array.isArray(models) || models.includes(model));
   cache.hidden = !offered;
-  const on = offered && session?.cacheTtl === '1h' && session.provider === provider;
-  cache.value = on ? '1h' : '';
-  appliedCacheHour = on;
+  const short = offered && session?.cacheTtl === '5m' && session.provider === provider;
+  cache.value = short ? '5m' : '';
+  appliedCacheShort = short;
 }
 
 /* ---------- Chat: the instructions the model is given ---------- */
@@ -14408,9 +14410,9 @@ function agentTuning(row, save) {
     const cache = document.createElement('select');
     cache.className = 'agent-cache';
     cache.setAttribute('aria-label', 'Claude cache length for this agent');
-    cache.title = `How long Claude keeps this agent’s prompt cache, on ${modelTitle(row.provider, row.model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
-    cache.append(new Option('5m', ''), new Option('1h', '1h'));
-    cache.value = row.cacheTtl === '1h' ? '1h' : '';
+    cache.title = `How long Claude keeps this agent’s prompt cache, on ${modelTitle(row.provider, row.model)}. 1h: the default (D604); survives pauses of up to an hour. 5m: writing the cache costs less`;
+    cache.append(new Option('1h', ''), new Option('5m', '5m'));
+    cache.value = row.cacheTtl === '5m' ? '5m' : '';
     cache.addEventListener('change', () => save({ cacheTtl: cache.value || null }));
     out.push(cache);
   }
@@ -14889,7 +14891,7 @@ async function saveAgents(next) {
     provider: a.provider ?? null,
     model: a.model ?? null,
     ...(a.provider && a.effort ? { effort: a.effort } : {}),
-    ...(a.provider && a.cacheTtl === '1h' ? { cacheTtl: '1h' } : {}),
+    ...(a.provider && a.cacheTtl === '5m' ? { cacheTtl: '5m' } : {}),
     ...(a.off === true ? { off: true } : {}),
   }));
   const res = await send(MSG.SESSION_PATCH, { id, agents: agents.length ? agents : null });
@@ -16033,9 +16035,9 @@ function taskTuning(choice) {
     const cache = document.createElement('select');
     cache.className = 'task-cache';
     cache.setAttribute('aria-label', 'Claude cache length for this task');
-    cache.title = `How long Claude keeps this task’s prompt cache, on ${modelTitle(choice.provider, choice.model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
-    cache.append(new Option('5m', ''), new Option('1h', '1h'));
-    cache.value = choice.cacheTtl === '1h' ? '1h' : '';
+    cache.title = `How long Claude keeps this task’s prompt cache, on ${modelTitle(choice.provider, choice.model)}. 1h: the default (D604); survives pauses of up to an hour. 5m: writing the cache costs less`;
+    cache.append(new Option('1h', ''), new Option('5m', '5m'));
+    cache.value = choice.cacheTtl === '5m' ? '5m' : '';
     out.push(cache);
   }
   return out;
@@ -16066,7 +16068,7 @@ function taskTuningFields(row, from = {}) {
   const effort = row.querySelector('.task-effort');
   if (effort && effort.value !== (from.effort ?? effort.dataset.fallback)) fields.effort = effort.value;
   const cache = row.querySelector('.task-cache');
-  if (cache && cache.value !== (from.cacheTtl === '1h' ? '1h' : '')) fields.cacheTtl = cache.value || null;
+  if (cache && cache.value !== (from.cacheTtl === '5m' ? '5m' : '')) fields.cacheTtl = cache.value || null;
   return fields;
 }
 
@@ -20206,10 +20208,10 @@ function manageModelPick(item) {
     const [provider, model] = select.value.split('::');
     const offered = effortOptionsFor(providerCache, provider, model);
     // Another model is another decision, as in the Chat tab: its own default
-    // rung, the standard tier, and the hour-long cache only where it stays on
-    // offer with the same provider.
-    const keepHour = item.cacheTtl === '1h' && item.provider === provider && cacheHourOffered(provider, model);
-    return saveManageModel(item, { provider, model, effort: offered.disabled ? null : offered.effort, fast: false, cacheTtl: keepHour ? '1h' : null });
+    // rung, the standard tier, and the five-minute cache kept only where the
+    // choice stays on offer with the same provider; else the hour (D604).
+    const keepShort = item.cacheTtl === '5m' && item.provider === provider && cacheHourOffered(provider, model);
+    return saveManageModel(item, { provider, model, effort: offered.disabled ? null : offered.effort, fast: false, cacheTtl: keepShort ? '5m' : null });
   });
   cell.append(select);
   holdWhileUsed(cell);
@@ -20233,9 +20235,9 @@ function manageModelPick(item) {
     const cache = document.createElement('select');
     cache.className = 'manage-cache';
     cache.setAttribute('aria-label', `Claude cache length for “${name}”`);
-    cache.title = `How long Claude keeps this conversation’s prompt cache, on ${modelTitle(item.provider, model)}. 5m: the default. 1h: survives longer pauses; writing the cache costs more`;
-    cache.append(new Option('5m', ''), new Option('1h', '1h'));
-    cache.value = item.cacheTtl === '1h' ? '1h' : '';
+    cache.title = `How long Claude keeps this conversation’s prompt cache, on ${modelTitle(item.provider, model)}. 1h: the default (D604); survives pauses of up to an hour. 5m: writing the cache costs less`;
+    cache.append(new Option('1h', ''), new Option('5m', '5m'));
+    cache.value = item.cacheTtl === '5m' ? '5m' : '';
     cache.addEventListener('change', () => saveManageModel(item, { cacheTtl: cache.value || null }));
     cell.append(cache);
   }
@@ -20473,8 +20475,8 @@ function manageTaskRow(task, number = null, afterNumber = null) {
 
   const kind = document.createElement('span');
   kind.className = 'manage-task-kind';
-  // A prompt's or ping's own model, when it has one (D363), with its rung and an hour's cache (D375).
-  const tuned = `${task.effort ? ` · ${task.effort}` : ''}${task.cacheTtl === '1h' ? ' · 1h cache' : ''}`;
+  // A prompt's or ping's own model, when it has one (D363), with its rung and a five-minute cache (D375, D604).
+  const tuned = `${task.effort ? ` · ${task.effort}` : ''}${task.cacheTtl === '5m' ? ' · 5m cache' : ''}`;
   const sendWith = !command && task.provider ? ` · ${modelTitle(task.provider, task.model)}${tuned}` : '';
   const kindName = command ? 'Command' : (task.kind === 'ping' ? 'Ping' : 'Prompt');
   // A next task says what it runs after (D567).

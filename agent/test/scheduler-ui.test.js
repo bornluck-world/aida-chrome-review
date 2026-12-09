@@ -880,13 +880,13 @@ const TUNED = [
   { name: 'gemini', type: 'antigravity', model: 'g', models: ['g'], options: { efforts: ['none'], effort: 'none' } },
 ];
 
-test('a chosen model has its rung beside it, and the hour-long cache where it is offered; the conversation\'s model has neither', () => {
+test('a chosen model has its rung beside it, and the cache length (1h, the default, or 5m) where it is offered; the conversation\'s model has neither', () => {
   const t = tab({
     providers: TUNED,
     tasks: [
       task(),
       task({ id: 't-b-0002', provider: 'codex', model: 'gpt-y' }),
-      task({ id: 't-c-0003', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' }),
+      task({ id: 't-c-0003', provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m' }),
       task({ id: 't-d-0004', provider: 'claude', model: 'haiku' }),
       task({ id: 't-e-0005', provider: 'gemini', model: 'g' }),
     ],
@@ -902,8 +902,8 @@ test('a chosen model has its rung beside it, and the hour-long cache where it is
   assert.equal(effort('t-b-0002').title, 'Reasoning effort for codex · gpt-y');
   assert.ok(cache('t-b-0002') === null, 'no hour on Codex');
   assert.equal(effort('t-c-0003').value, 'low');
-  assert.deepEqual(cache('t-c-0003').children.map((o) => [o.value, o.textContent]), [['', '5m'], ['1h', '1h']]);
-  assert.equal(cache('t-c-0003').value, '1h');
+  assert.deepEqual(cache('t-c-0003').children.map((o) => [o.value, o.textContent]), [['', '1h'], ['5m', '5m']]);
+  assert.equal(cache('t-c-0003').value, '5m');
   assert.ok(cache('t-d-0004') === null, 'the hour is not offered on haiku');
   assert.ok(effort('t-e-0005') === null, 'a model with no rungs');
   assert.ok(effort('t-c-0003').parentNode === t.row('t-c-0003').querySelector('.task-sendwith'), 'beside the model');
@@ -932,9 +932,9 @@ test('the rung and cache length save at once, with only what changed', async () 
   await control('effort').handlers.change();
   assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', effort: 'medium' } }));
 
-  control('cache').value = '1h';
+  control('cache').value = '5m';
   await control('cache').handlers.change();
-  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', cacheTtl: '1h' } }));
+  assert.equal(JSON.stringify(t.sent.at(-1)), JSON.stringify({ type: 'patch', body: { id: 't-a-0001', cacheTtl: '5m' } }));
   assert.equal(control('effort').value, 'medium', 'redrawn from the answer, as saved');
 
   control('cache').value = '';
@@ -949,7 +949,7 @@ test('the rung and cache length save at once, with only what changed', async () 
 
 test('another model redraws the rung and cache length at its defaults, and sends only the model', async () => {
   const at = Date.now() + HOUR;
-  const t = tab({ providers: TUNED, tasks: [task({ at, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '1h' })] });
+  const t = tab({ providers: TUNED, tasks: [task({ at, provider: 'claude', model: 'opus', effort: 'low', cacheTtl: '5m' })] });
   t.api.renderScheduler();
   const row = t.row('t-a-0001');
   const model = row.querySelector('.task-model');

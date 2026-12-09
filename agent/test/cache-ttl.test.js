@@ -37,86 +37,90 @@ const patch = (kit, id, body) => kit.agent.fetch(`/sessions/${id}`, {
   body: JSON.stringify(body),
 });
 
-test('stored per conversation, "5m" kept as null, anything else refused, and carried in its meta', async (t) => {
+test('stored per conversation: the hour is the default (D604), "1h" kept as null, "5m" as itself, anything else refused, and carried in its meta', async (t) => {
   const kit = await schedulerAgent({ providers: [ttlProvider()] });
   t.after(() => kit.close());
-  assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, null, 'five minutes until chosen');
-  assert.equal((await patch(kit, kit.sessionId, { cacheTtl: '1h' })).status, 200);
-  assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, '1h');
+  assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, null, 'the hour until five minutes is chosen');
   assert.equal((await patch(kit, kit.sessionId, { cacheTtl: '5m' })).status, 200);
+  assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, '5m');
+  assert.equal((await patch(kit, kit.sessionId, { cacheTtl: '1h' })).status, 200);
+  assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, null, 'the hour is the default');
+  assert.equal((await patch(kit, kit.sessionId, { cacheTtl: '5m' })).status, 200);
+  assert.equal((await patch(kit, kit.sessionId, { cacheTtl: null })).status, 200);
   assert.equal(kit.ctx.sessions.get(kit.sessionId).cacheTtl, null);
   const bad = await patch(kit, kit.sessionId, { cacheTtl: '24h' });
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).detail, /cacheTtl must be "5m", "1h" or null/);
   // What other devices are told (sessions/meta.js, shared since D313).
-  assert.equal(sessionMeta({ cacheTtl: '1h' }).cacheTtl, '1h', 'other devices are told');
+  assert.equal(sessionMeta({ cacheTtl: '5m' }).cacheTtl, '5m', 'other devices are told');
+  assert.equal(sessionMeta({ cacheTtl: '1h' }).cacheTtl, null, 'an hour stored before D604 reads as the default');
   assert.equal(sessionMeta({ cacheTtl: 'weird' }).cacheTtl, null);
 });
 
-test('a turn carries the hour only to its own provider, and only one that offers it', async (t) => {
+test('a turn carries the hour by default where offered; five minutes only to its own provider (D604)', async (t) => {
   const claude = ttlProvider();
   const other = ttlProvider({ name: 'plain', offers: false });
   const kit = await schedulerAgent({ providers: [claude, other] });
   t.after(() => kit.close());
   const task = (id) => kit.scheduler.add({ sessionId: id, text: 'hi', at: kit.clock.t + 60_500 });
 
-  kit.ctx.sessions.update(kit.sessionId, { cacheTtl: '1h' });
   kit.scheduler.sendNow(task(kit.sessionId).id);
   await kit.drain();
-  assert.deepEqual(claude.seen, ['1h']);
+  assert.deepEqual(claude.seen, ['1h'], 'the hour, never chosen');
 
-  kit.ctx.sessions.update(kit.sessionId, { cacheTtl: null });
+  kit.ctx.sessions.update(kit.sessionId, { cacheTtl: '5m' });
   kit.scheduler.sendNow(kit.scheduler.list(kit.sessionId)[0].id);
   await kit.drain();
-  assert.deepEqual(claude.seen, ['1h', null], 'back to five minutes');
+  assert.deepEqual(claude.seen, ['1h', null], 'five minutes, chosen');
 
-  // Chosen, but the provider has no such choice: nothing is sent.
+  // The default, but the provider has no such choice: nothing is sent.
   const plain = kit.conversation('Plain', other);
-  kit.ctx.sessions.update(plain, { cacheTtl: '1h' });
   kit.scheduler.sendNow(task(plain).id);
   await kit.drain([plain]);
   assert.deepEqual(other.seen, [null]);
 });
 
-test('the panel: a 5m / 1h dropdown beside the rung, only where offered, saved with the model', () => {
+test('the panel: a 1h / 5m dropdown beside the rung, the hour first and the default (D604), only where offered, saved with the model', () => {
   const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<select id="chatModelCache"[^>]*hidden>\s*<option value="">5m<\/option>\s*<option value="1h">1h<\/option>\s*<\/select>/);
+  assert.match(html, /<select id="chatModelCache"[^>]*hidden>\s*<option value="">1h<\/option>\s*<option value="5m">5m<\/option>\s*<\/select>/);
   assert.ok(html.indexOf('id="chatModelFast"') < html.indexOf('id="chatModelCache"'), 'in the same group, after the tier');
   const fn = (name) => {
     const at = js.indexOf(`function ${name}(`);
     return js.slice(at, js.indexOf('\n}\n', at) + 2);
   };
   const nodes = { chatModelCache: { hidden: true, value: '' } };
-  const make = new Function('el', 'session', `let appliedCacheHour = false; ${fn('renderChatCache')} return { renderChatCache, applied: () => appliedCacheHour };`);
+  const make = new Function('el', 'session', `let appliedCacheShort = false; ${fn('renderChatCache')} return { renderChatCache, applied: () => appliedCacheShort };`);
   const providers = [{ name: 'claude', options: { cacheTtls: ['5m', '1h'] } }, { name: 'codex', options: {} }];
 
-  const on = make((id) => nodes[id], { cacheTtl: '1h', provider: 'claude', model: 'claude-opus-5' });
-  on.renderChatCache(providers, 'claude');
-  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, on.applied()], [false, '1h', true]);
-  on.renderChatCache(providers, 'codex');
-  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value], [true, ''], 'not offered: hidden, 5m');
+  const short = make((id) => nodes[id], { cacheTtl: '5m', provider: 'claude', model: 'claude-opus-5' });
+  short.renderChatCache(providers, 'claude');
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, short.applied()], [false, '5m', true]);
+  short.renderChatCache(providers, 'codex');
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value], [true, ''], 'not offered: hidden, the default');
 
   const fresh = make((id) => nodes[id], { cacheTtl: null, provider: 'claude' });
   fresh.renderChatCache(providers, 'claude');
-  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, fresh.applied()], [false, '', false]);
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, fresh.applied()], [false, '', false], 'the hour');
 
-  assert.match(js, /\|\| \(Boolean\(cache\) && !cache\.hidden && \(cache\.value === '1h'\) !== appliedCacheHour\)/, 'a change enables Apply');
-  assert.match(js, /const cacheTtl = cacheSelect && !cacheSelect\.hidden && cacheSelect\.value === '1h' \? '1h' : null;/);
-  assert.match(js, /cacheTtl: meta\.cacheTtl === '1h' \? '1h' : null,/, 'another device\'s choice is drawn');
+  assert.match(js, /\|\| \(Boolean\(cache\) && !cache\.hidden && \(cache\.value === '5m'\) !== appliedCacheShort\)/, 'a change enables Apply');
+  assert.match(js, /const cacheTtl = cacheSelect && !cacheSelect\.hidden && cacheSelect\.value === '5m' \? '5m' : null;/);
+  assert.match(js, /cacheTtl: meta\.cacheTtl === '5m' \? '5m' : null,/, 'another device\'s choice is drawn');
 });
 
-test('the hour is bound to the conversation\'s own provider, even against one that offers it too', () => {
+test('five minutes is bound to the conversation\'s own provider; another that offers the hour takes it (D604)', () => {
   const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
   const lift = (name) => { const at = chat.indexOf(`function ${name}(`); return chat.slice(at, chat.indexOf('\n}\n', at) + 2); };
   const cacheTtlFor = new Function(`${lift('cacheTtlFor')}${lift('hourOffered')}; return cacheTtlFor;`)();
   const claude = { name: 'claude', options: { cacheTtls: ['5m', '1h'] } };
   const another = { name: 'claude-work', options: { cacheTtls: ['5m', '1h'] } };
-  const session = { provider: 'claude', cacheTtl: '1h' };
-  assert.equal(cacheTtlFor(session, claude), '1h');
-  assert.equal(cacheTtlFor(session, another), null, 'a subagent call answered on another provider does not carry it');
-  assert.equal(cacheTtlFor({ provider: 'claude', cacheTtl: null }, claude), null);
-  assert.equal(cacheTtlFor(null, claude), null);
+  const session = { provider: 'claude', cacheTtl: '5m' };
+  assert.equal(cacheTtlFor(session, claude), null);
+  assert.equal(cacheTtlFor(session, another), '1h', 'a subagent call answered on another provider takes its default');
+  assert.equal(cacheTtlFor({ provider: 'claude', cacheTtl: null }, claude), '1h');
+  assert.equal(cacheTtlFor({ provider: 'claude', cacheTtl: '1h' }, claude), '1h', 'an hour stored before D604');
+  assert.equal(cacheTtlFor(null, claude), '1h');
+  assert.equal(cacheTtlFor(null, { name: 'codex', options: {} }), null, 'nothing where not offered');
 });
 
 test('the hour is offered only on the models measured reading their cache (D326)', async () => {
@@ -131,13 +135,14 @@ test('the hour is offered only on the models measured reading their cache (D326)
   const lift = (name) => { const at = chat.indexOf(`function ${name}(`); return chat.slice(at, chat.indexOf('\n}\n', at) + 2); };
   const { cacheTtlFor, turnCacheTtl } = new Function(`${lift('cacheTtlFor')}${lift('hourOffered')}${lift('turnCacheTtl')}; return { cacheTtlFor, turnCacheTtl };`)();
   const claude = { name: 'claude', model: 'claude-opus-5', options: { cacheTtls: ['5m', '1h'], cacheTtlModels: CACHE_TTL_MODELS } };
-  const session = { provider: 'claude', cacheTtl: '1h' };
+  const session = { provider: 'claude', cacheTtl: null };
   assert.equal(cacheTtlFor(session, claude, 'claude-sonnet-5-5'), '1h');
   assert.equal(cacheTtlFor(session, claude, 'claude-opus-5'), null, 'a stored hour does not reach Opus 5');
   assert.equal(cacheTtlFor(session, claude, null), null, 'nor the provider\'s default when that is Opus 5');
   assert.equal(cacheTtlFor(session, { ...claude, model: 'claude-haiku-5-5' }, null), '1h', 'the provider\'s default when that is listed');
-  assert.equal(turnCacheTtl(session, claude, { cacheTtl: '1h' }, 'claude-opus-5'), null, 'nor an agent row\'s hour');
-  assert.equal(turnCacheTtl(session, claude, { cacheTtl: '1h' }, 'claude-fable-5-1'), '1h');
+  assert.equal(turnCacheTtl(session, claude, { cacheTtl: null }, 'claude-opus-5'), null, 'nor an agent row\'s hour');
+  assert.equal(turnCacheTtl(session, claude, { cacheTtl: null }, 'claude-fable-5-1'), '1h');
+  assert.equal(turnCacheTtl(session, claude, { cacheTtl: '5m' }, 'claude-fable-5-1'), null, 'an agent row\'s five minutes');
   const unlisted = { name: 'claude', options: { cacheTtls: ['5m', '1h'] } };
   assert.equal(cacheTtlFor(session, unlisted, 'anything'), '1h', 'a provider that lists no models offers it on all');
 
@@ -145,13 +150,13 @@ test('the hour is offered only on the models measured reading their cache (D326)
   const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
   const fn = (name) => { const at = js.indexOf(`function ${name}(`); return js.slice(at, js.indexOf('\n}\n', at) + 2); };
   const nodes = { chatModelCache: { hidden: true, value: '' } };
-  const panel = new Function('el', 'session', `let appliedCacheHour = false; ${fn('renderChatCache')} return { renderChatCache, applied: () => appliedCacheHour };`)(
-    (id) => nodes[id], { cacheTtl: '1h', provider: 'claude', model: 'claude-opus-5-5' });
+  const panel = new Function('el', 'session', `let appliedCacheShort = false; ${fn('renderChatCache')} return { renderChatCache, applied: () => appliedCacheShort };`)(
+    (id) => nodes[id], { cacheTtl: '5m', provider: 'claude', model: 'claude-opus-5-5' });
   const providers = [claude];
   panel.renderChatCache(providers, 'claude', 'claude-opus-5-5');
-  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [false, '1h', true]);
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [false, '5m', true]);
   panel.renderChatCache(providers, 'claude', 'claude-opus-5');
-  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [true, '', false], 'hidden on Opus 5, so Apply saves five minutes');
+  assert.deepEqual([nodes.chatModelCache.hidden, nodes.chatModelCache.value, panel.applied()], [true, '', false], 'hidden on Opus 5, so Apply saves the default, which sends five minutes there');
   assert.match(js, /renderChatCache\(providers, provider, model\);/, 'redrawn with the model the picker shows');
   assert.match(fn('agentTuning'), /hourModels\.includes\(row\.model \?\? item\?\.model\)/);
 });
