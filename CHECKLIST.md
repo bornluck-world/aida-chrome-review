@@ -116,6 +116,10 @@ Difficulty, on each point:
 - **hard** · K8: local models share one sequence, so a conversation switch or a subagent on the same model re-reads the whole prompt
 - **hard** · Switching the cache between 5m and 1h (cache #3): not measured; switching may write fresh cache entries instead of reusing the ones there. Measure on Claude first, then fix only if it does.
 
+## feat(browser)
+
+- **easy** · With the short skill, ask a small local model to read a page's headings and click a button: it writes the full `node …/cdp/cdp.mjs` command and returns a value — D610
+
 ## watch
 
 - More than 20 blocks in one turn (cache #9, restated 2026-12-02): Anthropic looks back at most 20 positions from a breakpoint for the previous cache entry, but a run of `tool_use` blocks counts as one position and so does a run of `tool_result` blocks, so parallel calls in a round never cause it. What still can is a single message of more than about 20 other blocks (a question with 20+ pictures attached): its request misses once, then caches again. If it is seen, put a breakpoint about 15 blocks into that message.

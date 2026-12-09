@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The browser skill, short — D610, 2026-12-10
+
+[D610](SUMMARIZE.md#d610): `capabilities/browser-control/SKILL.md` keeps syntax,
+facts and rules, no worked examples; 412 lines to 193.
+
 ### Three Qwen models on OpenRouter's shortlist — D609, 2026-12-10
 
 [D609](SUMMARIZE.md#d609): Qwen4 35B A3B, its TEE twin and Qwen4 Max; seven

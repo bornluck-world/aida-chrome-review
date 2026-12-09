@@ -344,7 +344,7 @@ test('the model is told what a mark means', () => {
   // than saying so.
   assert.match(skill, /does not survive a reload/);
   // Found again, then re-stamped, so the number keeps meaning one element.
-  assert.match(skill, /el\.setAttribute\('data-aida-selector', '3'\)/);
+  assert.match(skill, /setAttribute\('data-aida-selector', 'N'\)/);
   assert.match(skill.replace(/[\s]+/g, ' '), /do not give up and do not invent a selector/);
   // The Windows path trap: a non-raw string turns the backslash-a into a bell.
   assert.ok(!skill.includes(String.fromCharCode(7)), 'no control characters in the path examples');

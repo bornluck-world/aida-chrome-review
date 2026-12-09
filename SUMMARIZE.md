@@ -606,6 +606,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D607](#d607) | OpenRouter's shortlist read again from `GET /models` (2026-12-10): nine models, the five before with today's prices and limits, and their newer ones beside them: GPT-6 Luna and Luna Pro, Gemini 3.8 Flash, DeepSeek V4.1 Flash 1017. DeepSeek's efforts gain `none`, as the listing now says | 2026-12-10 |
 | [D608](#d608) | Models → API → OpenRouter offers four: DeepSeek V4.1 Flash 1017 (the default now), DeepSeek V4 Pro 0813, Amazon Ergo and Ergo (TEE). Luna, Gemini Flash and the older DeepSeeks are gone from it; Agnes, added endpoints and keys are as they were | 2026-12-10 |
 | [D609](#d609) | Models → API → OpenRouter adds Qwen4 35B A3B, its TEE twin and Qwen4 Max: seven models. All three see pictures and take tools, effort none to xhigh; the default stays DeepSeek V4.1 Flash 1017 | 2026-12-10 |
+| [D610](#d610) | The browser-control skill rewritten short: syntax lines, the facts a model cannot work out, and the rules; no worked examples. 412 lines to 193. `eval` may attach small files by building them in the page | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32360,3 +32361,36 @@ stays DeepSeek V4.1 Flash 1017 (D608).
 Checked: `local-provider.test.js` pins the seven ids; D608's per-model check
 (price, `pricedAt`, window, cap, label) and the ladder check cover the three;
 with the provider, chat and settings tests: 313 passing.
+
+## D610
+
+**The browser-control skill, rewritten short.** 2026-12-10.
+
+Asked: "now models are smart, so example might no need to give, keep it
+simple", then "allow file input's value with eval". Every model that can call
+tools gets this skill, in every conversation.
+
+`capabilities/browser-control/SKILL.md` went from 412 lines (17.8 KB) to 193
+(8.8 KB):
+
+- **Kept:** each command's syntax line; the facts a model cannot work out (two
+  ports, the eight subcommands and the silent usage on a typo, `active` probing
+  every page, the 20-second `eval` limit, the frame fall-through on `null` or a
+  throw but not `undefined`, the three "did not answer" causes, `network`'s
+  fresh watch and its summary words, `storage`'s host rule and live session);
+  the rules, and "What not to do" word for word.
+- **Dropped:** sample commands and outputs, the flag tables (one line each
+  now), and the reasons behind each rule.
+
+**Attaching from `eval`.** Setting `input.value` to a path is still impossible:
+Chrome answers "This input element accepts a filename, which may only be
+programmatically set to the empty string." Building the file in the page works:
+a `DataTransfer` holding a `new File(...)`, assigned to `input.files`, then a
+bubbling `change` event — measured on a headless Chrome 156, where the page's
+own handler saw the file. It is limited to content that fits in one command
+(about 20 KB, estimated from the Windows command-line cap, not measured) or a
+file the page can fetch, so the skill keeps `upload` first.
+
+Checked: the chat-ui test that pinned the re-stamp example now pins
+`setAttribute('data-aida-selector', 'N')`; the phrases the other tests pin are
+kept. chat-ui, skills and skills-install: 162 passing.

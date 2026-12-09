@@ -1153,7 +1153,9 @@ at", and `eval` prefers the focused or visible match when several tabs match a
 fragment. A page is not one document, so `cdp.mjs frames` lists a page's frames
 and `eval --frame` runs in one of them — without it the top frame is all the
 model can see, and an element inside an iframe reads as an element that is not
-there ([D203](SUMMARIZE.md#d203)).
+there ([D203](SUMMARIZE.md#d203)). The skill itself is short: each command's
+syntax, the facts a model can't work out, and the rules, with no worked
+examples ([D610](SUMMARIZE.md#d610)).
 
 **The page comes to the front first.** A tab in the background, or in a Chrome
 window behind another app, may not answer until it is shown: Chrome throttles
