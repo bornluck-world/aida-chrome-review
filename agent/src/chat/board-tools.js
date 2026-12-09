@@ -96,7 +96,10 @@ export function generatorRows(ctx, provider, model) {
     return { error: 'That picture model is not ticked on a key.' };
   }
   const family = imageFamily(target);
-  const table = family === 'openrouter' ? imageParamsTable(openrouterSpec(target.imageParamsOf?.(model))) : imageParamsTable();
+  // On Gemini, the chosen model's own shapes and sizes (D606).
+  const table = family === 'openrouter'
+    ? imageParamsTable(openrouterSpec(target.imageParamsOf?.(model)))
+    : imageParamsTable(undefined, { geminiModel: family === 'gemini' ? model : null });
   const rows = GENERATOR_ROWS.map((row) => {
     const found = table.find((r) => r.name === row);
     const cell = found?.[family];

@@ -17397,7 +17397,8 @@ function renderImageParams(info) {
     host.replaceChildren();
     return;
   }
-  const families = [['gemini', 'Gemini', 'Antigravity · Google key'], ['openai', 'Codex', 'Codex sign-in · OpenAI key']];
+  // The Gemini column is the drawing model's when a Google key draws (D606).
+  const families = [['gemini', 'Gemini', info.family === 'gemini' && info.model ? `Google key · ${info.model}` : 'Antigravity · Google key'], ['openai', 'Codex', 'Codex sign-in · OpenAI key']];
   // OpenRouter (D416): there when the agent sends its column, with the
   // drawing model's own values when one of its models draws.
   if (rows.some((row) => 'openrouter' in row)) {

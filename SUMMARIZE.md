@@ -602,6 +602,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D603](#d603) | Settings has a Refresh, on the right of its head: this conversation's choices, the models and the efforts each offers, and the media answer, read again from the agent. The Effort boxes beside Compact and Fallback lose their "Effort" label; the options say what they are, and each has an aria-label. |
 | [D604](#d604) | Claude's prompt cache is an hour by default: `ttl: "1h"` on every turn of a model that offers it, unless five minutes is chosen, now the stored choice (`'5m'`). Conversations, Agents rows and scheduled tasks; every conversation not set to 1h before moves to it. The dropdowns list 1h first. Fable 5.2 not added: its stored access token had expired, and renewing it would rotate the live sign-in. |
 | [D605](#d605) | `claude-fable-5-2` is offered the hour-long cache, so it is sent `ttl: "1h"` by default (D604): measured on the subscription, 32,307 tokens written for the hour, then read back on both later requests. |
+| [D606](#d606) | Each Gemini picture model is offered its own shapes and sizes, from Google's image-generation page: 8K on Nano Banana 3 only, ten shapes on Nano Banana Pro and 2.5 Flash Image, no sizes on 2.5 Flash Image, 14 reference pictures. Nano Banana 3 draws a transparent background itself (`imageConfig.background: "transparent"`, measured: a clean PNG alpha), so it is not drawn on green. Its prices added; 4K and 8K waited for 6 minutes. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32202,3 +32203,61 @@ dropdown shows on it, and a turn on it sends the hour by default.
 
 Checked: `cache-ttl.test.js` (the list), with the agents, manage and
 scheduler panel tests, 173 passing.
+
+## D606
+
+**Each Gemini picture model's own values; Nano Banana 3 draws transparency.**
+2026-12-09.
+
+Asked: "check" Google's image-generation page, then "A and B, go": A, fix
+what the page showed wrong or missing; B, Nano Banana 3's own transparent
+background in place of the green cut-out, with one live picture.
+
+The page (AI Studio's image-generation guide, read 2026-12-09) gives each
+model its own shapes and sizes; AIDA offered every Gemini model the same 14
+shapes and 512–4K, so a shape like 1:4 on Nano Banana Pro was offered and
+would be refused.
+
+- **The table** (`geminiSpec`, `image-params.js`), matched by the start of
+  the id (`-preview` ids, a `models/` prefix):
+
+  | Model | Shapes | Sizes | Transparency |
+  |---|---|---|---|
+  | `gemini-nano-banana-3` | 14 | 1K 2K 4K 8K | native |
+  | `gemini-nano-banana-2.1` | 14 | 1K 2K 4K | green, cut out |
+  | `gemini-3.1-flash-image` | 14 | 512 1K 2K 4K | green, cut out |
+  | `gemini-3-pro-image`, `nano-banana-pro` | 10 | 1K 2K 4K | green, cut out |
+  | `gemini-2.5-flash-image` | 10 | none | green, cut out |
+
+  The 10 leave out 1:4, 4:1, 1:8 and 8:1. A model not in it
+  (`gemini-3.1-flash-lite-image`, which the page has no table for, or a
+  later one) and an Antigravity sign-in, whose server names its model, are
+  offered every value Gemini takes, as before. Up to 14 reference pictures on
+  every Gemini model ("mix up to 14 reference images"); the tool said 100.
+- **The drawing model** (`drawingModel`, `images.js`): the chat's Settings
+  choice, else the key's first ticked. The tool's enums and words, its checks
+  (a refusal names the model), the mask guide's room, Settings → Image's
+  Gemini column (now named `Google key · <model>`) and the drawboard
+  generator's rows all read it.
+- **Native transparency (B).** Probed on the user's Google key with their
+  go-ahead: `generateContent` on `gemini-nano-banana-3` with
+  `generationConfig.imageConfig.background: "transparent"` answered 200 with
+  a 1024×1024 PNG, 68.1% of it alpha under 16 and 31.6% over 239, a clean
+  edge with no fringe on magenta, for 1,120 image tokens ($0.034). The page
+  documents the field only on its newer Interactions API; the older route
+  takes it too, so nothing else moved. `checkParams` sets `cutting` false for
+  it, the provider sends `background`, and the picture is said as `native`.
+  The key's stored model list did not have Nano Banana 3 yet; Google's own
+  list for the key did (Refetch on its card brings it in).
+- **Waiting**: a 4K or 8K picture through a key waits 6 minutes
+  (`KEY_IMAGE_LARGE_TIMEOUT_MS`); the page says "300 seconds or higher".
+- **Prices** (`key-prices.js`): Nano Banana 3 from the pricing page, $1.50
+  in, $7.50 text out, $30 image out per million; $0.0336, $0.0504, $0.113 and
+  $0.3402 a picture at 1K, 2K, 4K and 8K. Nano Banana 2.1's 4K ($0.113),
+  which the image page's token table would put lower, is the pricing page's,
+  and kept.
+
+Checked: `gemini-image-models.test.js` (new, 7: the table, the tool by the
+drawing model, refusals naming it, native against cut-out in `makeImage`,
+the key's request body and waits, Settings → Image, the prices), with the
+image, key, OpenRouter, drawboard and settings tests: 241 passing.

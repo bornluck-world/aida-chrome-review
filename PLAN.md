@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Each Gemini picture model's own values; Nano Banana 3 transparent — D606, 2026-12-09
+
+[D606](SUMMARIZE.md#d606): shapes, sizes (8K on Nano Banana 3) and 14
+references by model; native transparency on Nano Banana 3; its prices.
+
 ### Fable 5.2 takes the hour-long cache — D605, 2026-12-09
 
 [D605](SUMMARIZE.md#d605): measured on the subscription, the hour written

@@ -24,6 +24,43 @@ export const BASIC_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '16:9', '9:16'];
 
 /** `imageConfig.imageSize`. `512` is Gemini 3.1 Flash Image's only. Upper-case K: `1k` is refused. */
 export const GEMINI_RESOLUTIONS = ['512', '1K', '2K', '4K'];
+
+/**
+ * What each Gemini picture model takes (D606), from Google's image-generation
+ * page: Nano Banana 3, 2.1 and 3.1 Flash Image the 14 ratios, Nano Banana Pro
+ * and 2.5 Flash Image the first 10 (none narrower than 9:16 or wider than
+ * 21:9); sizes by model, 8K on Nano Banana 3 only, none on 2.5 Flash Image.
+ * Nano Banana 3 draws a transparent background itself
+ * (`imageConfig.background: "transparent"`, measured: a PNG with a clean alpha
+ * channel); the rest are drawn on green and cut out. Matched by the start of
+ * the id, so `-preview` ids read as their model. A model not listed here (3.1
+ * Flash Lite Image, which the page gives no table for, or a newer one) is
+ * offered everything Gemini takes, as before.
+ */
+export const GEMINI_RATIOS_10 = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+/** "Mix up to 14 reference images" — every Gemini picture model (D606). */
+export const GEMINI_MAX_REFERENCES = 14;
+const GEMINI_MODELS = [
+  { match: /^gemini-nano-banana-3(?![.\d])/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K', '8K'], transparent: 'native' },
+  { match: /^gemini-nano-banana-2\.1/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K'] },
+  { match: /^gemini-3\.1-flash-image/, ratios: GEMINI_RATIOS, resolutions: ['512', '1K', '2K', '4K'] },
+  { match: /^(gemini-3-pro-image|nano-banana-pro)/, ratios: GEMINI_RATIOS_10, resolutions: ['1K', '2K', '4K'] },
+  { match: /^gemini-2\.5-flash-image/, ratios: GEMINI_RATIOS_10, resolutions: [] },
+];
+
+/** One Gemini picture model's ratios, sizes and transparency (D606); everything, emulated, for one not known. */
+export function geminiSpec(model = null) {
+  const id = typeof model === 'string' ? model.replace(/^models\//, '') : '';
+  const known = id ? GEMINI_MODELS.find((m) => m.match.test(id)) : null;
+  return {
+    model: id || null,
+    known: Boolean(known),
+    ratios: known?.ratios ?? GEMINI_RATIOS,
+    resolutions: known?.resolutions ?? GEMINI_RESOLUTIONS,
+    transparent: known?.transparent ?? 'emulated',
+    maxReferences: GEMINI_MAX_REFERENCES,
+  };
+}
 /** Mapped to a `WxH` by `openaiImageSize`. */
 export const OPENAI_RESOLUTIONS = ['1K', '2K', '4K'];
 export const OPENAI_QUALITIES = ['low', 'medium', 'high', 'auto'];
@@ -88,16 +125,16 @@ export function openrouterSpec(params) {
   };
 }
 
-/** The ratios a family takes. */
-export function ratiosFor(family) {
-  if (family === 'gemini') return GEMINI_RATIOS;
+/** The ratios a family takes; on Gemini, the drawing model's (D606). */
+export function ratiosFor(family, model = null) {
+  if (family === 'gemini') return geminiSpec(model).ratios;
   if (family === 'openai') return OPENAI_RATIOS;
   return BASIC_RATIOS;
 }
 
-/** The resolutions a family takes, or none. */
-export function resolutionsFor(family) {
-  if (family === 'gemini') return GEMINI_RESOLUTIONS;
+/** The resolutions a family takes, or none; on Gemini, the drawing model's (D606). */
+export function resolutionsFor(family, model = null) {
+  if (family === 'gemini') return geminiSpec(model).resolutions;
   if (family === 'openai') return OPENAI_RESOLUTIONS;
   return [];
 }
@@ -187,14 +224,21 @@ function openrouterColumn(spec) {
  * `openrouter` given (a model's spec, or null for none drawing), each row has
  * an OpenRouter column too (D416); left out, it has none.
  */
-export function imageParamsTable(openrouter = undefined) {
-  const rows = imageParamsRows();
+export function imageParamsTable(openrouter = undefined, { geminiModel = null } = {}) {
+  const rows = imageParamsRows(geminiModel);
   if (openrouter === undefined) return rows;
   const column = openrouterColumn(openrouter);
   return rows.map((row) => ({ ...row, openrouter: column[row.name] ?? null }));
 }
 
-function imageParamsRows() {
+/**
+ * With `geminiModel`, the Gemini column is that model's (D606): its ratios,
+ * its sizes, and whether it draws transparency itself. Without one (none
+ * drawing, or a model not known), every value Gemini takes, as before.
+ */
+function imageParamsRows(geminiModel = null) {
+  const g = geminiSpec(geminiModel);
+  const on = g.known ? ` on ${g.model}` : '';
   return [
     {
       name: 'count',
@@ -205,19 +249,27 @@ function imageParamsRows() {
     {
       name: 'resolution',
       label: 'Resolution',
-      gemini: { default: '1K', values: GEMINI_RESOLUTIONS, note: '512 on Gemini 3.1 Flash Image only' },
+      gemini: g.resolutions.length
+        ? { default: '1K', values: g.resolutions, note: g.known ? `the sizes${on}` : '512 on Gemini 3.1 Flash Image only, 8K on Nano Banana 3 only' }
+        : { default: 'one size per shape', values: [], note: `no sizes${on}` },
       openai: { default: 'auto', values: OPENAI_RESOLUTIONS, note: 'long edge 1024, 2048 or 3840 px; fitted to 3840 px a side and 8.3 MP' },
     },
     {
       name: 'aspect_ratio',
       label: 'Aspect ratio',
-      gemini: { default: 'model’s choice', values: GEMINI_RATIOS },
+      gemini: { default: 'model’s choice', values: g.ratios, ...(g.known ? { note: `the shapes${on}` } : { note: '10 of them on Nano Banana Pro and 2.5 Flash Image: none narrower than 9:16 or wider than 21:9' }) },
       openai: { default: 'auto', values: OPENAI_RATIOS, note: 'no wider than 3:1' },
     },
     {
       name: 'transparent_background',
       label: 'Transparent background',
-      gemini: { default: 'off', values: ['on', 'off'], note: 'emulated: drawn on green, cut out by the agent, saved as PNG' },
+      gemini: {
+        default: 'off',
+        values: ['on', 'off'],
+        note: g.transparent === 'native'
+          ? `native${on}; saved as PNG`
+          : (g.known ? `emulated${on}: drawn on green, cut out by the agent, saved as PNG` : 'native on Nano Banana 3; elsewhere emulated: drawn on green, cut out by the agent, saved as PNG'),
+      },
       openai: { default: 'off (opaque)', values: ['on', 'off'], note: 'native; PNG or WebP only' },
     },
     {
@@ -229,7 +281,7 @@ function imageParamsRows() {
     {
       name: 'output_format',
       label: 'Format',
-      gemini: { default: 'as returned', values: [], note: 'JPEG from Antigravity today; PNG when cut out' },
+      gemini: { default: 'as returned', values: [], note: 'JPEG from Antigravity today; PNG when transparent' },
       openai: { default: 'png', values: OPENAI_FORMATS },
     },
     {
@@ -241,7 +293,7 @@ function imageParamsRows() {
     {
       name: 'reference_images',
       label: 'Reference pictures',
-      gemini: { default: 'none', values: ['up to 100'], note: 'the backend may take fewer' },
+      gemini: { default: 'none', values: [`up to ${GEMINI_MAX_REFERENCES}`], note: 'a mask counts as one of them' },
       openai: { default: 'none', values: ['up to 100'], note: 'the backend may take fewer' },
     },
     {

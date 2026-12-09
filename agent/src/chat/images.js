@@ -6,7 +6,7 @@ import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES, readKey, keyEnabled } from '../providers/api-keys.js';
 import { aidaHome } from '../config.js';
 import {
-  BASIC_RATIOS, CUTOUT_PROMPT, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
+  BASIC_RATIOS, CUTOUT_PROMPT, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, geminiSpec, imageFamily, imageParamsTable, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
@@ -118,7 +118,25 @@ export function pictureParams(route, { openrouterKeys = false } = {}) {
     const spec = openrouterSpec(route.imageProvider?.imageParamsOf?.(route.model));
     return { family, model: route.model ?? null, params: imageParamsTable({ ...spec, guideMask: openrouterGuide(route.imageProvider, route.model) }) };
   }
-  return { family, params: imageParamsTable(openrouterKeys ? null : undefined) };
+  // On Gemini, the drawing model's own values (D606).
+  const geminiModel = family === 'gemini' ? drawingModel(route.imageProvider, route.model) : null;
+  return { family, ...(geminiModel ? { model: geminiModel } : {}), params: imageParamsTable(openrouterKeys ? null : undefined, { geminiModel }) };
+}
+
+/**
+ * The picture model that will draw (D606): the one a chat's Settings chose,
+ * else the key's first ticked; null on a sign-in, whose server names its own
+ * (Antigravity's, Gemini 3.1 Flash Image so far, is offered everything Gemini
+ * takes, as before).
+ */
+export function drawingModel(provider, model = null) {
+  if (model) return model;
+  try { return provider?.pictureModels?.()[0] ?? null; } catch { return null; }
+}
+
+/** How many reference pictures a family's backend takes: 14 on Gemini (D606), else the tool's own cap. */
+function maxReferencesFor(family) {
+  return family === 'gemini' ? geminiSpec().maxReferences : MAX_REFERENCES;
 }
 
 /** What an OpenRouter picture model takes (D416): the model asked for, or the key's first ticked. */
@@ -194,7 +212,11 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
   if (family === 'openrouter') return openrouterImageTool(provider, { pictures, model });
   const openai = family === 'openai';
   const transparent = family !== null;
-  const resolutions = resolutionsFor(family);
+  // On Gemini, the drawing model's shapes, sizes and transparency (D606).
+  const drawing = family === 'gemini' ? drawingModel(provider, model) : null;
+  const gemini = family === 'gemini' ? geminiSpec(drawing) : null;
+  const resolutions = resolutionsFor(family, drawing);
+  const maxRefs = maxReferencesFor(family);
   return {
     name: IMAGE_TOOL,
     description: imageToolDescription(pictures, { count: takesCount(provider) }),
@@ -205,7 +227,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
         ...(takesCount(provider) ? { count: COUNT_PROPERTY } : {}),
         aspect_ratio: {
           type: 'string',
-          enum: ratiosFor(family),
+          enum: ratiosFor(family, drawing),
           description: 'The shape. Leave it out to let the image model choose.',
         },
         ...(resolutions.length
@@ -214,7 +236,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
               type: 'string',
               enum: resolutions,
               description: family === 'gemini'
-                ? 'How large: 1K (the default), 2K or 4K; 512 on Gemini 3.1 Flash Image only. Larger takes longer.'
+                ? `How large: ${resolutions.join(', ')}; 1K is the default.${gemini.known ? '' : ' 512 on Gemini 3.1 Flash Image only.'} Larger takes longer.`
                 : 'How large: the long edge 1024 (1K), 2048 (2K) or 3840 (4K) px. Leave it out for the standard size. Larger takes longer.',
             },
           }
@@ -222,8 +244,8 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
         reference_images: {
           type: 'array',
           items: { type: 'string' },
-          maxItems: MAX_REFERENCES,
-          description: `Up to ${MAX_REFERENCES} pictures to change or to take after, by path or file name.`,
+          maxItems: maxRefs,
+          description: `Up to ${maxRefs} pictures to change or to take after, by path or file name.`,
         },
         ...(transparent
           ? {
@@ -231,8 +253,10 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
               type: 'boolean',
               description: openai
                 ? 'A transparent background, for a cutout or an icon. PNG or WebP only.'
-                : 'A transparent background, for a cutout or an icon: drawn on flat green and cut out, saved as PNG. Fine edges'
-                  + ' such as hair may keep a faint fringe, and a subject that is itself bright green should not ask for it.',
+                : (gemini?.transparent === 'native'
+                  ? 'A transparent background, for a cutout or an icon: drawn transparent by the image model itself, saved as PNG.'
+                  : 'A transparent background, for a cutout or an icon: drawn on flat green and cut out, saved as PNG. Fine edges'
+                    + ' such as hair may keep a faint fringe, and a subject that is itself bright green should not ask for it.'),
             },
           }
           : {}),
@@ -667,14 +691,20 @@ export function checkParams(provider, input, model = null) {
   if (family === 'openrouter') return checkOpenRouterParams(provider, input, model);
   const openai = family === 'openai';
   const no = (refused) => ({ refused });
+  // On Gemini, checked against the drawing model's own values (D606), its name said.
+  const drawing = family === 'gemini' ? drawingModel(provider, model) : null;
+  const gemini = family === 'gemini' ? geminiSpec(drawing) : null;
+  const on = gemini?.known ? ` on ${gemini.model}` : '';
   const aspectRatio = input?.aspect_ratio ?? null;
-  const ratios = ratiosFor(family);
-  if (aspectRatio !== null && !ratios.includes(aspectRatio)) return no(`aspect_ratio is one of ${ratios.join(', ')}.`);
+  const ratios = ratiosFor(family, drawing);
+  if (aspectRatio !== null && !ratios.includes(aspectRatio)) return no(`aspect_ratio is one of ${ratios.join(', ')}${on}.`);
   const resolution = input?.resolution ?? null;
-  const resolutions = resolutionsFor(family);
+  const resolutions = resolutionsFor(family, drawing);
   if (resolution !== null && !resolutions.includes(resolution)) {
-    return no(resolutions.length ? `resolution is one of ${resolutions.join(', ')}.` : 'This image model takes no resolution.');
+    return no(resolutions.length ? `resolution is one of ${resolutions.join(', ')}${on}.` : `This image model takes no resolution${on}: it draws one size for each shape.`);
   }
+  const refs = Array.isArray(input?.reference_images) ? input.reference_images.length : 0;
+  if (gemini && refs > gemini.maxReferences) return no(`At most ${gemini.maxReferences} reference pictures on a Gemini image model.`);
   const transparent = input?.transparent_background === true;
   if (transparent && family === null) return no('This image model cannot make a transparent background.');
   const onlyOpenai = (name) => no(`This image model takes no ${name}; it is OpenAI's (Codex or an OpenAI key).`);
@@ -695,7 +725,9 @@ export function checkParams(provider, input, model = null) {
     if (outputFormat !== 'jpeg' && outputFormat !== 'webp') return no('output_compression is for jpeg or webp only; set output_format.');
   }
   if (transparent && openai && outputFormat === 'jpeg') return no('JPEG has no transparency: use png or webp for a transparent background.');
-  return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent };
+  // Gemini draws on green to be cut out, but for a model that draws transparency itself (D606).
+  const cutting = Boolean(gemini) && transparent && gemini.transparent !== 'native';
+  return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}) };
 }
 
 /** Whether pictures are drawn through an API key, the only route that takes a count (D437). */
@@ -859,7 +891,9 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   let maskWords = null;
   if (mask && maskKind(provider, model) === 'guide') {
     // The guide is one more picture, so it needs room among the model's (OpenRouter lists how many).
-    const room = provider?.type === 'openrouter-key' ? openrouterSpecOf(provider, model).maxReferences : Infinity;
+    const room = provider?.type === 'openrouter-key'
+      ? openrouterSpecOf(provider, model).maxReferences
+      : (imageFamily(provider) === 'gemini' ? geminiSpec().maxReferences : Infinity);
     if (references.length + 1 > room) {
       return {
         payload: { status: 'refused', detail: `This image model takes at most ${room} pictures, and the mask is sent as one of them: pass at most ${room - 1} in reference_images.` },
@@ -872,9 +906,9 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     maskWords = MASK_GUIDE_PROMPT;
   }
 
-  // Gemini cannot draw transparency, so it draws on green and the green is
-  // cut out below (D411); nor can an OpenRouter model that lists no
-  // background (D416).
+  // Gemini draws on green and the green is cut out below (D411), but for
+  // Nano Banana 3, which draws transparency itself (D606); likewise an
+  // OpenRouter model that lists no background (D416).
   const cutting = asked.cutting ?? (transparent && family === 'gemini');
   // The pictures it is given, for Manage → Image (D428): sent once the call is made, whatever comes back.
   recordUsedImages(home, references.map((r) => {

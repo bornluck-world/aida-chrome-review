@@ -1326,13 +1326,22 @@ drawn ([D417](SUMMARIZE.md#d417)).
     by side under the turn, each with its own **Let model see**, and are saved
     and listed like any other picture. If some fail, the rest are kept and the
     model is told how many failed and why.
-  - **Gemini** (Antigravity, Google key):
-    - `resolution`: `512` (3.1 Flash Image only), `1K` (the default), `2K`,
-      `4K`;
+  - **Gemini** (Antigravity, Google key). The tool offers the drawing
+    model's own values: the one chosen in the chat's Settings, else the key's
+    first ticked ([D606](SUMMARIZE.md#d606)). Settings → Image names it.
+    - `resolution`: `1K` (the default), `2K`, `4K`; also `512` on 3.1 Flash
+      Image and `8K` on Nano Banana 3; none on 2.5 Flash Image, which draws
+      one size per shape. A 4K or 8K picture is waited for up to 6 minutes;
     - `aspect_ratio`: `1:1` `2:3` `3:2` `3:4` `4:3` `4:5` `5:4` `9:16` `16:9`
-      `21:9` `1:4` `4:1` `1:8` `8:1`;
-    - `transparent_background`, emulated: drawn on flat green, the green cut
-      out here, saved as PNG. Fine edges may keep a faint fringe.
+      `21:9`, and `1:4` `4:1` `1:8` `8:1` on Nano Banana 3, 2.1 and 3.1 Flash
+      Image (not Pro or 2.5 Flash Image);
+    - `transparent_background`: native on Nano Banana 3, which draws the
+      alpha itself (a PNG); elsewhere emulated, drawn on flat green, the green
+      cut out here, saved as PNG. Fine edges may keep a faint fringe;
+    - `reference_images`: up to 14, a mask counting as one.
+    A model the table doesn't know yet (3.1 Flash Lite Image, which Google
+    gives no table for) and an Antigravity sign-in, whose server names its
+    own model, are offered every value, as before.
   - **Codex** (sign-in, OpenAI key):
     - `resolution`: `1K` `2K` `4K`, a long edge of 1024, 2048 or 3840 px,
       fitted to gpt-image-2's limits;

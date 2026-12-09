@@ -158,6 +158,8 @@ const GOOGLE = {
   'gemini-embedding-2': { in: 0.2, free: true },
   'gemini-embedding-001': { in: 0.15, free: true },
   'gemini-3.1-flash-image': { in: 0.5, textOut: 3, out: 60, picture: true, perImage: { '0.5K': 0.045, '1K': 0.067, '2K': 0.101, '4K': 0.151 }, free: false },
+  // Nano Banana 3 (D606): the pricing page's, 8K its own.
+  'gemini-nano-banana-3': { in: 1.5, textOut: 7.5, out: 30, picture: true, perImage: { '1K': 0.0336, '2K': 0.0504, '4K': 0.113, '8K': 0.3402 }, free: false },
   'gemini-nano-banana-2.1': { in: 1.5, textOut: 7.5, out: 30, picture: true, perImage: { '1K': 0.0336, '2K': 0.0504, '4K': 0.113 }, free: false },
   'gemini-3.1-flash-lite-image': { in: 0.25, textOut: 1.5, out: 30, picture: true, perImage: { '1K': 0.0336 }, free: false },
   'gemini-3-pro-image': { in: 2, textOut: 12, out: 120, picture: true, perImage: { '1K': 0.134, '2K': 0.134, '4K': 0.24 }, free: false },

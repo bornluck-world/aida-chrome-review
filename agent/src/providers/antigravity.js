@@ -472,6 +472,8 @@ export function keyThinkingEfforts(model) {
 
 /** A picture through a Google key: one call, which answers in seconds when it answers (D380). */
 export const KEY_IMAGE_TIMEOUT_MS = 120_000;
+/** A 4K or 8K picture through a key (D606): Google says to allow 300 s or more. */
+export const KEY_IMAGE_LARGE_TIMEOUT_MS = 360_000;
 /**
  * How many candidates a key's picture request asks for at most (D437). Google
  * documents `candidateCount` but shows it at 1 for its picture models; a model
@@ -1145,9 +1147,18 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     return ANTIGRAVITY_IMAGE_MODEL;
   }
 
-  /** `generationConfig.imageConfig`, when the call asked for a shape or a size (D411). */
-  function imageConfigOf(aspectRatio, resolution) {
-    const config = { ...(aspectRatio ? { aspectRatio } : {}), ...(resolution ? { imageSize: resolution } : {}) };
+  /**
+   * `generationConfig.imageConfig`, when the call asked for a shape, a size
+   * (D411) or, on a model that draws it itself, a transparent background
+   * (D606): `background: "transparent"`, which Nano Banana 3 answers with a
+   * PNG and its alpha channel. The tool asks it only of such a model.
+   */
+  function imageConfigOf(aspectRatio, resolution, transparent = false) {
+    const config = {
+      ...(aspectRatio ? { aspectRatio } : {}),
+      ...(resolution ? { imageSize: resolution } : {}),
+      ...(transparent ? { background: 'transparent' } : {}),
+    };
     return Object.keys(config).length ? { imageConfig: config } : {};
   }
 
@@ -1166,7 +1177,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * envelope. Billed to the key, so one more try only on a dropped
    * connection or a 5xx.
    */
-  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, references = [], signal, model: asked = null, count = 1 } = {}) {
+  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, transparent = false, references = [], signal, model: asked = null, count = 1 } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     // The model a chat's Settings chose, which the key must list, else the
@@ -1184,14 +1195,17 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         responseModalities: ['IMAGE'],
         // Several in one request (D437): a candidate each.
         ...(count > 1 ? { candidateCount: count } : {}),
-        // The shape and the size (D411): `imageSize` is 512, 1K, 2K or 4K.
-        ...imageConfigOf(aspectRatio, resolution),
+        // The shape and the size (D411), by model (D606): `imageSize` is 512,
+        // 1K, 2K, 4K or 8K; and a transparent background where drawn natively.
+        ...imageConfigOf(aspectRatio, resolution, transparent),
       },
       // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).
       ...(record.projectLogs === true ? {} : { store: false }),
     };
+    // A 4K or 8K picture takes "300 seconds or higher" (D606).
+    const waitMs = resolution === '4K' || resolution === '8K' ? KEY_IMAGE_LARGE_TIMEOUT_MS : KEY_IMAGE_TIMEOUT_MS;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const limit = AbortSignal.timeout(KEY_IMAGE_TIMEOUT_MS);
+      const limit = AbortSignal.timeout(waitMs);
       let res;
       try {
         res = await fetch(`${GEMINI_API}/models/${encodeURIComponent(wireModelId(record, model))}:generateContent`, {
@@ -1204,7 +1218,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         if (signal?.aborted) throw new ProviderError('aborted', 'Stopped.');
         if (attempt === 0 && !limit.aborted) continue;
         throw new ProviderError('connection_failed', limit.aborted
-          ? `Google made no picture within ${KEY_IMAGE_TIMEOUT_MS / 1000} s.`
+          ? `Google made no picture within ${waitMs / 1000} s.`
           : `Could not reach Google: ${err.message}`);
       }
       const text = await res.text();
