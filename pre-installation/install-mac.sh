@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Install AIDA's prerequisites on macOS: Git, Node.js, Python, Visual Studio
-# Code, the Codex extension for VS Code, and Google's Antigravity CLI (agy).
+# Code, the Codex extension for VS Code, Google's Antigravity CLI (agy), and
+# Cloudflare's tunnel client (cloudflared).
 #
 # No Homebrew and no Xcode. Everything comes from its vendor's own prebuilt
 # download, is checked against the vendor's published SHA-256, and is installed
@@ -15,6 +16,7 @@
 #   agy      Google's own installer, as Google publishes it   -> ~/.gemini/bin
 #            (curl -fsSL https://antigravity.google/cli/install.sh | bash;
 #            Google publishes no checksum for it, so none is checked here)
+#   cloudflared  Cloudflare's GitHub release, the darwin .tgz     -> /usr/local/bin
 #
 # Safe to run again. A tool that is already installed, from anywhere (nvm,
 # python.org, MacPorts, a VS Code dragged in by hand), is only reported, never
@@ -36,7 +38,7 @@ DRY_RUN=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run|-n) DRY_RUN=1 ;;
-    -h|--help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -289,6 +291,56 @@ else
   install_agy
 fi
 
+# --- Cloudflare Tunnel client (cloudflared) ---------------------------------------
+#
+# What Manage → MCP runs to reach AIDA's MCP server from another machine
+# (D613, D616). Found where AIDA looks for it — on PATH, Homebrew's two
+# prefixes, /usr/local/bin — and then never installed twice. Cloudflare's own
+# GitHub release, its signed binary from the .tgz, checked against the SHA-256
+# GitHub lists for that file. A failure is said and the rest stands: AIDA starts
+# without it, and only the tunnels need it.
+
+CLOUDFLARED_RELEASE="https://api.github.com/repos/cloudflare/cloudflared/releases/latest"
+find_cloudflared() {
+  local p
+  for p in "$(command -v cloudflared 2>/dev/null || true)" /opt/homebrew/bin/cloudflared /usr/local/bin/cloudflared; do
+    if [ -n "$p" ] && [ -x "$p" ]; then printf '%s\n' "$p"; return 0; fi
+  done
+  return 1
+}
+install_cloudflared() {
+  local arch name found url sha
+  arch="$([ "$(uname -m)" = arm64 ] && echo arm64 || echo amd64)"
+  name="cloudflared-darwin-$arch.tgz"
+  if ! fetch "$CLOUDFLARED_RELEASE" "$WORK/cloudflared.json" \
+    || ! found="$(json "$WORK/cloudflared.json" "const a = d.assets.find(a => a.name === '$name'); a.browser_download_url + '|' + a.digest.replace(/^sha256:/, '') + '|' + d.tag_name")"; then
+    warn "Cloudflare's release could not be read. Install it yourself: brew install cloudflared"
+    return
+  fi
+  url="${found%%|*}"; sha="${found#*|}"; sha="${sha%%|*}"
+  ok "$name (${found##*|})"
+  if [ "$DRY_RUN" = 1 ]; then printf '  would install to %s\n' "$BIN/cloudflared"; return; fi
+  if ! fetch "$url" "$WORK/$name"; then
+    warn "The download failed. Install it yourself: brew install cloudflared"
+    return
+  fi
+  verify_sha256 "$WORK/$name" "$sha"
+  mkdir -p "$WORK/cloudflared"
+  tar -xzf "$WORK/$name" -C "$WORK/cloudflared"
+  [ -f "$WORK/cloudflared/cloudflared" ] || die "$name holds no cloudflared"
+  codesign --verify "$WORK/cloudflared/cloudflared" || die "cloudflared failed its code-signature check"
+  need_bin_dir
+  sudo install -m 755 "$WORK/cloudflared/cloudflared" "$BIN/cloudflared"
+  ok "$(version_of "$BIN/cloudflared")"
+}
+
+say "Cloudflare Tunnel client (cloudflared)"
+if CLOUDFLARED="$(find_cloudflared)"; then
+  ok "already installed: $(version_of "$CLOUDFLARED")  ($CLOUDFLARED)"
+else
+  install_cloudflared
+fi
+
 # --- summary --------------------------------------------------------------------
 
 echo
@@ -298,6 +350,7 @@ for c in git node npm python3; do
 done
 [ -n "$CODE" ] && printf '  %-8s %s\n' "code" "$("$CODE" --version 2>/dev/null | head -1)"
 if AGY="$(find_agy)"; then printf '  %-8s %s\n' "agy" "$(agy_version "$AGY")"; fi
+if CLOUDFLARED="$(find_cloudflared)"; then printf '  %-8s %s\n' "cloudflared" "$(version_of "$CLOUDFLARED")"; fi
 case ":$PATH:" in
   *":$BIN:"*) ;;
   *) warn "$BIN is not on your PATH. Add it to ~/.zprofile:  export PATH=\"$BIN:\$PATH\"" ;;

@@ -610,6 +610,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D611](#d611) | `CDP upload --frame` attaches files to an input or button inside an iframe, same-process or out-of-process, with no dialog; no fall-through, and no click where file dialogs could not be switched off | 2026-12-10 |
 | [D612](#d612) | `config.json`: the OpenRouter preset is on DeepSeek V4.1 Flash 1017 at effort max; the removed models' effort entries are gone | 2026-12-10 |
 | [D613](#d613) | Manage → MCP → As MCP Server: the local switch, and a quick and an optional named Cloudflare tunnel to an MCP-only listener (8789, editable), each URL with its own secret; tunnel permissions off by default; MCP commands waiting for an OK listed with Allow and Deny. All in `.aida/mcp-server.json` | 2026-12-10 |
+| [D616](#d616) | The pre-installation scripts install cloudflared, which Manage → MCP's tunnels run: winget's `Cloudflare.cloudflared` on Windows, Cloudflare's GitHub release on macOS checked against GitHub's SHA-256 and its code signature; optional on both, a failure only warns | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32546,3 +32547,41 @@ Manage, and Deny reaching the client as "The user declined"; the named
 tunnel saved from the form, its token box emptied and masked. Full suite:
 3,324 passing; the four known failures (install-mac ×3, Swap) and
 scheduler-command under load (8/8 alone).
+
+## D616
+
+**cloudflared in the pre-installation scripts.** 2026-12-10.
+
+Asked: install cloudflared from `install-mac.sh` and the Windows installer,
+since Manage → MCP's tunnels (D613) need it and the tab otherwise only shows
+the line to install it by hand.
+
+- **Windows:** winget's `Cloudflare.cloudflared`, after agy. It is looked for
+  where AIDA's `findCloudflared` looks (PATH, `Program Files (x86)\cloudflared`,
+  `Program Files\cloudflared`, WinGet's Links), so a copy AIDA would find is
+  never installed twice.
+- **macOS:** no Homebrew, as for the rest of that script. Cloudflare's latest
+  GitHub release, `cloudflared-darwin-arm64.tgz` or `-amd64.tgz`, checked
+  against the SHA-256 GitHub lists for that file (the asset's `digest`), then
+  `codesign --verify`, then `/usr/local/bin/cloudflared`. Looked for on PATH,
+  `/opt/homebrew/bin` and `/usr/local/bin`. **Not the checksums in the release
+  notes:** for the two darwin `.tgz` files they do not match the files served
+  (checked 2026-12-10 on 2026.12.0; the `.pkg` and other files do match), so
+  the notes cannot be what the download is checked against.
+- **Optional on both.** AIDA starts without cloudflared, so a failure is said
+  and the rest of the script stands, as for agy. On Windows that is a new
+  `-Optional` switch on `Install-WithWinget`: its `Die` is an `exit`, which a
+  `try` cannot catch. A wrong checksum or signature on macOS still stops the
+  script: that is not a download that failed, it is one that must not run.
+- **The tests run in Git's bash on Windows.** `preinstall-scripts.test.js` ran
+  bash by name with `PATH=/usr/bin:/bin`, which Windows cannot look it up in,
+  so its three install-mac tests had always failed here ("install-mac ×3" in
+  every full-suite note). They now use `C:\Program Files\Git\bin\bash.exe`
+  on Windows, and pass. The cloudflared tests hand bash `/c/…` paths: GNU tar
+  reads `C:` as a remote host.
+
+Tests: five new for the macOS step (found and only reported; installed from a
+stand-in release, checksum and signature checked; dry run reads the release
+and installs nothing; unreachable only warns; a wrong checksum stops) and one
+for the Windows step; 12/12 in the file. `install-windows.ps1 -DryRun` on this
+PC: `would run: winget install --id Cloudflare.cloudflared --exact`.

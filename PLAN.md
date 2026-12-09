@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### cloudflared in the pre-installation scripts — D616, 2026-12-10
+
+[D616](SUMMARIZE.md#d616): both installers now install cloudflared, which
+D613's tunnels run. Proven by tests with stand-ins; not yet run for real on a
+Mac or on this PC (CHECKLIST, feat(mcp)).
+
 ### AIDA as an MCP server through Cloudflare — D613, 2026-12-10
 
 [D613](SUMMARIZE.md#d613): Manage → MCP → As MCP Server. The MCP client half

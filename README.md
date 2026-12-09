@@ -41,10 +41,11 @@ Handover notes, including the environment setup that is easy to get wrong, are i
 **Prerequisites on a new machine:** `pre-installation/install-windows.ps1`
 (winget) or `pre-installation/install-mac.sh` installs what is missing —
 Git, Node.js, Python, VS Code and its Codex extension, Google's Antigravity
-CLI (`agy`, by Google's own installer), and on Windows the Visual C++
-runtime the local llama models need. Each reports what is already there and
-installs nothing twice; `-DryRun` / `--dry-run` only says what it would do
-([D523](SUMMARIZE.md#d523)).
+CLI (`agy`, by Google's own installer), Cloudflare's `cloudflared` for
+Manage → MCP's tunnels, and on Windows the Visual C++ runtime the local
+llama models need. Each reports what is already there and installs nothing
+twice; `-DryRun` / `--dry-run` only says what it would do
+([D523](SUMMARIZE.md#d523), [D616](SUMMARIZE.md#d616)).
 
 **First time, or if you just want it working:** double-click
 **`start-aida-19222.bat`** and follow [docs/user-instructions.md](docs/user-instructions.md). It

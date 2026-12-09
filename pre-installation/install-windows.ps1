@@ -1,8 +1,8 @@
 #Requires -Version 5.1
 <#
     Install AIDA's prerequisites on Windows: Git, Node.js, the Visual C++
-    runtime, Python, Visual Studio Code, the Codex extension for VS Code, and
-    Google's Antigravity CLI (agy).
+    runtime, Python, Visual Studio Code, the Codex extension for VS Code,
+    Google's Antigravity CLI (agy), and Cloudflare's tunnel client (cloudflared).
 
     Everything comes through winget, from the publisher's own manifest:
 
@@ -15,6 +15,7 @@
       agy      Google's own installer, as Google publishes it:
                irm https://antigravity.google/cli/install.ps1 | iex
                (not through winget, so no checksum is checked for it)
+      cloudflared  Cloudflare.cloudflared   (Manage -> MCP's tunnels need it)
 
     No checksums here, unlike the macOS script beside this one: a winget manifest
     carries the installer's SHA-256 and winget refuses a download that does not
@@ -113,7 +114,9 @@ function Get-VersionLine {
 }
 
 function Install-WithWinget {
-    param([string]$Id, [string]$Label)
+    # -Optional: a failure is said and the script goes on, for what AIDA can
+    # start without.
+    param([string]$Id, [string]$Label, [switch]$Optional)
     if ($DryRun) { Write-Host "  would run: winget install --id $Id --exact"; return }
     # --disable-interactivity so a prompt cannot stall an unattended run, and
     # both agreement flags because a first-ever winget call otherwise stops to
@@ -124,6 +127,7 @@ function Install-WithWinget {
     # 0x8A150061: already installed. Reachable despite the check above when the
     # tool is installed but not on PATH, and it is not a failure.
     if ($code -ne 0 -and $code -ne -1978335135) {
+        if ($Optional) { Warn "winget could not install $Label (exit $code). Run it yourself: winget install --id $Id"; return }
         Die "winget could not install $Label (exit $code)."
     }
     Update-PathFromRegistry
@@ -311,6 +315,37 @@ else {
     }
 }
 
+# --- Cloudflare Tunnel client (cloudflared) ------------------------------------------------
+<#
+    What Manage -> MCP runs to reach AIDA's MCP server from another machine
+    (D613, D616). Found where AIDA looks for it - on PATH, then where winget's
+    installer puts it - and then never installed twice. A failure is said and
+    the rest stands: AIDA starts without it, and only the tunnels need it.
+#>
+function Find-Cloudflared {
+    $found = Have 'cloudflared'
+    if ($found) { return $found }
+    foreach ($candidate in @(
+        $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'cloudflared\cloudflared.exe' }),
+        $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'cloudflared\cloudflared.exe' }),
+        $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\cloudflared.exe' })
+    )) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+    }
+    return $null
+}
+
+Say 'Cloudflare Tunnel client (cloudflared)'
+$cloudflared = Find-Cloudflared
+if ($cloudflared) { Ok "already installed: $(Get-VersionLine $cloudflared)  ($cloudflared)" }
+else {
+    Install-WithWinget -Id 'Cloudflare.cloudflared' -Label 'cloudflared' -Optional
+    if (-not $DryRun) {
+        $cloudflared = Find-Cloudflared
+        if ($cloudflared) { Ok (Get-VersionLine $cloudflared) }
+    }
+}
+
 # --- summary ------------------------------------------------------------------------------
 
 Write-Host ''
@@ -322,6 +357,7 @@ foreach ($name in @('git', 'node', 'npm', 'python')) {
 if ($code) { Write-Host ("  {0,-8} {1}" -f 'code', ((& $code --version 2>$null) | Select-Object -First 1)) }
 if ($vc) { Write-Host ("  {0,-8} {1}" -f 'vc++', $vc) }
 if ($agy) { Write-Host ("  {0,-8} {1}" -f 'agy', (Get-AgyVersion $agy)) }
+if ($cloudflared) { Write-Host ("  {0,-8} {1}" -f 'cloudflared', (Get-VersionLine $cloudflared)) }
 
 # Said at the end because it is the one thing this script cannot do for you: the
 # PATH was refreshed inside this session only, and every other window still has
