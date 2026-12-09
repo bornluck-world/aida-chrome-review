@@ -47,8 +47,8 @@ export const API_CATALOG = {
     type: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
     vendor: 'openrouter',
-    // A shortlist, not the catalogue. OpenRouter offers 475 text models; four
-    // are chosen here (D608), so the picker is a choice rather than a search
+    // A shortlist, not the catalogue. OpenRouter offers 475 text models; seven
+    // are chosen here (D608, D609), so the picker is a choice rather than a search
     // box. Anything else is still reachable by writing `model` in config.json.
     //
     // Context windows, output caps, picture input, effort rungs and prices
@@ -130,6 +130,64 @@ export const API_CATALOG = {
         // Reasoning is mandatory and the listing names no rungs, so no
         // `efforts`: nothing is sent for it, and the Effort box is greyed out.
         pricePerM: { in: 0.765, out: 2.385 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'qwen/qwen4-35b-a3b',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 65_536,
+        label: 'Qwen4 35B A3B',
+        vendor: 'qwen',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image', 'video']`: it sees.
+        images: true,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `xhigh` the top, no `max`.
+        efforts: ['none', 'low', 'high', 'xhigh'],
+        defaultEffort: 'xhigh',
+        pricePerM: { in: 0.024, out: 0.144 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'qwen/qwen4-35b-a3b:tee',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 65_536,
+        label: 'Qwen4 35B A3B (TEE)',
+        vendor: 'qwen',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image', 'video']`: it sees.
+        // The same model in a trusted execution environment.
+        images: true,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `xhigh` the top, no `max`.
+        efforts: ['none', 'low', 'high', 'xhigh'],
+        defaultEffort: 'xhigh',
+        pricePerM: { in: 0.039, out: 0.29 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'qwen/qwen4-max',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 131_072,
+        label: 'Qwen4 Max',
+        vendor: 'qwen',
+        contextTokens: 1_000_000,
+        // `input_modalities` is `['text', 'image', 'video']`: it sees.
+        images: true,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `xhigh` the top, no `max`.
+        efforts: ['none', 'low', 'high', 'xhigh'],
+        defaultEffort: 'xhigh',
+        pricePerM: { in: 1.425, out: 4.275 },
         pricedAt: '2026-12-10',
       },
     ],

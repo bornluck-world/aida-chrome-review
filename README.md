@@ -2315,10 +2315,10 @@ Two vendors need no `baseUrl` — they are presets in
 }
 ```
 
-OpenRouter offers four models in the panel: DeepSeek V4.1 Flash 1017 (the
-default, and the one that takes pictures), DeepSeek V4 Pro 0813, Amazon Ergo
-and Amazon Ergo (TEE), with their prices as read on 2026-12-10
-([D608](SUMMARIZE.md#d608)); write `model` yourself to reach any of the other
+OpenRouter offers seven models in the panel: DeepSeek V4.1 Flash 1017 (the
+default), DeepSeek V4 Pro 0813, Amazon Ergo and Amazon Ergo (TEE), Qwen4 35B
+A3B and its TEE twin, and Qwen4 Max, with their prices as read on 2026-12-10
+([D608](SUMMARIZE.md#d608), [D609](SUMMARIZE.md#d609)); write `model` yourself to reach any of the other
 470-odd. Switching model in Models → API takes effect on the next
 message — no restart, because nothing is resident for a hosted provider.
 

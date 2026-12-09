@@ -98,7 +98,7 @@ test('every OpenRouter model says its price, window, output cap and when it was 
     assert.ok(Number.isInteger(model.maxOutputTokens) && model.maxOutputTokens > 0, `${model.id} has no output cap`);
     assert.equal(typeof model.label, 'string', `${model.id} has no label`);
   }
-  assert.equal(API_CATALOG.openrouter.model, 'deepseek/deepseek-v4.1-flash-1017', 'the default is the cheapest, the one that sees');
+  assert.equal(API_CATALOG.openrouter.model, 'deepseek/deepseek-v4.1-flash-1017', 'the default stays DeepSeek V4.1 Flash 1017 (D608)');
 });
 
 test('an effort ladder is cheapest-first, and its default is a rung on it', () => {

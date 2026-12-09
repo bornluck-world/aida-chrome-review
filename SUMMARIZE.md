@@ -605,6 +605,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D606](#d606) | Each Gemini picture model is offered its own shapes and sizes, from Google's image-generation page: 8K on Nano Banana 3 only, ten shapes on Nano Banana Pro and 2.5 Flash Image, no sizes on 2.5 Flash Image, 14 reference pictures. Nano Banana 3 draws a transparent background itself (`imageConfig.background: "transparent"`, measured: a clean PNG alpha), so it is not drawn on green. Its prices added; 4K and 8K waited for 6 minutes. |
 | [D607](#d607) | OpenRouter's shortlist read again from `GET /models` (2026-12-10): nine models, the five before with today's prices and limits, and their newer ones beside them: GPT-6 Luna and Luna Pro, Gemini 3.8 Flash, DeepSeek V4.1 Flash 1017. DeepSeek's efforts gain `none`, as the listing now says | 2026-12-10 |
 | [D608](#d608) | Models → API → OpenRouter offers four: DeepSeek V4.1 Flash 1017 (the default now), DeepSeek V4 Pro 0813, Amazon Ergo and Ergo (TEE). Luna, Gemini Flash and the older DeepSeeks are gone from it; Agnes, added endpoints and keys are as they were | 2026-12-10 |
+| [D609](#d609) | Models → API → OpenRouter adds Qwen4 35B A3B, its TEE twin and Qwen4 Max: seven models. All three see pictures and take tools, effort none to xhigh; the default stays DeepSeek V4.1 Flash 1017 | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32336,3 +32337,26 @@ Checked: `api-catalog.test.js` adds every model's price, `pricedAt`, window,
 output cap and label, and the default; `local-provider.test.js` pins the four
 ids and the default, and switches to Ergo; with providers, openai-tools,
 chat, sessions, tool-compaction and the chat UI tests: 325 passing.
+
+## D609
+
+**Three Qwen models on OpenRouter's shortlist.** 2026-12-10.
+
+Asked: "add 3 more: qwen/qwen4-35b-a3b, qwen/qwen4-35b-a3b:tee,
+qwen/qwen4-max". Added after Ergo (TEE), read from OpenRouter's `GET /models`
+the same day as D607 and D608:
+
+| Model | In / out per 1M | Cache read | Window · output cap |
+|---|---|---|---|
+| Qwen4 35B A3B | $0.024 / $0.144 | $0.0012 | 1,048,576 · 65,536 |
+| Qwen4 35B A3B (TEE) | $0.039 / $0.29 | $0.00293 | 1,048,576 · 65,536 |
+| Qwen4 Max | $1.425 / $4.275 | $0.07125 | 1,000,000 · 131,072 |
+
+All three take text, pictures and video in (`images: true`) and tools. Their
+listed rungs are `none`, `low`, `high`, `xhigh`, no `max`; the default is the
+top one, `xhigh`, as the other presets default to their top. The default model
+stays DeepSeek V4.1 Flash 1017 (D608).
+
+Checked: `local-provider.test.js` pins the seven ids; D608's per-model check
+(price, `pricedAt`, window, cap, label) and the ladder check cover the three;
+with the provider, chat and settings tests: 313 passing.

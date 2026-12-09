@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Three Qwen models on OpenRouter's shortlist — D609, 2026-12-10
+
+[D609](SUMMARIZE.md#d609): Qwen4 35B A3B, its TEE twin and Qwen4 Max; seven
+models in Models → API → OpenRouter.
+
 ### OpenRouter's shortlist is four models — D608, 2026-12-10
 
 [D608](SUMMARIZE.md#d608): DeepSeek V4.1 Flash 1017 (default), V4 Pro 0813,

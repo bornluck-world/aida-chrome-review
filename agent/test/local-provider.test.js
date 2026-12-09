@@ -419,7 +419,7 @@ test('each model opens its own window, measured against its own cache cost', () 
 test('the fallbacks are the small local model and DeepSeek V4.1 Flash 1017 (D608)', async () => {
   // Two defaults, stated once each. Chat falls back to the local model because
   // it costs nothing and needs no key; the hosted fallback is OpenRouter's
-  // cheapest, the one of its four that sees.
+  // DeepSeek V4.1 Flash 1017 (D608).
   const { DEFAULT_MODEL_ID } = await import('../src/providers/model-store.js');
   const { DEFAULT_API_ID, DEFAULT_API_MODEL } = await import('../src/providers/api-catalog.js');
   assert.equal(DEFAULT_MODEL_ID, 'lfm2.5-230m');
@@ -480,6 +480,9 @@ test('only a model the provider offers can be chosen', () => {
     'deepseek/deepseek-v4-pro-0813',
     'amazon/ergo-1.0',
     'amazon/ergo-1.0:tee',
+    'qwen/qwen4-35b-a3b',
+    'qwen/qwen4-35b-a3b:tee',
+    'qwen/qwen4-max',
   ]);
   assert.ok(offered.includes(API_CATALOG.openrouter.model), 'the default is one of them');
 });
