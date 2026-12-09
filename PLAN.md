@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenRouter's shortlist is four models — D608, 2026-12-10
+
+[D608](SUMMARIZE.md#d608): DeepSeek V4.1 Flash 1017 (default), V4 Pro 0813,
+Amazon Ergo and Ergo (TEE); Luna, Gemini Flash and the older DeepSeeks out.
+
 ### OpenRouter's price and model list read again — D607, 2026-12-10
 
 [D607](SUMMARIZE.md#d607): today's prices and limits on the five; GPT-6

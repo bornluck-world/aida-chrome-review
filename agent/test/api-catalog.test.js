@@ -90,6 +90,17 @@ test('the OpenRouter shortlist says what each model can see and do', () => {
   }
 });
 
+test('every OpenRouter model says its price, window, output cap and when it was priced (D608)', () => {
+  for (const model of API_CATALOG.openrouter.models) {
+    assert.ok(Number.isFinite(model.pricePerM?.in) && Number.isFinite(model.pricePerM?.out), `${model.id} has no price`);
+    assert.match(model.pricedAt ?? '', /^\d{4}-\d{2}-\d{2}$/, `${model.id} does not say when it was priced`);
+    assert.ok(Number.isInteger(model.contextTokens) && model.contextTokens > 0, `${model.id} has no window`);
+    assert.ok(Number.isInteger(model.maxOutputTokens) && model.maxOutputTokens > 0, `${model.id} has no output cap`);
+    assert.equal(typeof model.label, 'string', `${model.id} has no label`);
+  }
+  assert.equal(API_CATALOG.openrouter.model, 'deepseek/deepseek-v4.1-flash-1017', 'the default is the cheapest, the one that sees');
+});
+
 test('an effort ladder is cheapest-first, and its default is a rung on it', () => {
   // A preset may offer no ladder at all — a provider that says nothing about
   // reasoning has nothing sent for it. One that does has to be ordered, or

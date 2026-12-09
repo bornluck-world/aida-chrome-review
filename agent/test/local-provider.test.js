@@ -416,14 +416,15 @@ test('each model opens its own window, measured against its own cache cost', () 
   }
 });
 
-test('the fallbacks are the small local model and Luna', async () => {
+test('the fallbacks are the small local model and DeepSeek V4.1 Flash 1017 (D608)', async () => {
   // Two defaults, stated once each. Chat falls back to the local model because
-  // it costs nothing and needs no key; the hosted fallback is Luna.
+  // it costs nothing and needs no key; the hosted fallback is OpenRouter's
+  // cheapest, the one of its four that sees.
   const { DEFAULT_MODEL_ID } = await import('../src/providers/model-store.js');
   const { DEFAULT_API_ID, DEFAULT_API_MODEL } = await import('../src/providers/api-catalog.js');
   assert.equal(DEFAULT_MODEL_ID, 'lfm2.5-230m');
   assert.equal(DEFAULT_API_ID, 'openrouter');
-  assert.equal(DEFAULT_API_MODEL, 'openai/gpt-5.6-luna');
+  assert.equal(DEFAULT_API_MODEL, 'deepseek/deepseek-v4.1-flash-1017');
   assert.equal(API_CATALOG[DEFAULT_API_ID].model, DEFAULT_API_MODEL, 'the preset uses it too');
   assert.equal(API_CATALOG.agnes.model, 'agnes-2.5-flash');
 });
@@ -441,19 +442,19 @@ test('switching model takes effect without a restart', () => {
       providers: { openrouter: { type: 'openai-compat', catalog: 'openrouter' } },
     });
     const provider = registry.resolve('openrouter');
-    assert.equal(provider.model, 'openai/gpt-5.6-luna');
+    assert.equal(provider.model, 'deepseek/deepseek-v4.1-flash-1017');
 
-    const result = provider.setModel('google/gemini-3.7-flash');
-    assert.deepEqual(result, { name: 'openrouter', model: 'google/gemini-3.7-flash', changed: true });
-    assert.equal(provider.model, 'google/gemini-3.7-flash', 'the live object reports the new model');
+    const result = provider.setModel('amazon/ergo-1.0');
+    assert.deepEqual(result, { name: 'openrouter', model: 'amazon/ergo-1.0', changed: true });
+    assert.equal(provider.model, 'amazon/ergo-1.0', 'the live object reports the new model');
     assert.equal(
       registry.list().find((p) => p.name === 'openrouter').model,
-      'google/gemini-3.7-flash',
+      'amazon/ergo-1.0',
       'and so does /providers — a snapshot property would have frozen the old one',
     );
 
     assert.throws(() => provider.setModel('anthropic/claude-opus-5'), /does not offer/);
-    assert.equal(provider.model, 'google/gemini-3.7-flash', 'a refused switch changes nothing');
+    assert.equal(provider.model, 'amazon/ergo-1.0', 'a refused switch changes nothing');
   } finally {
     if (previous === undefined) delete process.env[key];
     else process.env[key] = previous;
@@ -475,15 +476,10 @@ test('only a model the provider offers can be chosen', () => {
   // panel would be a request the panel had no business making.
   const offered = API_CATALOG.openrouter.models.map((m) => m.id);
   assert.deepEqual(offered, [
-    'openai/gpt-6-luna',
-    'openai/gpt-6-luna-pro',
-    'openai/gpt-5.6-luna',
-    'openai/gpt-5.6-luna-pro',
-    'google/gemini-3.8-flash',
-    'google/gemini-3.7-flash',
     'deepseek/deepseek-v4.1-flash-1017',
-    'deepseek/deepseek-v4.1-flash',
-    'deepseek/deepseek-v4-flash-0731',
+    'deepseek/deepseek-v4-pro-0813',
+    'amazon/ergo-1.0',
+    'amazon/ergo-1.0:tee',
   ]);
   assert.ok(offered.includes(API_CATALOG.openrouter.model), 'the default is one of them');
 });

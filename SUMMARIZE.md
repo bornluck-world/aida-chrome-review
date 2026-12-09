@@ -604,6 +604,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D605](#d605) | `claude-fable-5-2` is offered the hour-long cache, so it is sent `ttl: "1h"` by default (D604): measured on the subscription, 32,307 tokens written for the hour, then read back on both later requests. |
 | [D606](#d606) | Each Gemini picture model is offered its own shapes and sizes, from Google's image-generation page: 8K on Nano Banana 3 only, ten shapes on Nano Banana Pro and 2.5 Flash Image, no sizes on 2.5 Flash Image, 14 reference pictures. Nano Banana 3 draws a transparent background itself (`imageConfig.background: "transparent"`, measured: a clean PNG alpha), so it is not drawn on green. Its prices added; 4K and 8K waited for 6 minutes. |
 | [D607](#d607) | OpenRouter's shortlist read again from `GET /models` (2026-12-10): nine models, the five before with today's prices and limits, and their newer ones beside them: GPT-6 Luna and Luna Pro, Gemini 3.8 Flash, DeepSeek V4.1 Flash 1017. DeepSeek's efforts gain `none`, as the listing now says | 2026-12-10 |
+| [D608](#d608) | Models → API → OpenRouter offers four: DeepSeek V4.1 Flash 1017 (the default now), DeepSeek V4 Pro 0813, Amazon Ergo and Ergo (TEE). Luna, Gemini Flash and the older DeepSeeks are gone from it; Agnes, added endpoints and keys are as they were | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32299,3 +32300,39 @@ in `reasoning.supported_efforts`. `pricedAt` is 2026-12-10 on all nine.
 
 Checked: `local-provider.test.js` pins the nine ids; with `api-catalog`,
 `providers`, `key-prices`, `openai-tools`, `chat` and `subs`: 214 passing.
+
+## D608
+
+**OpenRouter's shortlist: four models.** 2026-12-10.
+
+Asked: "model -> api: remove luna, luna pro, gemini flash, old deepseek; add
+Amazon Ergo, ergo tee, deepseek/deepseek-v4.1-flash-1017,
+deepseek/deepseek-v4-pro-0813". Plan shown (all four Lunas, both Gemini
+Flashes, V4.1 Flash and V4 Flash out; the default to V4.1 Flash 1017), then
+"ok go". Agnes, endpoints added on Models → API and the keys on Models → Keys
+are untouched.
+
+| Model | In / out per 1M | Cache read | Window · output cap | Pictures | Effort |
+|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash 1017 *(default)* | $0.02 / $0.20 | $0.001 | 1,048,576 · 384,000 | yes | none, low, high, max |
+| DeepSeek V4 Pro 0813 | $0.1294 / $4.40 | $0.13 | 1,048,576 · 393,216 | no | none, low, high, max |
+| Amazon Ergo (`amazon/ergo-1.0`) | $1.00 / $3.00 | $0.03 | 1,048,576 · 131,072 | no | — |
+| Amazon Ergo (TEE) (`…:tee`) | $0.765 / $2.385 | $0.0256 | 1,048,576 · 131,072 | no | — |
+
+Read from OpenRouter's `GET /models` the same day, as D607. Ergo's reasoning
+is mandatory and the listing names no rungs, so it has no `efforts`: nothing
+is sent for it and its Effort box is greyed out, as Agnes's. TEE is the same
+model in a trusted execution environment.
+
+- `DEFAULT_API_MODEL` is `deepseek/deepseek-v4.1-flash-1017`: the cheapest,
+  and the only one of the four that sees pictures.
+- The user's `config.json` named `openai/gpt-5.6-luna` and three efforts for
+  the old models; changed on this machine (not committed) to the new
+  default. A model written there is still used even when not listed.
+- Two conversations on `deepseek/deepseek-v4.1-flash` say *That model is no
+  longer offered. Choose another.*
+
+Checked: `api-catalog.test.js` adds every model's price, `pricedAt`, window,
+output cap and label, and the default; `local-provider.test.js` pins the four
+ids and the default, and switches to Ergo; with providers, openai-tools,
+chat, sessions, tool-compaction and the chat UI tests: 325 passing.

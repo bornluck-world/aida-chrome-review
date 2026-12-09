@@ -23,7 +23,7 @@ import { keyEnvVar } from './base.js';
  * the tests all mean the same thing by "the API default".
  */
 export const DEFAULT_API_ID = 'openrouter';
-export const DEFAULT_API_MODEL = 'openai/gpt-5.6-luna';
+export const DEFAULT_API_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 
 /**
  * Reasoning rungs, cheapest first.
@@ -47,128 +47,15 @@ export const API_CATALOG = {
     type: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
     vendor: 'openrouter',
-    // A shortlist, not the catalogue. OpenRouter offers 475 text models; nine
-    // are chosen here, each vendor's low-cost line with its newest beside the
-    // one before it, so the picker is a choice rather than a search box. Anything else is still
-    // reachable by writing `model` in config.json.
+    // A shortlist, not the catalogue. OpenRouter offers 475 text models; four
+    // are chosen here (D608), so the picker is a choice rather than a search
+    // box. Anything else is still reachable by writing `model` in config.json.
     //
     // Context windows, output caps, picture input, effort rungs and prices
     // were read from `GET /models` on the date below — not from a model card,
     // and not recalled. `pricedAt` is there because a price is a fact with a
     // shelf life, unlike a context window.
     models: [
-      {
-        id: 'openai/gpt-6-luna',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 128_000,
-        label: 'GPT-6 Luna',
-        vendor: 'openai',
-        contextTokens: 1_050_000,
-        // `input_modalities`: text, image, file. `tools` is in
-        // `supported_parameters`.
-        images: true,
-        tools: true,
-        // `reasoning.supported_efforts` lists all six.
-        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.1, out: 0.5 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'openai/gpt-6-luna-pro',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 128_000,
-        label: 'GPT-6 Luna Pro',
-        vendor: 'openai',
-        contextTokens: 1_050_000,
-        // `input_modalities`: text, image, file. `tools` is in
-        // `supported_parameters`.
-        images: true,
-        tools: true,
-        // `reasoning.supported_efforts` lists all six.
-        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.1, out: 0.5 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'openai/gpt-5.6-luna',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 128_000,
-        label: 'GPT-5.6 Luna',
-        vendor: 'openai',
-        contextTokens: 1_050_000,
-        // `input_modalities`: text, image, file. `tools` is in
-        // `supported_parameters`.
-        images: true,
-        tools: true,
-        // `reasoning.supported_efforts` lists all six.
-        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.2, out: 1.2 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'openai/gpt-5.6-luna-pro',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 128_000,
-        label: 'GPT-5.6 Luna Pro',
-        vendor: 'openai',
-        contextTokens: 1_050_000,
-        // `input_modalities`: text, image, file. `tools` is in
-        // `supported_parameters`.
-        images: true,
-        tools: true,
-        // `reasoning.supported_efforts` lists all six.
-        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.2, out: 1.2 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'google/gemini-3.8-flash',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 65_536,
-        label: 'Gemini 3.8 Flash',
-        vendor: 'google',
-        contextTokens: 1_048_576,
-        // `input_modalities` takes pictures (and video, audio, files).
-        images: true,
-        tools: true,
-        // Three rungs, and reasoning is mandatory: no `none`.
-        efforts: ['low', 'medium', 'high'],
-        defaultEffort: 'high',
-        pricePerM: { in: 0.825, out: 4.125 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'google/gemini-3.7-flash',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 65_536,
-        label: 'Gemini 3.7 Flash',
-        vendor: 'google',
-        contextTokens: 1_048_576,
-        // `input_modalities` takes pictures (and video, audio, files).
-        images: true,
-        tools: true,
-        // Three rungs, and reasoning is mandatory: no `none`.
-        efforts: ['low', 'medium', 'high'],
-        defaultEffort: 'high',
-        pricePerM: { in: 0.75, out: 3.75 },
-        pricedAt: '2026-12-10',
-      },
       {
         id: 'deepseek/deepseek-v4.1-flash-1017',
         // The **output** cap, which is not the context window and is nowhere
@@ -180,7 +67,7 @@ export const API_CATALOG = {
         contextTokens: 1_048_576,
         // `input_modalities` is `['text', 'image']`: it sees.
         images: true,
-        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        // `tools` is in `supported_parameters`.
         tools: true,
         // `reasoning.supported_efforts`: four rungs, `none` among them.
         efforts: ['none', 'low', 'high', 'max'],
@@ -189,43 +76,60 @@ export const API_CATALOG = {
         pricedAt: '2026-12-10',
       },
       {
-        id: 'deepseek/deepseek-v4.1-flash',
+        id: 'deepseek/deepseek-v4-pro-0813',
         // The **output** cap, which is not the context window and is nowhere
         // near it. Refreshed from OpenRouter at startup; this is the value
         // read on `pricedAt`, kept as the answer when the network is not there.
         maxOutputTokens: 393_216,
-        label: 'DeepSeek V4.1 Flash',
-        vendor: 'deepseek',
-        contextTokens: 1_048_576,
-        // `input_modalities` is `['text', 'image']`: it sees.
-        images: true,
-        // `tools` and `reasoning_effort` are both in `supported_parameters`.
-        tools: true,
-        // `reasoning.supported_efforts`: four rungs, `none` among them.
-        efforts: ['none', 'low', 'high', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.12, out: 0.48 },
-        pricedAt: '2026-12-10',
-      },
-      {
-        id: 'deepseek/deepseek-v4-flash-0731',
-        // The **output** cap, which is not the context window and is nowhere
-        // near it. Refreshed from OpenRouter at startup; this is the value
-        // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 384_000,
-        label: 'DeepSeek V4 Flash',
+        label: 'DeepSeek V4 Pro 0813',
         vendor: 'deepseek',
         contextTokens: 1_048_576,
         // `input_modalities` is `['text']` alone: no pictures. Said rather
         // than left out, because the panel hides the attach control on a model
         // that cannot see, and a missing field would read as one nobody checked.
         images: false,
-        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        // `tools` is in `supported_parameters`.
         tools: true,
         // `reasoning.supported_efforts`: four rungs, `none` among them.
         efforts: ['none', 'low', 'high', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.06, out: 0.18 },
+        pricePerM: { in: 0.1294, out: 4.4 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'amazon/ergo-1.0',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 131_072,
+        label: 'Amazon Ergo',
+        vendor: 'amazon',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text']` alone: no pictures.
+        images: false,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // Reasoning is mandatory and the listing names no rungs, so no
+        // `efforts`: nothing is sent for it, and the Effort box is greyed out.
+        pricePerM: { in: 1, out: 3 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'amazon/ergo-1.0:tee',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 131_072,
+        label: 'Amazon Ergo (TEE)',
+        vendor: 'amazon',
+        contextTokens: 1_048_576,
+        // The same model in a trusted execution environment; `['text']` alone.
+        images: false,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // Reasoning is mandatory and the listing names no rungs, so no
+        // `efforts`: nothing is sent for it, and the Effort box is greyed out.
+        pricePerM: { in: 0.765, out: 2.385 },
         pricedAt: '2026-12-10',
       },
     ],

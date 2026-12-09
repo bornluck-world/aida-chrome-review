@@ -91,7 +91,7 @@ Difficulty, on each point:
 
 ## feat(keys)
 
-- **easy** · Models → API → OpenRouter: the picker lists nine models (GPT-6 Luna first), and GPT-5.6 Luna's price reads $0.20 in, $1.20 out, "read … on 2026-12-10" on hover. Send one message on GPT-6 Luna and one on DeepSeek V4.1 Flash 1017 at effort none: both answer — D607
+- **easy** · Models → API → OpenRouter: the picker lists four models, DeepSeek V4.1 Flash 1017 chosen. Send one message on it at effort none, one on DeepSeek V4 Pro 0813, and one each on Amazon Ergo and Ergo (TEE) (Effort greyed out): all four answer — D607, D608
 - **easy** · Check D416's costs on the cards against OpenRouter's activity page (in your browser). The rest passed (2026-12-07): 689 models listed, a text model's second turn read 15,585 of 15,609 tokens from cache, a picture at 3:2 high with a transparent background (native on gpt-image-2.5-flare) and one with a reference and a transparent background where the model has none (emulated, cut out on flux-3-image) — D416
 - **easy** · Show an OpenRouter key's credit on its card: `/api/v1/key` already returns `limit`, `limit_remaining` and `usage` at every check — D416
 - **medium** · Other vendors on Model → Keys (Anthropic keys, through the Anthropic adapter). Left for now (2026-12-02). Found then: `providers/anthropic.js` answers with its configured model whatever a turn names, and sends no `cache_control`, so it needs a per-turn model and Claude's caching (as `claude.js` does) first; then the key vendor (`/v1/models` for the list and windows), Anthropic's prices with cache-write rates for D540's cost, and the Add form — D379, D380
