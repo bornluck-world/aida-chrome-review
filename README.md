@@ -15,7 +15,7 @@ A local Node/Express **agent** holds the provider keys and runs shell commands �
 | ✅ **Agent** | auth, pairing, streaming chat through a pluggable provider layer |
 | ✅ **Shell** | PowerShell and bash, probed at startup; job model, four policy modes, approval gate, audit log — **off by default** |
 | ✅ **Two front-ends** | extension side panel (page context) + the same panel served by the agent, behind a password ([D210](SUMMARIZE.md#d210)) |
-| ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval |
+| ✅ **MCP server** | stdio + Streamable HTTP, per-peer tool scoping, fail-closed approval; Manage → MCP with Cloudflare tunnels ([D613](SUMMARIZE.md#d613)) |
 | ✅ **Web relay (D4)** | `chatgpt web ⇄ aida ⇄ claude web`, across two Chrome instances, with relay controls in the side panel |
 | ✅ **Flow** | a chat site emits strict `aida_call` JSON → AIDA runs the command → returns `aida_result`. Proven end to end on **ChatGPT, DeepSeek and Gemini**, on PowerShell |
 | ⏳ **Delegation, orchestration** | Phases 5–6, blocked on the `codex` / `claude` CLIs |
@@ -2174,6 +2174,36 @@ and changed only on the PC AIDA runs on. It is kept in
     port, with Add, Update or Remove.
   - On macOS it offers Allow node. On Linux it shows the lines to run.
 
+**MCP** ([D613](SUMMARIZE.md#d613)) is AIDA as an MCP server: other programs
+(Claude Code, Codex, Claude Desktop, a Claude or ChatGPT connector) use AIDA's
+tools. It can be read from any device and changed only on the PC AIDA runs
+on. Everything is kept in `.aida/mcp-server.json`, none of it in
+`config.json`.
+
+- **This PC**: an **On** box for the agent's own `/mcp` and the stdio
+  server, with the stdio line, the `claude mcp add` line and the HTTP
+  address to copy.
+- **Cloudflare tunnel**: the same tools from anywhere, through a URL with a
+  secret in it. The tunnel reaches an MCP-only listener on `127.0.0.1:8789`
+  (the **Port** box changes it), never the agent's own port.
+  - **Quick tunnel**: Start gives a `https://….trycloudflare.com/mcp/<secret>`
+    address to copy, and a `claude mcp add --transport http` line. The address
+    and the secret are new every time it starts.
+  - **Named tunnel** (optional): your own tunnel on your own domain. Create it
+    in Cloudflare (Zero Trust → Networks → Tunnels) with a public hostname
+    whose service is `http://127.0.0.1:8789`, then paste its token and the
+    hostname. Its address stays the same; **New secret** cuts off the old URL.
+  - Both can run at once, each with its own secret.
+  - **What a tunnel client may use**, off by default: **Browser** (list
+    tabs, read pages, open URLs in your signed-in Chrome) and **Shell** (Off,
+    Ask me, Automatic; never more than your own shell setting).
+  - cloudflared is not installed by AIDA: when it is missing, the tab shows
+    the line that installs it.
+- **Waiting for your OK** lists commands an MCP client asked to run under
+  Ask me, with Allow and Deny; Manage and the MCP tab show how many wait.
+- Using other MCP servers' tools from AIDA (an MCP client) is planned
+  ([PLAN.md](PLAN.md), D614), not built.
+
 > **A GPU device loss poisons the process.** Seen once with Qwen3.5 on Vulkan:
 > after `ErrorDeviceLost`, every later turn failed instantly with "Eval has
 > failed" until the agent was restarted. A failed generation now disposes the
@@ -2750,6 +2780,7 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.
 - **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
+- **A tunnel never reaches the agent's port.** Manage → MCP's Cloudflare tunnels point at an MCP-only listener on `127.0.0.1:8789` that answers `/mcp/<secret>` and nothing else, because cloudflared connects over loopback and would otherwise look like this PC. A tunnel client gets no tools until you turn them on, and its shell is clamped by your own ([D613](SUMMARIZE.md#d613)). Anyone holding a tunnel URL has what you turned on: with Shell on Automatic, that is running commands on this PC.
 - **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
 - PowerShell jobs run **hidden by default** ([D47](SUMMARIZE.md#d47)); tick **Visible** for a run and each finished console waits at an Enter prompt. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.
 - An unanswered approval **denies** after 5 minutes, and a client disconnect mid-approval denies too. Failing closed is the only safe default when nobody is watching.

@@ -16,7 +16,9 @@ export function mcpHttpRoutes(ctx) {
   const sessions = new Map(); // sessionId → transport
 
   router.all('/mcp', async (req, res) => {
-    if (!ctx.config.mcp?.enabled) {
+    // Manage → MCP's switch (D613), or `config.mcp.enabled` until it is used.
+    const enabled = ctx.mcpServer ? ctx.mcpServer.localEnabled() : ctx.config.mcp?.enabled === true;
+    if (!enabled) {
       return res.status(404).json({ error: 'mcp_disabled' });
     }
 

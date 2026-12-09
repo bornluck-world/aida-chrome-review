@@ -41,6 +41,13 @@ Difficulty, on each point:
 - **easy** · Outgoing, live turns: with your OK for a few, one Chat turn on a subscription and one agy turn through a proxy (the proxy's own log, or Incoming's Recent if it is another AIDA). Check through a proxy passed (2026-12-07, a loopback CONNECT proxy: 204, and a reason when none answers) — D588
 - **easy** · On a Mac, if there is one: the Firewall line, Allow node, and Outgoing to a proxy on the LAN with Local Network on and off (off: Check says the Local Network permission) — D588
 
+## feat(mcp)
+
+- **easy** · Install cloudflared (`winget install --id Cloudflare.cloudflared`), then Manage → MCP → Quick tunnel → Start: an `https://….trycloudflare.com/mcp/…` URL appears. With Browser on, `claude mcp add --transport http aida <url>` from another PC lists `list_tabs`, `get_page_content`, `open_url`; Stop, and the URL answers nothing — D613
+- **easy** · With Shell on Ask me and the extension running, a tunnel client's `run_shell` appears under Waiting for your OK with the count on Manage; Allow runs it, Deny refuses it — D613
+- **medium** · Named tunnel, if you have a domain on Cloudflare: create a tunnel whose public hostname's service is `http://127.0.0.1:8789`, paste its token and hostname in the tab, Start: `https://<hostname>/mcp/<secret>` answers; it stays the same after Stop and Start; New secret cuts off the old URL — D613
+- **hard** · Manage → MCP → As MCP Client: a server list (stdio or HTTP, or an `mcpServers` block pasted), each server's tools offered to conversations as `mcp__<server>__<tool>` under a new `mcpToolMode`. Planned in PLAN.md (§0, D614); OAuth for remote servers later (D615) — D614
+
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside. The Agents tab at 32 rows passed (2026-12-07: "32 of 32", Add off; 32 agents add about 6,200 characters to a request) — D414

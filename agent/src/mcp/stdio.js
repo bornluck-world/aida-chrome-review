@@ -3,6 +3,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { loadConfig } from '../config.js';
 import { createContext } from '../server.js';
 import { createMcpServer } from './server.js';
+import { localEnabled } from './settings.js';
 
 /**
  * stdio entrypoint — what a desktop MCP client spawns.
@@ -20,6 +21,12 @@ import { createMcpServer } from './server.js';
  */
 async function main() {
   const config = loadConfig();
+  // The same switch as the agent's `/mcp` (D613): Manage → MCP, or
+  // `config.mcp.enabled` until the tab is used. Off, nothing is offered.
+  if (!localEnabled(config)) {
+    process.stderr.write('aida mcp: AIDA\'s MCP server is off. Turn it on in AIDA: Manage → MCP → As MCP Server.\n');
+    process.exit(1);
+  }
   const ctx = createContext(config);
 
   const clientName = process.env.AIDA_MCP_CLIENT ?? 'stdio';

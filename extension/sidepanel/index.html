@@ -1448,6 +1448,7 @@
         <button class="chat-tab" id="manageTabImages" type="button" aria-selected="false">Image</button>
         <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debugging Ports</button>
         <button class="chat-tab" id="manageTabNet" type="button" aria-selected="false">Net Proxy</button>
+        <button class="chat-tab" id="manageTabMcp" type="button" aria-selected="false">MCP</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1663,6 +1664,62 @@
           <div class="net-typing" id="netInTyping"></div>
           <div class="net-recent-head"><strong>Recent</strong> <span class="net-sub" id="netInOpen"></span></div>
           <div class="net-recent" id="netInRecent"></div>
+        </div>
+      </section>
+
+      <!-- Manage → MCP (D613): AIDA as an MCP server, on this PC and through Cloudflare. -->
+      <section class="chat-section" id="manageMcpPanel" hidden>
+        <p class="task-error" id="manageMcpRemote" hidden>Change this on the PC AIDA runs on.</p>
+        <div class="net-block mcp-waiting-block" id="mcpWaitingBlock" hidden>
+          <div class="models-head"><strong>Waiting for your OK <span class="net-sub">commands an MCP client asked to run</span></strong></div>
+          <div class="mcp-waiting" id="mcpWaiting"></div>
+        </div>
+        <h3 class="mcp-heading">As MCP Server <span class="net-sub">other programs use AIDA's tools</span></h3>
+        <div class="net-block" id="mcpLocal">
+          <div class="models-head">
+            <strong>This PC <span class="net-sub">Claude Code, Codex or Claude Desktop on this PC</span></strong>
+            <label class="net-switch"><input type="checkbox" id="mcpLocalOn" /> On</label>
+          </div>
+          <div class="mcp-lines" id="mcpLocalLines"></div>
+          <span class="models-caption">The stdio line needs no login; the HTTP address asks for AIDA's token. What each client may use is set per client in config.json's mcp.peers.</span>
+        </div>
+        <div class="net-block" id="mcpTunnel">
+          <div class="models-head"><strong>Cloudflare tunnel <span class="net-sub">AIDA's tools from anywhere, through a URL with a secret in it</span></strong></div>
+          <div class="mcp-lines" id="mcpCloudflared"></div>
+          <div class="net-grid">
+            <span class="net-label">Port</span>
+            <span class="net-hostport">127.0.0.1 : <input type="number" id="mcpPort" min="1024" max="65535" aria-label="Tunnel listener port" /></span>
+            <span class="net-label">Browser</span>
+            <label class="net-check"><input type="checkbox" id="mcpBrowser" /> List tabs, read pages and open URLs in your signed-in Chrome</label>
+            <span class="net-label">Shell</span>
+            <select id="mcpShell" aria-label="Shell for tunnel clients">
+              <option value="off">Off</option>
+              <option value="approve">Ask me</option>
+              <option value="auto">Automatic</option>
+            </select>
+          </div>
+          <span class="models-caption" id="mcpShellNote"></span>
+          <div class="net-actions">
+            <button type="button" class="icon-button" id="mcpTunnelSave">Save</button>
+            <span class="net-result" id="mcpTunnelResult"></span>
+          </div>
+          <div class="mcp-tunnel" id="mcpQuick"></div>
+          <div class="mcp-tunnel" id="mcpNamed" hidden></div>
+          <details class="mcp-named-setup" id="mcpNamedSetup">
+            <summary>Named tunnel (optional): a fixed address on your own domain</summary>
+            <span class="models-caption">In Cloudflare: Zero Trust → Networks → Tunnels → create a tunnel; give it a public hostname whose service is <code id="mcpNamedService">http://127.0.0.1:8789</code>; copy its token here.</span>
+            <div class="net-grid">
+              <span class="net-label">Hostname</span>
+              <input type="text" id="mcpNamedHost" placeholder="mcp.yourdomain.com" aria-label="Public hostname" spellcheck="false" autocomplete="off" />
+              <span class="net-label">Token</span>
+              <input type="password" id="mcpNamedToken" aria-label="Tunnel token" spellcheck="false" autocomplete="off" />
+            </div>
+            <div class="net-actions">
+              <button type="button" class="icon-button" id="mcpNamedSave">Save</button>
+              <button type="button" class="icon-button" id="mcpNamedRemove" hidden>Remove</button>
+              <span class="net-result" id="mcpNamedResult"></span>
+            </div>
+          </details>
         </div>
       </section>
     </section>

@@ -11817,6 +11817,11 @@ function startLive() {
       refreshManageSoon();
       return;
     }
+    if (event?.type === 'activity' && event.change === 'mcp-server') {
+      // A tunnel moved, or an MCP client's command waits for an OK (D613).
+      refreshMcp();
+      return;
+    }
     if (event?.type === 'activity' && event.change === 'net-proxy') {
       // Incoming's Recent list moved (D588): only the tab showing it reads again.
       if (activeView === 'manage' && manageSection === 'net') loadNetRecent();
@@ -20673,6 +20678,7 @@ function setManageSection(name) {
     ['images', 'manageTabImages', 'manageImagesPanel'],
     ['debug', 'manageTabDebug', 'manageDebugPanel'],
     ['net', 'manageTabNet', 'manageNetPanel'],
+    ['mcp', 'manageTabMcp', 'manageMcpPanel'],
   ]) {
     const selected = id === name;
     if (!el(panel)) continue;
@@ -20686,6 +20692,7 @@ function setManageSection(name) {
   else if (left === 'images') leaveManageImages();
   if (name === 'debug') loadManageDebug();
   if (name === 'net') loadManageNet();
+  if (name === 'mcp') loadManageMcp();
 }
 
 function setManageTaskView(view) {
@@ -22049,6 +22056,297 @@ async function saveNetIn() {
   loadNetRecent();
   loadNetFirewall();
 }
+
+/* ---------- Manage → MCP → As MCP Server (D613) ---------- */
+
+/** What `/mcp-server` last said. */
+let mcpView = null;
+/** Edits not yet saved: a refresh from an event leaves them alone. */
+let mcpTunnelDirty = false;
+let mcpNamedDirty = false;
+
+const MCP_SHELL_WORDS = { off: 'off', approve: 'ask me', allowlist: 'allowlist', auto: 'automatic' };
+const MCP_STATE_WORDS = { off: 'Off', starting: 'Starting\u2026', on: 'On', error: 'Stopped' };
+
+/** A line to copy: what it is, the text, and a Copy button. */
+function mcpCopyLine(label, text) {
+  const row = document.createElement('div');
+  row.className = 'mcp-line';
+  if (label) {
+    const span = document.createElement('span');
+    span.textContent = label;
+    row.append(span);
+  }
+  const code = document.createElement('code');
+  code.textContent = text;
+  const copy = document.createElement('button');
+  copy.type = 'button';
+  copy.className = 'icon-button mcp-copy';
+  copy.textContent = 'Copy';
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      copy.textContent = 'Copied';
+    } catch {
+      copy.textContent = 'Copy failed';
+    }
+    setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+  });
+  row.append(code, copy);
+  return row;
+}
+
+function mcpButton(text, onClick, title = '') {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'icon-button';
+  b.textContent = text;
+  if (title) b.title = title;
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await onClick(); } finally { b.disabled = false; }
+  });
+  return b;
+}
+
+/** The count of commands waiting, on the MCP tab and on Manage itself. */
+function mcpBadge(n) {
+  const tab = el('manageTabMcp');
+  if (tab) tab.textContent = n ? `MCP (${n})` : 'MCP';
+  const manage = el('manageBtn');
+  if (manage) {
+    manage.textContent = n ? `Manage (${n})` : 'Manage';
+    manage.title = n ? `${n} MCP command${n === 1 ? '' : 's'} waiting for your OK: Manage \u2192 MCP` : '';
+  }
+}
+
+/** A tunnel's answer: the view it carries, or why not. */
+async function mcpDo(message, body, resultId) {
+  const res = await send(message, body);
+  if (!res.ok) {
+    netSay(resultId, explainReply(res), 'bad');
+    return null;
+  }
+  renderMcp(res.data);
+  if (res.data.warning) netSay(resultId, res.data.warning, 'bad');
+  return res.data;
+}
+
+function renderMcpTunnel(box, kind, t, { title, note, local }) {
+  box.replaceChildren();
+  const head = document.createElement('div');
+  head.className = 'mcp-tunnel-head';
+  const name = document.createElement('strong');
+  name.textContent = title;
+  const state = document.createElement('span');
+  state.className = 'mcp-state';
+  state.dataset.state = t.state;
+  state.textContent = MCP_STATE_WORDS[t.state] ?? t.state;
+  head.append(name, state);
+  if (local) {
+    const running = t.state === 'on' || t.state === 'starting';
+    head.append(mcpButton(running ? 'Stop' : 'Start', async () => {
+      netSay('mcpTunnelResult', '');
+      await mcpDo(running ? MSG.MCP_SERVER_STOP : MSG.MCP_SERVER_START, { kind }, 'mcpTunnelResult');
+    }));
+    if (kind === 'named') {
+      head.append(mcpButton('New secret', async () => {
+        const done = await mcpDo(MSG.MCP_SERVER_SECRET, {}, 'mcpTunnelResult');
+        if (done) netSay('mcpTunnelResult', 'New secret: the old URL no longer works. Give clients the new one.', 'ok');
+      }, 'Every client using the current URL is cut off'));
+    }
+  }
+  box.append(head);
+  if (note) {
+    const caption = document.createElement('span');
+    caption.className = 'models-caption';
+    caption.textContent = note;
+    box.append(caption);
+  }
+  if (t.url) {
+    box.append(mcpCopyLine('URL', t.url));
+    if (t.claudeCode) box.append(mcpCopyLine('Claude Code', t.claudeCode));
+  }
+  if (t.error) {
+    const bad = document.createElement('p');
+    bad.className = 'task-error';
+    bad.textContent = t.error;
+    box.append(bad);
+  }
+  if ((t.lines ?? []).length && t.state !== 'on' && t.state !== 'off') {
+    const more = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'cloudflared\u2019s output';
+    const pre = document.createElement('pre');
+    pre.className = 'mcp-log';
+    pre.textContent = t.lines.join('\n');
+    more.append(summary, pre);
+    more.open = t.state === 'error';
+    box.append(more);
+  }
+}
+
+function renderMcpWaiting(waiting) {
+  const list = el('mcpWaiting');
+  el('mcpWaitingBlock').hidden = !waiting.length;
+  list.replaceChildren(...waiting.map((w) => {
+    const row = document.createElement('div');
+    row.className = 'mcp-wait-row';
+    const from = w.via ? `the ${w.via} tunnel` : (w.peer ? `MCP client "${w.peer}"` : 'an MCP client');
+    const what = document.createElement('span');
+    what.textContent = `From ${from}${w.shell ? ` \u00b7 ${w.shell}` : ''}${w.purpose ? ` \u00b7 ${w.purpose}` : ''}`;
+    const code = document.createElement('code');
+    code.textContent = w.command;
+    const actions = document.createElement('div');
+    actions.className = 'net-actions';
+    const decide = (approved) => async () => {
+      const res = await send(MSG.EXEC_DECISION, { jobId: w.jobId, approved });
+      if (!res.ok) netSay('mcpTunnelResult', `Could not answer: ${explainReply(res)}`, 'bad');
+      refreshMcp();
+    };
+    actions.append(mcpButton('Allow', decide(true)), mcpButton('Deny', decide(false)));
+    row.append(what, code, actions);
+    return row;
+  }));
+}
+
+function renderMcp(view) {
+  mcpView = view;
+  const local = view.isLocal !== false;
+  const t = view.tunnel ?? {};
+
+  el('mcpLocalOn').checked = view.local?.enabled === true;
+  el('mcpLocalLines').replaceChildren(
+    mcpCopyLine('stdio', view.local?.stdio ?? ''),
+    mcpCopyLine('Claude Code', view.local?.claudeCode ?? ''),
+    mcpCopyLine('HTTP', view.local?.http ?? ''),
+  );
+
+  const cf = el('mcpCloudflared');
+  cf.replaceChildren();
+  if (t.cloudflared?.path) {
+    const found = document.createElement('span');
+    found.className = 'models-caption';
+    found.textContent = `cloudflared: ${t.cloudflared.path}`;
+    cf.append(found);
+  } else {
+    const missing = document.createElement('p');
+    missing.className = 'task-error';
+    missing.textContent = 'cloudflared is not installed. Install it, then press Start.';
+    cf.append(missing);
+    if (t.cloudflared?.install?.command) cf.append(mcpCopyLine(`In ${t.cloudflared.install.shell ?? 'a terminal'}:`, t.cloudflared.install.command));
+    else if (t.cloudflared?.install?.url) cf.append(mcpCopyLine('Download:', t.cloudflared.install.url));
+  }
+
+  if (!mcpTunnelDirty) {
+    el('mcpPort').value = String(t.port ?? 8789);
+    el('mcpBrowser').checked = t.browserTools === true;
+    el('mcpShell').value = t.shell ?? 'off';
+  }
+  const words = (m) => MCP_SHELL_WORDS[m] ?? m;
+  let note = `Your own shell (Tools) is ${words(t.ownShell)}; a tunnel client never gets more`;
+  note += t.shell === 'off' ? '.' : `, so its commands are ${words(t.effectiveShell)}.`;
+  if (t.effectiveShell === 'auto') note += ' Anyone holding a tunnel URL can run commands on this PC without asking.';
+  if (t.effectiveShell === 'approve') note += ' Ask me needs AIDA\u2019s Chrome extension running: without it, a command is refused.';
+  el('mcpShellNote').textContent = note;
+  if (t.listener?.error) netSay('mcpTunnelResult', t.listener.error, 'bad');
+
+  renderMcpTunnel(el('mcpQuick'), 'quick', t.quick ?? { state: 'off' }, {
+    title: 'Quick tunnel',
+    note: 'A new trycloudflare.com address and a new secret every time it starts. For testing: no uptime promise.',
+    local,
+  });
+  const named = t.named;
+  el('mcpNamed').hidden = !named;
+  if (named) {
+    renderMcpTunnel(el('mcpNamed'), 'named', named, {
+      title: `Named tunnel \u00b7 ${named.hostname}`,
+      note: 'The same address every time; the secret stays until New secret.',
+      local,
+    });
+  }
+  el('mcpNamedService').textContent = `http://127.0.0.1:${t.port ?? 8789}`;
+  if (!mcpNamedDirty) {
+    el('mcpNamedHost').value = named?.hostname ?? '';
+    el('mcpNamedToken').value = '';
+  }
+  el('mcpNamedToken').placeholder = named ? `saved (${named.token}): leave empty to keep it` : 'paste the tunnel token';
+  el('mcpNamedRemove').hidden = !named;
+
+  renderMcpWaiting(view.waiting ?? []);
+  mcpBadge((view.waiting ?? []).length);
+
+  // From another machine: shown, not changed (D210). Allow and Deny stay.
+  el('manageMcpRemote').hidden = local;
+  for (const node of document.querySelectorAll('#mcpLocal input, #mcpLocal button, #mcpTunnel input, #mcpTunnel select, #mcpTunnel button')) {
+    if (!node.classList.contains('mcp-copy')) node.disabled = !local;
+  }
+}
+
+async function loadManageMcp() {
+  mcpTunnelDirty = false;
+  mcpNamedDirty = false;
+  const res = await send(MSG.MCP_SERVER);
+  if (!res.ok) {
+    netSay('mcpTunnelResult', `Could not read the MCP settings: ${explainReply(res)}`, 'bad');
+    return;
+  }
+  renderMcp(res.data);
+}
+
+/** After an event: the tab redrawn if it is showing, the count kept either way. */
+async function refreshMcp() {
+  const res = await send(MSG.MCP_SERVER);
+  if (!res.ok) return;
+  if (activeView === 'manage' && manageSection === 'mcp') renderMcp(res.data);
+  else {
+    mcpView = res.data;
+    mcpBadge((res.data.waiting ?? []).length);
+  }
+}
+
+el('manageTabMcp')?.addEventListener('click', () => setManageSection('mcp'));
+el('mcpLocalOn')?.addEventListener('change', async () => {
+  const done = await mcpDo(MSG.MCP_SERVER_LOCAL, { enabled: el('mcpLocalOn').checked }, 'mcpTunnelResult');
+  if (!done && mcpView) el('mcpLocalOn').checked = mcpView.local?.enabled === true;
+});
+for (const id of ['mcpPort', 'mcpBrowser', 'mcpShell']) {
+  el(id)?.addEventListener('input', () => { mcpTunnelDirty = true; });
+  el(id)?.addEventListener('change', () => { mcpTunnelDirty = true; });
+}
+for (const id of ['mcpNamedHost', 'mcpNamedToken']) el(id)?.addEventListener('input', () => { mcpNamedDirty = true; });
+el('mcpTunnelSave')?.addEventListener('click', async () => {
+  el('mcpTunnelSave').disabled = true;
+  mcpTunnelDirty = false;
+  const done = await mcpDo(MSG.MCP_SERVER_TUNNEL, {
+    port: Number(el('mcpPort').value),
+    browserTools: el('mcpBrowser').checked,
+    shell: el('mcpShell').value,
+  }, 'mcpTunnelResult');
+  el('mcpTunnelSave').disabled = false;
+  if (!done) mcpTunnelDirty = true;
+  else if (!done.warning) netSay('mcpTunnelResult', 'Saved. Connected tunnel clients start a new session with these tools.', 'ok');
+});
+el('mcpNamedSave')?.addEventListener('click', async () => {
+  el('mcpNamedSave').disabled = true;
+  mcpNamedDirty = false;
+  const done = await mcpDo(MSG.MCP_SERVER_NAMED, { hostname: el('mcpNamedHost').value.trim(), token: el('mcpNamedToken').value.trim() }, 'mcpNamedResult');
+  el('mcpNamedSave').disabled = false;
+  if (!done) mcpNamedDirty = true;
+  else if (!done.warning) netSay('mcpNamedResult', 'Saved. Press Start on the named tunnel.', 'ok');
+});
+el('mcpNamedRemove')?.addEventListener('click', async () => {
+  const done = await mcpDo(MSG.MCP_SERVER_NAMED_REMOVE, {}, 'mcpNamedResult');
+  if (done) netSay('mcpNamedResult', 'Removed: the named tunnel is stopped and its token forgotten.', 'ok');
+});
+el('mcpPort')?.addEventListener('input', () => {
+  const port = el('mcpPort').value;
+  if (mcpView?.tunnel?.named && String(port) !== String(mcpView.tunnel.port)) {
+    netSay('mcpTunnelResult', `Also change the hostname's service in Cloudflare to http://127.0.0.1:${port}, or the named tunnel stops reaching AIDA.`, 'bad');
+  }
+});
+// Commands may already be waiting when the panel opens.
+refreshMcp();
 
 el('manageTabNet')?.addEventListener('click', () => setManageSection('net'));
 el('netOutSave')?.addEventListener('click', () => saveNetOut());

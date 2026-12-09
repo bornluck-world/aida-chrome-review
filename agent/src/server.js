@@ -58,6 +58,8 @@ import { moveFromConfig } from './electron/apps.js';
 import { apiRoutes } from './routes/api.js';
 import { netProxyRoutes } from './routes/net-proxy.js';
 import { createNetProxy } from './net/index.js';
+import { mcpServerRoutes } from './routes/mcp-server.js';
+import { createMcpServerManager } from './mcp/tunnels.js';
 import { log } from './logger.js';
 
 export const VERSION = '0.0.1';
@@ -72,7 +74,7 @@ export const VERSION = '0.0.1';
  *   run on one — a suite that only passes where PowerShell happens to be
  *   installed is a suite that tests the developer's laptop.
  */
-export function createContext(config, { pairing, shells, peerAddress, firewall } = {}) {
+export function createContext(config, { pairing, shells, peerAddress, firewall, mcpServer: mcpServerOptions = {} } = {}) {
   let paired = readPairedOrigins(config.home);
   // The web panel is served from the agent's own origin, so it is same-origin
   // by construction — and `originGuard` now says so for any address it is
@@ -264,6 +266,19 @@ export function createContext(config, { pairing, shells, peerAddress, firewall }
     agentPort: config.port,
     ...(firewall ? { firewall } : {}),
   });
+  /**
+   * Manage → MCP → "As MCP Server" (D613): the local switch, and the
+   * Cloudflare tunnels with the MCP-only listener they point at. Nothing
+   * starts here; a tunnel runs only once Start is pressed, and stops with the
+   * agent. Tests pass a fake cloudflared through `mcpServer`.
+   */
+  ctx.mcpServer = createMcpServerManager(ctx, {
+    home: config.home,
+    agentPort: config.port,
+    log,
+    announce: () => ctx.live?.announceActivity?.('mcp-server', 'mcp-server'),
+    ...mcpServerOptions,
+  });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;
@@ -360,6 +375,7 @@ export function createApp(ctx) {
   app.use(manageRoutes(ctx));
   app.use(debugPortRoutes(ctx));
   app.use(netProxyRoutes(ctx));
+  app.use(mcpServerRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
   app.use(boardRoutes(ctx));

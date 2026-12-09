@@ -38,7 +38,12 @@ export function effectiveMode(config, origin, requestedMode = null) {
   const local = config.shellMode ?? 'off';
   if (origin === 'local') return local;
 
-  const remote = config[REMOTE_MODE[origin] ?? 'mcpShellMode'] ?? 'off';
+  // A client that came in through Manage → MCP's tunnel (D613): its mode is
+  // the tab's choice, passed in as the request, never `mcpShellMode` from
+  // `config.json`. Missing or unknown is off; the clamp below still applies.
+  const remote = origin === 'tunnel'
+    ? (RANK[requestedMode] !== undefined ? requestedMode : 'off')
+    : config[REMOTE_MODE[origin] ?? 'mcpShellMode'] ?? 'off';
   const requested = requestedMode && RANK[requestedMode] !== undefined
     ? requestedMode
     : remote;

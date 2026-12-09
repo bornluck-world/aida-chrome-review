@@ -16,6 +16,34 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### AIDA as an MCP server through Cloudflare — D613, 2026-12-10
+
+[D613](SUMMARIZE.md#d613): Manage → MCP → As MCP Server. The MCP client half
+is planned below as D614, not built.
+
+### Planned: Manage → MCP → "As MCP Client" — D614
+
+AIDA has no MCP client: it cannot use another MCP server's tools. The plan,
+agreed 2026-12-10 and kept here until it is asked for:
+
+- **Server list** in Manage → MCP: add one by name and type — stdio (command,
+  arguments, environment) or HTTP (URL, headers) — or paste an `mcpServers`
+  block from Claude Desktop or Claude Code. Each kept in
+  `.aida/mcp-servers/<id>.json`, like keys, since tokens live there. Added or
+  changed only from this PC: a stdio server runs a program on it.
+- **Each server:** on/off, Connect/Test, a status line, and its tools with
+  their descriptions, each tool on or off.
+- **In conversations:** enabled tools join the model's tool list as
+  `mcp__<server>__<tool>`. A new `mcpToolMode` (`approve` by default, `auto`,
+  `off`) decides whether each call asks first; the approval shows the server,
+  the tool and the arguments.
+- **Running them:** stdio servers start on first use, restart if they crash,
+  stop with the agent; calls have a timeout; long results are cut; pictures in
+  results reach a model that sees them.
+- **Not in D614:** OAuth sign-in for remote servers that require it (D615).
+- **To check first:** the API providers use AIDA's own tool list; whether the
+  subscription back-ends (agy, Codex, Claude) can be handed outside tools.
+
 ### OpenRouter preset on DeepSeek V4.1 Flash 1017 at max — D612, 2026-12-10
 
 [D612](SUMMARIZE.md#d612): `config.json`'s OpenRouter preset follows D608's shortlist.

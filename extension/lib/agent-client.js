@@ -837,6 +837,45 @@ export async function netProxyFirewallDo(action) {
   return request(`/net-proxy/firewall/${action === 'remove' ? 'remove' : 'add'}`, { method: 'POST', body: {} });
 }
 
+/** Manage → MCP → As MCP Server (D613): the local switch, the tunnels, and what waits for an OK. */
+export async function mcpServer() {
+  return request('/mcp-server');
+}
+
+export async function mcpServerLocal(body = {}) {
+  return request('/mcp-server/local', { method: 'PUT', body: { enabled: body?.enabled } });
+}
+
+/** The listener's port, and what a tunnel client may use. */
+export async function mcpServerTunnel(body = {}) {
+  const { type: _type, ...rest } = body ?? {};
+  return request('/mcp-server/tunnel', { method: 'PUT', body: rest });
+}
+
+/** The named tunnel's hostname, and its token (empty keeps the saved one). */
+export async function mcpServerNamed(body = {}) {
+  return request('/mcp-server/named', { method: 'PUT', body: { hostname: body?.hostname, token: body?.token } });
+}
+
+export async function mcpServerNamedRemove() {
+  return request('/mcp-server/named', { method: 'DELETE' });
+}
+
+/** A new secret for the named tunnel: its old URL stops working. */
+export async function mcpServerSecret() {
+  return request('/mcp-server/named/secret', { method: 'POST', body: {} });
+}
+
+const tunnelKind = (kind) => (kind === 'named' ? 'named' : 'quick');
+
+export async function mcpServerStart(kind) {
+  return request(`/mcp-server/${tunnelKind(kind)}/start`, { method: 'POST', body: {} });
+}
+
+export async function mcpServerStop(kind) {
+  return request(`/mcp-server/${tunnelKind(kind)}/stop`, { method: 'POST', body: {} });
+}
+
 /** Renew (D500): a new trajectory id or cache key for this conversation, by its provider's type. */
 export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });

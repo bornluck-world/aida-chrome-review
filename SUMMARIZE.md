@@ -609,6 +609,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D610](#d610) | The browser-control skill rewritten short: syntax lines, the facts a model cannot work out, and the rules; no worked examples. 412 lines to 193. `eval` may attach small files by building them in the page | 2026-12-10 |
 | [D611](#d611) | `CDP upload --frame` attaches files to an input or button inside an iframe, same-process or out-of-process, with no dialog; no fall-through, and no click where file dialogs could not be switched off | 2026-12-10 |
 | [D612](#d612) | `config.json`: the OpenRouter preset is on DeepSeek V4.1 Flash 1017 at effort max; the removed models' effort entries are gone | 2026-12-10 |
+| [D613](#d613) | Manage → MCP → As MCP Server: the local switch, and a quick and an optional named Cloudflare tunnel to an MCP-only listener (8789, editable), each URL with its own secret; tunnel permissions off by default; MCP commands waiting for an OK listed with Allow and Deny. All in `.aida/mcp-server.json` | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32467,3 +32468,81 @@ Pro and Gemini 3.7 Flash; those are gone, and `efforts` now holds
 
 Checked: the tests that read the real `config.json`, with the catalog and
 provider tests: 118 passing.
+
+## D613
+
+**Manage → MCP → "As MCP Server".** 2026-12-10.
+
+Asked: a Manage section for AIDA as an MCP server that connects cloudflared
+and shows a URL to copy; at most one quick and one named tunnel, the named one
+optional; the listener's port 8789 and editable; the shell off, ask me or
+automatic; nothing for this feature in `config.json`. The MCP client half is
+planned as D614 and not built.
+
+**Why the tunnel has a listener of its own.** cloudflared runs on this PC and
+reaches its origin over 127.0.0.1, and the agent decides "this PC" by the
+connection's address (`remoteGuard`). Pointed at 8787, every request from the
+internet would have arrived as a local one: pairing, the bridge, `/exec`. So
+both tunnels point at `127.0.0.1:<port>` (8789 by default), which answers
+`/mcp/<secret>`, or `/mcp` with `Authorization: Bearer <secret>`, and a bare
+404 to anything else.
+
+- **Quick tunnel:** `cloudflared tunnel --no-autoupdate --url
+  http://127.0.0.1:<port>`; the trycloudflare.com address is read off its
+  output, and it is on at its first registered connection. A new secret on
+  every start.
+- **Named tunnel (optional):** token and public hostname typed in the tab;
+  `cloudflared tunnel --no-autoupdate run` with the token in `TUNNEL_TOKEN`,
+  never on the command line. The URL is `https://<hostname>/mcp/<secret>`; the
+  secret is kept until **New secret**, which cuts off the old URL at once. The
+  token is shown as `••••` and its last four characters, and never returned
+  whole.
+- **Both at once,** each with its own secret, and a secret works only while
+  its tunnel runs. The listener opens with the first tunnel and closes with
+  the last; stopping the agent stops both.
+- **Plain JSON, no event stream:** Cloudflare's quick tunnels do not carry
+  server-sent events, so replies use `enableJsonResponse` and the GET stream
+  is refused with 405.
+- **Permissions, shared by both tunnels, off by default:** browser tools
+  (list tabs, read pages, open URLs) on or off; shell off, ask me or
+  automatic. A tunnel client's shell jobs carry origin `tunnel`, whose mode is
+  the tab's (`effectiveMode`), clamped by the local `shellMode` and never
+  `mcpShellMode`. Changing them closes every tunnel session, so the next
+  request gets the tools as they are now.
+- **The port:** 1024–65535, not 8787 or 19222/19223; a taken port is said and
+  cloudflared is not started. A change while tunnels run moves them to it; the
+  tab warns that a named tunnel's service in Cloudflare must change too.
+- **cloudflared** is looked for on PATH and where winget, the MSI and Homebrew
+  put it. Missing, the tab shows `winget install --id Cloudflare.cloudflared`
+  (or `brew install cloudflared`) to copy; AIDA never installs it.
+- **The local switch** (`local.enabled`) now decides the agent's `/mcp` and
+  the stdio server, which refuses to start when it is off; until the tab is
+  used, `config.mcp.enabled` still decides. The tab shows the stdio line, the
+  `claude mcp add` line and the HTTP address to copy.
+- **Waiting for your OK.** Nothing in the panel ever listed an MCP client's
+  command: in `approve` it waited unseen for the 5-minute timeout. The MCP tab
+  now lists them, from a tunnel or a local HTTP client, with Allow and Deny,
+  and Manage and the MCP tab show the count. Ask me still needs the extension
+  connected; without it a command is refused, as before.
+- **From another machine** the tab is read-only (the remote guard refuses
+  every change under `/mcp-server`), and its view carries no URL and no
+  cloudflared output.
+
+Everything is in `.aida/mcp-server.json`, mode 0600:
+`local.enabled`, `tunnel.port`, `tunnel.browserTools`, `tunnel.shell`,
+`tunnel.quick.secret`, `tunnel.named { token, hostname, secret }`.
+
+Checked: `mcp-server.test.js`, 17 tests with a fake cloudflared — the
+listener answers only `/mcp/<secret>`, a wrong secret and the agent's own
+routes are 404, tools follow the tab, sessions restart on a change, the quick
+secret is new per start, the named URL is fixed, New secret cuts the old one
+off, both tunnels run at once, a taken port and a missing cloudflared are
+said, the port moves running tunnels, stopping the agent stops them, the
+local switch gates `/mcp`, remote changes are 403. Live on a throwaway agent
+and headless Chrome 156 with a fake cloudflared: the tab drawn, Save and
+Start from its buttons, a tunnel client's `run_shell` refused with no
+extension connected, then listed under Waiting for your OK with the count on
+Manage, and Deny reaching the client as "The user declined"; the named
+tunnel saved from the form, its token box emptied and masked. Full suite:
+3,324 passing; the four known failures (install-mac ×3, Swap) and
+scheduler-command under load (8/8 alone).

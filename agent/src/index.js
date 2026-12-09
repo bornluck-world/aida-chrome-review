@@ -115,6 +115,8 @@ function main() {
   const shutdown = (signal) => {
     log.info('shutting_down', { signal });
     ctx.scheduler.stop();
+    // Manage → MCP's tunnels (D613) do not outlive the agent.
+    ctx.mcpServer?.stopAll().catch(() => {});
     // Conversations are written in the background now, so the last save of a
     // turn that ended a moment ago may still be queued. Waited on before the
     // process goes, and not waited on *forever* — the 3s fuse below covers a

@@ -78,7 +78,8 @@ export function remoteGuard(ctx, { peerAddress = (req) => req.socket.remoteAddre
     }
     // Manage → Net Proxy (D588) is read anywhere and changed only here:
     // turning a proxy on, or pointing AIDA's traffic elsewhere, is this PC's.
-    if (req.method !== 'GET' && /^\/net-proxy(\/|$)/.test(req.path)) {
+    // Manage → MCP (D613), likewise: a tunnel opens this PC to the internet.
+    if (req.method !== 'GET' && /^\/(net-proxy|mcp-server)(\/|$)/.test(req.path)) {
       return res.status(403).json({ error: 'local_only', detail: 'Change this on the PC AIDA runs on.' });
     }
     if (isPublic(req)) return next();

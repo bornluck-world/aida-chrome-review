@@ -31,8 +31,13 @@ export function peerProfile(config, clientName) {
   };
 }
 
-export function createMcpServer(ctx, { clientName } = {}) {
-  const profile = peerProfile(ctx.config, clientName);
+/**
+ * `profile` given outright is a tunnel client's (D613): its permissions come
+ * from Manage → MCP, not from `config.mcp.peers`, and its shell jobs carry
+ * origin `tunnel` with the tab's mode, read at each call.
+ */
+export function createMcpServer(ctx, { clientName, profile: given = null } = {}) {
+  const profile = given ?? peerProfile(ctx.config, clientName);
   const server = new McpServer({ name: 'aida', version: VERSION });
 
   log.info('mcp_session', { peer: profile.name, browserTools: profile.browserTools, shell: profile.shell });
@@ -90,7 +95,8 @@ function registerShellTools(server, ctx, profile) {
       const job = ctx.jobs.create({
         command,
         shell,
-        origin: 'mcp',
+        origin: profile.origin ?? 'mcp',
+        mode: typeof profile.mode === 'function' ? profile.mode() : (profile.mode ?? null),
         scriptDirectory: ctx.config?.flowScriptDirectory ?? null,
         scriptName: commandScriptName({ purpose }),
       });
@@ -124,7 +130,12 @@ function registerShellTools(server, ctx, profile) {
             'Refused: this command needs the user\'s approval, but no AIDA front-end is connected to ask.',
           );
         }
+        // Shown in Manage → MCP's "Waiting for your OK" (D613): nothing else
+        // in the panel lists an MCP client's command, so without this it
+        // waited unseen until the approval timed out.
+        const done = ctx.mcpServer?.awaiting?.(job, { peer: profile.name, via: profile.via ?? null, purpose });
         const approved = await ctx.jobs.awaitDecision(job);
+        done?.();
         if (!approved) return fail('The user declined to run this command.');
       }
 
