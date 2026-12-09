@@ -251,3 +251,18 @@ test('install-windows.ps1: cloudflared from winget, found where AIDA looks, and 
   assert.match(win, /if \(\$cloudflared\) \{ Write-Host \("  \{0,-8\} \{1\}" -f 'cloudflared', \(Get-VersionLine \$cloudflared\)\) \}/);
   assert.match(win, /cloudflared {2}Cloudflare\.cloudflared/);
 });
+
+test('install-windows.ps1: no program has stderr redirected outside Invoke-Native, which keeps Stop from ending the script on it', () => {
+  // Windows PowerShell 5.1 + 'Stop': a redirected stderr line is a terminating
+  // error. code.cmd's crashpad warning stopped the run at the Codex step.
+  const body = win.slice(win.indexOf('function Invoke-Native'));
+  const fn = body.slice(0, body.indexOf('\n}\n') + 3);
+  assert.match(fn, /\$ErrorActionPreference = 'Continue'/);
+  const code = (text) => text.replace(/<#[\s\S]*?#>/g, '').split('\n').filter((line) => !/^\s*#/.test(line));
+  const redirected = (text) => code(text).filter((line) => /\s2>/.test(line));
+  assert.deepEqual(redirected(win.replace(fn, '')), []);
+  // The check itself: the line that stopped the run would be caught.
+  assert.equal(redirected(`} elseif ((& $code --list-extensions 2>$null) -contains $CodexExtension) {`).length, 1);
+  assert.match(win, /\(Invoke-Native \$code @\('--list-extensions'\)\) -contains \$CodexExtension/);
+  assert.match(win, /Invoke-Native \$code @\('--install-extension', \$CodexExtension, '--force'\) -Merge/);
+});

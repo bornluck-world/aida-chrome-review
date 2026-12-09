@@ -108,9 +108,34 @@ function Have {
     return $found.Source
 }
 
+<#
+    Runs a program with what it writes to stderr kept from stopping the script.
+
+    Windows PowerShell 5.1 turns every line a program writes to stderr into an
+    error record once stderr is redirected - `2>$null` included - and under
+    $ErrorActionPreference = 'Stop' the first one ends the script. Programs
+    write harmless lines there: VS Code's code.cmd, on some machines, prints a
+    crashpad "CreateFile: The system cannot find the file specified" before
+    the extension list, and the run stopped at the Codex step on it
+    (2026-12-10). 'Continue' here is local to this function; $LASTEXITCODE is
+    still the program's. -Merge returns stderr's lines too, as text.
+#>
+function Invoke-Native {
+    param([string]$Exe, [string[]]$Arguments = @(), [switch]$Merge)
+    $ErrorActionPreference = 'Continue'
+    if ($Merge) { & $Exe @Arguments 2>&1 | ForEach-Object { "$_" } }
+    else { & $Exe @Arguments 2>$null }
+}
+
 function Get-VersionLine {
+    # stdout first, so a warning on stderr is not taken for the version; stderr
+    # only for a program that prints its version there.
     param([string]$Exe, [string[]]$Flags = @('--version'))
-    try { (& $Exe @Flags 2>&1 | Select-Object -First 1) -as [string] } catch { '(version unavailable)' }
+    try {
+        $lines = @(Invoke-Native $Exe $Flags | Where-Object { "$_".Trim() })
+        if (-not $lines) { $lines = @(Invoke-Native $Exe $Flags -Merge | Where-Object { "$_".Trim() }) }
+        if ($lines) { [string]$lines[0] } else { '(version unavailable)' }
+    } catch { '(version unavailable)' }
 }
 
 function Install-WithWinget {
@@ -143,7 +168,7 @@ On Windows Server, or a machine with no Store, install App Installer from
     https://github.com/microsoft/winget-cli/releases
 '@
 }
-Say "winget $((& winget --version) -join '')"
+Say "winget $((Invoke-Native 'winget' @('--version')) -join '')"
 
 # --- Git --------------------------------------------------------------------------
 
@@ -197,14 +222,14 @@ else {
     id is neither.
 #>
 function Get-LatestPython {
-    $text = (& winget search 'Python.Python' --disable-interactivity --accept-source-agreements 2>&1) -join "`n"
+    $text = (Invoke-Native 'winget' @('search', 'Python.Python', '--disable-interactivity', '--accept-source-agreements') -Merge) -join "`n"
     $minors = [regex]::Matches($text, 'Python\.Python\.3\.(\d+)') |
         ForEach-Object { [int]$_.Groups[1].Value } |
         Sort-Object -Unique
     if (-not $minors) { return $null }
     foreach ($minor in ($minors | Sort-Object -Descending)) {
         $id = "Python.Python.3.$minor"
-        $shown = (& winget show --id $id --exact --disable-interactivity --accept-source-agreements 2>&1) -join "`n"
+        $shown = (Invoke-Native 'winget' @('show', '--id', $id, '--exact', '--disable-interactivity', '--accept-source-agreements') -Merge) -join "`n"
         if ($LASTEXITCODE -ne 0) { continue }
         # python.org ships alphas and betas under the same scheme. The macOS
         # script asks its API for pre_release=false; here the version string is
@@ -265,12 +290,12 @@ Say "VS Code extension: Codex ($CodexExtension)"
 if (-not $code) {
     if ($DryRun) { Write-Host "  would run: code --install-extension $CodexExtension" }
     else { Die "VS Code's code command was not found." }
-} elseif ((& $code --list-extensions 2>$null) -contains $CodexExtension) {
+} elseif ((Invoke-Native $code @('--list-extensions')) -contains $CodexExtension) {
     Ok 'already installed'
 } elseif ($DryRun) {
     Write-Host "  would run: code --install-extension $CodexExtension"
 } else {
-    & $code --install-extension $CodexExtension --force
+    Invoke-Native $code @('--install-extension', $CodexExtension, '--force') -Merge | ForEach-Object { Write-Host "  $_" }
     if ($LASTEXITCODE -ne 0) { Die "code --install-extension exited $LASTEXITCODE." }
 }
 
@@ -354,7 +379,7 @@ foreach ($name in @('git', 'node', 'npm', 'python')) {
     $path = Have $name
     if ($path) { Write-Host ("  {0,-8} {1}" -f $name, (Get-VersionLine $path)) }
 }
-if ($code) { Write-Host ("  {0,-8} {1}" -f 'code', ((& $code --version 2>$null) | Select-Object -First 1)) }
+if ($code) { Write-Host ("  {0,-8} {1}" -f 'code', (Get-VersionLine $code)) }
 if ($vc) { Write-Host ("  {0,-8} {1}" -f 'vc++', $vc) }
 if ($agy) { Write-Host ("  {0,-8} {1}" -f 'agy', (Get-AgyVersion $agy)) }
 if ($cloudflared) { Write-Host ("  {0,-8} {1}" -f 'cloudflared', (Get-VersionLine $cloudflared)) }

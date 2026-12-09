@@ -611,6 +611,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D612](#d612) | `config.json`: the OpenRouter preset is on DeepSeek V4.1 Flash 1017 at effort max; the removed models' effort entries are gone | 2026-12-10 |
 | [D613](#d613) | Manage → MCP → As MCP Server: the local switch, and a quick and an optional named Cloudflare tunnel to an MCP-only listener (8789, editable), each URL with its own secret; tunnel permissions off by default; MCP commands waiting for an OK listed with Allow and Deny. All in `.aida/mcp-server.json` | 2026-12-10 |
 | [D616](#d616) | The pre-installation scripts install cloudflared, which Manage → MCP's tunnels run: winget's `Cloudflare.cloudflared` on Windows, Cloudflare's GitHub release on macOS checked against GitHub's SHA-256 and its code signature; optional on both, a failure only warns | 2026-12-10 |
+| [D617](#d617) | `install-windows.ps1` no longer stops at the Codex step when VS Code's `code.cmd` writes a warning to stderr: programs whose output it reads run through `Invoke-Native`, outside `Stop` | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32585,3 +32586,31 @@ stand-in release, checksum and signature checked; dry run reads the release
 and installs nothing; unreachable only warns; a wrong checksum stops) and one
 for the Windows step; 12/12 in the file. `install-windows.ps1 -DryRun` on this
 PC: `would run: winget install --id Cloudflare.cloudflared --exact`.
+
+## D617
+
+**`install-windows.ps1` stopped on a program's stderr.** 2026-12-10.
+
+Reported: a real run stopped at "VS Code extension: Codex" with
+`code.cmd : [...:ERROR:...crashpad...registration_protocol_win.cc:108]
+CreateFile: The system cannot find the file specified. (0x2)` and
+`NativeCommandError` at `(& $code --list-extensions 2>$null)`.
+
+- **Why:** Windows PowerShell 5.1 turns each line a program writes to stderr
+  into an error record once stderr is redirected, `2>$null` included, and the
+  script runs under `$ErrorActionPreference = 'Stop'`, so the first such line
+  ends it. VS Code's crashpad warning is harmless; on this PC `code.cmd`
+  prints it before the extension list. The cloudflared step (D616) and the
+  summary never ran.
+- **Fix:** `Invoke-Native`, which sets `'Continue'` inside its own scope and
+  either drops stderr or, with `-Merge`, returns its lines as text. Every
+  program whose output the script reads goes through it: `code
+  --list-extensions`, `code --install-extension` (its lines printed),
+  `winget --version`, `winget search` / `show` for Python, and
+  `Get-VersionLine`, which now reads stdout first so a warning is not taken
+  for a version. `winget install` is left as it was: its stderr is not
+  redirected, and 5.1 only wraps redirected stderr.
+- Reproduced with a stand-in `.cmd` that writes to stderr: the old line throws
+  `NativeCommandError`, `Invoke-Native` returns the list. A test fails if a
+  `2>` redirect appears outside `Invoke-Native`. `-DryRun` on this PC runs
+  through to the summary.

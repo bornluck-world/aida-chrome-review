@@ -48,7 +48,7 @@ Difficulty, on each point:
 - **medium** · Named tunnel, if you have a domain on Cloudflare: create a tunnel whose public hostname's service is `http://127.0.0.1:8789`, paste its token and hostname in the tab, Start: `https://<hostname>/mcp/<secret>` answers; it stays the same after Stop and Start; New secret cuts off the old URL — D613
 - **hard** · Manage → MCP → As MCP Client: a server list (stdio or HTTP, or an `mcpServers` block pasted), each server's tools offered to conversations as `mcp__<server>__<tool>` under a new `mcpToolMode`. Planned in PLAN.md (§0, D614); OAuth for remote servers later (D615) — D614
 - **easy** · On a Mac without cloudflared, `./pre-installation/install-mac.sh`: the Cloudflare Tunnel client step says `cloudflared-darwin-<arch>.tgz`, checksum verified, and the version; `cloudflared --version` works in a new terminal, and Manage → MCP no longer shows the install line. Run again: only reported — D616
-- **easy** · On this PC, `pre-installation\install-windows.bat` (not a dry run): the cloudflared step installs it through winget, then lists it in the summary; run again and it is only reported — D616
+- **easy** · On this PC, `pre-installation\install-windows.bat` (not a dry run): it passes the Codex step even when `code.cmd` prints its crashpad warning (D617), the cloudflared step installs it through winget, then lists it in the summary; run again and it is only reported — D616
 
 ## feat(subagents)
 
