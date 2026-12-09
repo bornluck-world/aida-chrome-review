@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { uploadFiles, resolveUploads, attachToPage, dismissDialogs, evaluateIn } from '../../cdp/cdp.mjs';
+import { uploadFiles, resolveUploads, attachToPage, dismissDialogs, evaluateIn, parseUploadArgs } from '../../cdp/cdp.mjs';
 
 /** The visibility check every attach starts with (bringToFront): a page in front says so. */
 const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
@@ -272,4 +272,23 @@ test('the dismisser looks where a dialog actually is, and only at this browser',
   // time, so the panel cannot even report why nothing happened.
   assert.doesNotMatch(dismissCode, /DllImport/);
   assert.doesNotMatch(dismissCode, /-MemberDefinition/);
+});
+
+test('upload takes --frame anywhere, and refuses a flag with no value (D611)', () => {
+  const want = { match: 'portal.test', paths: ['a.txt', 'b.txt'], selector: 'input[type=file]', click: null, frame: '2' };
+  for (const argv of [
+    ['portal.test', '--frame', '2', '--selector', 'input[type=file]', 'a.txt', 'b.txt'],
+    ['portal.test', '--selector', 'input[type=file]', '--frame', '2', 'a.txt', 'b.txt'],
+    ['portal.test', 'a.txt', 'b.txt', '--selector', 'input[type=file]', '--frame', '2'],
+    ['portal.test', 'a.txt', '--frame', '2', 'b.txt', '--selector', 'input[type=file]'],
+  ]) {
+    assert.deepEqual(parseUploadArgs(argv), want, argv.join(' '));
+  }
+  assert.deepEqual(parseUploadArgs(['x', '--click', '#add', 'a.txt']), { match: 'x', paths: ['a.txt'], selector: null, click: '#add', frame: null });
+
+  assert.throws(() => parseUploadArgs(['x', '--selector', 'input', 'a.txt', '--frame']), /--frame needs an index or a url fragment/);
+  // Not allowed to swallow the next flag as its value.
+  assert.throws(() => parseUploadArgs(['x', '--frame', '--click', '#add', 'a.txt']), /--frame needs an index or a url fragment/);
+  assert.throws(() => parseUploadArgs(['x', 'a.txt', '--selector']), /--selector needs a css selector/);
+  assert.throws(() => parseUploadArgs(['--frame', '2']), /upload needs a url or title substring/);
 });

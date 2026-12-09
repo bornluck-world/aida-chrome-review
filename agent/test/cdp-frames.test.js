@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { frameTargets, evaluateInFrame, findFrame, framesReport, evaluateIn } from '../../cdp/cdp.mjs';
+import { fileURLToPath } from 'node:url';
+
+import { frameTargets, evaluateInFrame, findFrame, framesReport, evaluateIn, uploadFiles } from '../../cdp/cdp.mjs';
+
+const ME = fileURLToPath(import.meta.url);
+const CDP_MJS = fileURLToPath(new URL('../../cdp/cdp.mjs', import.meta.url));
 
 /** The visibility check every attach starts with (bringToFront): a page in front says so. */
 const shown = (method, params) => method === 'Runtime.evaluate' && params?.expression === 'document.visibilityState';
@@ -429,4 +434,178 @@ test('a named frame is pinned, and does not fall through', async () => {
 
   assert.equal(value, null);
   assert.deepEqual(session.asked, ['if-pay'], 'one frame, once, even though it missed');
+});
+
+/* ---------- upload --frame (D611) ---------- */
+
+/**
+ * A page whose file input and "add files" button live one document down.
+ *
+ * `f-docs` is a same-process frame (reached through the page's session with a
+ * context id); `if-files` is out of process (its own session). The input and
+ * the button are wherever the test puts them; a click on the button raises the
+ * chooser on the session it was evaluated through — or, with `stray`, a second
+ * chooser from another session first, which must not be the one used.
+ */
+function uploadSession({ inputIn = null, buttonIn = null, stray = false, refuseIntercept = [], noContextFor = [] } = {}) {
+  const targets = [
+    { targetId: 't1', type: 'page', url: 'https://portal.test/app', title: 'Portal' },
+    iframe('if-files', 'https://files.test/picker', 'f-top'),
+  ];
+  const trees = {
+    t1: node('f-top', 'https://portal.test/app', '', [node('f-docs', 'https://portal.test/docui/#/batch-upload', 'docs')]),
+    'if-files': node('if-files', 'https://files.test/picker', 'files'),
+  };
+  const session = fakeSession({ targets, trees, noContextFor });
+  const send = session.send.bind(session);
+  const on = session.on.bind(session);
+  const off = session.off.bind(session);
+  const choosers = [];
+  session.on = (method, fn) => (method === 'Page.fileChooserOpened' ? choosers.push(fn) : on(method, fn));
+  session.off = (method, fn) => {
+    if (method !== 'Page.fileChooserOpened') return off(method, fn);
+    const at = choosers.indexOf(fn);
+    if (at !== -1) choosers.splice(at, 1);
+  };
+  session.choosers = choosers;
+  session.log = [];
+  session.send = async (method, params = {}, sessionId) => {
+    if (shown(method, params)) return SHOWN;
+    if (method === 'Page.setInterceptFileChooserDialog') {
+      session.log.push({ method, sessionId });
+      if (refuseIntercept.includes(sessionId)) throw new Error('Page.setInterceptFileChooserDialog wasn\'t found');
+      return {};
+    }
+    if (method === 'DOM.enable' || method === 'DOM.setFileInputFiles' || method === 'Runtime.releaseObject') {
+      session.log.push({ method, params, sessionId });
+      return {};
+    }
+    if (method === 'Runtime.evaluate') {
+      const frameId = params.contextId
+        ? String(params.contextId).replace(/^c:/, '')
+        : String(sessionId).replace(/^s-/, '');
+      session.log.push({ method, frameId, sessionId, contextId: params.contextId ?? null, expression: params.expression });
+      if (params.expression.includes('el.click()')) {
+        if (buttonIn !== frameId) return { result: { value: 'missing' } };
+        queueMicrotask(() => {
+          if (stray) choosers.forEach((fn) => fn({ backendNodeId: 999 }, 's-elsewhere'));
+          choosers.forEach((fn) => fn({ backendNodeId: 42 }, sessionId));
+        });
+        return { result: { value: 'clicked' } };
+      }
+      if (inputIn === frameId) return { result: { type: 'object', subtype: 'node', objectId: `obj:${frameId}` } };
+      return { result: { type: 'object', subtype: 'null', value: null } };
+    }
+    return send(method, params, sessionId);
+  };
+  return session;
+}
+
+const sentOf = (session, method) => session.log.filter((e) => e.method === method);
+
+test('upload --frame with a selector finds the input in a same-process frame and attaches there', async () => {
+  const session = uploadSession({ inputIn: 'f-docs' });
+  const guarded = [];
+  const done = await uploadFiles('portal.test', [ME, CDP_MJS], {
+    frame: 'docui',
+    selector: 'input[type=file]',
+    connect: async () => session,
+    guard: async (id) => guarded.push(id),
+  });
+
+  // Found by evaluating in the frame: the page's session, the frame's context.
+  const lookup = sentOf(session, 'Runtime.evaluate').find((e) => e.expression.startsWith('document.querySelector('));
+  assert.deepEqual([lookup.sessionId, lookup.contextId], ['s-t1', 'c:f-docs']);
+  // Both files, to that element, on that session; and the handle let go.
+  assert.deepEqual(sentOf(session, 'DOM.setFileInputFiles').map((e) => [e.sessionId, e.params]), [
+    ['s-t1', { files: [ME, CDP_MJS], objectId: 'obj:f-docs' }],
+  ]);
+  assert.deepEqual(sentOf(session, 'Runtime.releaseObject').map((e) => e.params.objectId), ['obj:f-docs']);
+
+  assert.equal(done.via, 'selector');
+  assert.deepEqual(done.frame, { index: 1, url: 'https://portal.test/docui/#/batch-upload' });
+  assert.equal(done.target, 'https://portal.test/app');
+  assert.deepEqual(guarded, ['t1'], 'the dialog guard is left behind as on the top frame');
+  assert.deepEqual(session.detached.sort(), session.attached.map((id) => `s-${id}`).sort(), 'every frame session released');
+  assert.ok(session.closed);
+});
+
+test('upload --frame with a click catches the chooser in a same-process frame', async () => {
+  const session = uploadSession({ buttonIn: 'f-docs' });
+  const done = await uploadFiles('portal.test', [ME], { frame: 1, click: '#add-files', connect: async () => session });
+
+  const click = sentOf(session, 'Runtime.evaluate').find((e) => e.expression.includes('el.click()'));
+  assert.deepEqual([click.sessionId, click.contextId], ['s-t1', 'c:f-docs']);
+  assert.deepEqual(sentOf(session, 'DOM.setFileInputFiles').map((e) => [e.sessionId, e.params]), [
+    ['s-t1', { files: [ME], backendNodeId: 42 }],
+  ]);
+  // Interception asked again, on the frame's session, before the click.
+  const order = session.log.map((e) => e.method);
+  assert.ok(order.lastIndexOf('Page.setInterceptFileChooserDialog') < order.findIndex((m, i) => m === 'Runtime.evaluate' && session.log[i].expression.includes('el.click()')));
+  assert.equal(done.via, 'click');
+  assert.equal(session.choosers.length, 0, 'the chooser listener is released');
+});
+
+test('upload --frame with a click in an out-of-process frame uses that frame\'s own session', async () => {
+  const session = uploadSession({ buttonIn: 'if-files', stray: true });
+  const done = await uploadFiles('portal.test', [ME], { frame: 'files.test', click: 'button.pick', connect: async () => session });
+
+  const click = sentOf(session, 'Runtime.evaluate').find((e) => e.expression.includes('el.click()'));
+  assert.equal(click.sessionId, 's-if-files');
+  assert.ok(sentOf(session, 'Page.setInterceptFileChooserDialog').some((e) => e.sessionId === 's-if-files'));
+  // The stray chooser from another session (backendNodeId 999) is not used.
+  assert.deepEqual(sentOf(session, 'DOM.setFileInputFiles').map((e) => [e.sessionId, e.params]), [
+    ['s-if-files', { files: [ME], backendNodeId: 42 }],
+  ]);
+  assert.deepEqual(done.frame, { index: 2, url: 'https://files.test/picker' });
+});
+
+test('a frame where file dialogs cannot be switched off is never clicked', async () => {
+  // With interception off, the click would open a Windows dialog that no
+  // command can close; refusing is the only safe answer.
+  const session = uploadSession({ buttonIn: 'if-files', refuseIntercept: ['s-if-files'] });
+  await assert.rejects(
+    uploadFiles('portal.test', [ME], { frame: 2, click: 'button.pick', connect: async () => session }),
+    /could not be switched off in frame 2 .* so "button\.pick" was not clicked/,
+  );
+  assert.ok(!sentOf(session, 'Runtime.evaluate').some((e) => e.expression.includes('el.click()')), 'no click sent');
+  assert.equal(sentOf(session, 'DOM.setFileInputFiles').length, 0);
+  assert.equal(session.detached.length, session.attached.length);
+});
+
+test('upload --frame that matches nothing fails with the listing and touches no document', async () => {
+  const session = uploadSession({ inputIn: 'f-top' });
+  await assert.rejects(
+    uploadFiles('portal.test', [ME], { frame: 'nowhere', selector: 'input[type=file]', connect: async () => session }),
+    (err) => /no frame matching "nowhere" in https:\/\/portal\.test/.test(err.message)
+      && err.message.includes('files.test/picker') && err.message.includes('docui'),
+  );
+  // Not quietly tried in the top frame, where an input does exist.
+  assert.ok(!sentOf(session, 'Runtime.evaluate').some((e) => e.expression.startsWith('document.querySelector(')));
+  assert.equal(sentOf(session, 'DOM.setFileInputFiles').length, 0);
+  assert.deepEqual(session.detached.sort(), session.attached.map((id) => `s-${id}`).sort());
+  assert.ok(session.closed);
+});
+
+test('a same-process frame with no context is refused, not run in the top document', async () => {
+  const session = uploadSession({ inputIn: 'f-top', noContextFor: ['f-docs'] });
+  await assert.rejects(
+    uploadFiles('portal.test', [ME], { frame: 'docui', selector: 'input[type=file]', connect: async () => session }),
+    /frame 1 .* cannot take files \(no execution context\)/,
+  );
+  assert.equal(sentOf(session, 'DOM.setFileInputFiles').length, 0);
+});
+
+test('an element missing from the named frame is named with the frame', async () => {
+  const session = uploadSession({ inputIn: 'f-top' });
+  await assert.rejects(
+    uploadFiles('portal.test', [ME], { frame: 1, selector: 'input[type=file]', connect: async () => session }),
+    /no element matching "input\[type=file\]" in frame 1 — https:\/\/portal\.test\/docui/,
+  );
+  const clickSession = uploadSession({ buttonIn: 'f-top' });
+  await assert.rejects(
+    uploadFiles('portal.test', [ME], { frame: 1, click: '#add', connect: async () => clickSession }),
+    /no element matching "#add" in frame 1/,
+  );
+  assert.equal(clickSession.choosers.length, 0);
 });

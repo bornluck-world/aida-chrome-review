@@ -607,6 +607,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D608](#d608) | Models → API → OpenRouter offers four: DeepSeek V4.1 Flash 1017 (the default now), DeepSeek V4 Pro 0813, Amazon Ergo and Ergo (TEE). Luna, Gemini Flash and the older DeepSeeks are gone from it; Agnes, added endpoints and keys are as they were | 2026-12-10 |
 | [D609](#d609) | Models → API → OpenRouter adds Qwen4 35B A3B, its TEE twin and Qwen4 Max: seven models. All three see pictures and take tools, effort none to xhigh; the default stays DeepSeek V4.1 Flash 1017 | 2026-12-10 |
 | [D610](#d610) | The browser-control skill rewritten short: syntax lines, the facts a model cannot work out, and the rules; no worked examples. 412 lines to 193. `eval` may attach small files by building them in the page | 2026-12-10 |
+| [D611](#d611) | `CDP upload --frame` attaches files to an input or button inside an iframe, same-process or out-of-process, with no dialog; no fall-through, and no click where file dialogs could not be switched off | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32394,3 +32395,60 @@ file the page can fetch, so the skill keeps `upload` first.
 Checked: the chat-ui test that pinned the re-stamp example now pins
 `setAttribute('data-aida-selector', 'N')`; the phrases the other tests pin are
 kept. chat-ui, skills and skills-install: 162 passing.
+
+## D611
+
+**`CDP upload --frame`.** 2026-12-10.
+
+Asked: attach files to an `<input type="file">`, or press a button that opens a
+chooser, when it sits inside a nested iframe. `eval` had `--frame` (D203);
+`upload` only looked in the top document, where `DOM.querySelector` stops at
+every frame boundary, so both `--selector` and `--click` said "no element
+matching" for an element that was there, one document over.
+
+`uploadFiles` takes `frame`, and the CLI `--frame F` anywhere in the command:
+
+- **Without it, nothing changes:** the top-frame path is as it was, with no frame
+  walk.
+- **With it:** `frameTargets`, then `findFrame`. A name that matches nothing
+  fails with the `framesReport` listing; there is no fall-through, since
+  attaching is a side effect. Every frame session is detached in a `finally`.
+- **`--selector`:** the element is found by evaluating
+  `document.querySelector` in the frame (`evaluateInFrame`: the page's session
+  with a context id, or an out-of-process frame's own session), and the
+  returned object id goes to `DOM.setFileInputFiles` on that session, then is
+  released.
+- **`--click`:** clicked the same way, as a user gesture; the chooser's
+  `backendNodeId` goes to `DOM.setFileInputFiles`. The click and the chooser
+  wait are one helper now, shared with the top frame, and it takes a chooser
+  only from the session it clicked through.
+- **No dialog:** the attach asks every frame to intercept the chooser and lets
+  a failure pass. Before a click in a frame it is asked again, and a failure
+  stops the click: with interception off, the click would open a Windows
+  dialog no command can close.
+- **No quiet top frame:** a same-process frame whose context never arrived
+  still carries the page's session, and evaluating there would run in the top
+  document; it is refused by name.
+- The result carries `frame: { index, url }` and the CLI prints it. A flag with
+  no value — at the end, or followed by another flag — is refused by name; the
+  values are checked before any is removed, so `--frame --click #b a.txt` no
+  longer hands the path to `--frame` (`parseUploadArgs`, exported for tests).
+
+Live, on a throwaway headless Chrome 156 (its own port, a test site on
+127.0.0.1, one same-process frame and one cross-site out-of-process frame):
+
+| Case | Page's `change` handler saw |
+|---|---|
+| same-process, `--selector`, two files | both |
+| same-process, `--click` on a button that builds its input | the file |
+| out-of-process, `--click` | the file |
+| out-of-process, `--selector`, two files | both |
+| `--frame nowhere` | nothing; failed with the listing |
+| bare `--frame` | nothing; "--frame needs an index or a url fragment" |
+
+Checked: seven upload tests in `cdp-frames.test.js` (selector and click in a
+same-process frame, click in an out-of-process frame with a stray chooser from
+another session ignored, interception refused means no click, no match, no
+context, missing element) and the parsing test in `browser-upload.test.js`;
+the existing upload tests unchanged. Full suite: 3,310 passing, the four known
+failures (install-mac ×3, Swap).

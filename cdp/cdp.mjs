@@ -877,10 +877,11 @@ export function resolveUploads(paths, { stat = statSync } = {}) {
  *
  * **The obvious way does not exist.** `input.value = 'C:\\x.txt'` is forbidden
  * by the HTML spec — a page may not state a path it was not given, which is the
- * same wall [D205] hit from the other side — so no expression passed to `eval`
- * can do this. `DOM.setFileInputFiles` is the way: it hands the browser real
- * paths beneath the page, and the `change` event the site listens for fires as
- * though a person had picked them.
+ * same wall [D205] hit from the other side. A script can only hand an input a
+ * `File` it built from bytes the page already holds (a `DataTransfer`), which is
+ * limited to what fits in one command. `DOM.setFileInputFiles` is the way for
+ * real files: it hands the browser real paths beneath the page, and the `change`
+ * event the site listens for fires as though a person had picked them.
  *
  * Two ways in, because sites are built two ways:
  *
@@ -896,10 +897,18 @@ export function resolveUploads(paths, { stat = statSync } = {}) {
  * The wait is short and named. `fileChooserOpened` not arriving means the click
  * landed on something that does not open a chooser — a selector that matched
  * the wrong element — and saying so beats hanging until the socket times out.
+ *
+ * **`frame`** reaches an input or button inside an iframe (D611). `DOM.querySelector`
+ * on the page's document stops at every frame boundary, so without it both ways
+ * in report "no element matching" for an element that is there, one document
+ * over. Unlike a read in `evaluateIn` there is no fall-through: attaching is a
+ * side effect, so the frame is named, and a name that matches nothing fails
+ * with the listing rather than trying the top frame.
  */
 export async function uploadFiles(match, paths, {
   selector = null,
   click = null,
+  frame = null,
   connect = null,
   chooserWaitMs = 5_000,
   guard = null,
@@ -914,6 +923,23 @@ export async function uploadFiles(match, paths, {
   try {
     target = await pickTarget(session, match);
     reportGuardLog(target.targetId);
+
+    if (frame !== null && frame !== undefined && frame !== '') {
+      const { frames, detach } = await frameTargets(session, target.targetId);
+      acted = Boolean(frames[0]?.sessionId);
+      try {
+        const chosen = findFrame(frames, frame);
+        if (!chosen) {
+          throw new Error(`no frame matching "${frame}" in ${shortUrl(target.url)}\n${framesReport(frames)}`);
+        }
+        const done = await uploadInFrame(session, chosen, files, { selector, click, chooserWaitMs });
+        return { ...done, target: target.url, frame: { index: chosen.index, url: chosen.url } };
+      } finally {
+        await detach();
+      }
+    }
+
+    // The top frame, unchanged: no frame walk, so the common case pays nothing.
     const sessionId = await attachToPage(session, target.targetId);
     acted = true;
     await session.send('DOM.enable', {}, sessionId).catch(() => {});
@@ -927,53 +953,171 @@ export async function uploadFiles(match, paths, {
       return { files, via: 'selector', target: target.url };
     }
 
-    // The event can arrive before `Runtime.evaluate` returns, so the listener
-    // goes on first. Waiting for the click to resolve and *then* subscribing
-    // is the race that makes this work nine times in ten.
-    let resolveChooser;
-    const chooser = new Promise((done) => { resolveChooser = done; });
-    const onOpened = (params) => resolveChooser(params);
-    session.on('Page.fileChooserOpened', onOpened);
-    try {
-      const clicked = await session.send('Runtime.evaluate', {
-        expression: `(() => { const el = document.querySelector(${JSON.stringify(click)});
-          if (!el) return 'missing'; el.click(); return 'clicked'; })()`,
-        returnByValue: true,
-        awaitPromise: true,
-        userGesture: true,
-      }, sessionId);
-      if (clicked.result?.value === 'missing') {
-        throw new Error(`no element matching "${click}" in ${shortUrl(target.url)}`);
-      }
-
-      // Deliberately not `unref`ed. An unreferenced timer does not hold the
-      // event loop open, so with nothing else pending the process exits before
-      // the rejection can fire and the failure becomes a silent success — it
-      // only looked right here because a live socket was holding the loop up.
-      let timer = null;
-      const deadline = new Promise((_, fail) => {
-        timer = setTimeout(
-          () => fail(new Error(`"${click}" was clicked and no file chooser opened — is that the right element?`)),
-          chooserWaitMs,
-        );
-      });
-      let opened;
-      try {
-        opened = await Promise.race([chooser, deadline]);
-      } finally {
-        clearTimeout(timer);
-      }
-      const backendNodeId = opened?.backendNodeId;
-      if (!backendNodeId) throw new Error('the file chooser named no input to attach to');
-      await session.send('DOM.setFileInputFiles', { files, backendNodeId }, sessionId);
-      return { files, via: 'click', target: target.url };
-    } finally {
-      session.off('Page.fileChooserOpened', onOpened);
-    }
+    await clickIntoChooser(session, {
+      sessionId,
+      click,
+      files,
+      where: shortUrl(target.url),
+      chooserWaitMs,
+      evaluate: (params) => session.send('Runtime.evaluate', params, sessionId),
+    });
+    return { files, via: 'click', target: target.url };
   } finally {
     if (guard && acted) await guard(target.targetId).catch(() => {});
     session.close();
   }
+}
+
+/**
+ * Attach inside one frame, found by `uploadFiles`.
+ *
+ * The element is looked up by evaluating in the frame, which is the one route
+ * that knows both kinds: a same-process frame through the page's session with a
+ * context id, an out-of-process one through its own session. The object id or
+ * `backendNodeId` that comes back belongs to that session, so the attach goes
+ * to the same one.
+ */
+async function uploadInFrame(session, chosen, files, { selector, click, chooserWaitMs }) {
+  const where = `frame ${chosen.index} — ${shortUrl(chosen.url || '(no url)')}`;
+  // A same-process frame whose context never arrived still carries the page's
+  // session, and evaluating there without a context id runs in the *top*
+  // document: the very fall-back `--frame` exists to rule out.
+  if (chosen.why || !chosen.sessionId) {
+    throw new Error(`${where} cannot take files (${chosen.why ?? 'no session'})`);
+  }
+  const { sessionId } = chosen;
+  await session.send('DOM.enable', {}, sessionId).catch(() => {});
+
+  if (selector) {
+    const found = await evaluateInFrame(session, chosen, {
+      expression: `document.querySelector(${JSON.stringify(selector)})`,
+      returnByValue: false,
+    });
+    if (found.exceptionDetails) {
+      throw new Error(`"${selector}" could not be looked up in ${where}: ${found.exceptionDetails.exception?.description ?? 'it threw'}`);
+    }
+    const objectId = found.result?.objectId;
+    if (!objectId) throw new Error(`no element matching "${selector}" in ${where}`);
+    try {
+      await session.send('DOM.setFileInputFiles', { files, objectId }, sessionId);
+    } finally {
+      await session.send('Runtime.releaseObject', { objectId }, sessionId).catch(() => {});
+    }
+    return { files, via: 'selector' };
+  }
+
+  // The attach already asked for interception on every frame it reached, and
+  // let a failure pass, which is right for the top frame of a page that has no
+  // Page domain. Here a click follows, and a click with interception off opens
+  // a Windows dialog no command can close — so it is asked again, and a
+  // failure stops the click instead of being let through.
+  try {
+    await session.send('Page.setInterceptFileChooserDialog', { enabled: true }, sessionId, { timeoutMs: DIALOG_ENABLE_MS });
+  } catch (err) {
+    throw new Error(`file dialogs could not be switched off in ${where}, so "${click}" was not clicked: ${err?.message ?? err}`);
+  }
+  await clickIntoChooser(session, {
+    sessionId,
+    click,
+    files,
+    where,
+    chooserWaitMs,
+    evaluate: (params) => evaluateInFrame(session, chosen, params),
+  });
+  return { files, via: 'click' };
+}
+
+/**
+ * Click, catch the chooser the click opens, and hand it the files.
+ *
+ * Only a chooser from `sessionId` counts: one socket carries the events of
+ * every page and frame attached on it, and a `backendNodeId` means something
+ * only to the session that raised it.
+ */
+async function clickIntoChooser(session, { sessionId, click, files, where, chooserWaitMs, evaluate }) {
+  // The event can arrive before `Runtime.evaluate` returns, so the listener
+  // goes on first. Waiting for the click to resolve and *then* subscribing
+  // is the race that makes this work nine times in ten.
+  let resolveChooser;
+  const chooser = new Promise((done) => { resolveChooser = done; });
+  const onOpened = (params, from) => {
+    if (from && from !== sessionId) return;
+    resolveChooser(params);
+  };
+  session.on('Page.fileChooserOpened', onOpened);
+  try {
+    const clicked = await evaluate({
+      expression: `(() => { const el = document.querySelector(${JSON.stringify(click)});
+        if (!el) return 'missing'; el.click(); return 'clicked'; })()`,
+      returnByValue: true,
+      awaitPromise: true,
+      userGesture: true,
+    });
+    if (clicked.exceptionDetails) {
+      throw new Error(`"${click}" could not be clicked in ${where}: ${clicked.exceptionDetails.exception?.description ?? 'it threw'}`);
+    }
+    if (clicked.result?.value === 'missing') {
+      throw new Error(`no element matching "${click}" in ${where}`);
+    }
+
+    // Deliberately not `unref`ed. An unreferenced timer does not hold the
+    // event loop open, so with nothing else pending the process exits before
+    // the rejection can fire and the failure becomes a silent success — it
+    // only looked right here because a live socket was holding the loop up.
+    let timer = null;
+    const deadline = new Promise((_, fail) => {
+      timer = setTimeout(
+        () => fail(new Error(`"${click}" was clicked and no file chooser opened — is that the right element?`)),
+        chooserWaitMs,
+      );
+    });
+    let opened;
+    try {
+      opened = await Promise.race([chooser, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+    const backendNodeId = opened?.backendNodeId;
+    if (!backendNodeId) throw new Error('the file chooser named no input to attach to');
+    await session.send('DOM.setFileInputFiles', { files, backendNodeId }, sessionId);
+  } finally {
+    session.off('Page.fileChooserOpened', onOpened);
+  }
+}
+
+/**
+ * The `upload` command line, flags anywhere (D611).
+ *
+ * Exported so the parsing can be tested without a browser. A flag with no value
+ * — at the end, or followed by another flag — is refused by name: left alone it
+ * would swallow the next flag, or reach `uploadFiles` as nothing and come back
+ * as a confusing "needs --selector".
+ */
+export function parseUploadArgs(args) {
+  const needs = { '--selector': 'a css selector', '--click': 'a css selector', '--frame': 'an index or a url fragment' };
+  // Every value checked before any is removed: plucking one flag first would
+  // close the gap after another, and `--frame --click #b a.txt` would then
+  // hand `--frame` the path.
+  for (const [name, what] of Object.entries(needs)) {
+    const i = args.indexOf(name);
+    if (i === -1) continue;
+    const value = args[i + 1];
+    if (value === undefined || value.startsWith('--')) throw new Error(`${name} needs ${what}`);
+  }
+  const rest = [...args];
+  const flag = (name) => {
+    const i = rest.indexOf(name);
+    if (i === -1) return null;
+    const value = rest[i + 1];
+    rest.splice(i, 2);
+    return value;
+  };
+  const selector = flag('--selector');
+  const click = flag('--click');
+  const frame = flag('--frame');
+  const [match, ...paths] = rest;
+  if (!match) throw new Error('upload needs a url or title substring');
+  return { match, paths, selector, click, frame };
 }
 
 /**
@@ -1956,21 +2100,11 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
     }
     console.log(JSON.stringify(await evaluateIn(rest[0], rest.slice(1).join(' '), { frame, guard }), null, 2));
   } else if (command === 'upload') {
-    // Same flag-plucking as `network` and `storage`, so the flags can sit
-    // anywhere; what is left over is the match and then the paths.
-    const flag = (name) => {
-      const i = rest.indexOf(name);
-      if (i === -1) return null;
-      const value = rest[i + 1];
-      rest.splice(i, 2);
-      return value;
-    };
-    const selector = flag('--selector');
-    const click = flag('--click');
-    const [match, ...paths] = rest;
-    if (!match) throw new Error('upload needs a url or title substring');
-    const done = await uploadFiles(match, paths, { selector, click, guard });
-    console.log(`attached ${done.files.length} file${done.files.length === 1 ? '' : 's'} to ${shortUrl(done.target)}`);
+    // The flags can sit anywhere; what is left over is the match and then the paths.
+    const { match, paths, selector, click, frame } = parseUploadArgs(rest);
+    const done = await uploadFiles(match, paths, { selector, click, frame, guard });
+    const inFrame = done.frame ? ` (frame ${done.frame.index} — ${shortUrl(done.frame.url || '(no url)')})` : '';
+    console.log(`attached ${done.files.length} file${done.files.length === 1 ? '' : 's'} to ${shortUrl(done.target)}${inFrame}`);
     for (const f of done.files) console.log(`  ${f}`);
   } else if (command === 'guard') {
     // Started by eval and upload, not by a person: see `guardDialogs`.
@@ -2054,6 +2188,7 @@ if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith
       '  cdp.mjs upload <url-substring> <path...>  attach files WITHOUT opening a dialog',
       '      --selector S  the <input type="file"> itself, hidden or not',
       '      --click S     what a person would press; the chooser is intercepted, never shown',
+      '      --frame F     inside one frame: its index from `frames`, or a url fragment (no fall-through)',
       '  cdp.mjs dismiss                      close a file dialog already on screen',
       '',
       'an alert, confirm, prompt or "Leave site?" that eval or upload opens is answered at once,',

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### `CDP upload --frame` — D611, 2026-12-10
+
+[D611](SUMMARIZE.md#d611): files attach to an input or button inside an iframe,
+same-process or out-of-process, with no dialog.
+
 ### The browser skill, short — D610, 2026-12-10
 
 [D610](SUMMARIZE.md#d610): `capabilities/browser-control/SKILL.md` keeps syntax,

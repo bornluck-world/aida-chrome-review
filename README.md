@@ -1155,7 +1155,10 @@ and `eval --frame` runs in one of them — without it the top frame is all the
 model can see, and an element inside an iframe reads as an element that is not
 there ([D203](SUMMARIZE.md#d203)). The skill itself is short: each command's
 syntax, the facts a model can't work out, and the rules, with no worked
-examples ([D610](SUMMARIZE.md#d610)).
+examples ([D610](SUMMARIZE.md#d610)). `upload --frame` attaches files to an
+input or button inside an iframe, same-process or out-of-process; it never falls
+through to another frame, and it will not click in a frame where the file
+dialog could not be switched off ([D611](SUMMARIZE.md#d611)).
 
 **The page comes to the front first.** A tab in the background, or in a Chrome
 window behind another app, may not answer until it is shown: Chrome throttles
