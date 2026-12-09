@@ -74,6 +74,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     settingsCompact: new Node('select'), settingsCompactNote: new Node('div'),
     // Its Effort (D596).
     settingsCompactEffort: new Node('select'),
+    // Fallback's Effort (D602).
+    settingsFallbackEffort: new Node('select'),
   };
   const sent = [];
   const scope = {
@@ -109,8 +111,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     constLine('COMPACT_EFFORT_ORDER'),
     // The reasons a fallback's line names (D542), an object over several lines.
     panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'effortOptionsFor', 'lowestRung', 'renderCompactEffort', 'chooseCompactEffort', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
-    'return { loadChatMedia, chooseChatMedia, chooseCompactEffort, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'effortOptionsFor', 'lowestRung', 'renderCompactEffort', 'chooseCompactEffort', 'renderFallbackEffort', 'chooseFallbackEffort', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    'return { loadChatMedia, chooseChatMedia, chooseCompactEffort, chooseFallbackEffort, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
   return { ...api, nodes, sent };
@@ -290,7 +292,7 @@ test('Fallback lists None and every model the Chat picker offers, and says when 
   await h.chooseChatMedia('fallback', 'google-studio::gemini-3.8-flash');
   assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', fallback: { provider: 'google-studio', model: 'gemini-3.8-flash' } }]);
   assert.equal(h.nodes.settingsFallback.value, 'google-studio::gemini-3.8-flash');
-  assert.equal(h.nodes.settingsFallbackNote.textContent, 'At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it. The next turn starts on the chat’s own model again.');
+  assert.equal(h.nodes.settingsFallbackNote.textContent, 'At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it at its own effort (high). The next turn starts on the chat’s own model again.');
   await h.chooseChatMedia('fallback', '');
   assert.deepEqual(h.sent.at(-2)[1], { id: 's1', fallback: null });
 });
@@ -305,6 +307,74 @@ test('a fallback that is the chat\'s own model, or no longer offered, says it is
   assert.equal(gone.nodes.settingsFallbackNote.textContent, 'No longer offered in the Chat picker, so it is not used.');
   await gone.chooseChatMedia('fallback', '');
   assert.equal(gone.nodes.settingsFallbackNote.textContent, 'Could not save: down');
+});
+
+test('Settings → Fallback\'s Effort, beside the model: Default is the model\'s own, any rung it offers; saved as fallbackEffort (D602)', async () => {
+  const at = panelHtml.indexOf('id="settingsFallback"');
+  const row = panelHtml.slice(panelHtml.lastIndexOf('<div class="settings-compact-row">', at), panelHtml.indexOf('id="settingsFallbackNote"'));
+  assert.ok(row.indexOf('id="settingsFallbackEffort"') > row.indexOf('id="settingsFallback"'), 'to the right of the model');
+  assert.match(row, /<label class="settings-compact-effort-label" for="settingsFallbackEffort">Effort<\/label>/);
+
+  // No fallback: greyed out, nothing to choose.
+  const h = lift({ session: { id: 's1', imageModel: null, ttsModel: null, fallback: null, provider: 'codex', model: 'gpt-5.6-sol', effort: 'xhigh' } });
+  await h.loadChatMedia();
+  const effort = h.nodes.settingsFallbackEffort;
+  assert.deepEqual(options(effort), [['', 'Default']]);
+  assert.equal(effort.disabled, true);
+
+  // A fallback: its rungs, Default its own — not this chat's xhigh.
+  await h.chooseChatMedia('fallback', 'google-studio::gemini-3.8-flash');
+  assert.deepEqual(options(effort), [['', "Default — the model's own (high)"], ['low', 'low'], ['medium', 'medium'], ['high', 'high']]);
+  assert.equal(effort.disabled, false);
+  assert.equal(effort.value, '');
+
+  // A rung: saved, and said.
+  await h.chooseFallbackEffort('low');
+  assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', fallbackEffort: 'low' }]);
+  assert.equal(effort.value, 'low');
+  assert.match(h.nodes.settingsFallbackNote.textContent, /the rest of that turn runs on it at low effort\./);
+
+  // A rung the model does not offer: shown as such, and its own is said.
+  h.setSession({ ...h.session(), fallbackEffort: 'max' });
+  h.renderChatSettings();
+  assert.deepEqual(options(effort)[1], ['max', 'max (not offered)']);
+  assert.match(h.nodes.settingsFallbackNote.textContent, /runs on it at its own effort \(high\)\./);
+
+  // Another fallback model starts the rung over.
+  await h.chooseChatMedia('fallback', 'codex::gpt-5.6-sol');
+  assert.equal(h.session().fallbackEffort, null);
+
+  // Back to Default; a failed save is said.
+  await h.chooseChatMedia('fallback', 'google-studio::gemini-3.8-flash');
+  await h.chooseFallbackEffort('');
+  assert.deepEqual(h.sent.at(-2), ['patch', { id: 's1', fallbackEffort: null }]);
+  const down = lift({ session: { id: 's1', fallback: { provider: 'google-studio', model: 'gemini-3.8-flash' } }, reply: { ok: false, error: 'down' } });
+  await down.chooseFallbackEffort('high');
+  assert.equal(down.nodes.settingsFallbackNote.textContent, 'Could not save: down');
+
+  // The same as the chat's model, or a model with no rungs: greyed out.
+  const same = lift({ session: { id: 's1', fallback: { provider: 'codex', model: 'gpt-5.6-sol' } } });
+  await same.loadChatMedia();
+  assert.equal(same.nodes.settingsFallbackEffort.disabled, true);
+  PROVIDERS[1].options.byModel['gemini-3.8-flash'].efforts = [];
+  try {
+    const bare = lift({ session: { id: 's1', fallback: { provider: 'google-studio', model: 'gemini-3.8-flash' } } });
+    await bare.loadChatMedia();
+    assert.deepEqual(options(bare.nodes.settingsFallbackEffort), [['', 'none']]);
+    assert.equal(bare.nodes.settingsFallbackEffort.disabled, true);
+    assert.match(bare.nodes.settingsFallbackNote.textContent, /runs on it\. The next turn/);
+  } finally {
+    PROVIDERS[1].options.byModel['gemini-3.8-flash'].efforts = ['low', 'medium', 'high'];
+  }
+});
+
+test('a panel told the turn moved draws the rung the fallback runs at (D602)', () => {
+  const at = panelJs.indexOf("case 'fallback':");
+  const body = panelJs.slice(at, panelJs.indexOf('break;', at));
+  assert.match(body, /turnEffort = event\.effort \?\? null;/);
+  // And a settings refresh from another device keeps both Effort choices.
+  assert.match(panelJs, /fallbackEffort: next\.fallbackEffort \?\? null,/);
+  assert.match(panelJs, /compactEffort: next\.compactEffort \?\? null,/);
 });
 
 test('a reply the fallback answered says so over its words, once, and names what it moved from on hover', () => {

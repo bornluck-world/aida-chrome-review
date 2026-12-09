@@ -1416,7 +1416,13 @@
         <select id="settingsTts" class="device-select settings-select"></select>
         <div class="section-item-note settings-note" id="settingsTtsNote" role="status"></div>
         <label class="memory-label" for="settingsFallback">Fallback — the text model a turn moves to when this one is rate-limited</label>
-        <select id="settingsFallback" class="device-select settings-select"></select>
+        <!-- Its Effort (D602): the fallback model's rungs, Default (its own) first. -->
+        <div class="settings-compact-row">
+          <select id="settingsFallback" class="device-select settings-select"></select>
+          <label class="settings-compact-effort-label" for="settingsFallbackEffort">Effort</label>
+          <select id="settingsFallbackEffort" class="device-select settings-compact-effort"
+            title="The reasoning effort the fallback answers at"></select>
+        </div>
         <div class="section-item-note settings-note" id="settingsFallbackNote" role="status"></div>
       </section>
     </section>

@@ -1107,6 +1107,18 @@ export function compactEffortFor(session, provider, model, { chosen = false } = 
   return null;
 }
 
+/**
+ * The rung a turn that moved to the fallback is sent at (D602): Settings →
+ * Fallback's Effort when the fallback model offers it, else undefined — the
+ * model's own default, as every fallback ran before there was a choice.
+ */
+export function fallbackEffortFor(session, provider, model) {
+  const picked = session?.fallbackEffort;
+  const offered = effortsOf(provider, model);
+  if (typeof picked === 'string' && picked && Array.isArray(offered) && offered.includes(picked)) return picked;
+  return undefined;
+}
+
 /** `{ from, to, top }` from an `effort_lowered` event (D599): asked, sent, and the most the model takes. */
 function effortLoweredOf(event) {
   const top = Array.isArray(event.offered) && event.offered.length ? event.offered.at(-1) : event.to;
@@ -1610,15 +1622,15 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    */
   const fallback = fallbackFor(ctx, session, provider, model);
   let fellBack = null;
-  // The rung chosen for the conversation's model; the fallback runs at its own
-  // default. Held as the head started it until the next reset (D464): a rung
+  // The rung chosen for the conversation's model; the fallback runs at the
+  // rung chosen for it (D602), else its own default. Held as the head started it until the next reset (D464): a rung
   // changed in between waits for the next compaction.
   let streamEffort = !bare && composed.head && !composed.fresh ? composed.head.effort ?? undefined : body.effort;
   const moveToFallback = (reason = 'rate_limited') => {
     const from = { provider: provider.name, model };
     provider = fallback.provider;
     model = fallback.model;
-    streamEffort = undefined;
+    streamEffort = fallbackEffortFor(session, provider, model);
     if (!bare) ({ system, systemParts, tools } = composeTurn(ctx, provider, body.system, session, model, { delegated }));
     offered.clear();
     for (const t of tools) offered.add(t.name);
@@ -1628,9 +1640,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
     fellBack = { from, reason };
     // On the turn record, so a snapshot, the scribe and `chat_finished` name
     // the model that answered.
-    Object.assign(turn, { provider: provider.name, model, effort: null, fallback: fellBack });
-    log.info('turn_fell_back', { id: turn.id, sessionId: session?.id ?? null, from: `${from.provider}/${from.model}`, to: `${provider.name}/${model}` });
-    turn.emit({ type: 'fallback', provider: provider.name, model, from, reason });
+    Object.assign(turn, { provider: provider.name, model, effort: streamEffort ?? null, fallback: fellBack });
+    log.info('turn_fell_back', { id: turn.id, sessionId: session?.id ?? null, from: `${from.provider}/${from.model}`, to: `${provider.name}/${model}`, effort: streamEffort ?? null });
+    turn.emit({ type: 'fallback', provider: provider.name, model, effort: streamEffort ?? null, from, reason });
   };
 
   try {

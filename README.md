@@ -1602,7 +1602,10 @@ besides the one it chats with, kept on the conversation like its other settings
 - **Fallback** — any model the Chat picker offers. At the conversation's first
   rate limit (HTTP 429, including a Codex sign-in at its usage limit) the rest
   of that turn runs on it at once, without waiting the limit out, from the
-  round that was limited, at the fallback's own default effort. The reply is
+  round that was limited. Its **Effort**, to the right, is the rung it answers
+  at: Default is the fallback model's own, or any rung it offers; another
+  fallback model starts it over, and a rung the model does not offer is not
+  sent ([D602](SUMMARIZE.md#d602)). The reply is
   stamped with the fallback and says "Answered by the fallback · gpt-5.5 was
   rate-limited". An overload moves it too, but only once its own retries are
   spent, and the reply says "was overloaded" ([D457](SUMMARIZE.md#d457)).

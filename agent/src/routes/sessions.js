@@ -103,6 +103,11 @@ function invalidPatch(body) {
   if (body.fallback !== undefined && body.fallback !== null && !isModelRef(body.fallback)) {
     return 'fallback must be null or { provider, model }';
   }
+  // Its rung (D602): a rung's name, or null for the fallback model's own.
+  if (body.fallbackEffort !== undefined && body.fallbackEffort !== null
+    && (typeof body.fallbackEffort !== 'string' || !/^[a-z]{1,16}$/.test(body.fallbackEffort))) {
+    return 'fallbackEffort must be null or a rung, such as "low" or "high"';
+  }
   // Settings → Compact (D592): the model that writes the summary.
   if (body.compactModel !== undefined && body.compactModel !== null && !isModelRef(body.compactModel)) {
     return 'compactModel must be null or { provider, model }';

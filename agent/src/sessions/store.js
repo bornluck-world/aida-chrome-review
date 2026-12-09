@@ -227,6 +227,11 @@ function emptySession(id, now) {
     ttsModel: null,
     /** The text model a turn moves to when this one's is rate-limited, or null (D385). */
     fallback: null,
+    /**
+     * The rung the fallback answers at, or null (D602): the fallback model's
+     * own default. A rung it does not offer is not sent.
+     */
+    fallbackEffort: null,
     /** The model that writes this conversation's summary, or null: its own (D592). */
     compactModel: null,
     /**
@@ -323,7 +328,7 @@ const metaOf = (s) => JSON.stringify([
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
   s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
-  s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.compactModel ?? null, s.compactEffort ?? null,
+  s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.fallbackEffort ?? null, s.compactModel ?? null, s.compactEffort ?? null,
   // Held ticks are settings too: another device draws them (D471).
   s.pending ?? null,
 ]);
@@ -773,6 +778,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       else if (isModelRef(patch.imageModel)) session.imageModel = { provider: patch.imageModel.provider, model: patch.imageModel.model };
       if (patch.fallback === null) session.fallback = null;
       else if (isModelRef(patch.fallback)) session.fallback = { provider: patch.fallback.provider, model: patch.fallback.model };
+      // Its rung (D602): another fallback model starts it over, unless sent with it.
+      if (patch.fallbackEffort === null || (typeof patch.fallbackEffort === 'string' && patch.fallbackEffort)) session.fallbackEffort = patch.fallbackEffort;
+      else if (patch.fallback !== undefined) session.fallbackEffort = null;
       if (patch.compactModel === null) session.compactModel = null;
       else if (isModelRef(patch.compactModel)) session.compactModel = { provider: patch.compactModel.provider, model: patch.compactModel.model };
       // Its rung (D596): another Compact model starts it over, unless sent with it.

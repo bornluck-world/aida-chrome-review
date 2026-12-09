@@ -4274,11 +4274,12 @@ function runTurn({ followId = null } = {}) {
 
       // The conversation's model was rate-limited, or overloaded past its
       // retries (D457), and the rest of the turn runs on its fallback (D385):
-      // the reply is stamped with the one answering, and says why.
+      // the reply is stamped with the one answering, at the rung chosen for
+      // it or none, its own (D602), and says why.
       case 'fallback':
         turnProvider = event.provider ?? turnProvider;
         turnModel = event.model ?? turnModel;
-        turnEffort = null;
+        turnEffort = event.effort ?? null;
         turnFallback = { from: event.from, reason: event.reason ?? 'rate_limited' };
         stampWho(target(), { provider: turnProvider, model: turnModel, effort: turnEffort });
         markFallback(first, turnFallback);
@@ -9226,7 +9227,9 @@ async function refreshSessionSettings() {
       imageModel: next.imageModel ?? null,
       ttsModel: next.ttsModel ?? null,
       fallback: next.fallback ?? null,
+      fallbackEffort: next.fallbackEffort ?? null,
       compactModel: next.compactModel ?? null,
+      compactEffort: next.compactEffort ?? null,
       shortMemory: next.shortMemory ?? '',
       autoMemory: next.autoMemory !== false,
       autoBoard: next.autoBoard === true,
@@ -17504,13 +17507,57 @@ function renderChatSettings() {
   fallbackSelect.replaceChildren(...fallbackOptions);
   fallbackSelect.value = fallbackValue;
   const own = selectedProvider && selectedModel ? `${selectedProvider}::${selectedModel}` : null;
+  const usable = Boolean(fallback) && fallbackValue !== own && offered.some((c) => choiceKey(c) === fallbackValue);
+  const at = renderFallbackEffort(usable ? fallback : null);
   el('settingsFallbackNote').textContent = !fallback
     ? 'Used when this chat’s model is rate-limited, overloaded, out of credit, refused, or has a server error: the rest of that turn runs on it, at once.'
     : fallbackValue === own
       ? 'The same as this chat’s model, so it is never used.'
-      : (offered.some((c) => choiceKey(c) === fallbackValue)
-        ? 'At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it. The next turn starts on the chat’s own model again.'
+      : (usable
+        ? `At this chat’s first rate limit, overload, spent credit, refusal or server error, the rest of that turn runs on it${at ? ` ${at}` : ''}. The next turn starts on the chat’s own model again.`
         : 'No longer offered in the Chat picker, so it is not used.');
+}
+
+/**
+ * Settings → Fallback's Effort (D602): the fallback model's rungs, Default
+ * first — the model's own, which is what a fallback ran at before there was a
+ * choice. Greyed out with no fallback in use, or a model with no rungs.
+ * Returns the words for the rung it answers at, or '' when there are none.
+ */
+function renderFallbackEffort(fallback) {
+  const select = el('settingsFallbackEffort');
+  if (!select) return '';
+  const offered = fallback
+    ? effortOptionsFor(providerCache ?? [], fallback.provider, fallback.model)
+    : { efforts: ['none'], effort: 'none', disabled: true };
+  if (offered.disabled) {
+    select.replaceChildren(new Option(fallback ? 'none' : 'Default', ''));
+    select.value = '';
+    select.disabled = true;
+    return '';
+  }
+  const picked = typeof session?.fallbackEffort === 'string' && session.fallbackEffort ? session.fallbackEffort : null;
+  const options = [new Option(`Default — the model's own (${offered.effort})`, '')];
+  if (picked && !offered.efforts.includes(picked)) options.push(new Option(`${picked} (not offered)`, picked));
+  for (const rung of offered.efforts) options.push(new Option(rung, rung));
+  select.replaceChildren(...options);
+  select.value = picked ?? '';
+  select.disabled = false;
+  if (picked && offered.efforts.includes(picked)) return `at ${picked} effort`;
+  return `at its own effort (${offered.effort})`;
+}
+
+/** Save Settings → Fallback's Effort (D602): a rung, or '' for Default. */
+async function chooseFallbackEffort(value) {
+  if (!session) return;
+  const next = value || null;
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, fallbackEffort: next });
+  if (!res.ok) {
+    showError(el('settingsFallbackNote'), `Could not save: ${explainReply(res)}`);
+    return;
+  }
+  session = { ...session, ...res.data, fallbackEffort: next };
+  await loadChatMedia();
 }
 
 /** Save one Settings choice on the conversation, then ask the agent who draws now. */
@@ -17534,8 +17581,10 @@ async function chooseChatMedia(field, value) {
     return;
   }
   session = { ...session, ...res.data, [field]: next };
-  // Another Compact model starts its Effort over, as the agent does (D596).
+  // Another Compact model starts its Effort over, as the agent does (D596),
+  // and another fallback model its own (D602).
   if (field === 'compactModel') session.compactEffort = null;
+  if (field === 'fallback') session.fallbackEffort = null;
   await loadChatMedia();
   if (overviewOpen()) refreshSentBody();
 }
@@ -17543,6 +17592,7 @@ async function chooseChatMedia(field, value) {
 el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageModel', e.target.value));
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
+el('settingsFallbackEffort')?.addEventListener('change', (e) => chooseFallbackEffort(e.target.value));
 el('settingsCompact')?.addEventListener('change', (e) => chooseChatMedia('compactModel', e.target.value));
 el('settingsCompactEffort')?.addEventListener('change', (e) => chooseCompactEffort(e.target.value));
 

@@ -598,6 +598,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D599](#d599) | An OpenAI key's Effort is the platform's: none, low, medium, high, xhigh, default medium. It had the Codex subscription's, whose default `max` OpenAI refuses on every model (HTTP 400), so a new key chat failed. A rung its model does not take is sent at the nearest it does — `max` at once, and one the platform refuses asked once more at the rung it lists, remembered for that model — and the reply says so: *gpt-5.4-mini takes up to xhigh, not max: sent at xhigh.* | 2026-12-07 |
 | [D600](#d600) | The MCP tools `get_page_content`, `list_tabs` and `open_url` read and open over CDP, as the panel's Page and Tabs buttons do, not over the extension bridge. They now work in `aida mcp` over stdio, which has no bridge and failed them every time, and need Chrome with a debug port rather than the extension. Same output; a tab's id is its CDP target id, and `*` marks a tab in front of its window. The bridge drops `page.content`, `tabs.list` and `tabs.open`, and the extension its page extractor | 2026-12-09 |
 | [D601](#d601) | A chat turn no longer takes a `chrome.power` hold in the extension. The worker refreshed one at `system` on every heartbeat of a turn past 15 s, beside the agent's own native hold at `display` (caffeinate, `SetThreadExecutionState`, systemd-inhibit), which also lasts with Chrome closed — so it only duplicated it. The open panel's display hold, the Setup page's *Always keep the display on*, and Flow's hold through the bridge are unchanged | 2026-12-09 |
+| [D602](#d602) | Settings → Fallback has an Effort, to the right of its model: the rung a turn that moved to the fallback is sent at. Default is the fallback model's own (as every fallback ran before), or any rung it offers; greyed out with no fallback in use or a model with no rungs. Another fallback model starts it over; a rung it does not offer is shown *(not offered)* and not sent. The reply is stamped with the rung, and the note says it: *…runs on it at high effort.* | 2026-12-09 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32062,3 +32063,39 @@ Checked: `chat-keepalive.test.js` (the ping is still posted unfiltered; the
 worker and the port loop take no `keepAwake`; the agent's turns still hold),
 with `power`, `worker-handlers`, `flow-ui`, `message-skew`, `web-panel` and
 `keep-awake` tests, 86 passing.
+
+## D602
+
+**Settings → Fallback has an Effort.** 2026-12-09.
+
+Asked: "fallback need to come with effort", then, of the plan, "go ahead,
+keep default as model's own". (The same message said "now fallback failed";
+nothing in the agent log or the tests showed a failure, and the user was
+asked for the card's text.)
+
+A turn that moved to the fallback ran at the fallback model's own default
+(`streamEffort = undefined`, D386), with no way to choose.
+
+- **The setting** (`session.fallbackEffort`): null (Default) or a rung's
+  name, checked by `PATCH /sessions/:id` as `compactEffort` is, part of the
+  settings' timecode. Another `fallback` starts it over unless sent with it.
+- **The move** (`fallbackEffortFor`, `routes/chat.js`): the chosen rung when
+  the fallback model offers it (its own rungs, else its provider's), else
+  undefined — its own default. The turn record, the `fallback` event and
+  `turn_fell_back` carry it, so the reply is stamped with it.
+- **Settings** (`renderFallbackEffort`): an Effort select beside Fallback,
+  *Default — the model's own (medium)* first, then its rungs; greyed out
+  with no fallback, the chat's own model, one no longer offered, or a model
+  with no rungs. The note ends *…runs on it at high effort.* or *…at its own
+  effort (medium).* A settings refresh from another device now keeps both
+  `fallbackEffort` and `compactEffort`; the latter was dropped before.
+
+Checked: `fallback-effort.test.js` (new, 4: the chosen rung sent and on the
+snapshot, Default and a rung not offered sending none, model rungs over
+provider rungs, saving and the reset); `chat-settings-ui.test.js` (the row,
+options, save, *(not offered)*, reset, greyed-out cases, the event's rung);
+68 passing with the fallback, compact-effort and sessions tests. Live on the
+test agent (shell off) with a stand-in answering 429: `high` sent as high,
+Default and `max` (not offered) sent as the model's own medium; in the panel,
+the Effort box, its note, and a reply stamped `stand-small · high` with
+"Answered by the fallback".

@@ -111,7 +111,7 @@ test('a rate limit moves the turn to the fallback at once, and the reply says wh
   // The question, with the update in front of it left out (D462).
   assert.deepEqual(spare.asked[0].messages.map((m) => ({ ...m, content: ownWords(m.content) })), [{ role: 'user', content: 'hi' }]);
   const moved = events.find((e) => e.type === 'fallback');
-  assert.deepEqual(moved, { type: 'fallback', provider: 'spare', model: 'spare-1', from: { provider: 'main', model: 'main-1' }, reason: 'rate_limited' });
+  assert.deepEqual(moved, { type: 'fallback', provider: 'spare', model: 'spare-1', effort: null, from: { provider: 'main', model: 'main-1' }, reason: 'rate_limited' });
   assert.equal(events.some((e) => e.type === 'rate_limited'), false, 'no countdown for a wait not taken');
   assert.equal(events.filter((e) => e.type === 'text').map((e) => e.text).join(''), 'from the spare');
   assert.equal(events.some((e) => e.type === 'error'), false);

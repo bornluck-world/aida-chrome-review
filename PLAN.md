@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings → Fallback has an Effort — D602, 2026-12-09
+
+[D602](SUMMARIZE.md#d602): the rung a fallback answers at; Default is the
+fallback model's own.
+
 ### A chat turn takes no browser power hold — D601, 2026-12-09
 
 [D601](SUMMARIZE.md#d601): the agent's native hold is the only one for a
