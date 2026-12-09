@@ -608,6 +608,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D609](#d609) | Models → API → OpenRouter adds Qwen4 35B A3B, its TEE twin and Qwen4 Max: seven models. All three see pictures and take tools, effort none to xhigh; the default stays DeepSeek V4.1 Flash 1017 | 2026-12-10 |
 | [D610](#d610) | The browser-control skill rewritten short: syntax lines, the facts a model cannot work out, and the rules; no worked examples. 412 lines to 193. `eval` may attach small files by building them in the page | 2026-12-10 |
 | [D611](#d611) | `CDP upload --frame` attaches files to an input or button inside an iframe, same-process or out-of-process, with no dialog; no fall-through, and no click where file dialogs could not be switched off | 2026-12-10 |
+| [D612](#d612) | `config.json`: the OpenRouter preset is on DeepSeek V4.1 Flash 1017 at effort max; the removed models' effort entries are gone | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32452,3 +32453,17 @@ another session ignored, interception refused means no click, no match, no
 context, missing element) and the parsing test in `browser-upload.test.js`;
 the existing upload tests unchanged. Full suite: 3,310 passing, the four known
 failures (install-mac ×3, Swap).
+
+## D612
+
+**`config.json` follows the new OpenRouter shortlist.** 2026-12-10.
+
+Asked: commit the OpenRouter preset's `"model":
+"deepseek/deepseek-v4.1-flash-1017"` with effort max. The preset was still on
+`openai/gpt-5.6-luna`, which D608 removed, with effort entries for Luna, Luna
+Pro and Gemini 3.7 Flash; those are gone, and `efforts` now holds
+`"deepseek/deepseek-v4.1-flash-1017": "max"` (read by `openai-compat.js` as
+`config.efforts[model]`). No credentials are in the change.
+
+Checked: the tests that read the real `config.json`, with the catalog and
+provider tests: 118 passing.

@@ -16,6 +16,10 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenRouter preset on DeepSeek V4.1 Flash 1017 at max — D612, 2026-12-10
+
+[D612](SUMMARIZE.md#d612): `config.json`'s OpenRouter preset follows D608's shortlist.
+
 ### `CDP upload --frame` — D611, 2026-12-10
 
 [D611](SUMMARIZE.md#d611): files attach to an input or button inside an iframe,
