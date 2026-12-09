@@ -107,9 +107,10 @@ export const CACHE_TTLS = ['5m', '1h'];
  * back on the subscription (D325). `claude-opus-5` wrote its whole prefix
  * again on every request and read 0 of 9, so a longer cache only costs more
  * there; it and every model not measured keep five minutes, and the panel
- * hides the switch for them.
+ * hides the switch for them. `claude-fable-5-2` was measured later (D605):
+ * 32,307 tokens written for the hour, then read back 2 of 2.
  */
-export const CACHE_TTL_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1'];
+export const CACHE_TTL_MODELS = ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2'];
 
 /**
  * One breakpoint's `cache_control`. Five minutes is the wire's default and is

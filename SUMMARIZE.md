@@ -601,6 +601,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D602](#d602) | Settings → Fallback has an Effort, to the right of its model: the rung a turn that moved to the fallback is sent at. Default is the fallback model's own (as every fallback ran before), or any rung it offers; greyed out with no fallback in use or a model with no rungs. Another fallback model starts it over; a rung it does not offer is shown *(not offered)* and not sent. The reply is stamped with the rung, and the note says it: *…runs on it at high effort.* | 2026-12-09 |
 | [D603](#d603) | Settings has a Refresh, on the right of its head: this conversation's choices, the models and the efforts each offers, and the media answer, read again from the agent. The Effort boxes beside Compact and Fallback lose their "Effort" label; the options say what they are, and each has an aria-label. |
 | [D604](#d604) | Claude's prompt cache is an hour by default: `ttl: "1h"` on every turn of a model that offers it, unless five minutes is chosen, now the stored choice (`'5m'`). Conversations, Agents rows and scheduled tasks; every conversation not set to 1h before moves to it. The dropdowns list 1h first. Fable 5.2 not added: its stored access token had expired, and renewing it would rotate the live sign-in. |
+| [D605](#d605) | `claude-fable-5-2` is offered the hour-long cache, so it is sent `ttl: "1h"` by default (D604): measured on the subscription, 32,307 tokens written for the hour, then read back on both later requests. |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32175,3 +32176,29 @@ Checked: `cache-ttl.test.js` (the stored choice, the old `'1h'`, the wire
 default, five minutes bound to its provider, the panel's dropdown), with the
 scheduler, agents, manage, ask-agent, house-tools, fast-mode, cache-order,
 session-sync and chat-settings tests: 336 passing.
+
+## D605
+
+**Fable 5.2 takes the hour-long cache.** 2026-12-09.
+
+Asked: "yes" to measuring `claude-fable-5-2` and adding it (D604's plan),
+then, once a Sonnet turn from the panel had renewed the sign-in, "run it
+now".
+
+Measured as D325 did, through the adapter's own `stream()`: the stored
+access token alone copied to a throwaway home at 0600 and deleted after, no
+refresh token, so the live sign-in could not rotate. A fixed system part
+with a fresh nonce, `ttl: "1h"` on both breakpoints, effort `low`, three
+identical requests:
+
+| Request | Status | Written 5m | Written 1h | Read |
+|---|---|---|---|---|
+| 1 | 200 | 0 | 32,307 | 0 |
+| 2 | 200 | 0 | 0 | 32,307 |
+| 3 | 200 | 0 | 0 | 32,307 |
+
+Read back 2 of 2, so `claude-fable-5-2` joins `CACHE_TTL_MODELS`: the cache
+dropdown shows on it, and a turn on it sends the hour by default.
+
+Checked: `cache-ttl.test.js` (the list), with the agents, manage and
+scheduler panel tests, 173 passing.

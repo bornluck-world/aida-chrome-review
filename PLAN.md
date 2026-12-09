@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Fable 5.2 takes the hour-long cache — D605, 2026-12-09
+
+[D605](SUMMARIZE.md#d605): measured on the subscription, the hour written
+then read back 2 of 2; added to the models offered it.
+
 ### Claude's cache is an hour by default — D604, 2026-12-09
 
 [D604](SUMMARIZE.md#d604): `ttl: "1h"` unless 5m is chosen, on the models

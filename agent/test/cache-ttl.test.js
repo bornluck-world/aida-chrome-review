@@ -128,7 +128,8 @@ test('the hour is offered only on the models measured reading their cache (D326)
   // every time; Opus 5 wrote it again on every request. A longer cache there
   // only costs more, so neither the switch nor the wire offers it.
   const { CACHE_TTL_MODELS, createClaudeSubProvider } = await import('../src/providers/claude.js');
-  assert.deepEqual(CACHE_TTL_MODELS, ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']);
+  // And Fable 5.2 (D605): the hour written, then read back 2 of 2.
+  assert.deepEqual(CACHE_TTL_MODELS, ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1', 'claude-fable-5-2']);
   assert.deepEqual(createClaudeSubProvider({ config: {} }).options.cacheTtlModels, CACHE_TTL_MODELS, 'published beside cacheTtls');
 
   const chat = readFileSync(new URL('../src/routes/chat.js', import.meta.url), 'utf8');
