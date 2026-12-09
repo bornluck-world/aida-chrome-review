@@ -475,11 +475,15 @@ test('only a model the provider offers can be chosen', () => {
   // panel would be a request the panel had no business making.
   const offered = API_CATALOG.openrouter.models.map((m) => m.id);
   assert.deepEqual(offered, [
+    'openai/gpt-6-luna',
+    'openai/gpt-6-luna-pro',
     'openai/gpt-5.6-luna',
     'openai/gpt-5.6-luna-pro',
+    'google/gemini-3.8-flash',
     'google/gemini-3.7-flash',
-    'deepseek/deepseek-v4-flash-0731',
+    'deepseek/deepseek-v4.1-flash-1017',
     'deepseek/deepseek-v4.1-flash',
+    'deepseek/deepseek-v4-flash-0731',
   ]);
   assert.ok(offered.includes(API_CATALOG.openrouter.model), 'the default is one of them');
 });

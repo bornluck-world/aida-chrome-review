@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenRouter's price and model list read again — D607, 2026-12-10
+
+[D607](SUMMARIZE.md#d607): today's prices and limits on the five; GPT-6
+Luna (Pro), Gemini 3.8 Flash and DeepSeek V4.1 Flash 1017 added beside them.
+
 ### Each Gemini picture model's own values; Nano Banana 3 transparent — D606, 2026-12-09
 
 [D606](SUMMARIZE.md#d606): shapes, sizes (8K on Nano Banana 3) and 14

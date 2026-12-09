@@ -47,126 +47,186 @@ export const API_CATALOG = {
     type: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
     vendor: 'openrouter',
-    // A shortlist, not the catalogue. OpenRouter offers 411 text models; four
-    // are chosen here so the picker is a choice rather than a search box, and
-    // anything else is still reachable by writing `model` in config.json.
+    // A shortlist, not the catalogue. OpenRouter offers 475 text models; nine
+    // are chosen here, each vendor's low-cost line with its newest beside the
+    // one before it, so the picker is a choice rather than a search box. Anything else is still
+    // reachable by writing `model` in config.json.
     //
-    // Context windows and prices were read from
-    // `GET /models?output_modalities=text` on the date below — not from a
-    // model card, and not recalled. `pricedAt` is there because a price is a
-    // fact with a shelf life, unlike a context window.
+    // Context windows, output caps, picture input, effort rungs and prices
+    // were read from `GET /models` on the date below — not from a model card,
+    // and not recalled. `pricedAt` is there because a price is a fact with a
+    // shelf life, unlike a context window.
     models: [
+      {
+        id: 'openai/gpt-6-luna',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 128_000,
+        label: 'GPT-6 Luna',
+        vendor: 'openai',
+        contextTokens: 1_050_000,
+        // `input_modalities`: text, image, file. `tools` is in
+        // `supported_parameters`.
+        images: true,
+        tools: true,
+        // `reasoning.supported_efforts` lists all six.
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.1, out: 0.5 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'openai/gpt-6-luna-pro',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 128_000,
+        label: 'GPT-6 Luna Pro',
+        vendor: 'openai',
+        contextTokens: 1_050_000,
+        // `input_modalities`: text, image, file. `tools` is in
+        // `supported_parameters`.
+        images: true,
+        tools: true,
+        // `reasoning.supported_efforts` lists all six.
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.1, out: 0.5 },
+        pricedAt: '2026-12-10',
+      },
       {
         id: 'openai/gpt-5.6-luna',
         // The **output** cap, which is not the context window and is nowhere
         // near it. Refreshed from OpenRouter at startup; this is the value
-        // measured 2026-08-20, kept as the answer when the network is not
-        // there. Without it the flat 4,096 fallback applied - a thirty-first
-        // of what this model will actually write.
+        // read on `pricedAt`, kept as the answer when the network is not there.
         maxOutputTokens: 128_000,
-        // What a person calls it. The id is the wire name; this is the one
-        // shown beside the wordmark, where "openrouter" said nothing about
-        // which model was about to answer.
         label: 'GPT-5.6 Luna',
         vendor: 'openai',
         contextTokens: 1_050_000,
-        // `supported_parameters` from OpenRouter's own /models listing.
-        // `input_modalities` from OpenRouter's own /models listing, queried
-        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
-        // for the same reason — a model card is not a capability.
+        // `input_modalities`: text, image, file. `tools` is in
+        // `supported_parameters`.
         images: true,
         tools: true,
-        // Reasoning budget, passed as `reasoning: { effort }`. The ladder and
-        // its default are the model's, not a house convention -- Gemini offers
-        // three rungs and Luna six, so the control has to be per model.
+        // `reasoning.supported_efforts` lists all six.
         efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.1, out: 0.6 },
-        pricedAt: '2026-08-15',
+        pricePerM: { in: 0.2, out: 1.2 },
+        pricedAt: '2026-12-10',
       },
       {
         id: 'openai/gpt-5.6-luna-pro',
         // The **output** cap, which is not the context window and is nowhere
         // near it. Refreshed from OpenRouter at startup; this is the value
-        // measured 2026-08-20, kept as the answer when the network is not
-        // there. Without it the flat 4,096 fallback applied - a thirty-first
-        // of what this model will actually write.
+        // read on `pricedAt`, kept as the answer when the network is not there.
         maxOutputTokens: 128_000,
         label: 'GPT-5.6 Luna Pro',
         vendor: 'openai',
         contextTokens: 1_050_000,
-        // `supported_parameters` from OpenRouter's own /models listing.
-        // `input_modalities` from OpenRouter's own /models listing, queried
-        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
-        // for the same reason — a model card is not a capability.
+        // `input_modalities`: text, image, file. `tools` is in
+        // `supported_parameters`.
         images: true,
         tools: true,
+        // `reasoning.supported_efforts` lists all six.
         efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.1, out: 0.6 },
-        pricedAt: '2026-08-15',
+        pricePerM: { in: 0.2, out: 1.2 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'google/gemini-3.8-flash',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 65_536,
+        label: 'Gemini 3.8 Flash',
+        vendor: 'google',
+        contextTokens: 1_048_576,
+        // `input_modalities` takes pictures (and video, audio, files).
+        images: true,
+        tools: true,
+        // Three rungs, and reasoning is mandatory: no `none`.
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'high',
+        pricePerM: { in: 0.825, out: 4.125 },
+        pricedAt: '2026-12-10',
       },
       {
         id: 'google/gemini-3.7-flash',
         // The **output** cap, which is not the context window and is nowhere
         // near it. Refreshed from OpenRouter at startup; this is the value
-        // measured 2026-08-20, kept as the answer when the network is not
-        // there. Without it the flat 4,096 fallback applied - a thirty-first
-        // of what this model will actually write.
+        // read on `pricedAt`, kept as the answer when the network is not there.
         maxOutputTokens: 65_536,
         label: 'Gemini 3.7 Flash',
         vendor: 'google',
         contextTokens: 1_048_576,
-        // `input_modalities` from OpenRouter's own /models listing, queried
-        // 2026-08-19: text, image, file. Measured the same way `tools` is, and
-        // for the same reason — a model card is not a capability.
+        // `input_modalities` takes pictures (and video, audio, files).
         images: true,
         tools: true,
+        // Three rungs, and reasoning is mandatory: no `none`.
         efforts: ['low', 'medium', 'high'],
         defaultEffort: 'high',
-        pricePerM: { in: 0.375, out: 1.875 },
-        pricedAt: '2026-08-15',
+        pricePerM: { in: 0.75, out: 3.75 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'deepseek/deepseek-v4.1-flash-1017',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 384_000,
+        label: 'DeepSeek V4.1 Flash 1017',
+        vendor: 'deepseek',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image']`: it sees.
+        images: true,
+        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `none` among them.
+        efforts: ['none', 'low', 'high', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.02, out: 0.2 },
+        pricedAt: '2026-12-10',
+      },
+      {
+        id: 'deepseek/deepseek-v4.1-flash',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 393_216,
+        label: 'DeepSeek V4.1 Flash',
+        vendor: 'deepseek',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image']`: it sees.
+        images: true,
+        // `tools` and `reasoning_effort` are both in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `none` among them.
+        efforts: ['none', 'low', 'high', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.12, out: 0.48 },
+        pricedAt: '2026-12-10',
       },
       {
         id: 'deepseek/deepseek-v4-flash-0731',
-        // Read from `GET /models` on the date below, like the rest of this
-        // list: 1,310,720 of context and 384,000 of output, which is three
-        // times what anything else here will write in one reply.
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
         maxOutputTokens: 384_000,
         label: 'DeepSeek V4 Flash',
         vendor: 'deepseek',
-        contextTokens: 1_310_720,
-        // `input_modalities` is `['text']` alone — no pictures. Said rather
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text']` alone: no pictures. Said rather
         // than left out, because the panel hides the attach control on a model
         // that cannot see, and a missing field would read as one nobody checked.
         images: false,
         // `tools` and `reasoning_effort` are both in `supported_parameters`.
         tools: true,
-        // Three rungs, and no `none`: this model always reasons.
-        efforts: ['low', 'high', 'max'],
+        // `reasoning.supported_efforts`: four rungs, `none` among them.
+        efforts: ['none', 'low', 'high', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.08, out: 0.18 },
-        pricedAt: '2026-08-22',
-      },
-      {
-        id: 'deepseek/deepseek-v4.1-flash',
-        // Read from `GET /models` on the date below: 1,048,576 of context and
-        // 943,718 of output — the refresh keeps the cap current.
-        maxOutputTokens: 943_718,
-        label: 'DeepSeek V4.1 Flash',
-        vendor: 'deepseek',
-        contextTokens: 1_048_576,
-        // `input_modalities` is `['text', 'image']`: unlike V4 Flash, it sees.
-        images: true,
-        // `tools` and `reasoning_effort` are both in `supported_parameters`.
-        tools: true,
-        // The listing says it takes `reasoning_effort`, not which rungs; these
-        // are V4 Flash's, the same family with the same parameters. Not yet
-        // confirmed by a live turn.
-        efforts: ['low', 'high', 'max'],
-        defaultEffort: 'max',
-        pricePerM: { in: 0.3, out: 1.2 },
-        pricedAt: '2026-10-08',
+        pricePerM: { in: 0.06, out: 0.18 },
+        pricedAt: '2026-12-10',
       },
     ],
     model: DEFAULT_API_MODEL,

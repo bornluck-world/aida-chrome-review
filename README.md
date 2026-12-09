@@ -2315,9 +2315,11 @@ Two vendors need no `baseUrl` — they are presets in
 }
 ```
 
-OpenRouter offers three models in the panel (`openai/gpt-5.6-luna`,
-`…-luna-pro`, `google/gemini-3.7-flash`); write `model` yourself to reach any of
-the other 400-odd. Switching model in Models → API takes effect on the next
+OpenRouter offers nine models in the panel: GPT-6 Luna and Luna Pro, GPT-5.6
+Luna and Luna Pro, Gemini 3.8 and 3.7 Flash, and DeepSeek V4.1 Flash 1017,
+V4.1 Flash and V4 Flash, with their prices as read on 2026-12-10
+([D607](SUMMARIZE.md#d607)); write `model` yourself to reach any of the other
+470-odd. Switching model in Models → API takes effect on the next
 message — no restart, because nothing is resident for a hosted provider.
 
 ### Endpoints you add

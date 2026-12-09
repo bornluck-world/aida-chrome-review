@@ -603,6 +603,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D604](#d604) | Claude's prompt cache is an hour by default: `ttl: "1h"` on every turn of a model that offers it, unless five minutes is chosen, now the stored choice (`'5m'`). Conversations, Agents rows and scheduled tasks; every conversation not set to 1h before moves to it. The dropdowns list 1h first. Fable 5.2 not added: its stored access token had expired, and renewing it would rotate the live sign-in. |
 | [D605](#d605) | `claude-fable-5-2` is offered the hour-long cache, so it is sent `ttl: "1h"` by default (D604): measured on the subscription, 32,307 tokens written for the hour, then read back on both later requests. |
 | [D606](#d606) | Each Gemini picture model is offered its own shapes and sizes, from Google's image-generation page: 8K on Nano Banana 3 only, ten shapes on Nano Banana Pro and 2.5 Flash Image, no sizes on 2.5 Flash Image, 14 reference pictures. Nano Banana 3 draws a transparent background itself (`imageConfig.background: "transparent"`, measured: a clean PNG alpha), so it is not drawn on green. Its prices added; 4K and 8K waited for 6 minutes. |
+| [D607](#d607) | OpenRouter's shortlist read again from `GET /models` (2026-12-10): nine models, the five before with today's prices and limits, and their newer ones beside them: GPT-6 Luna and Luna Pro, Gemini 3.8 Flash, DeepSeek V4.1 Flash 1017. DeepSeek's efforts gain `none`, as the listing now says | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32261,3 +32262,40 @@ Checked: `gemini-image-models.test.js` (new, 7: the table, the tool by the
 drawing model, refusals naming it, native against cut-out in `makeImage`,
 the key's request body and waits, Settings → Image, the prices), with the
 image, key, OpenRouter, drawboard and settings tests: 241 passing.
+
+## D607
+
+**OpenRouter's price list and model list, read again.** 2026-12-10.
+
+Asked: "update openrouter pricelist and model list". The shortlist in
+`api-catalog.js` (the `openrouter` preset, Models → API) was read on
+2026-08 to 2026-10; OpenRouter's public `GET /models` was read again
+(475 text models now) and every figure taken from it: price per 1M in and
+out, context window, output cap, `input_modalities`, `tools`, and the rungs
+in `reasoning.supported_efforts`. `pricedAt` is 2026-12-10 on all nine.
+
+| Model | In / out per 1M | Was | Window · output cap |
+|---|---|---|---|
+| GPT-6 Luna *(new)* | $0.10 / $0.50 | — | 1,050,000 · 128,000 |
+| GPT-6 Luna Pro *(new)* | $0.10 / $0.50 | — | 1,050,000 · 128,000 |
+| GPT-5.6 Luna | $0.20 / $1.20 | $0.10 / $0.60 | 1,050,000 · 128,000 |
+| GPT-5.6 Luna Pro | $0.20 / $1.20 | $0.10 / $0.60 | 1,050,000 · 128,000 |
+| Gemini 3.8 Flash *(new)* | $0.825 / $4.125 | — | 1,048,576 · 65,536 |
+| Gemini 3.7 Flash | $0.75 / $3.75 | $0.375 / $1.875 | 1,048,576 · 65,536 |
+| DeepSeek V4.1 Flash 1017 *(new)* | $0.02 / $0.20 | — | 1,048,576 · 384,000 |
+| DeepSeek V4.1 Flash | $0.12 / $0.48 | $0.30 / $1.20 | 1,048,576 · 393,216 (was 943,718) |
+| DeepSeek V4 Flash | $0.06 / $0.18 | $0.08 / $0.18 | 1,048,576 (was 1,310,720) · 384,000 |
+
+- **Model list.** All five stay (conversations and `config.json` name
+  them); each one's newer model is added beside it, newest first. The default
+  stays `openai/gpt-5.6-luna`.
+- **Efforts.** Luna's six and Gemini's three are as the listing says.
+  DeepSeek's three become four: the listing now lists `none` (reasoning not
+  mandatory), so `['none', 'low', 'high', 'max']`.
+- The output caps are still refreshed at startup (`refreshApiCatalog`); the
+  prices are not, so a price here is as of `pricedAt`, which the panel shows
+  on hover. An OpenRouter **key** on Model → Keys is separate: its prices are
+  its own list's, read again by Refetch models.
+
+Checked: `local-provider.test.js` pins the nine ids; with `api-catalog`,
+`providers`, `key-prices`, `openai-tools`, `chat` and `subs`: 214 passing.
