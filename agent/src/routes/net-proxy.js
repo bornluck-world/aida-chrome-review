@@ -1,17 +1,15 @@
 import { Router } from 'express';
 
 /**
- * Manage → Net Proxy (D588). Reads from anywhere signed in; changes only
- * from this PC (the remote guard refuses them to a network caller), since
- * turning a proxy on or pointing AIDA's traffic elsewhere is this PC's to
- * decide.
+ * Manage → Net Proxy (D588). Read and changed from any signed-in panel, this
+ * PC's or the web panel's (D621).
  */
 export function netProxyRoutes(ctx) {
   const router = Router();
   const refuse = (res, detail) => res.status(400).json({ error: 'invalid_request', detail });
 
-  router.get('/net-proxy', (req, res) => {
-    res.json(ctx.net.view({ local: req.aidaRemote !== true }));
+  router.get('/net-proxy', (_req, res) => {
+    res.json(ctx.net.view());
   });
 
   router.get('/net-proxy/firewall', async (_req, res) => {

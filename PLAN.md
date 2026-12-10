@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Manage → Net Proxy and MCP as Models — D621, 2026-12-10
+
+[D621](SUMMARIZE.md#d621): sub-tabs and folding cards with their state in
+their headers; both changed from any signed-in panel, the web panel's too.
+Not yet looked at in a real browser.
+
 ### A compaction's tokens and cost count — D620, 2026-12-10
 
 [D620](SUMMARIZE.md#d620): every compaction's own summary calls are counted

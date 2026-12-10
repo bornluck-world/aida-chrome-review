@@ -76,12 +76,8 @@ export function remoteGuard(ctx, { peerAddress = (req) => req.socket.remoteAddre
     if (LOCAL_ONLY.some((pattern) => pattern.test(req.path))) {
       return res.status(403).json({ error: 'local_only' });
     }
-    // Manage → Net Proxy (D588) is read anywhere and changed only here:
-    // turning a proxy on, or pointing AIDA's traffic elsewhere, is this PC's.
-    // Manage → MCP (D613), likewise: a tunnel opens this PC to the internet.
-    if (req.method !== 'GET' && /^\/(net-proxy|mcp-server)(\/|$)/.test(req.path)) {
-      return res.status(403).json({ error: 'local_only', detail: 'Change this on the PC AIDA runs on.' });
-    }
+    // Manage → Net Proxy (D588) and Manage → MCP (D613) are changed from any
+    // signed-in panel (D621), as the rest of Manage is: no longer this PC's alone.
     if (isPublic(req)) return next();
 
     const session = ctx.web?.authenticate(req);

@@ -2208,12 +2208,18 @@ counted ([D460](SUMMARIZE.md#d460)).
   conversation.
 
 **Net Proxy** ([D588](SUMMARIZE.md#d588), planned in
-[docs/net-proxy.md](docs/net-proxy.md)) has two halves, each with an **On**
-box. Neither asks for a user or password. It can be read from any device
-and changed only on the PC AIDA runs on. It is kept in
-`.aida/net-proxy.json`.
+[docs/net-proxy.md](docs/net-proxy.md)) has two halves, each its own
+sub-tab, **Outgoing** and **Incoming**, laid out as Models is
+([D621](SUMMARIZE.md#d621)): every block is a card that folds, its state in
+its header (a dot and a few words: "On · SOCKS5h 192.168.0.230:8788",
+"Listening on 0.0.0.0:8788", "No rule"), so a shut card still says what it
+is doing. Each card remembers whether it was open, and the tab remembers its
+sub-tab, in this browser. The **On** box in a header saves at once, on what
+was saved before; an edit not yet saved stays as it is. Neither half asks
+for a user or password. It can be read and changed from any signed-in panel,
+the web panel's too. It is kept in `.aida/net-proxy.json`.
 
-- **Outgoing** sends AIDA's own requests through a proxy: models, sign-ins
+- **Outgoing** (cards: Proxy, No proxy for, What it covers) sends AIDA's own requests through a proxy: models, sign-ins
   and their refreshes, model lists, pictures and speech, downloads, skill
   installs, and agy. Choose **Kind** (HTTP, HTTPS, SOCKS5, or SOCKS5 with
   names resolved by the proxy), then the address and port.
@@ -2226,7 +2232,8 @@ and changed only on the PC AIDA runs on. It is kept in
   - It does not apply to Chrome, the extension or the Electron apps. Proxy
     variables this PC already sets are left for agy while Outgoing is off,
     and replaced while it is on.
-- **Incoming** makes this PC an HTTP and SOCKS5 proxy, on port 8788 by
+- **Incoming** (cards: Listener, Who may connect, Firewall, Set up the
+  other PC, Recent) makes this PC an HTTP and SOCKS5 proxy, on port 8788 by
   default, for other PCs.
   - **Whitelist** says who may connect: `network` (every private address:
     LAN, Wi-Fi, Tailscale; the default), `*`, an address, a block or a span.
@@ -2243,9 +2250,14 @@ and changed only on the PC AIDA runs on. It is kept in
 
 **MCP** ([D613](SUMMARIZE.md#d613)) is AIDA as an MCP server: other programs
 (Claude Code, Codex, Claude Desktop, a Claude or ChatGPT connector) use AIDA's
-tools. It can be read from any device and changed only on the PC AIDA runs
-on. Everything is kept in `.aida/mcp-server.json`, none of it in
-`config.json`.
+tools. Its sub-tabs are **As MCP Server** and **As MCP Client** (greyed out:
+not built yet, D614), and each block is a card that folds, as Net Proxy's
+are ([D621](SUMMARIZE.md#d621)): Waiting for your OK, This PC, Tunnel
+settings, Quick tunnel and Named tunnel. A tunnel's header has its state and
+host and its **Start** or **Stop**, so it starts without opening. It can be
+read and changed from any signed-in panel, the web panel's too, tunnel URLs
+and cloudflared's output included. Everything is kept in
+`.aida/mcp-server.json`, none of it in `config.json`.
 
 - **This PC**: an **On** box for the agent's own `/mcp` and the stdio
   server, with the stdio line, the `claude mcp add` line and the HTTP
@@ -2268,6 +2280,8 @@ on. Everything is kept in `.aida/mcp-server.json`, none of it in
     the line that installs it.
 - **Waiting for your OK** lists commands an MCP client asked to run under
   Ask me, with Allow and Deny; Manage and the MCP tab show how many wait.
+  The card shows only while one waits, and opens itself when a new one
+  arrives.
 - Using other MCP servers' tools from AIDA (an MCP client) is planned
   ([PLAN.md](PLAN.md), D614), not built.
 

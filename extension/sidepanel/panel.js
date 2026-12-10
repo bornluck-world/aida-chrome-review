@@ -21966,10 +21966,85 @@ el('manageDebugForm')?.addEventListener('submit', async (event) => {
   renderManageDebug(res.data.ports ?? []);
 });
 
+/* ---------- Cards that fold, and sub-tabs, as Models has them (D621) ---------- */
+
+const FOLDS_KEY = 'aida.folds';
+
+/** Which cards were left open or shut, by their `data-fold`: kept in this browser. */
+function readFolds() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(FOLDS_KEY) ?? '{}');
+    return kept && typeof kept === 'object' && !Array.isArray(kept) ? kept : {};
+  } catch {
+    return {};
+  }
+}
+
+function keepFold(name, open) {
+  const folds = readFolds();
+  folds[name] = open;
+  try { localStorage.setItem(FOLDS_KEY, JSON.stringify(folds)); } catch { /* not kept */ }
+}
+
+/**
+ * Every `details.fold-card[data-fold]` under `root`: open or shut as it was
+ * left (its markup's `open` the first time), the fold kept as it changes,
+ * and a tick or a button in its header acting without folding it.
+ */
+function setupFoldCards(root) {
+  const folds = readFolds();
+  for (const card of root?.querySelectorAll('details.fold-card[data-fold]') ?? []) {
+    const name = card.dataset.fold;
+    if (typeof folds[name] === 'boolean') {
+      if (folds[name]) card.setAttribute('open', '');
+      else card.removeAttribute('open');
+    }
+    card.addEventListener('toggle', () => keepFold(name, card.open));
+    for (const stop of card.querySelectorAll(':scope > summary .sub-enabled, :scope > summary .fold-actions')) {
+      stop.addEventListener('click', (e) => e.stopPropagation());
+    }
+  }
+}
+
+/** A card's header: its dot's tone (`ok`, `warn`, `bad`, `muted`) and the words beside it. */
+function foldState(dotId, stateId, tone, text) {
+  const dot = dotId ? el(dotId) : null;
+  if (dot) dot.dataset.tone = tone || 'muted';
+  const state = stateId ? el(stateId) : null;
+  if (state) {
+    state.textContent = text ?? '';
+    state.dataset.tone = tone === 'bad' ? 'bad' : tone === 'warn' ? 'warn' : '';
+  }
+}
+
+/**
+ * A row of sub-tabs (D621): `tabs` maps each name to its button and its pane;
+ * the one chosen is kept in this browser under `key`.
+ */
+function foldTabs(key, tabs, fallback) {
+  const show = (name) => {
+    const chosen = tabs[name] ? name : fallback;
+    for (const [n, [button, pane]] of Object.entries(tabs)) {
+      el(button)?.classList.toggle('active', n === chosen);
+      el(button)?.setAttribute('aria-selected', String(n === chosen));
+      if (el(pane)) el(pane).hidden = n !== chosen;
+    }
+    try { localStorage.setItem(key, chosen); } catch { /* not kept */ }
+  };
+  for (const [name, [button]] of Object.entries(tabs)) el(button)?.addEventListener('click', () => show(name));
+  let kept = null;
+  try { kept = localStorage.getItem(key); } catch { kept = null; }
+  show(kept ?? fallback);
+  return show;
+}
+
 /* ---------- Manage → Net Proxy (D588) ---------- */
 
 /** What `/net-proxy` last said. */
 let netView = null;
+/** Edits not yet saved (D621): a redraw, a header tick's among them, leaves them alone. */
+let netOutDirty = false;
+let netInDirty = false;
 
 const netLines = (text) => String(text ?? '').split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
 
@@ -22020,17 +22095,22 @@ function netInWarnings() {
   el('netInWarn').hidden = !say;
 }
 
+/** The kinds as a header says them. */
+const NET_KIND_WORDS = { http: 'HTTP', https: 'HTTPS', socks5: 'SOCKS5', socks5h: 'SOCKS5h' };
+
 function renderNet(view) {
   netView = view;
   const out = view.out ?? {};
   const inn = view.in ?? {};
   el('netOutOn').checked = out.on === true;
-  el('netOutKind').value = out.kind ?? 'socks5h';
-  el('netOutHost').value = out.host ?? '';
-  el('netOutPort').value = String(out.port ?? 8788);
-  el('netOutShell').checked = out.shell === true;
+  if (!netOutDirty) {
+    el('netOutKind').value = out.kind ?? 'socks5h';
+    el('netOutHost').value = out.host ?? '';
+    el('netOutPort').value = String(out.port ?? 8788);
+    el('netOutShell').checked = out.shell === true;
+    el('netOutNoProxy').value = (out.noProxy ?? []).join(', ');
+  }
   el('netOutShellNote').textContent = view.shellNote ?? '';
-  el('netOutNoProxy').value = (out.noProxy ?? []).join(', ');
   const system = Object.entries(view.system ?? {});
   el('netOutSystem').hidden = !system.length;
   el('netOutSystem').textContent = system.length
@@ -22038,25 +22118,28 @@ function renderNet(view) {
     : '';
 
   el('netInOn').checked = inn.on === true;
-  const listen = el('netInListen');
-  const choices = [['0.0.0.0', 'every address'], ...(view.addresses ?? []).map((ip) => [ip, ip])];
-  if (inn.listen && !choices.some(([v]) => v === inn.listen)) choices.push([inn.listen, inn.listen]);
-  listen.replaceChildren(...choices.map(([value, label]) => {
-    const o = document.createElement('option');
-    o.value = value;
-    o.textContent = label;
-    return o;
-  }));
-  listen.value = inn.listen ?? '0.0.0.0';
-  el('netInPort').value = String(inn.port ?? 8788);
-  el('netInWhite').value = (inn.whitelist ?? []).join('\n');
-  el('netInBlack').value = (inn.blacklist ?? []).join('\n');
-  el('netInAnyPort').checked = inn.anyPort !== false;
+  if (!netInDirty) {
+    const listen = el('netInListen');
+    const choices = [['0.0.0.0', 'every address'], ...(view.addresses ?? []).map((ip) => [ip, ip])];
+    if (inn.listen && !choices.some(([v]) => v === inn.listen)) choices.push([inn.listen, inn.listen]);
+    listen.replaceChildren(...choices.map(([value, label]) => {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      return o;
+    }));
+    listen.value = inn.listen ?? '0.0.0.0';
+    el('netInPort').value = String(inn.port ?? 8788);
+    el('netInWhite').value = (inn.whitelist ?? []).join('\n');
+    el('netInBlack').value = (inn.blacklist ?? []).join('\n');
+    el('netInAnyPort').checked = inn.anyPort !== false;
+  }
   netInWarnings();
 
   // Where Incoming is: listening, or why not.
   const status = view.incoming ?? {};
   netSay('netInResult', status.error ? status.error : status.listening ? `Listening on ${status.listening.host}:${status.listening.port}` : inn.on ? 'Not listening' : '', status.error ? 'bad' : '');
+  renderNetHeads(view);
   // The addresses to type on the other PC.
   const typing = el('netInTyping');
   typing.replaceChildren();
@@ -22072,11 +22155,29 @@ function renderNet(view) {
       }
     }
   }
+}
 
-  // From another machine: shown, not changed (D210).
-  const local = view.local !== false;
-  el('manageNetRemote').hidden = local;
-  for (const node of el('manageNetPanel').querySelectorAll('input, select, textarea, button')) node.disabled = !local;
+/** Each Net Proxy card's header, from what was saved (D621). */
+function renderNetHeads(view) {
+  const out = view.out ?? {};
+  const inn = view.in ?? {};
+  const where = out.host ? `${NET_KIND_WORDS[out.kind] ?? out.kind ?? ''} ${out.host}:${out.port ?? ''}`.trim() : 'no address';
+  foldState('netOutDot', 'netOutState', out.on ? 'ok' : 'muted', out.on ? `On \u00b7 ${where}` : `Off${out.host ? ` \u00b7 ${where}` : ''}`);
+  const skip = (out.noProxy ?? []).length;
+  foldState(null, 'netNoProxyState', '', skip ? `${skip} entr${skip === 1 ? 'y' : 'ies'}` : 'None');
+  const system = Object.keys(view.system ?? {});
+  foldState(null, 'netCoversState', '', system.length ? `this PC also sets ${system.join(', ')}` : '');
+
+  const status = view.incoming ?? {};
+  if (status.error) foldState('netInDot', 'netInState', 'bad', status.error);
+  else if (status.listening) foldState('netInDot', 'netInState', 'ok', `Listening on ${status.listening.host}:${status.listening.port}`);
+  else foldState('netInDot', 'netInState', inn.on ? 'warn' : 'muted', inn.on ? 'Not listening' : 'Off');
+  const white = inn.whitelist ?? [];
+  const black = inn.blacklist ?? [];
+  const open = !white.length || white.includes('*');
+  foldState('netWhoDot', 'netWhoState', open ? 'warn' : 'muted', `${!white.length ? 'nobody' : white.includes('*') ? 'every address' : `whitelist ${white.length}`}${black.length ? ` \u00b7 blacklist ${black.length}` : ''}`);
+  const addresses = (view.addresses ?? []).length;
+  foldState(null, 'netTypingState', '', inn.on ? `${addresses} address${addresses === 1 ? '' : 'es'}` : 'Incoming is off');
 }
 
 function renderNetRecent(recent, incoming) {
@@ -22099,7 +22200,8 @@ function renderNetRecent(recent, incoming) {
   list.replaceChildren(...rows);
   if (!rows.length) list.textContent = 'Nothing yet.';
   const open = incoming?.open ?? 0;
-  el('netInOpen').textContent = open ? `\u00b7 ${open} now open` : '';
+  const seen = (recent ?? []).length;
+  el('netInOpen').textContent = `${seen ? seen.toLocaleString() : 'Nothing yet'}${open ? ` \u00b7 ${open} now open` : ''}`;
 }
 
 async function loadNetRecent() {
@@ -22113,9 +22215,14 @@ async function loadNetFirewall() {
   if (!box) return;
   const res = await send(MSG.NET_PROXY_FIREWALL);
   box.replaceChildren();
-  if (!res.ok) return;
-  const local = netView?.local !== false;
-  for (const line of res.data.lines ?? []) {
+  if (!res.ok) {
+    foldState('netFirewallDot', 'netFirewallState', 'muted', 'Could not read it');
+    return;
+  }
+  const lines = res.data.lines ?? [];
+  const worst = lines.map((l) => NET_FIREWALL_STATES[l.state] ?? ['muted', l.state]).sort((a, b) => FOLD_TONE_RANK[b[0]] - FOLD_TONE_RANK[a[0]])[0];
+  foldState('netFirewallDot', 'netFirewallState', worst?.[0] ?? 'muted', worst?.[1] ?? '');
+  for (const line of lines) {
     const row = document.createElement('div');
     row.dataset.state = line.state ?? '';
     const text = document.createElement('span');
@@ -22127,7 +22234,7 @@ async function loadNetFirewall() {
       row.append(document.createElement('br'), code);
     }
     const label = { add: 'Add rule', update: 'Update rule', remove: 'Remove rule', allow: 'Allow node' }[line.action];
-    if (label && local) {
+    if (label) {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'linky';
@@ -22145,7 +22252,26 @@ async function loadNetFirewall() {
   }
 }
 
+/** A firewall line's state, as its card's header says it (D621): tone and words. */
+const NET_FIREWALL_STATES = {
+  ours: ['ok', 'Rule in place'],
+  off: ['ok', 'Firewall off'],
+  allowed: ['ok', 'node is allowed'],
+  node_allowed: ['ok', 'node is allowed on every port'],
+  linux: ['muted', 'Set it in yours'],
+  stale: ['warn', 'Rule out of date'],
+  none: ['warn', 'No rule'],
+  ask: ['warn', 'macOS will ask'],
+  unknown: ['warn', 'Could not read it'],
+  public: ['bad', 'Network is Public'],
+  blocked: ['bad', 'Blocked'],
+  block_all: ['bad', 'Blocks all incoming'],
+};
+const FOLD_TONE_RANK = { muted: 0, ok: 1, warn: 2, bad: 3 };
+
 async function loadManageNet() {
+  netOutDirty = false;
+  netInDirty = false;
   const res = await send(MSG.NET_PROXY);
   if (!res.ok) {
     netSay('netOutResult', `Could not read the net proxy: ${explainReply(res)}`, 'bad');
@@ -22165,6 +22291,7 @@ async function saveNetOut() {
     if (netView) el('netOutOn').checked = netView.out?.on === true;
     return;
   }
+  netOutDirty = false;
   renderNet(res.data);
   netSay('netOutResult', res.data.out?.on ? 'Saved: AIDA\u2019s requests go through it now.' : 'Saved: off, AIDA\u2019s requests go direct.', 'ok');
 }
@@ -22178,10 +22305,39 @@ async function saveNetIn() {
     if (netView) el('netInOn').checked = netView.in?.on === true;
     return;
   }
+  netInDirty = false;
   renderNet(res.data);
   if (res.data.firewall && res.data.firewall.ok === false) netSay('netInResult', res.data.firewall.detail ?? 'The firewall was not changed.', 'bad');
   loadNetRecent();
   loadNetFirewall();
+}
+
+/**
+ * A header's On tick (D621): saved at once, on what was saved before, so an
+ * edit not yet saved in the card stays as it is, unsaved.
+ */
+async function saveNetOn(side) {
+  const box = el(side === 'out' ? 'netOutOn' : 'netInOn');
+  const said = side === 'out' ? 'netOutResult' : 'netInResult';
+  const was = netView?.[side] ?? {};
+  const body = side === 'out'
+    ? { on: box.checked, kind: was.kind ?? 'socks5h', host: was.host ?? '', port: was.port ?? 8788, shell: was.shell === true, noProxy: was.noProxy ?? [] }
+    : { on: box.checked, listen: was.listen ?? '0.0.0.0', port: was.port ?? 8788, whitelist: was.whitelist ?? [], blacklist: was.blacklist ?? [], anyPort: was.anyPort !== false };
+  box.disabled = true;
+  const res = await send(side === 'out' ? MSG.NET_PROXY_OUT : MSG.NET_PROXY_IN, body);
+  box.disabled = false;
+  if (!res.ok) {
+    box.checked = was.on === true;
+    netSay(said, explainReply(res), 'bad');
+    return;
+  }
+  renderNet(res.data);
+  if (side === 'out') netSay(said, res.data.out?.on ? 'On: AIDA\u2019s requests go through it now.' : 'Off: AIDA\u2019s requests go direct.', 'ok');
+  else {
+    if (res.data.firewall && res.data.firewall.ok === false) netSay(said, res.data.firewall.detail ?? 'The firewall was not changed.', 'bad');
+    loadNetRecent();
+    loadNetFirewall();
+  }
 }
 
 /* ---------- Manage → MCP → As MCP Server (D613) ---------- */
@@ -22259,31 +22415,38 @@ async function mcpDo(message, body, resultId) {
   return res.data;
 }
 
-function renderMcpTunnel(box, kind, t, { title, note, local }) {
+/** A tunnel's state as its card's header says it (D621): the dot's tone. */
+const MCP_STATE_TONES = { off: 'muted', starting: 'warn', on: 'ok', error: 'bad' };
+
+/** The host of a tunnel's URL, for its header: the secret path stays in the card. */
+function mcpHost(url) {
+  try { return new URL(url).host; } catch { return ''; }
+}
+
+/**
+ * A tunnel's card (D621): its state and Start or Stop (and New secret) in the
+ * header, so it starts without opening; what to copy, any error and
+ * cloudflared's output in the body.
+ */
+function renderMcpTunnel(box, kind, t, { note, actions, dot, state }) {
   box.replaceChildren();
-  const head = document.createElement('div');
-  head.className = 'mcp-tunnel-head';
-  const name = document.createElement('strong');
-  name.textContent = title;
-  const state = document.createElement('span');
-  state.className = 'mcp-state';
-  state.dataset.state = t.state;
-  state.textContent = MCP_STATE_WORDS[t.state] ?? t.state;
-  head.append(name, state);
-  if (local) {
+  const host = t.url ? mcpHost(t.url) : '';
+  foldState(dot, state, MCP_STATE_TONES[t.state] ?? 'muted', `${MCP_STATE_WORDS[t.state] ?? t.state}${host ? ` \u00b7 ${host}` : ''}`);
+  const head = el(actions);
+  if (head) {
     const running = t.state === 'on' || t.state === 'starting';
-    head.append(mcpButton(running ? 'Stop' : 'Start', async () => {
+    const buttons = [mcpButton(running ? 'Stop' : 'Start', async () => {
       netSay('mcpTunnelResult', '');
       await mcpDo(running ? MSG.MCP_SERVER_STOP : MSG.MCP_SERVER_START, { kind }, 'mcpTunnelResult');
-    }));
+    })];
     if (kind === 'named') {
-      head.append(mcpButton('New secret', async () => {
+      buttons.push(mcpButton('New secret', async () => {
         const done = await mcpDo(MSG.MCP_SERVER_SECRET, {}, 'mcpTunnelResult');
         if (done) netSay('mcpTunnelResult', 'New secret: the old URL no longer works. Give clients the new one.', 'ok');
       }, 'Every client using the current URL is cut off'));
     }
+    head.replaceChildren(...buttons);
   }
-  box.append(head);
   if (note) {
     const caption = document.createElement('span');
     caption.className = 'models-caption';
@@ -22308,14 +22471,21 @@ function renderMcpTunnel(box, kind, t, { title, note, local }) {
     pre.className = 'mcp-log';
     pre.textContent = t.lines.join('\n');
     more.append(summary, pre);
-    more.open = t.state === 'error';
+    if (t.state === 'error') more.setAttribute('open', '');
     box.append(more);
   }
 }
 
+/** How many waited at the last draw: a new one opens the card (D621). */
+let mcpWaitingSeen = 0;
+
 function renderMcpWaiting(waiting) {
   const list = el('mcpWaiting');
-  el('mcpWaitingBlock').hidden = !waiting.length;
+  const block = el('mcpWaitingBlock');
+  block.hidden = !waiting.length;
+  if (waiting.length > mcpWaitingSeen) block.setAttribute('open', '');
+  mcpWaitingSeen = waiting.length;
+  foldState(null, 'mcpWaitingState', 'warn', waiting.length ? `${waiting.length} command${waiting.length === 1 ? '' : 's'}` : '');
   list.replaceChildren(...waiting.map((w) => {
     const row = document.createElement('div');
     row.className = 'mcp-wait-row';
@@ -22339,10 +22509,10 @@ function renderMcpWaiting(waiting) {
 
 function renderMcp(view) {
   mcpView = view;
-  const local = view.isLocal !== false;
   const t = view.tunnel ?? {};
 
   el('mcpLocalOn').checked = view.local?.enabled === true;
+  foldState('mcpLocalDot', 'mcpLocalState', view.local?.enabled ? 'ok' : 'muted', view.local?.enabled ? 'On' : 'Off');
   el('mcpLocalLines').replaceChildren(
     mcpCopyLine('stdio', view.local?.stdio ?? ''),
     mcpCopyLine('Claude Code', view.local?.claudeCode ?? ''),
@@ -22377,20 +22547,29 @@ function renderMcp(view) {
   if (t.effectiveShell === 'approve') note += ' Ask me needs AIDA\u2019s Chrome extension running: without it, a command is refused.';
   el('mcpShellNote').textContent = note;
   if (t.listener?.error) netSay('mcpTunnelResult', t.listener.error, 'bad');
+  const shellWord = MCP_SHELL_WORDS[t.effectiveShell ?? t.shell] ?? t.shell ?? 'off';
+  if (t.listener?.error) foldState('mcpSettingsDot', 'mcpSettingsState', 'bad', t.listener.error);
+  else if (!t.cloudflared?.path) foldState('mcpSettingsDot', 'mcpSettingsState', 'bad', 'cloudflared is not installed');
+  else foldState('mcpSettingsDot', 'mcpSettingsState', t.effectiveShell === 'auto' ? 'warn' : 'ok', `cloudflared found \u00b7 port ${t.port ?? 8789} \u00b7 shell ${shellWord}`);
 
   renderMcpTunnel(el('mcpQuick'), 'quick', t.quick ?? { state: 'off' }, {
-    title: 'Quick tunnel',
     note: 'A new trycloudflare.com address and a new secret every time it starts. For testing: no uptime promise.',
-    local,
+    actions: 'mcpQuickActions',
+    dot: 'mcpQuickDot',
+    state: 'mcpQuickState',
   });
   const named = t.named;
   el('mcpNamed').hidden = !named;
   if (named) {
     renderMcpTunnel(el('mcpNamed'), 'named', named, {
-      title: `Named tunnel \u00b7 ${named.hostname}`,
-      note: 'The same address every time; the secret stays until New secret.',
-      local,
+      note: `${named.hostname}: the same address every time; the secret stays until New secret.`,
+      actions: 'mcpNamedActions',
+      dot: 'mcpNamedDot',
+      state: 'mcpNamedState',
     });
+  } else {
+    el('mcpNamedActions')?.replaceChildren();
+    foldState('mcpNamedDot', 'mcpNamedState', 'muted', 'Not set up');
   }
   el('mcpNamedService').textContent = `http://127.0.0.1:${t.port ?? 8789}`;
   if (!mcpNamedDirty) {
@@ -22402,12 +22581,6 @@ function renderMcp(view) {
 
   renderMcpWaiting(view.waiting ?? []);
   mcpBadge((view.waiting ?? []).length);
-
-  // From another machine: shown, not changed (D210). Allow and Deny stay.
-  el('manageMcpRemote').hidden = local;
-  for (const node of document.querySelectorAll('#mcpLocal input, #mcpLocal button, #mcpTunnel input, #mcpTunnel select, #mcpTunnel button')) {
-    if (!node.classList.contains('mcp-copy')) node.disabled = !local;
-  }
 }
 
 async function loadManageMcp() {
@@ -22472,14 +22645,28 @@ el('mcpPort')?.addEventListener('input', () => {
     netSay('mcpTunnelResult', `Also change the hostname's service in Cloudflare to http://127.0.0.1:${port}, or the named tunnel stops reaching AIDA.`, 'bad');
   }
 });
+setupFoldCards(el('manageMcpPanel'));
+foldTabs('aida.tab.mcp', { server: ['mcpTabServer', 'mcpServerPane'], client: ['mcpTabClient', 'mcpClientPane'] }, 'server');
 // Commands may already be waiting when the panel opens.
 refreshMcp();
 
 el('manageTabNet')?.addEventListener('click', () => setManageSection('net'));
 el('netOutSave')?.addEventListener('click', () => saveNetOut());
-el('netOutOn')?.addEventListener('change', () => saveNetOut());
+el('netOutOn')?.addEventListener('change', () => saveNetOn('out'));
+el('netNoProxySave')?.addEventListener('click', () => saveNetOut());
 el('netInSave')?.addEventListener('click', () => saveNetIn());
-el('netInOn')?.addEventListener('change', () => saveNetIn());
+el('netInOn')?.addEventListener('change', () => saveNetOn('in'));
+el('netWhoSave')?.addEventListener('click', () => saveNetIn());
+for (const id of ['netOutKind', 'netOutHost', 'netOutPort', 'netOutShell', 'netOutNoProxy']) {
+  el(id)?.addEventListener('input', () => { netOutDirty = true; });
+  el(id)?.addEventListener('change', () => { netOutDirty = true; });
+}
+for (const id of ['netInListen', 'netInPort', 'netInWhite', 'netInBlack', 'netInAnyPort']) {
+  el(id)?.addEventListener('input', () => { netInDirty = true; });
+  el(id)?.addEventListener('change', () => { netInDirty = true; });
+}
+setupFoldCards(el('manageNetPanel'));
+foldTabs('aida.tab.net', { out: ['netTabOut', 'netOutPane'], in: ['netTabIn', 'netInPane'] }, 'out');
 el('netInWhite')?.addEventListener('input', () => netInWarnings());
 el('netOutCheck')?.addEventListener('click', async () => {
   const form = netOutForm();

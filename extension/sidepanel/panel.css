@@ -5133,3 +5133,24 @@ html[data-web] header.bar { position: relative; }
 /* A dropped connection, continuing on its own (D526). */
 .turn-auto-continue { align-items: center; gap: 8px; }
 .turn-auto-label { color: var(--muted, #888); font-size: 12px; }
+
+/*
+ * Manage → Net Proxy and MCP as Models has it (D621): a row of sub-tabs, and
+ * every block a card that folds (`.sub-card`), its state in its header.
+ */
+.fold-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+.fold-card > summary { flex-wrap: wrap; row-gap: 4px; }
+.fold-card > summary > .sub-state { margin-left: auto; }
+.fold-card .sub-dot[data-tone='warn'] { background: var(--warn); }
+.fold-card .sub-dot[data-tone='bad'] { background: var(--bad); }
+.fold-card .sub-state[data-tone='warn'] { color: var(--warn); }
+.fold-card .sub-state[data-tone='bad'] { color: var(--bad); }
+/* A tunnel's Start or Stop, in its header: reachable without opening the card. */
+.fold-actions { display: inline-flex; gap: 6px; flex: none; }
+.fold-card .sub-body > textarea { font: 11.5px var(--mono); resize: vertical; }
+.fold-card .mcp-tunnel { border-top: 0; padding-top: 0; margin-top: 0; }
+.fold-card .mcp-named-setup { display: flex; flex-direction: column; gap: 4px; }
+.fold-card.mcp-waiting-block { border-color: var(--warn); }
+.models-tab.is-placeholder { opacity: 0.6; }
+/* A long title wraps in its own room, beside its caret, not under it. */
+.fold-card > summary > .sub-title { flex: 1 1 0; min-width: 0; }

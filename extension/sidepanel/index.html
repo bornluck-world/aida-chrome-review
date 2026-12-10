@@ -1615,117 +1615,241 @@
         agy, and with the box ticked shell commands that read HTTP_PROXY)
         through a proxy; Incoming makes this PC an HTTP and SOCKS5 proxy for
         other PCs, with a whitelist and a blacklist. No login on either side.
-        Changed only on the PC AIDA runs on.
+        Laid out as Models is (D621): a sub-tab each, and every block a card
+        that folds, its state in its header. Changed from any signed-in panel.
       -->
       <section class="chat-section" id="manageNetPanel" hidden>
-        <p class="task-error" id="manageNetRemote" hidden>Change this on the PC AIDA runs on.</p>
-        <div class="net-block" id="netOut">
-          <div class="models-head">
-            <strong>Outgoing <span class="net-sub">AIDA's own requests through a proxy</span></strong>
-            <label class="net-switch"><input type="checkbox" id="netOutOn" /> On</label>
-          </div>
-          <div class="net-grid">
-            <span class="net-label">Kind</span>
-            <select id="netOutKind" aria-label="Kind of proxy">
-              <option value="http">HTTP</option>
-              <option value="https">HTTPS</option>
-              <option value="socks5">SOCKS5</option>
-              <option value="socks5h">SOCKS5 (names resolved by the proxy)</option>
-            </select>
-            <span class="net-label">Address</span>
-            <span class="net-hostport"><input type="text" id="netOutHost" placeholder="192.168.0.230" aria-label="Proxy address" spellcheck="false" autocomplete="off" /> : <input type="number" id="netOutPort" min="1" max="65535" aria-label="Proxy port" /></span>
-          </div>
-          <label class="net-check"><input type="checkbox" id="netOutShell" /> Also for commands it runs (shell)</label>
-          <span class="models-caption" id="netOutShellNote"></span>
-          <span class="net-label">No proxy for</span>
-          <textarea id="netOutNoProxy" rows="3" spellcheck="false" aria-label="No proxy for"></textarea>
-          <div class="net-actions">
-            <button type="button" class="icon-button" id="netOutSave">Save</button>
-            <button type="button" class="icon-button" id="netOutCheck" title="Asks https://www.google.com/generate_204 through the proxy, once">Check</button>
-            <span class="net-result" id="netOutResult"></span>
-          </div>
-          <span class="models-caption">Applies to: models, sign-ins and their refreshes, model lists, pictures and speech, downloads, skill installs, and agy (HTTP and SOCKS5). Not Chrome, the extension or the Electron apps.</span>
-          <span class="models-caption" id="netOutSystem" hidden></span>
+        <nav class="models-tabs" aria-label="Net Proxy direction">
+          <button class="models-tab active" id="netTabOut" type="button" aria-selected="true">Outgoing</button>
+          <button class="models-tab" id="netTabIn" type="button" aria-selected="false">Incoming</button>
+        </nav>
+        <div class="fold-list" id="netOutPane">
+          <details class="sub-card fold-card" id="netOut" data-fold="net-out-proxy" open>
+            <summary>
+              <label class="sub-enabled" title="Send AIDA's own requests through this proxy"><input type="checkbox" id="netOutOn" aria-label="Outgoing proxy on" /></label>
+              <span class="sub-title">Proxy <span class="net-sub">AIDA's own requests</span></span>
+              <span class="sub-dot" id="netOutDot"></span>
+              <span class="sub-state" id="netOutState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="net-grid">
+                <span class="net-label">Kind</span>
+                <select id="netOutKind" aria-label="Kind of proxy">
+                  <option value="http">HTTP</option>
+                  <option value="https">HTTPS</option>
+                  <option value="socks5">SOCKS5</option>
+                  <option value="socks5h">SOCKS5 (names resolved by the proxy)</option>
+                </select>
+                <span class="net-label">Address</span>
+                <span class="net-hostport"><input type="text" id="netOutHost" placeholder="192.168.0.230" aria-label="Proxy address" spellcheck="false" autocomplete="off" /> : <input type="number" id="netOutPort" min="1" max="65535" aria-label="Proxy port" /></span>
+              </div>
+              <label class="net-check"><input type="checkbox" id="netOutShell" /> Also for commands it runs (shell)</label>
+              <span class="models-caption" id="netOutShellNote"></span>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="netOutSave">Save</button>
+                <button type="button" class="icon-button" id="netOutCheck" title="Asks https://www.google.com/generate_204 through the proxy, once">Check</button>
+                <span class="net-result" id="netOutResult"></span>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-out-noproxy">
+            <summary>
+              <span class="sub-title">No proxy for</span>
+              <span class="sub-state" id="netNoProxyState"></span>
+            </summary>
+            <div class="sub-body">
+              <textarea id="netOutNoProxy" rows="3" spellcheck="false" aria-label="No proxy for"></textarea>
+              <span class="models-caption">Hosts and addresses AIDA reaches directly, comma or one a line. Saved with the proxy.</span>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="netNoProxySave">Save</button>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-out-covers">
+            <summary>
+              <span class="sub-title">What it covers</span>
+              <span class="sub-state" id="netCoversState"></span>
+            </summary>
+            <div class="sub-body">
+              <span class="models-caption">Applies to: models, sign-ins and their refreshes, model lists, pictures and speech, downloads, skill installs, and agy (HTTP and SOCKS5). Not Chrome, the extension or the Electron apps.</span>
+              <span class="models-caption" id="netOutSystem" hidden></span>
+            </div>
+          </details>
         </div>
-        <div class="net-block" id="netIn">
-          <div class="models-head">
-            <strong>Incoming <span class="net-sub">this PC as a proxy for other PCs</span></strong>
-            <label class="net-switch"><input type="checkbox" id="netInOn" /> On</label>
-          </div>
-          <div class="net-grid">
-            <span class="net-label">Listen on</span>
-            <span class="net-hostport"><select id="netInListen" aria-label="Listen on"></select> : <input type="number" id="netInPort" min="1" max="65535" aria-label="Incoming port" /> <span class="net-sub">HTTP and SOCKS5</span></span>
-          </div>
-          <span class="net-label">Whitelist <span class="net-sub">who may connect; anyone else is blocked</span></span>
-          <textarea id="netInWhite" rows="2" spellcheck="false" aria-label="Whitelist"></textarea>
-          <span class="models-caption">network = every private address (LAN, Wi-Fi, Tailscale) · * = every address · 192.168.0.5 · 192.168.0.0/24 · 192.168.0.100-192.168.0.150, one a line</span>
-          <span class="net-label">Blacklist <span class="net-sub">blocked even when the whitelist lets them in</span></span>
-          <textarea id="netInBlack" rows="2" spellcheck="false" aria-label="Blacklist"></textarea>
-          <label class="net-check"><input type="checkbox" id="netInAnyPort" /> Allow any port (unticked: 80 and 443 only)</label>
-          <p class="task-error" id="netInWarn" hidden></p>
-          <div class="net-actions">
-            <button type="button" class="icon-button" id="netInSave">Save</button>
-            <span class="net-result" id="netInResult"></span>
-          </div>
-          <div class="net-firewall" id="netFirewall"></div>
-          <div class="net-typing" id="netInTyping"></div>
-          <div class="net-recent-head"><strong>Recent</strong> <span class="net-sub" id="netInOpen"></span></div>
-          <div class="net-recent" id="netInRecent"></div>
+        <div class="fold-list" id="netInPane" hidden>
+          <details class="sub-card fold-card" id="netIn" data-fold="net-in-listener" open>
+            <summary>
+              <label class="sub-enabled" title="Let other PCs use this PC as a proxy"><input type="checkbox" id="netInOn" aria-label="Incoming proxy on" /></label>
+              <span class="sub-title">Listener <span class="net-sub">this PC as a proxy</span></span>
+              <span class="sub-dot" id="netInDot"></span>
+              <span class="sub-state" id="netInState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="net-grid">
+                <span class="net-label">Listen on</span>
+                <span class="net-hostport"><select id="netInListen" aria-label="Listen on"></select> : <input type="number" id="netInPort" min="1" max="65535" aria-label="Incoming port" /> <span class="net-sub">HTTP and SOCKS5</span></span>
+              </div>
+              <label class="net-check"><input type="checkbox" id="netInAnyPort" /> Allow any port (unticked: 80 and 443 only)</label>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="netInSave">Save</button>
+                <span class="net-result" id="netInResult"></span>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-in-who">
+            <summary>
+              <span class="sub-title">Who may connect</span>
+              <span class="sub-dot" id="netWhoDot"></span>
+              <span class="sub-state" id="netWhoState"></span>
+            </summary>
+            <div class="sub-body">
+              <span class="net-label">Whitelist <span class="net-sub">who may connect; anyone else is blocked</span></span>
+              <textarea id="netInWhite" rows="2" spellcheck="false" aria-label="Whitelist"></textarea>
+              <span class="models-caption">network = every private address (LAN, Wi-Fi, Tailscale) · * = every address · 192.168.0.5 · 192.168.0.0/24 · 192.168.0.100-192.168.0.150, one a line</span>
+              <span class="net-label">Blacklist <span class="net-sub">blocked even when the whitelist lets them in</span></span>
+              <textarea id="netInBlack" rows="2" spellcheck="false" aria-label="Blacklist"></textarea>
+              <p class="task-error" id="netInWarn" hidden></p>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="netWhoSave">Save</button>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-in-firewall">
+            <summary>
+              <span class="sub-title">Firewall</span>
+              <span class="sub-dot" id="netFirewallDot"></span>
+              <span class="sub-state" id="netFirewallState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="net-firewall" id="netFirewall"></div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-in-typing">
+            <summary>
+              <span class="sub-title">Set up the other PC</span>
+              <span class="sub-state" id="netTypingState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="net-typing" id="netInTyping"></div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="net-in-recent">
+            <summary>
+              <span class="sub-title">Recent</span>
+              <span class="sub-state" id="netInOpen"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="net-recent" id="netInRecent"></div>
+            </div>
+          </details>
         </div>
       </section>
 
-      <!-- Manage → MCP (D613): AIDA as an MCP server, on this PC and through Cloudflare. -->
+      <!--
+        Manage → MCP (D613): AIDA as an MCP server, on this PC and through
+        Cloudflare; As MCP Client is D614, not built. Cards that fold, as
+        Models' are (D621).
+      -->
       <section class="chat-section" id="manageMcpPanel" hidden>
-        <p class="task-error" id="manageMcpRemote" hidden>Change this on the PC AIDA runs on.</p>
-        <div class="net-block mcp-waiting-block" id="mcpWaitingBlock" hidden>
-          <div class="models-head"><strong>Waiting for your OK <span class="net-sub">commands an MCP client asked to run</span></strong></div>
-          <div class="mcp-waiting" id="mcpWaiting"></div>
-        </div>
-        <h3 class="mcp-heading">As MCP Server <span class="net-sub">other programs use AIDA's tools</span></h3>
-        <div class="net-block" id="mcpLocal">
-          <div class="models-head">
-            <strong>This PC <span class="net-sub">Claude Code, Codex or Claude Desktop on this PC</span></strong>
-            <label class="net-switch"><input type="checkbox" id="mcpLocalOn" /> On</label>
-          </div>
-          <div class="mcp-lines" id="mcpLocalLines"></div>
-          <span class="models-caption">The stdio line needs no login; the HTTP address asks for AIDA's token. What each client may use is set per client in config.json's mcp.peers.</span>
-        </div>
-        <div class="net-block" id="mcpTunnel">
-          <div class="models-head"><strong>Cloudflare tunnel <span class="net-sub">AIDA's tools from anywhere, through a URL with a secret in it</span></strong></div>
-          <div class="mcp-lines" id="mcpCloudflared"></div>
-          <div class="net-grid">
-            <span class="net-label">Port</span>
-            <span class="net-hostport">127.0.0.1 : <input type="number" id="mcpPort" min="1024" max="65535" aria-label="Tunnel listener port" /></span>
-            <span class="net-label">Browser</span>
-            <label class="net-check"><input type="checkbox" id="mcpBrowser" /> List tabs, read pages and open URLs in your signed-in Chrome</label>
-            <span class="net-label">Shell</span>
-            <select id="mcpShell" aria-label="Shell for tunnel clients">
-              <option value="off">Off</option>
-              <option value="approve">Ask me</option>
-              <option value="auto">Automatic</option>
-            </select>
-          </div>
-          <span class="models-caption" id="mcpShellNote"></span>
-          <div class="net-actions">
-            <button type="button" class="icon-button" id="mcpTunnelSave">Save</button>
-            <span class="net-result" id="mcpTunnelResult"></span>
-          </div>
-          <div class="mcp-tunnel" id="mcpQuick"></div>
-          <div class="mcp-tunnel" id="mcpNamed" hidden></div>
-          <details class="mcp-named-setup" id="mcpNamedSetup">
-            <summary>Named tunnel (optional): a fixed address on your own domain</summary>
-            <span class="models-caption">In Cloudflare: Zero Trust → Networks → Tunnels → create a tunnel; give it a public hostname whose service is <code id="mcpNamedService">http://127.0.0.1:8789</code>; copy its token here.</span>
-            <div class="net-grid">
-              <span class="net-label">Hostname</span>
-              <input type="text" id="mcpNamedHost" placeholder="mcp.yourdomain.com" aria-label="Public hostname" spellcheck="false" autocomplete="off" />
-              <span class="net-label">Token</span>
-              <input type="password" id="mcpNamedToken" aria-label="Tunnel token" spellcheck="false" autocomplete="off" />
+        <nav class="models-tabs" aria-label="MCP role">
+          <button class="models-tab active" id="mcpTabServer" type="button" aria-selected="true">As MCP Server</button>
+          <button class="models-tab is-placeholder" id="mcpTabClient" type="button" aria-selected="false" title="Not built yet (D614)">As MCP Client</button>
+        </nav>
+        <div class="fold-list" id="mcpServerPane">
+          <details class="sub-card fold-card mcp-waiting-block" id="mcpWaitingBlock" data-fold="mcp-waiting" open hidden>
+            <summary>
+              <span class="sub-title">Waiting for your OK <span class="net-sub">commands an MCP client asked to run</span></span>
+              <span class="sub-dot" data-tone="warn"></span>
+              <span class="sub-state" id="mcpWaitingState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-waiting" id="mcpWaiting"></div>
             </div>
-            <div class="net-actions">
-              <button type="button" class="icon-button" id="mcpNamedSave">Save</button>
-              <button type="button" class="icon-button" id="mcpNamedRemove" hidden>Remove</button>
-              <span class="net-result" id="mcpNamedResult"></span>
+          </details>
+          <details class="sub-card fold-card" id="mcpLocal" data-fold="mcp-local" open>
+            <summary>
+              <label class="sub-enabled" title="Let MCP clients on this PC use AIDA's tools"><input type="checkbox" id="mcpLocalOn" aria-label="MCP on this PC" /></label>
+              <span class="sub-title">This PC <span class="net-sub">Claude Code, Codex or Claude Desktop here</span></span>
+              <span class="sub-dot" id="mcpLocalDot"></span>
+              <span class="sub-state" id="mcpLocalState"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-lines" id="mcpLocalLines"></div>
+              <span class="models-caption">The stdio line needs no login; the HTTP address asks for AIDA's token. What each client may use is set per client in config.json's mcp.peers.</span>
             </div>
+          </details>
+          <details class="sub-card fold-card" id="mcpTunnel" data-fold="mcp-settings">
+            <summary>
+              <span class="sub-title">Tunnel settings <span class="net-sub">through Cloudflare</span></span>
+              <span class="sub-dot" id="mcpSettingsDot"></span>
+              <span class="sub-state" id="mcpSettingsState"></span>
+            </summary>
+            <div class="sub-body">
+              <span class="models-caption">AIDA's tools from anywhere, through a URL with a secret in it.</span>
+              <div class="mcp-lines" id="mcpCloudflared"></div>
+              <div class="net-grid">
+                <span class="net-label">Port</span>
+                <span class="net-hostport">127.0.0.1 : <input type="number" id="mcpPort" min="1024" max="65535" aria-label="Tunnel listener port" /></span>
+                <span class="net-label">Browser</span>
+                <label class="net-check"><input type="checkbox" id="mcpBrowser" /> List tabs, read pages and open URLs in your signed-in Chrome</label>
+                <span class="net-label">Shell</span>
+                <select id="mcpShell" aria-label="Shell for tunnel clients">
+                  <option value="off">Off</option>
+                  <option value="approve">Ask me</option>
+                  <option value="auto">Automatic</option>
+                </select>
+              </div>
+              <span class="models-caption" id="mcpShellNote"></span>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="mcpTunnelSave">Save</button>
+                <span class="net-result" id="mcpTunnelResult"></span>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="mcp-quick">
+            <summary>
+              <span class="sub-title">Quick tunnel</span>
+              <span class="sub-dot" id="mcpQuickDot"></span>
+              <span class="sub-state" id="mcpQuickState"></span>
+              <span class="fold-actions" id="mcpQuickActions"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-tunnel" id="mcpQuick"></div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="mcp-named">
+            <summary>
+              <span class="sub-title">Named tunnel</span>
+              <span class="sub-dot" id="mcpNamedDot"></span>
+              <span class="sub-state" id="mcpNamedState"></span>
+              <span class="fold-actions" id="mcpNamedActions"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-tunnel" id="mcpNamed" hidden></div>
+              <div class="mcp-named-setup" id="mcpNamedSetup">
+                <span class="models-caption">A fixed address on your own domain. In Cloudflare: Zero Trust → Networks → Tunnels → create a tunnel; give it a public hostname whose service is <code id="mcpNamedService">http://127.0.0.1:8789</code>; copy its token here.</span>
+                <div class="net-grid">
+                  <span class="net-label">Hostname</span>
+                  <input type="text" id="mcpNamedHost" placeholder="mcp.yourdomain.com" aria-label="Public hostname" spellcheck="false" autocomplete="off" />
+                  <span class="net-label">Token</span>
+                  <input type="password" id="mcpNamedToken" aria-label="Tunnel token" spellcheck="false" autocomplete="off" />
+                </div>
+                <div class="net-actions">
+                  <button type="button" class="icon-button" id="mcpNamedSave">Save</button>
+                  <button type="button" class="icon-button" id="mcpNamedRemove" hidden>Remove</button>
+                  <span class="net-result" id="mcpNamedResult"></span>
+                </div>
+              </div>
+            </div>
+          </details>
+        </div>
+        <div class="fold-list" id="mcpClientPane" hidden>
+          <details class="sub-card fold-card is-placeholder" open>
+            <summary>
+              <span class="sub-title">Other MCP servers</span>
+              <span class="sub-state" data-tone="muted">Not built yet (D614)</span>
+            </summary>
+            <div class="sub-body models-note">AIDA using another MCP server's tools: a server list, each server's tools on or off, and an approval for each call. Planned as D614, not built yet.</div>
           </details>
         </div>
       </section>

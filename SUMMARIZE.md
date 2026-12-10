@@ -615,6 +615,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D618](#d618) | Chat → Skills/Capabilities, Skills first, with a Refresh; `manage_skills`, an AIDA tool on by default, lists, reads, makes, changes and removes skills, a made one saved in `skills/<id>/` off until ticked; it never ticks, so no cache moves by itself; the shipped skills renamed `aida-machine-facts` and `aida-machine-facts-unix`, old ticks kept | 2026-12-10 |
 | [D619](#d619) | Scheduler: **Compact after** on a prompt task, a tick just before Then: once the run is over the conversation is compacted however full, after its agents' answers, and its next task fires only after the compaction; also `compactAfter` in `schedule_task` / `update_task` | 2026-12-10 |
 | [D620](#d620) | A compaction's own tokens and cost count: its summary calls' usage, as the providers reported it, summed over every part (a failed one too), priced through a key with the writing model, kept on the record (or `compactSpend` when none was saved), and added to the chat's and Manage's totals; a cut-off call counts nothing | 2026-12-10 |
+| [D621](#d621) | Manage → Net Proxy and MCP laid out as Models: sub-tabs (Outgoing/Incoming; As MCP Server/As MCP Client, the last greyed, D614), every block a card that folds with its state in its header, folds and sub-tab kept in the browser, a header's On saved at once; changed from any signed-in panel, the web panel's too | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32729,3 +32730,40 @@ no estimate.
   `compact-progress`. 271 pass across the compaction, spend, cost and Manage
   tests, 625 across the other tests that read a turn's spend, 119 in
   `chat-ui`.
+
+## D621
+
+**Manage → Net Proxy and MCP laid out as Models.** 2026-12-10.
+
+Asked: Net Proxy and MCP restructured with Models → [Subs, …] as the
+reference, every card collapsible; then: no limit on the web panel, which
+may change both.
+
+- **Sub-tabs:** Net Proxy → Outgoing, Incoming; MCP → As MCP Server, As MCP
+  Client (greyed, a placeholder card: D614, not built). `foldTabs` shows the
+  chosen pane and keeps it in `localStorage` (`aida.tab.net`, `aida.tab.mcp`).
+- **Cards:** every block a `details.sub-card.fold-card[data-fold]`:
+  Outgoing — Proxy, No proxy for, What it covers; Incoming — Listener, Who
+  may connect, Firewall, Set up the other PC, Recent; MCP — Waiting for your
+  OK, This PC, Tunnel settings, Quick tunnel, Named tunnel. `setupFoldCards`
+  opens each as it was left (`aida.folds`; its markup's `open` the first
+  time), and a tick or button in a header (`.sub-enabled`, `.fold-actions`)
+  acts without folding it. Every id the code read is kept.
+- **Headers:** `foldState` sets a dot's tone (ok, warn, bad, muted) and the
+  words: `renderNetHeads` for Net Proxy (the saved settings, Incoming's
+  status, the whitelist's reach), the worst firewall line
+  (`NET_FIREWALL_STATES`), Recent's count; MCP's This PC, the tunnel
+  settings (cloudflared, port, shell), each tunnel's state and host (not its
+  secret), with Start or Stop and New secret in the header.
+- **On in a header saves at once** (`saveNetOn`): the saved settings with On
+  flipped, so an edit not yet saved stays (`netOutDirty`/`netInDirty`, as
+  MCP's forms had); refused, the tick goes back.
+- **Waiting** shows only while a command waits and opens itself for a new one.
+- **No limit on the web panel:** the remote guard no longer refuses
+  `/net-proxy` and `/mcp-server` changes to a network caller with a session;
+  both routes answer the whole view (tunnel URLs and cloudflared's output
+  too), and the panel greys nothing out. A caller with no session is still
+  refused (401).
+- Tests: `manage-folds.test.js` (6); the remote tests in `net-proxy` and
+  `mcp-server` now sign in as the web panel and change both; 924 pass across
+  the Manage, web, MCP, Net Proxy and markup tests.

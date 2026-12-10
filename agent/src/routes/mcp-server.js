@@ -1,14 +1,13 @@
 import { Router } from 'express';
 
 /**
- * Manage → MCP → "As MCP Server" (D613). Read from anywhere signed in, without
- * the tunnel addresses (each holds its secret) or cloudflared's output; changed
- * only from this PC — the remote guard refuses every other method to a network
- * caller, as it does for Net Proxy.
+ * Manage → MCP → "As MCP Server" (D613). Read and changed from any signed-in
+ * panel, the web panel's too, tunnel addresses and cloudflared's output
+ * included (D621): a web panel that starts a tunnel needs its URL.
  */
 export function mcpServerRoutes(ctx) {
   const router = Router();
-  const view = (req) => ctx.mcpServer.view({ local: req.aidaRemote !== true });
+  const view = (_req) => ctx.mcpServer.view();
   const answer = (req, res, done) => {
     if (done.error) return res.status(400).json({ error: 'invalid_request', detail: done.error });
     res.json({ ...(done.warning ? { warning: done.warning } : {}), ...view(req) });

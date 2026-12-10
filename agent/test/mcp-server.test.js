@@ -421,7 +421,7 @@ test('a tunnel client\'s command that needs an OK is listed until it is answered
 
 /* ---------- from another machine ---------- */
 
-test('from another machine nothing can be changed, and the view holds no URL or output', async (t) => {
+test('the view for another machine holds no URL or output; a signed-in web panel gets the whole view and changes it (D621)', async (t) => {
   const { agent, call } = await agentWithTunnels(t);
   await call('PUT', '/mcp-server/tunnel', { port: await freePort() });
   await call('POST', '/mcp-server/quick/start');
@@ -432,10 +432,28 @@ test('from another machine nothing can be changed, and the view holds no URL or 
   assert.deepEqual(remote.tunnel.quick.lines, []);
   assert.equal(remote.tunnel.cloudflared.path, 'installed');
 
-  const { agent: far } = await agentWithTunnels(t, { ctxOptions: { peerAddress: () => '192.168.0.50' } });
-  for (const [method, path] of [['PUT', '/mcp-server/local'], ['PUT', '/mcp-server/tunnel'], ['POST', '/mcp-server/quick/start'], ['POST', '/mcp-server/named/secret'], ['DELETE', '/mcp-server/named']]) {
-    const res = await far.fetch(path, { method, headers: { 'content-type': 'application/json' }, body: method === 'DELETE' ? undefined : '{}' });
-    assert.equal(res.status, 403, `${method} ${path}`);
-    assert.equal((await res.json()).error, 'local_only');
-  }
+  // From another machine (D621): a signed-in web panel reads all of it, the
+  // URL included, and changes it; without a sign-in, nothing.
+  const REMOTE = { 'x-test-peer': '192.168.0.50' };
+  const json = { 'content-type': 'application/json' };
+  const { agent: far, call: here } = await agentWithTunnels(t, { ctxOptions: { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress } });
+  const refused = await far.fetch('/mcp-server/local', { method: 'PUT', headers: { ...json, ...REMOTE }, body: '{}' });
+  assert.equal(refused.status, 401);
+  await refused.text();
+  await here('POST', '/web/password', { password: 'correct horse battery' });
+  const login = await far.fetch('/web/login', { method: 'POST', headers: { ...json, ...REMOTE }, body: JSON.stringify({ password: 'correct horse battery' }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const html = await (await far.fetch('/', { headers: { ...REMOTE, cookie } })).text();
+  const csrf = /<meta name="aida-csrf" content="([^"]+)"/.exec(html)[1];
+  const web = { ...json, ...REMOTE, cookie, 'x-aida-csrf': csrf };
+  const port = await freePort();
+  const saved = await far.fetch('/mcp-server/tunnel', { method: 'PUT', headers: web, body: JSON.stringify({ port }) });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  const started = await far.fetch('/mcp-server/quick/start', { method: 'POST', headers: web, body: '{}' });
+  assert.equal(started.status, 200);
+  await started.text();
+  await until(here, 'quick', 'on');
+  const read = await (await far.fetch('/mcp-server', { headers: web })).json();
+  assert.equal(read.tunnel.quick.state, 'on');
+  assert.match(read.tunnel.quick.url ?? '', /^https:\/\//, 'the URL, to copy from the web panel');
 });

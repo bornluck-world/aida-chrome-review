@@ -480,14 +480,28 @@ test('the firewall\'s lines: none, ours, an older whitelist, node blocked, node 
   assert.equal(linuxLines({ firewalld: true, port: 8788, whitelist: ['10.0.0.0/8'] })[0].commands.at(-1), 'sudo firewall-cmd --reload');
 });
 
-test('from another machine the tab is read-only: changes are refused, reads say so', async (t) => {
+test('from another machine a signed-in web panel changes it (D621); without a sign-in nothing is read or changed', async (t) => {
   const fw = fakeFirewall();
-  const { agent } = await agentWith(t, fw, { peerAddress: () => '192.168.0.50' });
+  const REMOTE = { 'x-test-peer': '192.168.0.50' };
+  const { agent } = await agentWith(t, fw, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
   const { setPassword } = await import('../src/web/password.js');
   setPassword(agent.ctx.config.home, 'correct horse battery');
-  const put = await agent.fetch('/net-proxy/out', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ on: true }) });
-  assert.equal(put.status, 403);
-  assert.equal((await put.json()).error, 'local_only');
+  const json = { 'content-type': 'application/json' };
+  const refused = await agent.fetch('/net-proxy/out', { method: 'PUT', headers: { ...json, ...REMOTE }, body: JSON.stringify({ on: false }) });
+  assert.equal(refused.status, 401);
+  await refused.text();
+
+  const login = await agent.fetch('/web/login', { method: 'POST', headers: { ...json, ...REMOTE }, body: JSON.stringify({ password: 'correct horse battery' }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const html = await (await agent.fetch('/', { headers: { ...REMOTE, cookie } })).text();
+  const csrf = /<meta name="aida-csrf" content="([^"]+)"/.exec(html)[1];
+  const web = { ...json, ...REMOTE, cookie, 'x-aida-csrf': csrf };
+  const put = await agent.fetch('/net-proxy/out', { method: 'PUT', headers: web, body: JSON.stringify({ on: false, kind: 'socks5', host: '192.168.0.230', port: 1080, noProxy: [] }) });
+  assert.equal(put.status, 200, await put.clone().text());
+  assert.equal((await put.json()).out.host, '192.168.0.230');
+  const read = await (await agent.fetch('/net-proxy', { headers: web })).json();
+  assert.equal(read.out.host, '192.168.0.230');
+  assert.equal(read.local, true, 'nothing on the tab is greyed out');
 });
 
 test('Check: one request through the proxy, ok with its status and time, or what went wrong', async (t) => {
