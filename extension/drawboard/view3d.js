@@ -75,7 +75,7 @@ const FRAGMENT = `
         if (i >= lamps) break;
         vec3 way = lampAt[i] - vAt;
         float d2 = dot(way, way);
-        light += lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 5.0 * d2);
+        light += lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2);
       }
       c = toScreen(soft(toLight(c) * light));
     }
@@ -89,10 +89,12 @@ const TAP = 6;
 
 /**
  * The canvas, in `host`. `onTap(hits)`: what a tap fell on, nearest first,
- * `[{ id, uv }]`. `onView(view)`: the camera was moved by hand, to there.
- * `onSlow()`: it cannot keep up. Throws when the browser has no WebGL2.
+ * `[{ id, uv }]`, and the lamp there, if one is. `onView(view)`: the camera
+ * was moved by hand, to there. `onHandle(what, at)`: the handles' 'start',
+ * 'move' to a place, and 'end'. `onSlow()`: it cannot keep up. Throws when the
+ * browser has no WebGL2.
  */
-export function createView(host, { onTap, onView, onSlow }) {
+export function createView(host, { onTap, onView, onHandle, onSlow }) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
   renderer.setClearColor(0x000000, 0);
@@ -168,6 +170,7 @@ export function createView(host, { onTap, onView, onSlow }) {
     box.add(mesh, points);
     // Moved as it is dragged, before it is so on the board.
     const pushed = new THREE.Group();
+    pushed.matrixAutoUpdate = false;
     pushed.add(box);
     scene.add(pushed);
     const part = { id, pushed, box, mesh, points, material, textures: {}, shapeKey: null };
@@ -211,9 +214,20 @@ export function createView(host, { onTap, onView, onSlow }) {
     else part.box.matrix.identity();
     part.mesh.renderOrder = order;
     part.points.renderOrder = order;
-    part.pushed.position.set(0, 0, 0);
+    part.pushed.matrix.identity();
+    part.pushed.matrixWorldNeedsUpdate = true;
     part.mesh.visible = as === 'surface';
     part.points.visible = as === 'points';
+    redraw();
+  }
+
+  /** A part moved by a matrix from where it stands, until it is next put; null for back there. */
+  function push(id, matrix) {
+    const part = parts.get(id);
+    if (!part) return;
+    if (matrix) part.pushed.matrix.fromArray(matrix);
+    else part.pushed.matrix.identity();
+    part.pushed.matrixWorldNeedsUpdate = true;
     redraw();
   }
 
@@ -260,14 +274,25 @@ export function createView(host, { onTap, onView, onSlow }) {
     controls.target.fromArray(view?.to ?? [0, 0, -frame.middle]);
     camera.lookAt(controls.target);
     controls.update();
+    panned.copy(controls.target);
     redraw();
   }
-  controls.addEventListener('start', () => { held = true; });
+  let was = null;
+  controls.addEventListener('start', () => {
+    held = true;
+    was = camera.position.clone().sub(controls.target);
+  });
   controls.addEventListener('end', () => {
     held = false;
-    told();
+    // A tap moves nothing, nor a handle dragged.
+    const now = camera.position.clone().sub(controls.target);
+    if (!was || now.distanceTo(was) > 1e-5 || panned.distanceTo(controls.target) > 1e-5) told();
   });
-  const told = () => onView({ from: camera.position.toArray(), to: controls.target.toArray() });
+  const panned = new THREE.Vector3();
+  const told = () => {
+    panned.copy(controls.target);
+    onView({ from: camera.position.toArray(), to: controls.target.toArray() });
+  };
 
   /** The scene's settings that are only how it is drawn. */
   function setLook({ show, as: how, point, sway, relight, sun, angle, lamps = [] }) {
@@ -292,6 +317,80 @@ export function createView(host, { onTap, onView, onSlow }) {
     redraw();
   }
 
+  /* ---------- lamps and handles ---------- */
+
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const ball = new THREE.SphereGeometry(1, 24, 16);
+  const marks = new Map();
+  /** The lamps, each a ball of one size on the screen, seen faintly through what is in front of it. */
+  function setLamps(lamps, chosen = null) {
+    for (const [id, mark] of marks) {
+      if (lamps.some((l) => l.id === id)) continue;
+      scene.remove(mark);
+      for (const part of mark.children) part.material.dispose();
+      marks.delete(id);
+    }
+    for (const l of lamps) {
+      let mark = marks.get(l.id);
+      if (!mark) {
+        mark = new THREE.Group();
+        const some = (color, size, opacity, depthTest, order) => {
+          const part = new THREE.Mesh(ball, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest, depthWrite: false }));
+          part.scale.setScalar(size);
+          part.renderOrder = order;
+          mark.add(part);
+        };
+        some(0xffffff, 1.25, 0.25, false, 10_000);
+        some(0xffffff, 1.2, 1, true, 10_001);
+        some(0xffffff, 1, 1, true, 10_002);
+        marks.set(l.id, mark);
+        scene.add(mark);
+      }
+      mark.position.fromArray(l.at);
+      // The very colour picked, as the canvas keeps it.
+      mark.children[2].material.color.set(l.color);
+      mark.children[1].material.color.set(l.id === chosen ? 0xff9500 : 0xffffff);
+      mark.userData.size = l.id === chosen ? 13 : 11;
+    }
+    redraw();
+  }
+
+  const grip = new THREE.Object3D();
+  scene.add(grip);
+  const gizmo = new THREE.TransformControls(camera, canvas);
+  gizmo.setSize(touch ? 1.1 : 0.8);
+  const handles = gizmo.getHelper();
+  scene.add(handles);
+  gizmo.addEventListener('change', redraw);
+  gizmo.addEventListener('dragging-changed', (e) => {
+    controls.enabled = !e.value;
+    onHandle(e.value ? 'start' : 'end', grip.position.toArray());
+  });
+  gizmo.addEventListener('objectChange', () => onHandle('move', grip.position.toArray()));
+  canvas.addEventListener('pointercancel', () => gizmo.pointerUp({ button: 0 }));
+  /** The handles, at a place; null for none. Left alone while they are dragged. */
+  function setHandle(at) {
+    if (gizmo.dragging) return;
+    if (at) {
+      grip.position.fromArray(at);
+      gizmo.attach(grip);
+    } else gizmo.detach();
+    redraw();
+  }
+
+  /** The lamp near a place on the screen, if one is. */
+  function lampNear(x, y) {
+    const r = canvas.getBoundingClientRect();
+    let best = null;
+    for (const [id, mark] of marks) {
+      const v = mark.position.clone().project(camera);
+      if (v.z > 1) continue;
+      const d = Math.hypot(r.left + ((v.x + 1) / 2) * r.width - x, r.top + ((1 - v.y) / 2) * r.height - y);
+      if (d < (touch ? 30 : 20) && (!best || d < best.d)) best = { id, d };
+    }
+    return best?.id ?? null;
+  }
+
   /* ---------- taps and keys ---------- */
 
   const ray = new THREE.Raycaster();
@@ -304,13 +403,14 @@ export function createView(host, { onTap, onView, onSlow }) {
   }
   let down = null;
   canvas.addEventListener('pointerdown', (e) => {
-    down = down ? null : { x: e.clientX, y: e.clientY, t: performance.now() };
+    // On the middle of the handles it may be meant for what is under them; on the rest, not.
+    down = down || (gizmo.dragging && gizmo.axis !== 'XYZ') ? null : { x: e.clientX, y: e.clientY, t: performance.now() };
   });
   canvas.addEventListener('pointerup', (e) => {
     const was = down;
     down = null;
     if (!was || e.button !== 0 || Math.hypot(e.clientX - was.x, e.clientY - was.y) > TAP || performance.now() - was.t > 600) return;
-    onTap(under(e.clientX, e.clientY));
+    onTap(under(e.clientX, e.clientY), lampNear(e.clientX, e.clientY));
   });
   canvas.addEventListener('pointercancel', () => { down = null; });
 
@@ -345,17 +445,23 @@ export function createView(host, { onTap, onView, onSlow }) {
   /** Drawn before each frame: what keeps its size on the screen. */
   const onFrame = (act) => before.push(act);
 
-  function draw(now) {
-    const sways = swaying && !held && !keys.size;
+  let swung = 0;
+  function draw(seconds) {
+    const sways = swaying;
+    // Stopped where it is while something is held, so that does not jump.
+    if (!held && !keys.size && !gizmo.dragging) swung += seconds;
     const at = camera.position.clone();
     const turned = camera.quaternion.clone();
     if (sways) {
       const far = at.distanceTo(controls.target);
-      const t = now / 1000;
+      const t = swung;
       const by = new THREE.Vector3(Math.sin(t * 0.9) * 0.055, Math.sin(t * 0.6 + 1) * 0.022, 0).multiplyScalar(far).applyQuaternion(turned);
       camera.position.add(by);
       camera.lookAt(controls.target);
     }
+    camera.updateMatrixWorld();
+    const high = Math.tan((camera.fov * Math.PI) / 360) * 2 / (canvas.clientHeight || 1);
+    for (const mark of marks.values()) mark.scale.setScalar(mark.position.distanceTo(camera.position) * high * mark.userData.size);
     for (const act of before) act(camera);
     renderer.render(scene, camera);
     if (sways) {
@@ -382,7 +488,7 @@ export function createView(host, { onTap, onView, onSlow }) {
     const moved = fly(seconds);
     if (controls.update() || moved || dirty || swaying) {
       dirty = false;
-      draw(now);
+      draw(seconds);
     }
   }
   controls.addEventListener('change', redraw);
@@ -398,6 +504,10 @@ export function createView(host, { onTap, onView, onSlow }) {
     window.removeEventListener('blur', noKeys);
     for (const id of [...parts.keys()]) drop(id);
     before = [];
+    gizmo.detach();
+    gizmo.dispose();
+    setLamps([]);
+    ball.dispose();
     controls.dispose();
     renderer.dispose();
     renderer.forceContextLoss();
@@ -405,8 +515,9 @@ export function createView(host, { onTap, onView, onSlow }) {
   }
 
   return {
-    put, drop, setFrame, look, setLook, close, onFrame, redraw, under, parts, scene, camera, controls, canvas, THREE,
+    put, push, drop, setFrame, look, setLook, setLamps, setHandle, close, onFrame, redraw, under, parts, scene, camera, controls, canvas, THREE,
     ids: () => [...parts.keys()],
+    get dragging() { return gizmo.dragging; },
     /** How much is drawn: `{ points, triangles }`. */
     size: () => {
       let points = 0;

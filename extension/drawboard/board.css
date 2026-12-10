@@ -259,6 +259,18 @@ button:disabled { opacity: 0.4; cursor: default; }
 .solid.drop, .slot.drop { outline: 3px solid var(--accent); outline-offset: -3px; }
 .solid-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .app.three .options, .app.three .edge, .app.three .zoom-said, .app.three #zoomIn, .app.three #zoomOut, .app.three #zoomFit, .app.three #zoomOne { display: none; }
+.solid-bar { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 16px); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 13px; }
+.solid-bar[hidden] { display: none; }
+.solid-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.solid-crumbs button { border: 0; background: none; padding: 4px; min-height: 28px; }
+.solid-crumbs button.here { font-weight: 600; }
+.solid-far { display: flex; align-items: center; gap: 8px; }
+.solid-far input { width: 140px; }
+.lamp-row { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; }
+.lamp-row.chosen { border-color: #ff9500; }
+.lamp-row input[type="color"] { width: 36px; min-height: 30px; height: 30px; padding: 2px; flex: none; }
+.lamp-row input[type="range"] { flex: 1; min-width: 0; }
+.lamp-x { border: 0; background: none; width: 32px; height: 32px; padding: 0; flex: none; }
 .three-part { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
 .three-part > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 10px; cursor: pointer; list-style: none; }
 .three-part > summary::-webkit-details-marker { display: none; }

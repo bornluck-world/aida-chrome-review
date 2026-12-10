@@ -2421,6 +2421,10 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   together are sorted. Drag to turn, right-drag or two fingers to pan, scroll
   or pinch to zoom, W A S D Q E to fly. The **3D** tab has the maps, what is
   shown, and how the shape is made. Text and drawings stand as flat cards.
+  Under **Light**: Relight darkens it all, Sun and up to eight lamps light it.
+  Tap a lamp or an object for its handles; what is moved in 3D is moved in
+  Flat. The bar above the canvas has its **Distance**, and **Back to its
+  place**.
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.

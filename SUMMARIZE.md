@@ -32827,3 +32827,7 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   camera, so 3D from the front is Flat exactly. Text and drawings stand as
   cards. Three.js 0.187.0 is bundled at `extension/vendor/three/`, loaded only
   when 3D opens.
+- **Step 6, light and moving** (2026-12-11): up to eight lamps, a sun and
+  Relight, kept with the board; a lamp or an object chosen in 3D has handles,
+  and an object moved there is moved in Flat: nearer, it is larger and above
+  what it passed.

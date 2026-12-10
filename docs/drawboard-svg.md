@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 5 of nine done**, 2026-12-11. Step 6 is next.
+Status: **steps 1 to 6 of nine done**, 2026-12-11. Step 7 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -194,7 +194,7 @@ until it is pressed; 3D opens without them otherwise.
 | **Refine with normals, Smoothing** | the same |
 | **Sky** (Far backdrop) | Far backdrop, As the depth says, Hidden |
 | **Relight, Sun strength, Sun angle** | the same |
-| **+ Add light;** a colour, a brightness and ✕ each | the same, the colour from the board's own picker, as RGB or hex |
+| **+ Add light;** a colour, a brightness and ✕ each | the same, the colour from the browser's picker, as RGB or hex |
 | **A lamp's handles:** arrows, small squares, centre | the same, by mouse, finger or pen; **objects have them too** |
 | **Reset view** | the same |
 | **Drag to turn, right-drag or two fingers to pan, scroll to zoom, W A S D Q E to fly** | the same; pinch to zoom on a tablet; undo and redo for lamps |
@@ -384,7 +384,7 @@ One commit each, with tests and docs.
 | 3 | Flat: groups and SVG | **done** |
 | 4 | Layering: nested, Levels, Split | **done** |
 | 5 | 3D: maps, view, geometry | **done** |
-| 6 | 3D: light, moving | lamps, sun and objects move; what is set is there after a reload |
+| 6 | 3D: light, moving | **done** |
 | 7 | The two joined | a layer moved in one moves in the other; Keep as layers comes back nested, and out as SVG |
 | 8 | Samples, generator, Make SVG, Edit this layer only | each works on the board |
 | 9 | Chat tools | the chat's model reads, splits and moves layers |
@@ -510,6 +510,26 @@ The prompts that worked, for step 2:
   on the street it fits to about 1 : 9.
 - **Time:** about 1 second to make the street's shape at High, 0.3 at Low, on
   the user's PC.
+
+### Step 6: 3D: light, moving
+
+- **Chosen in 3D, it has handles.** A tap chooses a lamp, or the outermost
+  group round an object, then what is in it. Nothing has handles until it is
+  chosen there.
+- **What is dragged is seen at once where Flat will have it.** Something
+  moved nearer by half is twice as large in Flat, and from the front looks
+  the same in both.
+- **Passing:** in Layering an object goes above what it came in front of, or
+  below what it went behind, among those beside it. Nothing goes behind a
+  Background by being moved farther: in Flat it would be hidden.
+- **Distance** changes only how far off it is: Flat stays as it is. It is for
+  anything in 3D, not cards alone.
+- **Back to its place** puts a cut-out piece where it was cut. Anything else
+  goes only as far off as it started: where it was in Flat is for undo.
+- **The first lamp** sets Relight to 60% if it was off, or it would hardly
+  show.
+- **A tap, or a drag of a handle, no longer counts as the view being moved,**
+  and Sway stops where it is while something is held.
 
 ## Open
 

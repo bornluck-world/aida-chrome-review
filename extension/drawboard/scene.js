@@ -96,6 +96,37 @@ export function inFlat(board, fov, from, by) {
 }
 
 /**
+ * The same move, as the scene shows it: the matrix (sixteen numbers, columns
+ * first) that takes each place in it to where `inFlat` will have it. What is
+ * at `depth` is moved by just `by`; what is farther, by more, as it looks the
+ * same from the front.
+ */
+export const pushOf = ([x, y, z], depth) => [1, 0, 0, 0, 0, 1, 0, 0, -x / depth, -y / depth, 1 - z / depth, 0, 0, 0, 0, 1];
+
+/**
+ * Where a layer goes among those beside it when it is moved from one depth to
+ * another: above what it has come in front of, below what it has gone behind.
+ * `list`, bottom first: `[{ id, depth, back }]`, `depth` none for what is not
+ * in the scene, `back` for what is behind objects, which nothing goes behind.
+ * Answers its place among the others, or null to stay.
+ */
+export function passing(list, id, from, to) {
+  const at = list.findIndex((l) => l.id === id);
+  const others = list.filter((l) => l.id !== id);
+  const passed = others.flatMap((l, i) => (l.depth > Math.min(from, to) && l.depth < Math.max(from, to) && !(l.back && to > from) ? [i] : []));
+  if (at < 0 || !passed.length) return null;
+  const next = to < from ? Math.max(at, passed.at(-1) + 1) : Math.min(at, passed[0]);
+  return next === at ? null : next;
+}
+
+/** A name for a new lamp: the first not used. */
+export function lampId(lamps) {
+  let n = 1;
+  while (lamps.some((l) => l.id === `a${n}`)) n += 1;
+  return `a${n}`;
+}
+
+/**
  * Where the flat layers stand to start with: in front of every picture that
  * has a shape, or behind them all for one under the lowest of those. `list`,
  * bottom first: `[{ id, solid, distance }]`, `distance` one already set.

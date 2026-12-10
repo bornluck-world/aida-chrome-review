@@ -343,6 +343,7 @@ function choose(id) {
   renderFrame();
   renderTags();
   renderOptions();
+  three.chose();
 }
 
 /** Where the chosen layer is, over the board (D622): `Street › Bicycle`; a tap on a name chooses that group. */
@@ -2323,6 +2324,7 @@ function layerMenu(layer, anchor) {
     item('Duplicate', () => duplicate(layer));
     if (layer.parent) item('Move out of group', () => moveOut(layer));
   }
+  if (!group && isPixels(layer) && !isMask(layer) && layer.kind !== 'image') item('Distance in 3D', () => three.showDistance(layer));
   if (group) {
     item('↓ SVG', () => exportSvg(layer));
     item('↓ PNG', () => exportLayer(layer));
@@ -3284,7 +3286,7 @@ function trayMenu(p, anchor) {
 const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
 const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
 
-const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList });
+const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer });
 
 /* ---------- start ---------- */
 

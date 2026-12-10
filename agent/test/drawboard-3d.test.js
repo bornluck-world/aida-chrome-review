@@ -202,6 +202,37 @@ test('a board point at any depth is in front of that point; moved in 3D, so in F
   assert.equal(S.inFlat(BOARD, 60, from, [0, 0, 2.5]), null, 'not through the camera');
 });
 
+test('a move shown as it is dragged is what Flat will have: each place in front of the same board point', () => {
+  const from = S.placeAt(BOARD, 60, [500, 300], 2);
+  const by = [0.3, -0.2, 0.5];
+  const flat = S.inFlat(BOARD, 60, from, by);
+  const m = S.pushOf(by, 2);
+  // Somewhere else in what is moved, farther off than its middle.
+  const p = S.placeAt(BOARD, 60, [700, 420], 5);
+  const there = [0, 1, 2].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+  near(there[2], -5 * flat.far, 1e-9);
+  const [x, y] = S.boardOf(BOARD, 60, there);
+  near(x, flat.middle[0] + (700 - flat.middle[0]) * flat.by.k + flat.by.dx, 1e-6);
+  near(y, flat.middle[1] + (420 - flat.middle[1]) * flat.by.k + flat.by.dy, 1e-6);
+});
+
+test('nearer goes above what it passed, farther below; a background is never gone behind', () => {
+  const list = [{ id: 'back', depth: 3, back: true }, { id: 'a', depth: 2 }, { id: 'me', depth: 2.5 }, { id: 'b', depth: 1.5 }, { id: 'hidden' }, { id: 'c', depth: 1 }];
+  assert.equal(S.passing(list, 'me', 2.5, 1.2), 3, 'past a and b: above b');
+  assert.equal(S.passing(list, 'me', 2.5, 0.8), 5);
+  assert.equal(S.passing(list, 'me', 2.5, 1.8), null, 'above a already');
+  assert.equal(S.passing(list, 'me', 2.5, 6), null);
+  assert.equal(S.passing(list, 'c', 1, 1.7), 3, 'below b');
+  assert.equal(S.passing(list, 'c', 1, 6), 1, 'below all but the background');
+  assert.equal(S.passing(list, 'back', 3, 1.8), 2, 'which may itself be brought nearer');
+  assert.equal(S.passing(list, 'me', 2.5, 2.5), null);
+});
+
+test('a new lamp has the first name not used', () => {
+  assert.equal(S.lampId([]), 'a1');
+  assert.equal(S.lampId([{ id: 'a1' }, { id: 'a3' }]), 'a2');
+});
+
 test('flat layers stand in front of the pictures, in order; one under them all, behind', () => {
   const d = S.cardDepths([{ id: 'sky' }, { id: 'street', solid: true }, { id: 'ink' }, { id: 'title' }, { id: 'put', distance: 3 }], { near: 1, far: 8 });
   assert.ok(d.get('sky') > 8);

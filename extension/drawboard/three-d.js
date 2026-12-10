@@ -21,9 +21,11 @@ const NAME = Object.fromEntries(MAPS);
 const PARTS = ['samples', 'maps', 'view', 'geometry', 'light'];
 /** Two shapes this close are the same. */
 const SHAPE = 0.03;
+/** What a new lamp's colour is, in turn. */
+const LAMP_COLOURS = ['#ffb070', '#70a8ff', '#ff70b0', '#90ffb0', '#ffffff', '#c090ff', '#fff070', '#70ffff'];
 
 export function createThreeD(board) {
-  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, $: el$ } = board;
+  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, $: el$ } = board;
   let on = false;
   let view = null;
   let opening = false;
@@ -380,7 +382,7 @@ export function createThreeD(board) {
     stands.set(layer.id, { point: now, depth: d0 * far });
     const place = (x, y) => [(x * root.w - cut.x) / cut.k / layer.w, (y * root.h - cut.y) / cut.k / layer.h];
     return [{
-      id: layer.id, layer, depth: d0 * far * (cut.back ? 2 : 1), opacity, matrix, turn: layer.rotation,
+      id: layer.id, layer, root, depth: d0 * far * (cut.back ? 2 : 1), opacity, matrix, turn: layer.rotation,
       faces: facesOf(root, f), other: otherOf(root, f),
       shape: {
         key: `piece ${f.key} ${key} ${back?.key ?? ''}`,
@@ -456,6 +458,7 @@ export function createThreeD(board) {
     if (!on) return;
     const t0 = performance.now();
     const { parts, solid, middle } = partsNow();
+    current = parts;
     for (const id of view.ids()) if (!parts.some((p) => p.id === id)) view.drop(id);
     for (const p of parts) view.put(p.id, p);
     view.setFrame({ aspect: state.width / state.height, fov: state.scene.fov, middle });
@@ -463,6 +466,7 @@ export function createThreeD(board) {
     // Left where it was put; until it is, in front, turning about the middle of what there is now.
     if (!placed || (!state.scene.view && Math.abs(placed - middle) > 0.01)) view.look(state.scene.view);
     placed = middle;
+    grip();
     const ms = performance.now() - t0;
     const f = solid.sort((a, b) => b.w * b.h - a.w * a.h)[0] ?? null;
     if (!said || ms > 12 || f !== said.f) said = { f, ms, ...view.size() };
@@ -470,6 +474,7 @@ export function createThreeD(board) {
     renderSaid();
   }
 
+  let current = [];
   let placed = 0;
   let waiting = 0;
   /** The scene made again, a moment from now. */
@@ -491,7 +496,7 @@ export function createThreeD(board) {
     try {
       const { createView } = await import('./view3d.js');
       host.hidden = false;
-      view = createView(host, { onTap, onView, onSlow });
+      view = createView(host, { onTap, onView, onHandle, onSlow });
     } catch (err) {
       console.error(err);
       host.hidden = true;
@@ -502,6 +507,9 @@ export function createThreeD(board) {
     }
     on = true;
     placed = 0;
+    picked = null;
+    lamp = null;
+    pulled = null;
     app.classList.add('three');
     buttons();
     setTab('three');
@@ -519,6 +527,7 @@ export function createThreeD(board) {
     waiting = 0;
     view.close();
     view = null;
+    bar.hidden = true;
     host.hidden = true;
     app.classList.remove('three');
     buttons();
@@ -604,6 +613,7 @@ export function createThreeD(board) {
     if (!on) return;
     if (Object.keys(props).every((k) => LOOK.has(k))) view.setLook(state.scene);
     else soon();
+    if (props.lamps) grip();
   }
   /** A change to the scene as one step; `was`, what it was before, when it has been shown already. */
   function set(props, label = 'Change 3D', was = null) {
@@ -645,7 +655,11 @@ export function createThreeD(board) {
   let slowed = false;
 
   /** A tap in the scene. */
-  function onTap(hits) {
+  function onTap(hits, lampThere) {
+    if (lampThere) {
+      chooseLamp(lampThere);
+      return;
+    }
     const hit = hits.map((h) => ({ ...h, layer: layerById(h.id.split(' ')[0]) })).find((h) => h.layer && solidAt(h));
     const chosen = layerById(state.chosen);
     const next = hit ? T.tapped(state.layers, hit.layer, chosen && chosen.kind !== 'placement' ? chosen : null) : null;
@@ -663,6 +677,254 @@ export function createThreeD(board) {
     const root = rootOf(layer);
     return root ? fields.get(root.id) : null;
   };
+
+  /* ---------- lamps and objects moved ---------- */
+
+  /** The layer chosen since 3D was opened, and the lamp: one of them has the handles. */
+  let picked = null;
+  let lamp = null;
+  /** What is being moved by its handles. */
+  let pulled = null;
+
+  const lampOf = (id) => state.scene.lamps.find((l) => l.id === id) ?? null;
+  function chooseLamp(id) {
+    lamp = id;
+    picked = null;
+    grip();
+    renderSoon();
+  }
+  /** The board's chosen layer is another, or chosen again. */
+  function chose() {
+    if (!on) return;
+    picked = state.chosen;
+    lamp = null;
+    grip();
+    renderSoon();
+  }
+
+  /** A layer, or a group as one, in the scene: its leaves there, its middle, and how far off that is. Null when it is not there. */
+  function standOf(layer) {
+    if (!layer || layer.kind === 'placement') return null;
+    const there = T.leavesOf(state.layers, layer).map((l) => stands.get(l.id)).filter(Boolean);
+    if (!there.length) return null;
+    const mean = (list) => list.reduce((a, b) => a + b, 0) / list.length;
+    const depth = mean(there.map((s) => s.depth));
+    const point = [0, 1].map((i) => mean(there.map((s) => s.point[i])));
+    return { point, depth, at: S.placeAt(state, state.scene.fov, point, depth) };
+  }
+
+  /** The lamps and the handles where they should be, and the bar of what is chosen. */
+  function grip() {
+    if (!on) return;
+    if (lamp && !lampOf(lamp)) lamp = null;
+    view.setLamps(state.scene.lamps, lamp);
+    if (pulled) return;
+    const layer = picked ? layerById(picked) : null;
+    const stand = lamp ? null : standOf(layer);
+    view.setHandle(lamp ? lampOf(lamp).at : stand?.at ?? null);
+    renderBar(stand ? layer : null, stand);
+  }
+
+  /** The parts of some layers shown where a move of `by`, from `depth`, will have them; or put back. */
+  function pushParts(ids, by = null, depth = 1) {
+    for (const p of current) {
+      if (!ids.has(p.layer.id)) continue;
+      // A piece keeps its shape; a picture, or anything flat, is moved as its board points are.
+      const own = p.root && !ids.has(p.root.id) ? stands.get(p.layer.id).depth / depth : 0;
+      view.push(p.id, by && (own ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, by[0] * own, by[1] * own, by[2] * own, 1] : S.pushOf(by, depth)));
+    }
+  }
+
+  function onHandle(what, at) {
+    if (what === 'start') {
+      const layer = lamp ? null : layerById(picked);
+      const stand = standOf(layer);
+      if (lamp) pulled = { lamp, was: { lamps: structuredClone(state.scene.lamps) } };
+      else if (stand) pulled = { layer, stand, ids: new Set(T.leavesOf(state.layers, layer).map((l) => l.id)) };
+      return;
+    }
+    if (!pulled) return;
+    const it = pulled;
+    if (what === 'move') {
+      it.moved = true;
+      if (it.lamp) apply({ lamps: lampsWith(it.lamp, { at }) });
+      else {
+        it.by = at.map((v, i) => v - it.stand.at[i]);
+        pushParts(it.ids, S.inFlat(state, state.scene.fov, it.stand.at, it.by) ? it.by : null, it.stand.depth);
+      }
+      return;
+    }
+    pulled = null;
+    if (!it.moved) return;
+    if (it.lamp) {
+      set({ lamps: state.scene.lamps }, 'Move light', it.was);
+      return;
+    }
+    const flat = S.inFlat(state, state.scene.fov, it.stand.at, it.by);
+    if (flat) moveNode(it.layer, it.stand, flat);
+    else {
+      pushParts(it.ids);
+      note('That is behind the camera.');
+    }
+    grip();
+  }
+
+  /** How far off each leaf of a layer is kept as being, `far` times farther than now. */
+  function farther(layer, far) {
+    const leaves = T.leavesOf(state.layers, layer);
+    const ids = new Set(leaves.map((l) => l.id));
+    return leaves.map((l) => {
+      const root = rootOf(l);
+      // A piece goes with its picture when that is moved too.
+      if (l.kind === 'mask' || (root && root !== l && ids.has(root.id))) return [l, null];
+      if (root) return [l, (l.distance > 0 ? l.distance : 1) * far];
+      const depth = stands.get(l.id)?.depth ?? l.distance;
+      return [l, depth > 0 ? depth * far : null];
+    });
+  }
+  const kept = (v) => Math.min(1000, Math.max(0.01, v));
+
+  /** A layer moved in the scene, as Flat has it: the layers in it moved and sized, farther off or nearer, and in front of or behind what it has passed. */
+  function moveNode(layer, stand, { middle, by, far }) {
+    const deeper = Math.abs(far - 1) > 1e-4;
+    asOne('Move in 3D', () => {
+      setEach(farther(layer, far).map(([l, distance]) => [l, {
+        ...G.about({ x: l.x, y: l.y, scale: l.scale, rotation: l.rotation }, middle, by),
+        ...(deeper && distance ? { distance: kept(distance) } : {}),
+      }]), 'Move in 3D');
+      if (!deeper) return;
+      const beside = T.childrenOf(state.layers, layer.parent ?? null).filter((l) => l.kind !== 'placement');
+      const to = S.passing(beside.map((l) => ({ id: l.id, back: Boolean(l.cut?.back), depth: T.isShown(state.layers, l) ? standOf(l)?.depth : undefined })), layer.id, stand.depth, stand.depth * far);
+      if (to !== null) moveLayer(layer, layer.parent ?? null, to);
+    });
+  }
+
+  /** What puts a layer back: no farther off than it starts; and what was cut out, where it was cut. */
+  function homeward(layer) {
+    const leaves = T.leavesOf(state.layers, layer);
+    const out = [];
+    for (const l of leaves) {
+      const props = l.distance > 0 ? { distance: undefined } : {};
+      const root = l.cut && rootOf(l) !== l ? rootOf(l) : null;
+      if (root) {
+        const [x, y] = G.apply(G.matrixOf(root), [l.cut.x, l.cut.y]);
+        const home = { x, y, scale: root.scale * l.cut.k, rotation: root.rotation };
+        if (Object.entries(home).some(([k, v]) => Math.abs(v - l[k]) > 1e-3)) Object.assign(props, home);
+      }
+      if (Object.keys(props).length) out.push([l, props]);
+    }
+    return out;
+  }
+
+  /* ---------- the bar of what is chosen ---------- */
+
+  const bar = el('div', { className: 'solid-bar', hidden: true });
+  host.append(bar);
+  /** Distances, as the slider has them. */
+  const NEAREST = Math.log(0.2);
+  const FARTHEST = Math.log(30);
+  function renderBar(layer, stand) {
+    bar.hidden = !layer;
+    if (!layer || bar.querySelector('input:active')) return;
+    const crumbs = T.pathOf(state.layers, layer).flatMap((l, i) => {
+      const b = el('button', { type: 'button', textContent: l.name || `#${l.id}`, className: l === layer ? 'here' : '' });
+      b.addEventListener('click', () => choose(l.id));
+      return i ? [el('span', { textContent: '›' }), b] : [b];
+    });
+    const input = el('input', { type: 'range', min: NEAREST, max: FARTHEST, step: 0.01, title: 'How far off it is in 3D. Flat stays as it is.' });
+    input.value = Math.log(stand.depth);
+    const ids = new Set(T.leavesOf(state.layers, layer).map((l) => l.id));
+    const far = () => Math.exp(Number(input.value)) / stand.depth;
+    input.addEventListener('input', () => {
+      const k = far();
+      for (const p of current) if (ids.has(p.layer.id)) view.push(p.id, [k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, 0, 0, 0, 1]);
+      view.setHandle(stand.at.map((v) => v * k));
+    });
+    input.addEventListener('change', () => {
+      const k = far();
+      setEach(farther(layer, k).filter(([, d]) => d).map(([l, d]) => [l, { distance: kept(d) }]), 'Distance in 3D');
+    });
+    const home = homeward(layer);
+    const back = el('button', { type: 'button', className: 'small', textContent: 'Back to its place', disabled: !home.length, title: 'As far off as it started; something cut out, where it was cut' });
+    back.addEventListener('click', () => setEach(homeward(layer), 'Back to its place'));
+    const held = bar.contains(document.activeElement) && document.activeElement.type === 'range';
+    bar.replaceChildren(el('span', { className: 'solid-crumbs' }, crumbs), el('label', { className: 'solid-far' }, ['Distance', input]), back);
+    if (held) input.focus();
+  }
+
+  /** Open 3D with a layer chosen, its Distance ready. */
+  async function showDistance(layer) {
+    await open();
+    if (!on) return;
+    update();
+    choose(layer.id);
+    bar.querySelector('input')?.focus();
+  }
+
+  /* ---------- lamps ---------- */
+
+  const lampsWith = (id, props) => state.scene.lamps.map((l) => (l.id === id ? { ...l, ...props } : l));
+
+  function addLamp() {
+    const { lamps } = state.scene;
+    if (lamps.length >= S.LAMPS_MOST) return;
+    const id = S.lampId(lamps);
+    // In front of the middle of it all, each a little aside of the last.
+    const n = lamps.length;
+    const aside = n ? 0.22 * state.height : 0;
+    const point = [state.width / 2 + aside * Math.cos(n * 2.4), state.height * 0.45 + aside * Math.sin(n * 2.4)];
+    const at = S.placeAt(state, state.scene.fov, point, placed * 0.7);
+    const color = LAMP_COLOURS.find((c) => !lamps.some((l) => l.color === c)) ?? LAMP_COLOURS[0];
+    const { relight } = state.scene;
+    set({ lamps: [...lamps, { id, color, power: 1, at }], ...(relight > 0 ? {} : { relight: 0.6 }) }, 'Add light');
+    chooseLamp(id);
+  }
+
+  function lampRow(l) {
+    const row = el('div', { className: `lamp-row${l.id === lamp ? ' chosen' : ''}` });
+    const colour = el('input', { type: 'color', value: l.color, title: 'Colour' });
+    const power = el('input', { type: 'range', min: 0, max: 3, step: 0.02, title: 'Brightness' });
+    power.value = l.power;
+    const now = { color: () => colour.value, power: () => Number(power.value) };
+    for (const [key, input] of [['color', colour], ['power', power]]) {
+      let was = null;
+      input.addEventListener('input', () => {
+        was ??= { lamps: structuredClone(state.scene.lamps) };
+        apply({ lamps: lampsWith(l.id, { [key]: now[key]() }) });
+      });
+      input.addEventListener('change', () => {
+        set({ lamps: lampsWith(l.id, { [key]: now[key]() }) }, key === 'color' ? 'Colour of light' : 'Brightness of light', was);
+        was = null;
+      });
+    }
+    const x = el('button', { type: 'button', className: 'lamp-x', textContent: '✕', title: 'Remove this light' });
+    x.addEventListener('click', (e) => {
+      e.stopPropagation();
+      set({ lamps: state.scene.lamps.filter((o) => o.id !== l.id) }, 'Remove light');
+      renderSoon();
+    });
+    row.addEventListener('pointerdown', (e) => {
+      if (e.target === x || l.id === lamp) return;
+      lamp = l.id;
+      picked = null;
+      grip();
+      for (const r of pane.querySelectorAll('.lamp-row')) r.classList.toggle('chosen', r === row);
+    });
+    row.append(colour, power, x);
+    return row;
+  }
+
+  function lightPart() {
+    const { lamps } = state.scene;
+    const add = el('button', { type: 'button', className: 'small', textContent: '+ Add light', disabled: lamps.length >= S.LAMPS_MOST, title: lamps.length >= S.LAMPS_MOST ? `${S.LAMPS_MOST} lights at most` : '' });
+    add.addEventListener('click', addLamp);
+    return fold('light', 'Light', [
+      slide('Relight', 'relight'), slide('Sun strength', 'sun'), slide('Sun angle', 'angle', DEGREES),
+      ...lamps.map(lampRow),
+      el('div', { className: 'three-row' }, [add]),
+      ...(lamps.length ? [el('p', { className: 'note', textContent: 'Tap a light to choose it, then drag its arrows, its small squares, or its centre.' })] : []),
+    ], lamps.length ? `${lamps.length} light${lamps.length === 1 ? '' : 's'}` : '');
+  }
 
   /* ---------- files dropped ---------- */
 
@@ -1003,6 +1265,7 @@ export function createThreeD(board) {
         slide('Field of view', 'fov', DEGREES), slide('Edge cut', 'edge', undefined, { log: true }), slide('Refine with normals', 'refine'), slide('Smoothing', 'smooth'),
         list('Sky', 'sky'),
       ]),
+      lightPart(),
     ];
     pane.replaceChildren(...parts, el('div', { className: 'three-row' }, [reset]), el('p', { className: 'note', id: 'threeSaid' }));
     renderSaid();
@@ -1034,7 +1297,7 @@ export function createThreeD(board) {
 
   return {
     get on() { return on; },
-    open, close, toggle, soon, touched, renderSoon: () => { if (on) renderSoon(); }, resetView,
+    open, close, toggle, soon, touched, chose, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
     get view() { return view; },
     stands,
   };
