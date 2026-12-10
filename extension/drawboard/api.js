@@ -79,6 +79,7 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, 'picture_unreadable', 'The picture could not be read.');
     return res.blob();
   },
+  traySvg: (id, n) => file(`/boards/${enc(id)}/tray/${enc(n)}/svg`, 'The SVG could not be read.'),
   // Nano Banana 3 (D622): the keys that have it and its prices; a job, and what it is made of and makes.
   drawers: () => json('/boards/drawers'),
   saveInput: (id, name, png) => json(`/boards/${enc(id)}/input/${enc(name)}`, { method: 'PUT', raw: png, type: 'image/png' }),

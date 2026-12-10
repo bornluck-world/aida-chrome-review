@@ -11,6 +11,7 @@ import {
 import {
   BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardContextText, boardImageTool, boardTools, lastUserText, makeBoardImages, placeOnBoard, tickOnBoard,
 } from '../src/chat/board.js';
+import { generatorRows } from '../src/chat/board-tools.js';
 import { houseTools, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { encodePng } from '../src/chat/cutout.js';
 
@@ -162,6 +163,39 @@ test('every section on draws at once, each its own model, parameters, count and 
   assert.deepEqual(tray[0].references, ['l001']);
   assert.equal(tray[0].cost, 0.04, 'the request’s cost shared');
   assert.match(out.note, /Made 3 pictures · 2 generators/);
+});
+
+test('a generator set to SVG: its picture and its SVG in the Tray, on Nano Banana 3 through a key alone (D622)', async (t) => {
+  const { home, keys, ctx, chat, session } = setup(t);
+  const NB3 = 'gemini-nano-banana-3';
+  keys.g.pictureModels = () => [NB3];
+  const plain = keys.g.generateImage;
+  keys.g.generateImage = async (args) => ({ ...(await plain(args)), ...(args.svg ? { svg: Buffer.from('<svg/>') } : {}) });
+  assert.deepEqual(generatorRows(ctx, 'g', NB3).rows[0].values, ['picture', 'svg']);
+  assert.ok(!generatorRows(ctx, 'a', 'img-1').rows.some((r) => r.name === 'output'));
+  await board(home, {
+    layers: [L(1, 'paint', { tick: true }), L(2, 'mask', { tick: true, name: 'Sky', description: 'a sunset' })],
+    sections: [
+      S('g1', 'Poster', 'g', { model: { provider: 'g', model: NB3 }, params: { output: 'svg', aspect_ratio: '3:4' }, count: 2 }),
+      S('g2', 'Other', 'a', { params: { output: 'svg' } }),
+    ],
+  });
+  const ref = sendFile(home, 'l001.png', png(8, 8));
+  const out = await makeBoardImages({ ctx, session, provider: chat, input: { prompt: 'a poster', reference_images: [ref] } });
+  assert.equal(out.payload.status, 'created');
+  assert.equal(keys.g.asked.length, 2, 'an SVG comes with one picture, so one a request');
+  assert.ok(keys.g.asked.every((a) => a.svg === true && a.aspectRatio === '3:4' && /^a poster\n\n.*nested groups/.test(a.prompt)));
+  assert.equal('svg' in keys.a.asked[0], false);
+  const tray = readTray(ID, home).pictures;
+  assert.deepEqual(tray.map((p) => [p.section, Boolean(p.svg)]), [['Poster', true], ['Poster', true], ['Other', false]]);
+  assert.ok(existsSync(tray[0].svg));
+  assert.equal(tray[0].prompt, 'a poster');
+  assert.equal(out.payload.generators[0].svgs.length, 2);
+  // A mask is shown to it; nothing is pasted back over what it draws.
+  sendFile(home, 'l002-mask.png', png(8, 8));
+  const guide = sendFile(home, 'l002-guide.png', png(8, 8));
+  await makeBoardImages({ ctx, session, provider: chat, input: { generators: [{ generator: 'g1', prompt: 'a poster' }], reference_images: [ref], masks: ['l002'] } });
+  assert.equal(keys.g.asked.at(-1).references.length, 2, `the guide, ${guide}, as a picture`);
 });
 
 test('no generators named: every generator on, each with the prompt; one failing keeps the rest; nothing retried', async (t) => {

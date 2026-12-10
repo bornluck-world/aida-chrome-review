@@ -1,7 +1,8 @@
 import {
   addOp, addToTray, BoardError, changeBoard, generatorId, hasBoard, readBoardSync, readOps, readTray, sendFiles, ticksOf,
 } from '../boards.js';
-import { IMAGE_COUNT_MAX } from './image-params.js';
+import { svgPrompt } from './board-maps.js';
+import { geminiSpec, IMAGE_COUNT_MAX } from './image-params.js';
 import { addTrayPicture } from './board-tools.js';
 import { IMAGE_TOOL, makeImage, pictureRoute, takesMask, takesCount } from './images.js';
 
@@ -262,13 +263,16 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
 
   const send = Date.now();
   const runs = await Promise.all(plan.map(async ({ s, prompt }) => {
+    const { output, ...params } = s.params ?? {};
+    // As an SVG (D622): of its own, so a mask is a guide here, with nothing pasted back.
+    const svg = output === 'svg' && s.route.imageProvider?.type === 'gemini-key' && geminiSpec(s.route.model).svg;
     const sectionInput = {
       prompt,
       ...(refs.length ? { reference_images: [...refs] } : {}),
-      ...Object.fromEntries(Object.entries(s.params ?? {})),
+      ...params,
       ...(s.count > 1 && takesCount(s.route.imageProvider) ? { count: Math.min(IMAGE_COUNT_MAX, s.count) } : {}),
     };
-    if (masks.length === 1 && takesMask(s.route.imageProvider, s.route.model)) {
+    if (masks.length === 1 && !svg && takesMask(s.route.imageProvider, s.route.model)) {
       // One mask, and an image model that takes one: as a mask, the area outside it kept.
       sectionInput.mask_image = masks[0].mask;
       sectionInput.prompt = `${prompt}\n\nThe mask "${masks[0].name}"${masks[0].description ? `: ${masks[0].description}` : ''}.`;
@@ -279,7 +283,8 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
       sectionInput.prompt = `${prompt}\n\n${words.join('\n')} Do not draw the guides themselves.`;
     }
     const result = await makeImage({
-      provider: s.route.imageProvider, model: s.route.model, input: sectionInput, signal, home, sessionId, workdir, attached, board: sessionId,
+      provider: s.route.imageProvider, model: s.route.model, input: svg ? { ...sectionInput, prompt: svgPrompt(sectionInput.prompt) } : sectionInput,
+      signal, home, sessionId, workdir, attached, board: sessionId, svg,
     });
     return { s, prompt: sectionInput.prompt, refs: sectionInput.reference_images ?? [], result };
   }));
@@ -294,6 +299,7 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
       model: s.model.model,
       status: result.payload.status,
       ...(pictures.length ? { pictures: pictures.map((p) => p.path) } : {}),
+      ...(pictures.some((p) => p.svg) ? { svgs: pictures.map((p) => p.svg).filter(Boolean) } : {}),
       ...(Number.isFinite(result.payload.cost) ? { cost: result.payload.cost } : {}),
       ...(result.payload.seconds ? { seconds: result.payload.seconds } : {}),
       ...(result.payload.status !== 'created' || /could not be made/.test(result.payload.detail ?? '') ? { detail: result.payload.detail } : {}),
@@ -305,7 +311,7 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
         tray: {
           stored: p.stored, path: p.path, name: p.name, mediaType: p.mediaType, bytes: p.bytes, width: p.width ?? null, height: p.height ?? null,
           section: s.name, generator: s.id, model: p.model ?? s.model.model, provider: s.label, prompt,
-          seconds: result.payload.seconds ?? null, cost: share,
+          seconds: result.payload.seconds ?? null, cost: share, ...(p.svg ? { svg: p.svg } : {}),
           references: [...layerIdsOf(used), ...masks.map((m) => m.id)].filter((v, i, a) => a.indexOf(v) === i),
         },
       });

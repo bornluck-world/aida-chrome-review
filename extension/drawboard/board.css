@@ -342,6 +342,11 @@ button:disabled { opacity: 0.4; cursor: default; }
 .tray-tile { margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; background: var(--field); font-size: 12px; min-width: 0; }
 .tray-img { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 4px; cursor: zoom-in;
   background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.tray-shot { position: relative; }
+.tray-svg { position: absolute; right: 6px; bottom: 8px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 11px; pointer-events: none; }
+.samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 8px; }
+.sample { background: var(--field); color: var(--fg); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; padding: 4px; font-size: 13px; border-radius: 8px; }
+.sample img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 4px; }
 .tray-facts { display: flex; flex-direction: column; gap: 1px; }
 .tray-prompt summary { cursor: pointer; color: var(--muted); }
 .tray-prompt p { margin: 4px 0; white-space: pre-wrap; }

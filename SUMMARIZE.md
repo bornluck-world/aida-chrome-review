@@ -32834,3 +32834,6 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
 - **Step 7, Keep** (2026-12-11): the scene as it is seen becomes "Lit 1", a
   nested group of pictures or one picture, and what it was made from is
   hidden. Not turned or lit, it is the original to the pixel.
+- **Step 8** (2026-12-11): Make SVG and Edit this layer only on a layer's ⋯
+  menu; a generator's Output, Picture or SVG, on Nano Banana 3; a Street
+  sample with its maps in the 3D tab. Five more samples wait on the user's OK.

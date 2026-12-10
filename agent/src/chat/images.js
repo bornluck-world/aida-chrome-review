@@ -816,8 +816,14 @@ async function keepPicture(made, { prompt, cutting, kept, references, sessionId,
     // Its size too (D420), so Manage → Image can say it without reading the file.
     record: { kind: 'image', sessionId, mediaType, model: made.model ?? null, ...(dims ? { width: dims.width, height: dims.height } : {}) },
   });
+  // Its SVG (D622), a download beside it.
+  const vector = made.svg ? await saveDownload({
+    home, name: imageFileName(prompt, 'image/png').replace(/\.png$/, '.svg'), data: made.svg,
+    record: { kind: 'svg', sessionId, mediaType: 'image/svg+xml', model: made.model ?? null },
+  }) : null;
   const image = {
     stored: saved.stored,
+    ...(vector ? { svg: vector.path } : {}),
     // Which folder `stored` names (D396). Absent on a picture made before,
     // which is in `uploads/` and is read from there.
     folder: 'downloads',
@@ -841,7 +847,7 @@ async function keepPicture(made, { prompt, cutting, kept, references, sessionId,
  * asked for) what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [], board = null }) {
+export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [], board = null, svg = false }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -932,8 +938,10 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     ...(model ? { model } : {}),
     // Several in one request, as the vendor's API takes them (D437).
     ...(n > 1 ? { count: n } : {}),
+    // As an SVG too (D622).
+    ...(svg ? { svg: true } : {}),
   });
-  const perRequest = count > 1 ? Math.max(1, Math.min(count, provider.picturesPerRequest?.(model) ?? 1)) : 1;
+  const perRequest = count > 1 && !svg ? Math.max(1, Math.min(count, provider.picturesPerRequest?.(model) ?? 1)) : 1;
   const { made, failures } = await requestPictures(request, count, perRequest);
   const missing = count - made.length;
   if (!made.length) {

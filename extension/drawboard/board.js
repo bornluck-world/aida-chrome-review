@@ -1,5 +1,6 @@
 import { getStroke } from '../vendor/perfect-freehand.js';
 import { api } from './api.js';
+import { createAsking } from './asking.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
 import { createMaking } from './making.js';
@@ -2319,6 +2320,10 @@ function layerMenu(layer, anchor) {
   };
   const group = T.isGroup(layer);
   if (layer.kind === 'image' || layer.kind === 'paint') item('Split into layers', () => split.open(layer), split.whyNot(layer));
+  const drawn = layer.kind === 'image' || layer.kind === 'paint';
+  if (layer.kind === 'image') item('Make maps', () => three.askMaps(layer));
+  if (drawn || group) item('Make SVG', () => asking.svg(layer));
+  if (drawn) item('Edit this layer only', () => asking.edit(layer));
   if (group) item('Ungroup', () => ungroup(layer));
   if (isLayer(layer) && !isMask(layer)) {
     item('Duplicate', () => duplicate(layer));
@@ -2631,6 +2636,7 @@ $('addMask').addEventListener('click', () => {
   const mask = newMask();
   addLayers([mask], 'Add mask');
 });
+$('makeSvg').addEventListener('click', () => asking.svg());
 $('placePicture').addEventListener('click', () => $('pictureInput').click());
 $('pictureInput').addEventListener('change', async () => {
   const file = $('pictureInput').files?.[0];
@@ -3141,6 +3147,16 @@ async function fillParams(box, sec) {
     return;
   }
   box.replaceChildren(...rows.map((row) => {
+    if (row.name === 'output') {
+      const pick = () => seg({ picture: 'Picture', svg: 'SVG' }, sec.params.output ?? 'picture', (v) => {
+        if (v === 'svg') sec.params.output = v;
+        else delete sec.params.output;
+        sectionsChanged();
+        const now = pick();
+        box.querySelector('.section-output .seg').replaceWith(now);
+      });
+      return el('div', { className: 'section-param section-output', title: row.note ?? '' }, [el('span', { textContent: row.label }), pick()]);
+    }
     const select = el('select', { title: row.note ?? '' });
     if (row.name === 'count') {
       for (const v of row.values) select.append(el('option', { value: v, textContent: `${v} picture${v === '1' ? '' : 's'}` }));
@@ -3225,12 +3241,26 @@ function trayTile(p) {
   }));
   const add = el('button', { type: 'button', className: 'small', textContent: '+ Add to layering' });
   add.addEventListener('click', async () => {
+    const name = p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`;
     try {
-      const bitmap = await createImageBitmap(await api.trayPicture(state.id, p.n));
-      await placeBitmap(bitmap, p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`, { label: 'Add to layering' });
+      if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Add to layering' });
+      else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Add to layering' });
       setTab('layering');
     } catch (err) {
       note(`Not added: ${err.message}`);
+    }
+  });
+  const down = p.svg ? el('button', { type: 'button', className: 'small', textContent: '↓ SVG' }) : null;
+  down?.addEventListener('click', async () => {
+    try {
+      const url = URL.createObjectURL(await api.traySvg(state.id, p.n));
+      const a = el('a', { href: url, download: `${safeName(p.name?.replace(/\.[^.]+$/, '') || `picture-${p.n}`)}.svg` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    } catch (err) {
+      note(`Not downloaded: ${err.message}`);
     }
   });
   const go = el('button', { type: 'button', className: 'small', textContent: '↪ Go to chat' });
@@ -3244,7 +3274,7 @@ function trayTile(p) {
     const url = await trayUrl(p);
     if (url) window.open(url, '_blank');
   });
-  return el('figure', { className: 'tray-tile' }, [img, facts, prompt, refs, el('div', { className: 'tray-acts' }, [add, go, more])]);
+  return el('figure', { className: 'tray-tile' }, [el('div', { className: 'tray-shot' }, [img, p.svg ? el('span', { className: 'tray-svg', textContent: 'SVG' }) : '']), facts, prompt, refs, el('div', { className: 'tray-acts' }, [add, down ?? '', go, more])]);
 }
 
 function trayMenu(p, anchor) {
@@ -3285,6 +3315,8 @@ function trayMenu(p, anchor) {
 
 const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
 const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
+
+const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer, layerById, flatten, shownLayers, placeSvg, setProps, asOne, restructure, setTab });
 
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers });
 

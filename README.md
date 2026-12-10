@@ -2426,6 +2426,11 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   Flat. The bar above the canvas has its **Distance**, and **Back to its
   place**. Flat shows no light until **Keep as layers** (a nested group of
   pictures) or **Keep as a picture**; what it was made from is hidden.
+  **Samples** in the 3D tab adds a street with its maps ready.
+- **With Nano Banana 3** ([D622](SUMMARIZE.md#d622)), from a layer's ⋯ menu:
+  **Make maps**, **Make SVG** (it comes back as a group of layers) and **Edit
+  this layer only**. Each says about what it costs before it is asked for. A
+  generator on it can make SVGs too: **Output**.
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.

@@ -220,7 +220,7 @@ export function cleanBoard(board) {
 }
 
 export const SECTIONS_MAX = 12;
-export const SECTION_PARAMS = ['aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
+export const SECTION_PARAMS = ['output', 'aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
 
 /**
  * A generator's id (D452): `g1`, `g2`… shown as `#g1`. Boards saved before

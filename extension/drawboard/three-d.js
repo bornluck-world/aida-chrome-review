@@ -2,6 +2,7 @@ import { fillBehind, findObjects } from './cut.js';
 import * as D from './depth.js';
 import * as G from './geometry.js';
 import { money } from './making.js';
+import { SAMPLES, sampleUrl } from './samples.js';
 import * as S from './scene.js';
 import { pixelsIn, pixelsOf, upToDate } from './split.js';
 import { inkOf } from './svgin.js';
@@ -554,6 +555,15 @@ export function createThreeD(board) {
     const list = flat();
     if (!on || !list.length || asked.has(state.id) || making.busy(list.map((l) => l.id))) return;
     asked.add(state.id);
+    askFor(list, 'These pictures have no maps yet', 'Open without maps');
+  }
+  /** The same of one layer, whether or not it is in 3D. */
+  async function askMaps(layer) {
+    drawers = await making.drawers();
+    askFor([layer], `Make maps of "${layer.name}"`, 'Cancel');
+  }
+
+  function askFor(list, title, no) {
     const chosen = new Set(list.slice(0, 6));
     let way = 'quick';
     const by = making.drawnBy(() => say());
@@ -569,7 +579,7 @@ export function createThreeD(board) {
       go.textContent = `Make maps · about ${money(chosen.size * (way === 'quick' ? QUICK : MAPS).length * by.price.map)}`;
       go.disabled = Boolean(by.none) || !chosen.size;
     }
-    box = making.dialog('These pictures have no maps yet', [
+    box = making.dialog(title, [
       el('div', { className: 'ask-list' }, list.map((l) => {
         const tick = el('input', { type: 'checkbox', checked: chosen.has(l) });
         tick.addEventListener('change', () => {
@@ -585,7 +595,7 @@ export function createThreeD(board) {
       ], way, (k) => { way = k; say(); }),
       ...by.parts,
     ], [
-      { label: 'Open without maps' },
+      { label: no },
       { label: 'Make maps', name: 'go', main: true, act: () => { for (const l of chosen) make(l, way === 'quick' ? QUICK : MAPS.map(([m]) => m), by.from); } },
     ]);
     say();
@@ -1348,6 +1358,41 @@ export function createThreeD(board) {
     return fold('maps', 'Maps', body, `${layer.name} ${n}/6`);
   }
 
+  /** A ready picture on the board, with its maps. */
+  async function addSample(sample) {
+    note(`Adding ${sample.name}…`, 20_000);
+    try {
+      const blobs = await Promise.all(['colour', ...MAPS.map(([m]) => m)].map(async (p) => {
+        const res = await fetch(sampleUrl(sample.key, p));
+        if (!res.ok) throw new Error(`${res.status}`);
+        return createImageBitmap(await res.blob());
+      }));
+      const [colour, ...maps] = blobs;
+      const list = await Promise.all(maps.map(async (bitmap, i) => {
+        const [map] = MAPS[i];
+        return { map, blob: await asBlob(bitmap), meta: { w: bitmap.width, h: bitmap.height, edits: 0, dropped: true, ...(map === 'segments' ? { names: sample.names } : {}) } };
+      }));
+      const layer = await placeBitmap(colour, sample.name, { label: 'Add sample' });
+      await making.saveNow();
+      await setMaps(layer, 'Maps of sample', list);
+      choose(layer.id);
+      note(`${sample.name} is on the board.`);
+    } catch (err) {
+      note(`The sample was not added: ${err.message}`, 5000);
+    }
+  }
+  function samplesPart() {
+    return fold('samples', 'Samples', [el('div', { className: 'samples' }, SAMPLES.map((s) => {
+      const b = el('button', { type: 'button', className: 'sample', title: 'Add it to the board, with its maps' }, [el('img', { src: sampleUrl(s.key, 'colour'), alt: '', loading: 'lazy' }), s.name]);
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        await addSample(s);
+        b.disabled = false;
+      });
+      return b;
+    }))]);
+  }
+
   const DEGREES = (v) => `${Math.round(v)}°`;
 
   function render() {
@@ -1368,6 +1413,7 @@ export function createThreeD(board) {
     const depthRange = slide('Depth range', 'range', (v) => `1 : ${v < 10 ? v.toFixed(1) : Math.round(v)}`, { log: true, off: Boolean(s.fit && f?.fitted) });
     if (s.fit && f?.fitted) depthRange.querySelector('.three-value').textContent = `1 : ${f.range.toFixed(1)}`;
     const parts = [
+      samplesPart(),
       mapsPart(),
       fold('view', 'View', [
         pickOne('show'), pickOne('as'),
@@ -1420,7 +1466,7 @@ export function createThreeD(board) {
 
   return {
     get on() { return on; },
-    open, close, toggle, soon, touched, chose, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
+    open, close, toggle, soon, touched, chose, askMaps, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
     get view() { return view; },
     stands,
   };

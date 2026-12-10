@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 7 of nine done**, 2026-12-11. Step 8 is next.
+Status: **steps 1 to 8 of nine done**, 2026-12-11, but for five of the six samples. Step 9 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -386,7 +386,7 @@ One commit each, with tests and docs.
 | 5 | 3D: maps, view, geometry | **done** |
 | 6 | 3D: light, moving | **done** |
 | 7 | The two joined | **done** |
-| 8 | Samples, generator, Make SVG, Edit this layer only | each works on the board |
+| 8 | Samples, generator, Make SVG, Edit this layer only | **done**, with one sample of six |
 | 9 | Chat tools | the chat's model reads, splits and moves layers |
 
 ### Step 1: the test
@@ -542,6 +542,23 @@ The prompts that worked, for step 2:
 - **A group alone** on the board is not put inside Lit 1: what it holds is.
 - **What is kept is plain pictures.** They have no maps: in 3D again they
   are cards, until maps are made of them.
+
+### Step 8: samples, generator, Make SVG, Edit this layer only
+
+- **The Street sample** is the test's picture and its maps, as WebP: 0.9 MB in
+  `extension/drawboard/samples/`. One more is a folder there and a line in
+  `samples.js`. The other five are asked about first: about $1.45.
+- **Output** is a generator's parameter like its others, so the chat's model
+  can set it too. An SVG comes with one picture, so several are several
+  requests. A mask is shown to it as a guide picture; nothing is pasted back.
+- **In the Tray** the picture says SVG, + Add to layering adds its layers, and
+  ↓ SVG saves it.
+- **Make SVG** is on the ⋯ menu, and at the top of Layering for all that is
+  seen, or for words alone on an empty board.
+- **Edit this layer only:** the new one takes the old one's name and place;
+  the old one is "… before", hidden under it. One cut out that comes back on a
+  solid ground is cut to its old shape again.
+- **Make maps** on a picture's ⋯ menu asks as 3D does.
 
 ## Open
 

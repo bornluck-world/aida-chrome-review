@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 
 import { cleanBoard } from '../src/boards.js';
 import * as D from '../../extension/drawboard/depth.js';
+import { SAMPLES } from '../../extension/drawboard/samples.js';
 import * as S from '../../extension/drawboard/scene.js';
 
 /**
@@ -177,6 +179,14 @@ test('dropped files are sorted by what they look like, then by name', () => {
   assert.deepEqual(sort(['photo.png', 'grey']), ['colour'], 'a black and white photograph');
   assert.deepEqual(sort(['photo-depth.png', 'grey']), ['depth']);
   assert.deepEqual(sort(['1', 'segments'], ['2', 'segments']), ['segments', null]);
+});
+
+test('each sample has its picture and all five of its maps', () => {
+  for (const s of SAMPLES) {
+    for (const p of ['colour', 'depth', 'normals', 'segments', 'background', 'background-depth']) {
+      assert.ok(existsSync(new URL(`../../extension/drawboard/samples/${s.key}/${p}.webp`, import.meta.url)), `${s.key} ${p}`);
+    }
+  }
 });
 
 /* ---------- the scene ---------- */
