@@ -209,19 +209,24 @@ export function boardRoutes(ctx) {
 
   /**
    * What the page made of an action it drew (D454): `{ ok, error }`, for the
-   * chat's call waiting on it. An export answers through its own upload.
+   * chat's call waiting on it. An export answers through its own upload. A
+   * split (D622), which is paid for, says `started` first, and goes on only
+   * if a call is still `waiting` for it.
    */
   router.post('/boards/:id/ops/:n/result', (req, res) => {
     try {
       checkBoardId(req.params.id);
       const n = Number(req.params.n);
       if (!Number.isInteger(n) || n < 1) return res.status(400).json({ error: 'invalid_request', detail: 'n is the number of an action.' });
-      setOpResult(req.params.id, n, {
+      const waiting = setOpResult(req.params.id, n, {
         ok: req.body?.ok === true,
+        ...(req.body?.started === true ? { started: true } : {}),
         ...(typeof req.body?.error === 'string' ? { error: req.body.error.slice(0, 500) } : {}),
         ...(Number.isInteger(req.body?.drawn) ? { drawn: req.body.drawn } : {}),
+        ...(typeof req.body?.group === 'string' ? { group: req.body.group.slice(0, 10) } : {}),
+        ...(Array.isArray(req.body?.missing) ? { missing: req.body.missing.slice(0, 12).map((v) => String(v).slice(0, 60)) } : {}),
       });
-      return res.json({ ok: true });
+      return res.json({ ok: true, waiting });
     } catch (err) {
       return fail(res, err);
     }

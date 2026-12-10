@@ -15,6 +15,7 @@ import {
   BOARD_EXPORT_TOOL, boardChatTools, drawOnBoard, exportBoard,
   readBoardFor, changeLayer, changeGenerator, changeSize, changeTray, addToBoard,
 } from './board-tools.js';
+import { BOARD_MAKE_TOOLS, BOARD_MAPS_TOOL, BOARD_SPLIT_TOOL, boardMakeTools, makeMaps, splitLayer } from './board-make.js';
 import { sessionWorkdir } from '../sessions/workdir.js';
 import { withPending } from '../sessions/store.js';
 
@@ -102,7 +103,7 @@ export const REMOVE_AGENT_TOOL = 'remove_agent';
 export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, TIME_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
-  BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS, TELL_PARENT_TOOL,
+  BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...BOARD_MAKE_TOOLS, ...MEMORY_TOOLS, TELL_PARENT_TOOL,
   WRITE_HANDOVER, READ_HANDOVER, MANAGE_SKILLS_TOOL,
 ]);
 
@@ -565,6 +566,7 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   // The drawboard from the chat (D452), behind the Tools tab's tick: read
   // this board or another's, and change this one.
   out.push(...boardChatTools(ctx, session));
+  out.push(...boardMakeTools(ctx, session));
   out.push(...boardTools(ctx, session));
   // Files made into one download (D390): offered wherever this chat could run
   // commands, shown in the Tools tab without a tick.
@@ -1164,6 +1166,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     [BOARD_ADD_TOOL, boardGate(BOARD_ADD_TOOL, addToBoard)],
     [BOARD_DRAW_TOOL, boardGate(BOARD_DRAW_TOOL, drawOnBoard)],
     [BOARD_EXPORT_TOOL, boardGate(BOARD_EXPORT_TOOL, exportBoard)],
+    [BOARD_SPLIT_TOOL, boardGate(BOARD_SPLIT_TOOL, splitLayer)],
+    [BOARD_MAPS_TOOL, boardGate(BOARD_MAPS_TOOL, makeMaps)],
   ]);
 
   /**

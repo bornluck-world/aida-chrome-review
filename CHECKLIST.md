@@ -30,8 +30,6 @@ Difficulty, on each point:
 
 ## fix(drawboard)
 
-- **easy** · `board_layer` refuses a call that carries another kind's field with an empty or default value: gpt-5.4-mini sends every field, so `color: "#000000"` on a text layer reads *not a mask* and `text: ""` on a mask reads *not a text layer*. Eight tries (2026-12-07): nothing renamed, moved, recoloured, re-worded or re-fonted. Ignore a field that is empty, null, or the layer's own value — D452
-- **easy** · `board_export` with `layer: ""` answers *is not a layer with pixels*: an empty layer should read as none (the whole board, or ask) — D454
 - **easy** · `board_read` of another conversation needs its id, and the model cannot find it from the title ("I need the conversation's ID", 2026-12-07). Let it name the conversation by title, or list the ones with a board — D452
 
 ## test(net-proxy)
@@ -60,7 +58,8 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
-- **hard** · The drawboard's nested layers, SVG and 3D, on Nano Banana 3: nine steps in docs/drawboard-svg.md, eight done but for five samples — D622
+- **easy** · The 3D tab's other five samples, made with Nano Banana 3 for about $1.45: say go, and which scenes — D622
+- **easy** · Try D622 on the iPad and the Samsung tablet: moving a group by finger, an imported SVG, and 3D (turning, a lamp's handles, how fast) — D622
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 
 ## feat(images)

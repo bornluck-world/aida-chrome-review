@@ -8,7 +8,8 @@ import { aidaHome } from './config.js';
 import { downloadPart, placeDownload } from './downloads.js';
 import { isSessionId } from './sessions/store.js';
 import { MAPS } from './chat/board-maps.js';
-import { childrenOf, inOrder, isGroup, placed, withInside, wrongWith } from '../../extension/drawboard/tree.js';
+import { childrenOf, hasPixels, inOrder, insideOf, isGroup, placed, withInside, wrongWith } from '../../extension/drawboard/tree.js';
+import { shapeBox } from '../../extension/drawboard/svg.js';
 import { cleanScene } from '../../extension/drawboard/scene.js';
 
 /**
@@ -34,7 +35,7 @@ import { cleanScene } from '../../extension/drawboard/scene.js';
 export const BOARDS_DIR = 'drawboards';
 export const FONTS_DIR = 'fonts';
 export const LAYER_KINDS = ['paint', 'image', 'text', 'mask', 'placement', 'group', 'shape', 'vector'];
-export const SHAPES = ['rect', 'ellipse', 'line', 'arrow'];
+export const SHAPES = ['line', 'rect', 'ellipse', 'arrow'];
 /** A vector layer's SVG, at most; a longer one is kept as a picture. */
 export const VECTOR_MAX = 512 * 1024;
 /** How many times down a picture may be split (D622): what a new board starts with, and the most. */
@@ -685,7 +686,7 @@ export function ticksOf(board, ops) {
  * save is refused until it has taken them (`saveBoard`), so a page left open
  * cannot write over one.
  */
-export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick', 'add', 'maps']);
+export const DIRECT_OPS = new Set(['layer', 'layers', 'move', 'delete', 'generator', 'size', 'tick', 'add', 'maps']);
 /** How many queued actions are kept for a page that never opens: the oldest applied ones go first. */
 const OPS_KEPT = 500;
 const LAYER_PROPS = ['name', 'visible', 'tick', 'opacity', 'x', 'y', 'scale', 'rotation', 'color', 'description'];
@@ -708,6 +709,32 @@ function cornerFor(l, [cx, cy], scale, rotation) {
 }
 
 const round = (v, places = 3) => Math.round(v * 10 ** places) / 10 ** places;
+
+/** Where a point of a layer's own is on the board. */
+function onBoard(l, [x, y]) {
+  const r = (finite(l.rotation) * Math.PI) / 180;
+  const s = finite(l.scale, 1);
+  return [s * (Math.cos(r) * x - Math.sin(r) * y) + finite(l.x), s * (Math.sin(r) * x + Math.cos(r) * y) + finite(l.y)];
+}
+
+/** The rectangle of the board all a group holds lies in (D622): `{ x, y, w, h }`, or null when it holds nothing. */
+export function groupBox(layers, group) {
+  const points = insideOf(layers, group.id).filter(hasPixels)
+    .flatMap((l) => [[0, 0], [l.w, 0], [0, l.h], [l.w, l.h]].map((p) => onBoard(l, p)));
+  if (!points.length) return null;
+  const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  const [x, y] = [Math.min(...xs), Math.min(...ys)];
+  return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+}
+
+const SHAPE_NAMES = { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', arrow: 'Arrow' };
+const SHAPE_PROPS = ['kind', 'size', 'color', 'filled'];
+const pointOf = (p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite);
+/** A shape as drawn: only a rectangle and an ellipse are filled. */
+function shapeOf(shape) {
+  const s = cleanShape(shape);
+  return { ...s, filled: s.filled && (s.kind === 'rect' || s.kind === 'ellipse') };
+}
 
 /** A mask's colour by how many masks there are, as the page gives one (`paint.js`). */
 export const MASK_COLOURS = ['#ff3b30', '#007aff', '#34c759', '#ff9500', '#af52de', '#00c7be', '#ff2d55', '#ffcc00'];
@@ -734,8 +761,8 @@ function growFlat(board, W, H) {
   }
 }
 
-/** Where a new layer goes: above `above`, or on top (under the placement mask). */
-function insertAt(board, layers, above) {
+/** Where a new layer goes: above `above`, at the top of the group `into`, or on top (under the placement mask). */
+function insertAt(board, layers, above, into) {
   const pixels = layers.filter((l) => l.kind !== 'placement');
   const placement = layers.filter((l) => l.kind === 'placement');
   let at = board.layers.filter((l) => l.kind !== 'placement').length;
@@ -745,6 +772,11 @@ function insertAt(board, layers, above) {
     at = board.layers.indexOf(other) + 1;
     // Above a layer that is in a group is in that group too (D622), but for a mask.
     if (other.parent) for (const l of pixels) if (l.kind !== 'mask') l.parent = other.parent;
+  } else if (into) {
+    const group = findLayer(board, into);
+    if (!isGroup(group)) throw new BoardError(400, 'not_a_group', `#${group.id} is not a group.`);
+    if (pixels.some((l) => l.kind === 'mask')) throw new BoardError(400, 'not_movable', 'A mask stays outside groups.');
+    for (const l of pixels) l.parent = group.id;
   }
   board.layers.splice(at, 0, ...pixels);
   board.layers.push(...placement);
@@ -756,16 +788,18 @@ function insertAt(board, layers, above) {
  * description), `text` (`text: { value, font, size, color }`, placed by its
  * centre) or `image` (`picture: { tray, width, height }`, a Tray picture:
  * fitted inside the board and centred, or the board's size taken from it
- * when the board has none yet, as the page places one). Text and pictures
- * get the placement mask with them when the board has none.
+ * when the board has none yet, as the page places one), `shape` (`shape:
+ * { kind, from, to, size, color, filled }`, from and to in board points) or
+ * `group` (`inside`, the layers that go in it, D622). Text and pictures get
+ * the placement mask with them when the board has none.
  */
 function addLayer(board, change) {
   const kind = change.kind;
-  if (!['paint', 'mask', 'text', 'image'].includes(kind)) throw new BoardError(400, 'invalid_kind', 'A new layer is paint, mask, text or a picture.');
+  if (!['paint', 'mask', 'text', 'image', 'shape', 'group'].includes(kind)) throw new BoardError(400, 'invalid_kind', 'A new layer is paint, mask, text, a shape, a group or a picture.');
   const id = layerId(board.nextId);
   board.nextId += 1;
   const count = board.layers.filter((l) => l.kind === kind).length + 1;
-  const defaults = { paint: `Layer ${count}`, mask: `Mask ${count}`, text: 'Text', image: `Picture ${count}` };
+  const defaults = { paint: `Layer ${count}`, mask: `Mask ${count}`, text: 'Text', image: `Picture ${count}`, group: `Group ${count}`, shape: SHAPE_NAMES[change.shape?.kind] ?? 'Shape' };
   const layer = {
     id, kind, name: (typeof change.name === 'string' && change.name.trim() ? change.name.trim() : defaults[kind]).slice(0, 200),
     visible: true, tick: change.tick === true, opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, w: board.width, h: board.height,
@@ -809,19 +843,75 @@ function addLayer(board, change) {
       Object.assign(layer, { x: round((board.width - w * scale) / 2), y: round((board.height - h * scale) / 2), scale: round(scale, 6) });
     }
   }
+  if (kind === 'shape') {
+    const s = change.shape ?? {};
+    if (!SHAPES.includes(s.kind)) throw new BoardError(400, 'invalid_shape', `A shape is one of ${SHAPES.join(', ')}.`);
+    if (!pointOf(s.from) || !pointOf(s.to)) throw new BoardError(400, 'invalid_shape', 'A shape goes from one [x, y] to another, in board pixels.');
+    const shape = shapeOf(s);
+    const { x, y, w, h, from, to } = shapeBox(shape, s.from, s.to);
+    Object.assign(layer, { x, y, w, h, shape: { ...shape, from, to } });
+    if (Number.isFinite(change.opacity)) layer.opacity = Math.min(1, Math.max(0, change.opacity));
+    board.sized = true;
+  }
+  if (kind === 'group') return addGroup(board, layer, change);
   const added = [layer];
   if ((kind === 'text' || kind === 'image') && !board.layers.some((l) => l.kind === 'placement')) {
     added.push({ id: layerId(board.nextId), kind: 'placement', name: 'Placement', visible: true, tick: false, opacity: 1, x: 0, y: 0, scale: 1, rotation: 0, w: 0, h: 0 });
     board.nextId += 1;
   }
-  insertAt(board, added, change.above ?? null);
+  insertAt(board, added, change.above ?? null, change.into ?? null);
   return { board, op: { op: 'add', layers: added, ...(change.above ? { above: change.above } : {}), ...(size ? { size } : {}) } };
 }
+
+/** A new group (D622), in the place of the highest of what goes in it, or where a new layer would go. */
+function addGroup(board, group, change) {
+  Object.assign(group, { w: 0, h: 0, tick: change.tick === true });
+  const named = new Set((change.inside ?? []).map((id) => findLayer(board, id)));
+  const wrong = [...named].find((l) => l.kind === 'mask' || l.kind === 'placement');
+  if (wrong) throw new BoardError(400, 'not_movable', `#${wrong.id} is a mask: masks stay outside groups.`);
+  // What is in a group that goes in already is left where it is.
+  const within = new Set([...named].flatMap((l) => insideOf(board.layers, l.id)));
+  const inside = board.layers.filter((l) => named.has(l) && !within.has(l));
+  if (inside.length && !change.above && !change.into) {
+    const top = inside.at(-1);
+    if (top.parent) group.parent = top.parent;
+    board.layers.splice(board.layers.indexOf(top) + 1, 0, group);
+  } else insertAt(board, [group], change.above ?? null, change.into ?? null);
+  for (const l of inside) l.parent = group.id;
+  const why = wrongWith(board.layers);
+  if (why) throw new BoardError(400, 'not_movable', why);
+  board.layers = inOrder(board.layers);
+  const { above } = change;
+  return { board, op: { op: 'add', layers: [group], ...(inside.length ? { inside: inside.map((l) => l.id) } : {}), ...(above ? { above } : {}) } };
+}
+
 const findLayer = (board, id) => {
   const layer = board.layers.find((l) => l.id === id);
   if (!layer) throw new BoardError(404, 'no_layer', `#${id} is not on this board.`);
   return layer;
 };
+
+/** A group moved, sized and turned (D622): each layer in it, about the middle of them all. */
+function moveGroup(board, group, set) {
+  const box = groupBox(board.layers, group);
+  if (!box) throw new BoardError(400, 'not_movable', `#${group.id} is an empty group.`);
+  const [cx, cy] = [box.x + box.w / 2, box.y + box.h / 2];
+  const [tx, ty] = pointOf(set.centre) ? set.centre : [cx, cy];
+  const k = Number.isFinite(set.scale) ? Math.min(1000, Math.max(0.001, set.scale)) : 1;
+  const turn = Number.isFinite(set.rotation) ? set.rotation % 360 : 0;
+  const r = (turn * Math.PI) / 180;
+  const list = insideOf(board.layers, group.id).filter(hasPixels).map((l) => {
+    const [x, y] = layerCentre(l);
+    const [dx, dy] = [(x - cx) * k, (y - cy) * k];
+    const scale = Math.min(1000, Math.max(0.001, l.scale * k));
+    const rotation = (l.rotation + turn) % 360;
+    const at = cornerFor(l, [tx + Math.cos(r) * dx - Math.sin(r) * dy, ty + Math.sin(r) * dx + Math.cos(r) * dy], scale, rotation);
+    const props = { x: round(at.x), y: round(at.y), scale: round(scale, 6), rotation: round(rotation, 4) };
+    Object.assign(l, props);
+    return { id: l.id, props };
+  });
+  return { board, op: { op: 'layers', list } };
+}
 
 /**
  * One change applied to a board (a copy): `{ board, op }`, `op` the change
@@ -831,9 +921,10 @@ const findLayer = (board, id) => {
  * - `layer`: `{ id, set }`, `set` any of name, visible, tick, opacity,
  *   centre `[x, y]`, scale, rotation (degrees, about its centre), and a
  *   mask's color and description. Turning or sizing keeps the centre where
- *   it was unless a centre is given.
+ *   it was unless a centre is given. Of a group (D622), all it holds is moved,
+ *   sized and turned by so much about their middle: queued as `layers`.
  * - `tick`: `{ ids, tick }`.
- * - `move`: `{ id, to: top|bottom|above|below, of }`.
+ * - `move`: `{ id, to: top|bottom|above|below|into|out, of }`; `into` a group, `out` of the one it is in.
  * - `delete`: `{ id }`.
  * - `generator`: `{ action: add|set|remove, id, generator }`, the generator
  *   already checked (`cleanGenerator`).
@@ -852,6 +943,14 @@ export function applyChange(input, change) {
     if (typeof set.visible === 'boolean') props.visible = set.visible;
     if (typeof set.tick === 'boolean') props.tick = set.tick;
     if (Number.isFinite(set.opacity)) props.opacity = Math.min(1, Math.max(0, set.opacity));
+    // A shape's kind, thickness, colour, filled or not (D622): its box grows with it, staying where it is.
+    if (layer.kind === 'shape' && SHAPE_PROPS.some((k) => set.shape?.[k] !== undefined)) {
+      const shape = shapeOf({ ...layer.shape, ...set.shape });
+      const box = shapeBox(shape, shape.from, shape.to);
+      const [x, y] = onBoard(layer, [box.x, box.y]);
+      Object.assign(props, { shape: { ...shape, from: box.from, to: box.to }, x: round(x), y: round(y), w: box.w, h: box.h });
+      Object.assign(layer, props);
+    } else if (set.shape !== undefined) throw new BoardError(400, 'not_a_shape', `#${layer.id} is not a shape.`);
     if (layer.kind === 'mask') {
       if (typeof set.color === 'string' && COLOUR.test(set.color)) props.color = set.color.toLowerCase();
       if (typeof set.description === 'string') props.description = set.description.slice(0, 2000);
@@ -876,10 +975,8 @@ export function applyChange(input, change) {
       const { x, y } = cornerFor(layer, centre, layer.scale, layer.rotation);
       Object.assign(props, { text: t, w: layer.w, h: layer.h, x: round(x), y: round(y) });
     }
-    if (isGroup(layer) && (Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation))) {
-      throw new BoardError(400, 'not_movable', `#${layer.id} is a group: move what is in it.`);
-    }
     const placing = Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation);
+    if (isGroup(layer) && placing) return moveGroup(board, layer, set);
     if (placing) {
       if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask follows the layers; it is not moved itself.');
       const scale = Number.isFinite(set.scale) ? Math.min(1000, Math.max(0.001, set.scale)) : layer.scale;
@@ -918,7 +1015,16 @@ export function applyChange(input, change) {
       if (other.kind === 'placement') throw new BoardError(400, 'not_movable', 'Nothing goes above the placement mask.');
       parent = other.parent ?? null;
       at = childrenOf(board.layers, parent).filter((l) => l !== layer).indexOf(other) + (change.to === 'above' ? 1 : 0);
-    } else throw new BoardError(400, 'invalid_move', '`to` is top, bottom, above or below.');
+    } else if (change.to === 'into') {
+      const group = findLayer(board, change.of);
+      if (!isGroup(group)) throw new BoardError(400, 'not_a_group', `#${group.id} is not a group.`);
+      parent = group.id;
+      at = Infinity;
+    } else if (change.to === 'out') {
+      if (!parent) throw new BoardError(400, 'not_in_a_group', `#${layer.id} is not in a group.`);
+      // Just above the group it was in: the same again is nothing more.
+      return applyChange(input, { op: 'move', id: layer.id, to: 'above', of: parent });
+    } else throw new BoardError(400, 'invalid_move', '`to` is top, bottom, above, below, into or out.');
     const list = placed(board.layers, layer.id, parent, at);
     if (!list) throw new BoardError(400, 'not_movable', layer.kind === 'mask' ? 'A mask stays outside groups.' : 'A group cannot go inside itself.');
     board.layers = list.map(({ layer: l, parent: p }) => {
@@ -988,8 +1094,8 @@ export function changeBoard(id, change, home = aidaHome()) {
   writeJsonSync(join(dir, 'board.json'), { ...clean, savedAt: Date.now() });
   // A deleted layer's pixels, and the renders of what is no longer ticked, go (as `saveBoard`).
   const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
-  // Text changed: its old pixels go, and the page draws it again (D452).
-  if (op.op === 'layer' && op.props.text) kept.delete(`${op.id}.png`);
+  // Text or a shape changed: its old pixels go, and the page draws it again (D452).
+  if (op.op === 'layer' && (op.props.text || op.props.shape)) kept.delete(`${op.id}.png`);
   for (const file of listDir(join(dir, 'layers'))) {
     if (file.endsWith('.png') && !kept.has(file)) rmSync(join(dir, 'layers', file), { force: true });
   }
@@ -1023,16 +1129,19 @@ const results = new Map();
 const waiting = new Map();
 const RESULTS_KEPT = 200;
 
+/** Answers whether a call was waiting on it: `{ started }` (D622) is only for one that is. */
 export function setOpResult(id, n, result) {
   const key = `${id}:${n}`;
   const wake = waiting.get(key);
   if (wake) {
     waiting.delete(key);
     wake(result);
-    return;
+    return true;
   }
+  if (result.started) return false;
   results.set(key, result);
   while (results.size > RESULTS_KEPT) results.delete(results.keys().next().value);
+  return false;
 }
 
 /** The page's result for an action, or null after `ms`. */

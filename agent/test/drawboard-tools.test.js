@@ -11,6 +11,7 @@ import {
   BOARD_EDIT_TOOLS, BOARD_PAGE_TOOLS, BOARD_READ_TOOL, addToBoard, drawOnBoard, exportBoard, boardChatTools, changeGenerator, changeLayer, changeSize, changeTray, layerIdOf,
   readBoardFor, trayNumberOf,
 } from '../src/chat/board-tools.js';
+import { BOARD_MAKE_TOOLS, boardMakeTools, makeMaps, splitLayer } from '../src/chat/board-make.js';
 import { BOARD_PLACE_TOOL, BOARD_TICK_TOOL, boardContextText, placeOnBoard, tickOnBoard } from '../src/chat/board.js';
 import { createHouseCalls, houseTools, HOUSE_TOOLS } from '../src/chat/house-tools.js';
 import { encodePng } from '../src/chat/cutout.js';
@@ -111,7 +112,7 @@ test('board_read: the whole board, a part, or one item by id; another conversati
   const all = readBoardFor(ctx, ID, {}).payload;
   assert.equal(all.status, 'listed');
   assert.deepEqual(all.conversation, { id: ID, own: true, title: 'Poster' });
-  assert.deepEqual(all.board, { width: 400, height: 300, sized: false, layers: 3, ticked: 1, tray: 1, generatorsOn: 1 });
+  assert.deepEqual(all.board, { width: 400, height: 300, sized: false, layers: 3, ticked: 1, levels: 3, tray: 1, generatorsOn: 1 });
   assert.deepEqual(all.layers.map((l) => l.id), ['#l003', '#l002', '#l001'], 'top first, as the tab shows them');
   assert.deepEqual(all.layers[0].centre, [35, 32.5], 'its centre on the board');
   assert.equal(all.layers[0].size, '100×50');
@@ -309,7 +310,7 @@ test('board_add: paint, masks with their colours in turn, text placed by its cen
 
   assert.match(add({ kind: 'text', text: '  ' }).detail, /needs its words/);
   assert.match(add({ kind: 'text', text: 'x', font: 'Comic' }).detail, /The font is one of Inter, Lora, JetBrains Mono, Caveat/);
-  assert.match(add({ kind: 'sticker' }).detail, /paint, mask, text or a picture/);
+  assert.match(add({ kind: 'sticker' }).detail, /paint, mask, text, a shape, a group or a picture/);
   assert.match(add({ kind: 'paint', above: 'top' }).detail, /`above` is a layer id/);
 });
 
@@ -528,4 +529,243 @@ test('the page draws and exports what the chat asks, tells the waiting call, and
   assert.match(page, /const unseen = seen\.opsPending > 0 && seen\.opsNext - 1 > state\.opsSeen;/);
   const api = readFileSync(new URL('../../extension/drawboard/api.js', import.meta.url), 'utf8');
   assert.match(api, /opResult: \(id, n, result\) => json\(`\/boards\/\$\{enc\(id\)\}\/ops\/\$\{enc\(n\)\}\/result`/);
+});
+
+/* ---------- groups, shapes, splits and maps (D622, step 9) ---------- */
+
+const STREET = [
+  L(1, 'image', { parent: 'l004' }), L(2, 'image', { parent: 'l004', x: 100, cut: { of: 'l001', x: 0, y: 0, k: 1, level: 2 } }), L(4, 'group', { w: 0, h: 0 }),
+  L(5, 'text', { text: { value: 'x', font: 'Inter', size: 20, color: '#000000' } }), L(6, 'mask'),
+];
+const places = (home) => readBoardSync(ID, home).layers.map((l) => `${l.id}${l.parent ? `<${l.parent}` : ''}`).join(' ');
+
+test('board_read: which group a layer is in, what a group holds, a picture\'s maps, and the lamps', async (t) => {
+  const { home, ctx } = setup(t);
+  const maps = { depth: { w: 1, h: 1, edits: 2 }, normals: { w: 1, h: 1, edits: 1 } };
+  await board(home, {
+    layers: [{ ...STREET[0], maps, edits: 2 }, ...STREET.slice(1), L(7, 'shape', { shape: { kind: 'arrow', from: [0, 0], to: [50, 40], size: 4, color: '#ff0000' }, distance: 1.5 })],
+    scene: { relight: 0.6, lamps: [{ id: 'a1', color: '#ffaa00', power: 2, at: [0, 0, -1] }] },
+  });
+  const { payload } = readBoardFor(ctx, ID, {});
+  const by = Object.fromEntries(payload.layers.map((l) => [l.id, l]));
+  assert.deepEqual(payload.layers.map((l) => l.id), ['#l007', '#l006', '#l005', '#l004', '#l002', '#l001'], 'a group before what it holds');
+  assert.deepEqual(by['#l004'], { id: '#l004', kind: 'group', name: 'L4', visible: true, tick: false, opacity: 1, holds: ['#l002', '#l001'], size: '200×50', centre: [100, 25] });
+  assert.equal(by['#l001'].in, '#l004');
+  assert.deepEqual(by['#l001'].maps, { depth: 'made', normals: 'out of date' });
+  assert.deepEqual([by['#l002'].cutOutOf, by['#l002'].level, by['#l002'].maps], ['#l001', 2, undefined]);
+  assert.deepEqual(by['#l007'].shape, { kind: 'arrow', size: 4, color: '#ff0000', filled: false });
+  assert.equal(by['#l007'].distanceIn3D, 1.5);
+  assert.equal(payload.board.levels, 3);
+  assert.deepEqual(payload.board.in3D, { relight: 0.6, sun: 0, sunAngle: 35, turned: false, lamps: [{ id: 'a1', color: '#ffaa00', brightness: 2 }] });
+  // A group's pixels are no file.
+  const seen = readBoardFor(ctx, ID, { id: '#l4', see: true }, { type: 'claude', supportsImages: true });
+  assert.ok(!seen.images);
+});
+
+test('board_layer moves layers into groups, out of them and between; the same twice is nothing more', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: STREET });
+  const move = (layer, to, of) => changeLayer(ctx, ID, { layer, move: to, ...(of ? { of } : {}) }).payload;
+  assert.equal(move('#l5', 'into', '#l4').status, 'updated');
+  assert.equal(places(home), 'l001<l004 l002<l004 l005<l004 l004 l006');
+  assert.match(move('#l1', 'out').detail, /Moved #l001 out of its group/);
+  assert.equal(places(home), 'l002<l004 l005<l004 l004 l001 l006');
+  assert.deepEqual((({ op, to, of }) => [op, to, of])(readOps(ID, home).ops.at(-1)), ['move', 'above', 'l004'], 'out of a group is above it');
+  assert.equal(move('#l1', 'below', '#l5').status, 'updated', 'beside one in a group is in it');
+  assert.equal(places(home), 'l002<l004 l001<l004 l005<l004 l004 l006');
+  assert.match(move('#l6', 'into', '#l4').detail, /mask stays outside groups/);
+  assert.match(move('#l4', 'into', '#l4').detail, /cannot go inside itself/);
+  assert.match(move('#l1', 'into', '#l2').detail, /#l002 is not a group/);
+  assert.match(move('#l4', 'out').detail, /not in a group/);
+  assert.match(move('#l1', 'into').detail, /needs `of`/);
+  const b = readBoardSync(ID, home);
+  const once = applyChange(b, { op: 'move', id: 'l005', to: 'into', of: 'l004' }).board;
+  assert.deepEqual(applyChange(once, { op: 'move', id: 'l005', to: 'into', of: 'l004' }).board, once);
+});
+
+test('a group moved, sized and turned is every layer in it, about their middle; its name and eye are its own', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: STREET });
+  const done = changeLayer(ctx, ID, { layer: '#l4', centre: [200, 150], scale: 2, rotation: 90, name: 'Street' });
+  assert.match(done.payload.detail, /#l004 and all it holds: centre, scale, rotation changed\. #l004: name changed\./);
+  const ops = readOps(ID, home).ops;
+  assert.deepEqual(ops.map((o) => o.op), ['layers', 'layer']);
+  assert.deepEqual(ops[0].list.map((x) => x.id), ['l001', 'l002']);
+  const [one, two] = readBoardSync(ID, home).layers;
+  const near = (a, b) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 0.01, `${a} is not ${b}`));
+  // Side by side, 100 apart, turned: one over the other, 200 apart.
+  near(layerCentre(one), [200, 50]);
+  near(layerCentre(two), [200, 250]);
+  assert.deepEqual([one.scale, one.rotation], [2, 90]);
+  assert.equal(readBoardSync(ID, home).layers.find((l) => l.id === 'l004').name, 'Street');
+  changeLayer(ctx, ID, { layer: '#l1', delete: true });
+  changeLayer(ctx, ID, { layer: '#l2', delete: true });
+  assert.match(changeLayer(ctx, ID, { layer: '#l4', centre: [0, 0] }).payload.detail, /empty group/);
+});
+
+test('board_add: a group of layers in the place of the highest; a shape where it was drawn, in a group too', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: STREET });
+  const add = (input) => addToBoard(ctx, ID, input).payload;
+  const made = add({ kind: 'group', name: 'Sign', layers: ['#l2', '#l5'] });
+  assert.match(made.detail, /#l007 "Sign" is on the board, a group of #l002, #l005/);
+  assert.equal(places(home), 'l001<l004 l004 l002<l007 l005<l007 l007 l006');
+  assert.deepEqual(readOps(ID, home).ops.at(-1).inside, ['l002', 'l005']);
+  // What is in a group that goes in stays in it.
+  add({ kind: 'group', layers: ['l004', 'l001'] });
+  assert.equal(places(home), 'l001<l004 l004<l008 l008 l002<l007 l005<l007 l007 l006');
+  add({ kind: 'group', in: '#l4' });
+  assert.equal(places(home), 'l001<l004 l009<l004 l004<l008 l008 l002<l007 l005<l007 l007 l006');
+  assert.match(add({ kind: 'group', layers: ['#l6'] }).detail, /masks stay outside groups/);
+  assert.match(add({ kind: 'group', layers: ['#l4'], in: '#l4' }).detail, /inside itself/);
+  assert.match(add({ kind: 'mask', in: '#l4' }).detail, /mask stays outside groups/);
+  assert.match(add({ kind: 'paint', in: '#l1' }).detail, /#l001 is not a group/);
+
+  add({ kind: 'shape', shape: 'ellipse', from: [10, 20], to: [110, 80], color: '#FF0000', size: 10, filled: true, in: '#l7' });
+  const of = () => readBoardSync(ID, home).layers.find((l) => l.kind === 'shape');
+  const ellipse = of();
+  assert.deepEqual([ellipse.name, ellipse.parent, ellipse.x, ellipse.y, ellipse.w, ellipse.h], ['Ellipse', 'l007', 4, 14, 112, 72]);
+  assert.deepEqual(ellipse.shape, { kind: 'ellipse', from: [6, 6], to: [106, 66], size: 10, color: '#FF0000', filled: true });
+  assert.match(add({ kind: 'shape', shape: 'star', from: [0, 0], to: [1, 1] }).detail, /line, rect, ellipse, arrow/);
+  assert.match(add({ kind: 'shape', shape: 'rect', from: [0, 0] }).detail, /from one \[x, y\] to another/);
+
+  // Changed: thicker, its box grows, and it stays where it is.
+  const change = (input) => changeLayer(ctx, ID, { layer: `#${ellipse.id}`, ...input }).payload;
+  assert.match(change({ size: 20, color: '#0000ff', filled: false }).detail, /thickness, fill, colour changed/);
+  assert.deepEqual([of().x, of().y, of().w, of().h, of().shape.from, of().shape.filled], [-1, 9, 122, 82, [11, 11], false]);
+  change({ size: 20 });
+  assert.equal(of().x, -1, 'the same again moves nothing');
+  change({ shape: 'arrow', filled: true });
+  assert.deepEqual([of().shape.kind, of().shape.filled], ['arrow', false]);
+  assert.match(changeLayer(ctx, ID, { layer: '#l1', filled: true }).payload.detail, /not a shape/);
+  assert.match((await drawOnBoard(ctx, ID, { layer: `#${ellipse.id}`, actions: [{ tool: 'fill', at: [1, 1] }] })).payload.detail, /a shape: change it with board_layer/);
+});
+
+test('a field for another kind of layer is left out when there is something else to change, as some models send every field', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: STREET });
+  const change = (input) => changeLayer(ctx, ID, input).payload;
+  const done = change({ layer: '#l5', opacity: 0.5, color: '#00ff00', description: '', shape: 'line', size: 0, filled: false });
+  assert.match(done.detail, /opacity, text colour changed\. Left out, being for another kind of layer: shape, size, filled, description\./);
+  assert.equal(readBoardSync(ID, home).layers.find((l) => l.id === 'l005').text.color, '#00ff00');
+  assert.equal(change({ layer: '#l6', name: 'Sky', text: '', font: 'Inter', font_size: 48 }).status, 'updated');
+  assert.match(change({ layer: '#l1', color: '#000000' }).detail, /not a mask/);
+  assert.match(change({ layer: '#l1', text: '' }).detail, /not a text layer/);
+  assert.equal(change({ layer: '#l1', filled: false }).status, 'refused');
+});
+
+test('board_export with an empty layer is the whole board', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { layers: [L(1)] });
+  await exportBoard(ctx, ID, { layer: '' }, null, { wait: async () => null });
+  assert.equal('layer' in readOps(ID, home).ops.at(-1), false);
+});
+
+/** An agent with a picture on a board, and a key that draws with Nano Banana 3. */
+async function painter(t, layers = [L(1, 'image')]) {
+  const agent = await startTestAgent();
+  t.after(() => agent.close());
+  const asked = [];
+  const key = {
+    name: 'google', label: 'Studio', type: 'gemini-key', supportsTools: true, pictureModels: () => ['gemini-nano-banana-3'], picturesPerRequest: () => 4,
+    async generateImage(args) {
+      asked.push(args.prompt);
+      return { data: png(100, 50), mediaType: 'image/png', cost: 0.05, model: 'gemini-nano-banana-3' };
+    },
+  };
+  agent.ctx.providers = { all: () => [key], resolve: (n) => (n === key.name ? key : null) };
+  const s = agent.ctx.sessions.create({ title: 'Board' });
+  const home = agent.ctx.config.home;
+  await saveBoard(s.id, { width: 100, height: 50, layers, sections: [] }, home);
+  const headers = { authorization: `Bearer ${agent.token}`, 'content-type': 'application/json' };
+  await agent.fetch(`/boards/${s.id}/layers/l001`, { method: 'PUT', headers: { ...headers, 'content-type': 'image/png' }, body: png(100, 50) });
+  const answer = async (n, body) => (await agent.fetch(`/boards/${s.id}/ops/${n}/result`, { method: 'POST', headers, body: JSON.stringify(body) })).json();
+  return { agent, ctx: agent.ctx, id: s.id, home, asked, answer };
+}
+
+test('board_split and board_maps are offered with the tick, where a key draws with Nano Banana 3, their prices said', async (t) => {
+  const { ctx, id } = await painter(t);
+  const session = { id, autoBoard: true };
+  const offered = boardMakeTools(ctx, session);
+  assert.deepEqual(offered.map((x) => x.name), BOARD_MAKE_TOOLS);
+  assert.match(offered[0].description, /about \$0\.10/);
+  assert.match(offered[1].description, /about \$0\.05 each/);
+  for (const n of BOARD_MAKE_TOOLS) assert.ok(HOUSE_TOOLS.has(n), n);
+  assert.match(boardContextText(ctx, session), /board_split and board_maps ask Nano Banana 3, which the user pays for\. Only the user moves the camera/);
+  assert.deepEqual(boardMakeTools(ctx, { id }), [], 'not without the tick');
+  ctx.providers = { all: () => [], resolve: () => null };
+  assert.deepEqual(boardMakeTools(ctx, session), [], 'nor with nothing to draw them');
+});
+
+test('board_maps: depth and normals unless others are named; what is made already is not paid for again', async (t) => {
+  const { ctx, id, home, asked } = await painter(t, [L(1, 'image'), L(2, 'image', { cut: { of: 'l001', x: 0, y: 0, k: 1, level: 2 } }), L(3)]);
+  const { payload } = await makeMaps(ctx, id, { layer: '#l1' });
+  assert.deepEqual([payload.status, payload.maps, payload.cost], ['made', { depth: 'made', normals: 'made' }, 0.1]);
+  assert.deepEqual(Object.keys(readBoardSync(id, home).layers[0].maps), ['depth', 'normals']);
+  const again = await makeMaps(ctx, id, { layer: '#l1' });
+  assert.match(again.payload.detail, /Made already/);
+  assert.equal(asked.length, 2);
+  await makeMaps(ctx, id, { layer: '#l1', maps: ['depth', 'segments'], objects: ['lantern'] });
+  assert.equal(asked.length, 3);
+  assert.match(asked[2], /The lantern is pure red/);
+  assert.match((await makeMaps(ctx, id, { layer: '#l1', maps: ['background-depth'] })).payload.detail, /needs the Background/);
+  assert.match((await makeMaps(ctx, id, { layer: '#l1', maps: ['colour'] })).payload.detail, /a list of depth/);
+  assert.match((await makeMaps(ctx, id, { layer: '#l2' })).payload.detail, /cut out of #l001/);
+  assert.match((await makeMaps(ctx, id, { layer: '#l3' })).payload.detail, /only a picture has maps/);
+  assert.equal(asked.length, 3);
+});
+
+test('board_split: asked of an open board only, waited for, and its layers answered', async (t) => {
+  const deep = L(2, 'image', { cut: { of: 'l001', x: 0, y: 0, k: 1, level: 3 } });
+  const { ctx, id, home, answer } = await painter(t, [L(1, 'image'), deep, L(3, 'mask')]);
+  const split = (input, wait) => splitLayer(ctx, id, input, null, wait ? { wait } : {});
+  assert.match((await split({ layer: '#l1' })).payload.detail, /it is not open: ask the user to open it.*Nothing was spent/s);
+  assert.equal(readOps(id, home).ops.length, 0, 'nor left for later');
+  notePageLook(id);
+  assert.match((await split({ layer: '#l2' })).payload.detail, /already 3 levels down/);
+  assert.match((await split({ layer: '#l3' })).payload.detail, /not a picture or a drawing/);
+  assert.match((await split({ layer: '#l1', way: 'cut' })).payload.detail, /keep or fill/);
+  assert.equal(readOps(id, home).ops.length, 0);
+
+  const waiting = split({ layer: '#l1', objects: ['lantern', 'cat'], most: 3 });
+  const op = readOps(id, home).ops.at(-1);
+  assert.deepEqual([op.op, op.layer, op.way, op.objects, op.most], ['split', 'l001', 'keep', ['lantern', 'cat'], 3]);
+  assert.deepEqual(await answer(op.n, { ok: true, started: true }), { ok: true, waiting: true });
+  // The page makes its layers, saves the board, then says so.
+  await saveBoard(id, { width: 100, height: 50, opsSeen: op.n, layers: [L(1, 'image', { parent: 'l005', visible: false }), L(4, 'image', { name: 'Lantern', parent: 'l005' }), L(5, 'group')], sections: [] }, home);
+  await answer(op.n, { ok: true, group: 'l005', missing: ['cat'] });
+  const { payload, note } = await waiting;
+  assert.deepEqual([payload.status, payload.group, payload.notFound], ['split', '#l005', ['cat']]);
+  assert.deepEqual(payload.layers.map((l) => [l.id, l.name, l.in]), [['#l004', 'Lantern', '#l005'], ['#l001', 'L1', '#l005']]);
+  assert.equal(note, 'Split #l001 into 1');
+
+  const failing = split({ layer: '#l1' });
+  const { n } = readOps(id, home).ops.at(-1);
+  await answer(n, { ok: true, started: true });
+  await answer(n, { ok: false, error: 'No objects found.' });
+  assert.deepEqual([(await failing).payload.status, (await failing).payload.detail], ['failed', 'Not split: No objects found.']);
+});
+
+test('a board that does not begin a split in time never does: the page is told nothing is waiting', async (t) => {
+  const { ctx, id, home, answer } = await painter(t);
+  notePageLook(id);
+  const slow = await splitLayer(ctx, id, { layer: '#l1' }, null, { wait: async () => null });
+  assert.match(slow.payload.detail, /did not begin in 15 s, and will not now\. Nothing was spent/);
+  const { n } = readOps(id, home).ops.at(-1);
+  assert.deepEqual(await answer(n, { ok: true, started: true }), { ok: true, waiting: false });
+  // One that began and went quiet, with nothing being made, is given up on.
+  let calls = 0;
+  const quiet = await splitLayer(ctx, id, { layer: '#l1' }, null, { wait: async () => { calls += 1; return calls === 1 ? { ok: true, started: true } : null; } });
+  assert.equal(quiet.payload.status, 'unknown');
+  assert.equal(calls, 7, 'one to begin, then a minute and a half');
+});
+
+test('the page begins a split only for a call that waits, and takes groups and shapes the chat made', () => {
+  const page = readFileSync(new URL('../../extension/drawboard/board.js', import.meta.url), 'utf8');
+  assert.match(page, /const \{ waiting \} = await api\.opResult\(id, op\.n, \{ ok: true, started: true \}\);\s+if \(!waiting\) return;/);
+  assert.match(page, /const \{ group, missing \} = await split\.now\(layer, op\);\s+await saveNow\(\);\s+await api\.opResult\(id, op\.n, \{ ok: true, group: group\.id, missing \}\);/);
+  assert.match(page, /op\.op === 'split'\) \{[^}]*\n\s+applySplit\(op\);/, 'not waited for: what it asks for comes through here');
+  assert.match(page, /op\.op === 'layers'/);
+  assert.match(page, /op\.to === 'into'/);
+  assert.match(page, /\(op\.inside \?\? \[\]\)\.includes\(l\.id\)/);
 });

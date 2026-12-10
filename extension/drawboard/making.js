@@ -11,6 +11,8 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
   let known = { drawers: [], prices: {} };
   /** Layers whose maps are being made. */
   const going = new Set();
+  /** Why the last thing asked for was not all made, or null. */
+  let last = null;
 
   /** The keys that can make these, and about what each thing costs. Read again each time one is asked for. */
   async function drawers() {
@@ -137,6 +139,7 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
   /** Ask for something and wait for it: the job as it ended, what went wrong said; null when it could not be asked. */
   async function run(body, words, onStep = null) {
     const board = state.id;
+    last = null;
     if (body.kind === 'maps') going.add(body.layer);
     try {
       await saveNow();
@@ -144,11 +147,12 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
       const ended = await watch(job, words, onStep);
       // Another board is open now: nothing is made of it here.
       if (state.id !== board) return null;
-      const why = wrong(ended);
-      if (why) note(why, 9000);
+      last = wrong(ended);
+      if (last) note(last, 9000);
       return ended;
     } catch (err) {
-      note(err.message, 9000);
+      last = err.message;
+      note(last, 9000);
       return null;
     } finally {
       going.delete(body.layer);
@@ -161,5 +165,5 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
     for (const j of jobs) if (j.state === 'running') watch(j, `${j.steps.map((s) => s.label).join(', ')}…`).catch(() => {});
   }
 
-  return { drawers, priceOf, dialog, choices, drawnBy, run, resume, saveNow, busy: (ids) => ids.some((id) => going.has(id)) };
+  return { drawers, priceOf, dialog, choices, drawnBy, run, resume, saveNow, why: () => last, busy: (ids) => ids.some((id) => going.has(id)) };
 }

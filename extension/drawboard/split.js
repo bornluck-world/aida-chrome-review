@@ -13,6 +13,8 @@ import { money } from './making.js';
 /** How many are chosen to start with. */
 const FIRST = 6;
 
+const NONE = 'No objects found. Name some, or use Fill in what is hidden.';
+
 export const levelOf = (layer) => layer.cut?.level ?? 1;
 /** A part of a cut-out object is another thing than an object of a scene: no scene behind it to fill in. */
 const isPart = (layer) => Boolean(layer.cut) && !layer.cut.back;
@@ -114,7 +116,7 @@ export function createSplit(board) {
     }
     const found = C.findObjects(await pixelsOf(await api.map(state.id, layer.id, 'segments')), layer.maps?.segments?.names ?? []);
     if (!found.objects.length) {
-      note('No objects found. Name some, or use Fill in what is hidden.', 6000);
+      note(NONE, 6000);
       return null;
     }
     return found;
@@ -304,12 +306,29 @@ export function createSplit(board) {
 
   /* ---------- fill in what is hidden ---------- */
 
-  async function drawAgain(layer, names, from) {
+  /** A picture's layers drawn again, background first: `[{ name, picture }]`, or null with why said. */
+  async function drawLayers(layer, names, from) {
     const ended = await making.run({ kind: 'split', layer: layer.id, objects: names, ...from }, `Drawing the layers of "${layer.name}"…`);
-    if (ended?.state !== 'done' || layerById(layer.id) !== layer) return;
+    if (ended?.state !== 'done' || layerById(layer.id) !== layer) return null;
+    return Promise.all(ended.files.map(async (f) => ({ name: f.label, picture: await pixelsOf(await api.jobFile(state.id, ended.id, f.name)) })));
+  }
+
+  /** One of them as a layer: the background whole, any other cut to what is drawn in it. */
+  function layerOf(layer, f, i) {
+    const { width, height, data } = f.picture;
+    const k = layer.w / width;
+    if (i === 0) return piece(layer, f.name, { x: 0, y: 0, width, height, data }, { back: true, k });
+    const c = canvasOf(f.picture);
+    const ink = inkOf(c);
+    if (!ink) return null;
+    return piece(layer, f.name, { x: ink.x, y: ink.y, width: ink.w, height: ink.h, data: c.getContext('2d').getImageData(ink.x, ink.y, ink.w, ink.h).data }, { k });
+  }
+
+  async function drawAgain(layer, names, from) {
     let files;
     try {
-      files = await Promise.all(ended.files.map(async (f) => ({ name: f.label, picture: await pixelsOf(await api.jobFile(state.id, ended.id, f.name)) })));
+      files = await drawLayers(layer, names, from);
+      if (!files) return;
     } catch (err) {
       note(`Not split: ${err.message}`, 6000);
       return;
@@ -331,16 +350,6 @@ export function createSplit(board) {
       });
       return el('label', { className: 'ask-tile' }, [c, el('span', {}, [tick, ` ${f.name}`])]);
     });
-    /** One as a layer: the background whole, any other cut to what is drawn in it. */
-    const layerOf = (f, i) => {
-      const { width, height, data } = f.picture;
-      const k = layer.w / width;
-      if (i === 0) return piece(layer, f.name, { x: 0, y: 0, width, height, data }, { back: true, k });
-      const c = canvasOf(f.picture);
-      const ink = inkOf(c);
-      if (!ink) return null;
-      return piece(layer, f.name, { x: ink.x, y: ink.y, width: ink.w, height: ink.h, data: c.getContext('2d').getImageData(ink.x, ink.y, ink.w, ink.h).data }, { k });
-    };
     box = making.dialog(`The layers of "${layer.name}"`, [
       el('p', { className: 'note', textContent: 'Leave out one that came back wrong: the wrong size, or in the wrong place.' }),
       el('div', { className: 'ask-tiles' }, tiles),
@@ -352,7 +361,7 @@ export function createSplit(board) {
         main: true,
         act: () => {
           if (layerById(layer.id) !== layer) return;
-          const pieces = files.map((f, i) => (on.has(i) ? layerOf(f, i) : null)).filter(Boolean);
+          const pieces = files.map((f, i) => (on.has(i) ? layerOf(layer, f, i) : null)).filter(Boolean);
           if (pieces.length) take(layer, pieces);
         },
       },
@@ -360,5 +369,32 @@ export function createSplit(board) {
     say();
   }
 
-  return { open, whyNot, tap, cancel, objectsOf, cutObjects };
+  /* ---------- from the chat ---------- */
+
+  /**
+   * A layer split with nothing to choose (`board_split`): the objects named,
+   * else the largest `most` of them; or all the layers drawn again. Answers
+   * `{ group, missing }`, the new group and the names not found; thrown, with
+   * why, when it was not done.
+   */
+  async function now(layer, { way = 'keep', objects = [], most = FIRST } = {}) {
+    const from = { size: '1K' };
+    const gone = () => new Error(making.why() ?? 'the picture is no longer on the board');
+    if (way === 'fill') {
+      const files = await drawLayers(layer, objects, from);
+      if (!files) throw gone();
+      return { group: take(layer, files.map((f, i) => layerOf(layer, f, i)).filter(Boolean)), missing: [] };
+    }
+    const found = await objectsOf(layer, objects, from);
+    if (!found) throw new Error(making.why() ?? NONE);
+    const named = new Map(found.objects.map((o) => [o.name.toLowerCase(), o]));
+    const missing = objects.filter((n) => !named.has(n.toLowerCase()));
+    const chosen = objects.length ? found.objects.filter((o) => objects.some((n) => n.toLowerCase() === o.name.toLowerCase())) : found.objects.slice(0, most);
+    if (!chosen.length) throw new Error(`none of ${objects.join(', ')} was found. ${found.objects.length} other objects were: with no objects named, the largest are cut out`);
+    const group = await cutObjects(layer, found, chosen.map((o) => o.n), from);
+    if (!group) throw gone();
+    return { group, missing };
+  }
+
+  return { open, whyNot, tap, cancel, objectsOf, cutObjects, now };
 }

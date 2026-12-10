@@ -2355,12 +2355,14 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   - **read** a board with `board_read`: this conversation's, or another
     conversation's by its id (read only); the whole board, a part (layers,
     Tray, generators, size) or one item by id (`#l003`, `#ti5`, `#g2`), and
-    with `see` look at a layer's or Tray picture's pixels;
+    with `see` look at a layer's or Tray picture's pixels. It sees the
+    groups, each picture's maps, and the lamps;
   - **change** this conversation's: `board_layer` (name, eye, tick,
     opacity, where it is, size, turn, a mask's colour and description, its
-    place in the order, delete; a text layer's words, font, size and
-    colour), `board_add` (a drawing layer, a mask, text, or a Tray picture:
-    it answers the new layer's id; [D453](SUMMARIZE.md#d453)),
+    place in the order, into or out of a group, delete; a text layer's words,
+    font, size and colour; a shape's look; a group with all it holds),
+    `board_add` (a drawing layer, a mask, text, a shape, a group, or a Tray
+    picture: it answers the new layer's id; [D453](SUMMARIZE.md#d453)),
     `board_generator` (add, change, remove), `board_size` (larger only, once
     sized), `board_tray` (take a picture out), `board_place` (a Tray picture
     onto the board) and `board_tick`;
@@ -2369,7 +2371,12 @@ chat itself; **Generator**, picture generators; and the **Tray**.
     airbrush), the eraser, shapes (line, rectangle, ellipse, arrow; outline
     or filled), fill, and a lasso outline filled in (on a mask, it marks the
     area); and **export** with `board_export`: the board as it looks, or one
-    layer, as a PNG kept in Manage → Image (Layer), its path back to the chat.
+    layer, as a PNG kept in Manage → Image (Layer), its path back to the chat;
+  - with Nano Banana 3 ticked on a Google key, **split** a picture into layers
+    with `board_split` (the board must be open) and make its **maps** with
+    `board_maps` ([D622](SUMMARIZE.md#d622)). Like `generate_image`, these are
+    paid for and not asked about each time. The 3D view and its lamps are
+    moved by you only.
   - These changes hold with the board closed; an open board shows them
     within a few seconds, and undo takes them back. A text layer, and a
     picture that isn't a PNG, are drawn by the board when it is next open.

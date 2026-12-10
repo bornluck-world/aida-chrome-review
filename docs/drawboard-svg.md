@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 8 of nine done**, 2026-12-11, but for five of the six samples. Step 9 is next.
+Status: **all nine steps done**, 2026-12-11, but for five of the six samples.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -387,7 +387,7 @@ One commit each, with tests and docs.
 | 6 | 3D: light, moving | **done** |
 | 7 | The two joined | **done** |
 | 8 | Samples, generator, Make SVG, Edit this layer only | **done**, with one sample of six |
-| 9 | Chat tools | the chat's model reads, splits and moves layers |
+| 9 | Chat tools | **done** |
 
 ### Step 1: the test
 
@@ -559,6 +559,27 @@ The prompts that worked, for step 2:
   the old one is "… before", hidden under it. One cut out that comes back on a
   solid ground is cut to its old shape again.
 - **Make maps** on a picture's ⋯ menu asks as 3D does.
+
+### Step 9: chat tools
+
+- **`board_read`** says which group a layer is in (`in`) and what a group
+  `holds`, a picture's maps (made, or out of date), what a layer was cut out
+  of, and the board's Levels, sun and lamps.
+- **`board_layer`** moves a layer into a group, out of one, or beside one in
+  one. Moving, sizing or turning a group does so to all it holds, about their
+  middle: a group has no place of its own, so its size and turn are "by how
+  much".
+- **`board_add`** makes a group of layers, in the place of the highest of
+  them, and a shape, inside a group if asked.
+- **`board_split`** is done by the open board, as drawing is, but never left
+  for later: with the board closed it is refused, and a board that has not
+  begun in 15 seconds is told, when it comes to it, that nothing is waiting.
+  So nothing is paid for that no one is waiting for. It cuts out the objects
+  named, or the largest six.
+- **`board_maps`** is made by the agent, the board open or not: depth and
+  normals unless others are named. What is made already is not paid for again.
+- **Both say what they cost,** and are offered only where a Google key has
+  Nano Banana 3 ticked.
 
 ## Open
 

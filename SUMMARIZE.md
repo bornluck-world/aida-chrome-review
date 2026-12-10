@@ -616,7 +616,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D619](#d619) | Scheduler: **Compact after** on a prompt task, a tick just before Then: once the run is over the conversation is compacted however full, after its agents' answers, and its next task fires only after the compaction; also `compactAfter` in `schedule_task` / `update_task` | 2026-12-10 |
 | [D620](#d620) | A compaction's own tokens and cost count: its summary calls' usage, as the providers reported it, summed over every part (a failed one too), priced through a key with the writing model, kept on the record (or `compactSpend` when none was saved), and added to the chat's and Manage's totals; a cut-off call counts nothing | 2026-12-10 |
 | [D621](#d621) | Manage → Net Proxy and MCP laid out as Models: sub-tabs (Outgoing/Incoming; As MCP Server/As MCP Client, the last greyed, D614), every block a card that folds with its state in its header, folds and sub-tab kept in the browser, a header's On saved at once; changed from any signed-in panel, the web panel's too | 2026-12-10 |
-| [D622](#d622) | Drawboard on nested layers, SVG and 3D, being built: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
+| [D622](#d622) | Drawboard on nested layers, SVG and 3D: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32771,7 +32771,7 @@ may change both.
 
 ## D622
 
-**The drawboard on nested layers, SVG and 3D.** 2026-12-11. Being built, in nine
+**The drawboard on nested layers, SVG and 3D.** 2026-12-11. Built in nine
 steps; the design is [docs/drawboard-svg.md](docs/drawboard-svg.md).
 
 Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
@@ -32837,3 +32837,11 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
 - **Step 8** (2026-12-11): Make SVG and Edit this layer only on a layer's ⋯
   menu; a generator's Output, Picture or SVG, on Nano Banana 3; a Street
   sample with its maps in the 3D tab. Five more samples wait on the user's OK.
+- **Step 9, the chat** (2026-12-11): `board_read`, `board_layer` and
+  `board_add` know groups, maps and shapes; new `board_split` and
+  `board_maps` (`chat/board-make.js`) spend money without asking each time,
+  as `generate_image` does. A split needs the board open and is never queued:
+  the page begins only if the call still waits for it (`started`, answered
+  `waiting`). `board_layer` now leaves out a field meant for another kind of
+  layer, since some models send every field, and `board_export` takes an
+  empty layer as the whole board.

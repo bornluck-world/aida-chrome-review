@@ -1111,10 +1111,15 @@ function changeShape(layer, props) {
   // Its box grows and shrinks with it, its own two points where they are on the board.
   const box = S.shapeBox(shape, shape.from, shape.to);
   const [x, y] = G.apply(G.matrixOf(layer), [box.x, box.y]);
-  const made = { ...layer, shape: { ...shape, from: box.from, to: box.to }, x, y, w: box.w, h: box.h };
+  takeShape(layer, { shape: { ...shape, from: box.from, to: box.to }, x, y, w: box.w, h: box.h }, 'Change shape');
+}
+
+/** A shape layer as `fields` say, drawn so; one step. */
+function takeShape(layer, fields, label) {
+  const made = { ...layer, ...fields };
   showShape(made);
   const pick = ({ shape: is, x: px, y: py, w, h, canvas, node }) => ({ shape: is, x: px, y: py, w, h, canvas, node });
-  lookStep(layer, pick(layer), pick(made), 'Change shape');
+  lookStep(layer, pick(layer), pick(made), label);
 }
 
 /** A layer's looks from one thing to another, one step. */
@@ -2817,7 +2822,13 @@ async function applyChange(op) {
   if (op.op === 'layer') {
     const layer = layerById(op.id);
     if (!layer) return;
-    const { color, ...props } = op.props ?? {};
+    const { color, ...rest } = op.props ?? {};
+    let props = rest;
+    if (props.shape && layer.kind === 'shape') {
+      const { shape, x, y, w, h, ...others } = props;
+      if (JSON.stringify([shape, x, y, w, h]) !== JSON.stringify([layer.shape, layer.x, layer.y, layer.w, layer.h])) takeShape(layer, { shape, x, y, w, h }, 'Changed by the model');
+      props = others;
+    }
     const changes = Object.fromEntries(Object.entries(props).filter(([k, v]) => layer[k] !== v));
     if (Object.keys(changes).length) setProps(layer, changes, 'Changed by the model');
     if (color && layer.kind === 'mask') recolourMask(layer, color);
@@ -2829,6 +2840,9 @@ async function applyChange(op) {
       renderTags();
       changed(layer);
     }
+  } else if (op.op === 'layers') {
+    // A group moved, sized or turned: every layer in it (D622).
+    setEach((op.list ?? []).map(({ id, props }) => [layerById(id), props]).filter(([l, props]) => l && Object.keys(props).some((k) => l[k] !== props[k])), 'Changed by the model');
   } else if (op.op === 'move') {
     const layer = layerById(op.id);
     if (!layer) return;
@@ -2836,7 +2850,9 @@ async function applyChange(op) {
     let at = null;
     if (op.to === 'top') at = Infinity;
     else if (op.to === 'bottom') at = 0;
-    else {
+    else if (op.to === 'into') {
+      if (T.isGroup(layerById(op.of))) [parent, at] = [op.of, Infinity];
+    } else {
       const other = layerById(op.of);
       if (other) {
         parent = other.parent ?? null;
@@ -2915,7 +2931,7 @@ async function applyAdd(op) {
     if (clash && clash.kind !== m.kind) renumber(clash);
   }
   if (op.size && (op.size.width !== state.width || op.size.height !== state.height)) resizeBoard(op.size.width, op.size.height);
-  if (op.size || metas.some((m) => m.kind === 'text' || m.kind === 'image')) state.sized = true;
+  if (op.size || metas.some((m) => ['text', 'image', 'shape'].includes(m.kind))) state.sized = true;
   const made = [];
   for (const m of metas) {
     if (layerById(m.id)) continue;
@@ -2934,11 +2950,35 @@ async function applyAdd(op) {
   for (const l of made) if (l.parent && !T.isGroup(layerById(l.parent) ?? made.find((g) => g.id === l.parent))) delete l.parent;
   restructure('Added by the model', () => {
     const other = op.above ? layerById(op.above) : null;
-    const at = other && other.kind !== 'placement' ? state.layers.indexOf(other) + 1 : state.layers.filter((l) => l.kind !== 'placement').length;
+    // A group (D622): in the place of the highest of what goes in it.
+    const inside = state.layers.filter((l) => (op.inside ?? []).includes(l.id) && T.mayGoIn([...state.layers, ...pixels], l, pixels[0].id));
+    const beside = other && other.kind !== 'placement' ? other : inside.at(-1);
+    const at = beside ? state.layers.indexOf(beside) + 1 : state.layers.filter((l) => l.kind !== 'placement').length;
     state.layers.splice(at, 0, ...pixels);
     state.layers.push(...placement);
+    for (const l of inside) l.parent = pixels[0].id;
   });
   note(`The model added ${pixels.map((l) => `#${l.id}`).join(', ')}.`);
+}
+
+/**
+ * A picture split for the chat (D622), which is paid for: begun only if the
+ * call is still waiting for it, and answered when it is done and saved.
+ */
+async function applySplit(op) {
+  const id = state.id;
+  try {
+    const { waiting } = await api.opResult(id, op.n, { ok: true, started: true });
+    if (!waiting) return;
+    const layer = layerById(op.layer);
+    if (!layer) throw new Error(`#${op.layer} is no longer on the board`);
+    const { group, missing } = await split.now(layer, op);
+    await saveNow();
+    await api.opResult(id, op.n, { ok: true, group: group.id, missing });
+    note(`The model split #${op.layer}.`);
+  } catch (err) {
+    api.opResult(id, op.n, { ok: false, error: err.message }).catch(() => {});
+  }
 }
 
 /** Apply what the model did (`board_place`, `board_tick`, D452's changes), each a step the canvas's undo can take back. */
@@ -2961,6 +3001,9 @@ async function applyOps(ops) {
         note(`The model drew on #${op.layer}.`);
       } else if (op.op === 'export') {
         await applyExport(op);
+      } else if (op.op === 'split') {
+        // It goes on past this: what is made for it comes back here too.
+        applySplit(op);
       } else {
         await applyChange(op);
       }

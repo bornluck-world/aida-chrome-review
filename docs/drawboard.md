@@ -621,13 +621,15 @@ way.
 | Tool | Own board | Another conversation's |
 |---|---|---|
 | `board_read`: all, a part (board, layers, tray, generators) or one item by id; `see` for a layer's or Tray picture's pixels | ✓ | ✓ by its id, read only |
-| `board_layer`: name, eye, tick, opacity, centre, scale, rotation, a mask's colour and description, move (top, bottom, above, below), delete | ✓ applied now | — |
+| `board_layer`: name, eye, tick, opacity, centre, scale, rotation, a mask's colour and description, a shape's look, move (top, bottom, above, below, into a group, out of it), delete; a group with all it holds (D622) | ✓ applied now | — |
 | `board_generator`: add, change, remove; checked against its image model | ✓ applied now | — |
 | `board_size`: larger only once sized | ✓ applied now | — |
 | `board_tray`: remove | ✓ | — |
-| `board_add`: paint, mask, text, a Tray picture (D453) | ✓ applied now | — |
+| `board_add`: paint, mask, text, a Tray picture (D453), a shape, a group (D622) | ✓ applied now | — |
 | `board_draw`: brush, eraser, shapes, fill, lasso (D454) | ✓ by the page | — |
 | `board_export`: the board or a layer as a PNG (D454) | ✓ by the page | — |
+| `board_split`: a picture into layers, paid for (D622) | ✓ by the page, open only | — |
+| `board_maps`: a picture's maps, paid for (D622) | ✓ by the agent | — |
 | `board_place`, `board_tick` | ✓ applied now | — |
 
 **Ids:** layers `#l001`…, Tray pictures `#ti1`…, generators `#g1`… (sections

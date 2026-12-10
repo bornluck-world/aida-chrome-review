@@ -1,6 +1,7 @@
 import {
   addOp, addToTray, BoardError, changeBoard, generatorId, hasBoard, readBoardSync, readOps, readTray, sendFiles, ticksOf,
 } from '../boards.js';
+import { drawers } from '../board-jobs.js';
 import { svgPrompt } from './board-maps.js';
 import { geminiSpec, IMAGE_COUNT_MAX } from './image-params.js';
 import { addTrayPicture } from './board-tools.js';
@@ -56,6 +57,9 @@ function tickedLayers(ctx, sessionId, board) {
   });
 }
 
+/** A ticked layer's kind, in words. */
+const TICKED = { image: 'a placed picture', text: 'text', group: 'a group, as one picture', shape: 'a shape', vector: 'shapes from an SVG' };
+
 function paramWords(s) {
   const words = Object.entries(s.params ?? {}).map(([k, v]) => `${k} ${v === true ? 'on' : v === false ? 'off' : v}`);
   return words.length ? `, ${words.join(', ')}` : '';
@@ -77,7 +81,7 @@ export function boardContextText(ctx, session, provider = null) {
       } else if (layer.kind === 'placement') {
         lines.push(`- #${layer.id} "${layer.name}", the placement mask: where each numbered layer is. ${where}`);
       } else {
-        lines.push(`- #${layer.id} "${layer.name}" (${layer.kind === 'image' ? 'a placed picture' : layer.kind === 'text' ? 'text' : 'drawing'}). ${where}`);
+        lines.push(`- #${layer.id} "${layer.name}" (${TICKED[layer.kind] ?? 'drawing'}). ${where}`);
       }
     }
   } else {
@@ -92,7 +96,7 @@ export function boardContextText(ctx, session, provider = null) {
   }
   // The board tools only when the Tools tab's tick is on (D452).
   const tools = session.autoBoard === true
-    ? ' The board tools read and change it: board_read (this board, or another conversation\'s by id; layers #l001…, Tray pictures #ti1…, generators #g1…), board_layer, board_generator, board_size, board_tray, board_place (a Tray picture onto the board) and board_tick.'
+    ? ` The board tools read and change it: board_read (this board, or another conversation's by id; layers #l001…, Tray pictures #ti1…, generators #g1…), board_layer, board_add (groups and shapes too), board_generator, board_size, board_tray, board_place (a Tray picture onto the board) and board_tick${drawers(ctx).length ? '; board_split and board_maps ask Nano Banana 3, which the user pays for' : ''}. Only the user moves the camera and the lamps of 3D.`
     : ' Changing the board from here is off (the Tools tab\'s Drawboard tick): the user changes it on the board.';
   lines.push(`Pass ticked picture layers in reference_images, and ticked masks by id in \`masks\`, each with its name and description. Every picture made goes to the board's Tray (#ti1…), not onto the board.${tools} Only draw when the user asks for a picture; talking about the board needs no picture.`);
   return lines.join('\n');
