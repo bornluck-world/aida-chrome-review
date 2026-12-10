@@ -216,3 +216,21 @@ export function modelPrice(vendor, id, { now = Date.now() } = {}) {
 export function priceSource(vendor) {
   return PRICE_PAGES[vendor] ? { page: PRICE_PAGES[vendor], read: PRICES_READ[vendor] } : null;
 }
+
+/**
+ * What a picture answer cost (D622), in dollars, from the tokens Google says
+ * it used (`usageMetadata`): the prompt, the pictures, and the words and
+ * thinking beside them. Null for a model with no price, or no usage said.
+ */
+export function pictureCost(id, usage, { now = Date.now() } = {}) {
+  const price = modelPrice('google', id, { now });
+  if (!price?.picture || !usage) return null;
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  const made = n(usage.candidatesTokenCount);
+  const listed = (usage.candidatesTokensDetails ?? []).filter((d) => d?.modality === 'IMAGE').reduce((sum, d) => sum + n(d.tokenCount), 0);
+  // A model that lists no share for its pictures draws nothing else worth the name.
+  const image = listed || made;
+  const words = Math.max(0, made - image) + n(usage.thoughtsTokenCount);
+  if (!made && !words) return null;
+  return (n(usage.promptTokenCount) * price.in + words * (price.textOut ?? 0) + image * price.out) / 1e6;
+}

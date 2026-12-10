@@ -41,7 +41,7 @@ export const GEMINI_RATIOS_10 = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4'
 /** "Mix up to 14 reference images" — every Gemini picture model (D606). */
 export const GEMINI_MAX_REFERENCES = 14;
 const GEMINI_MODELS = [
-  { match: /^gemini-nano-banana-3(?![.\d])/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K', '8K'], transparent: 'native' },
+  { match: /^gemini-nano-banana-3(?![.\d])/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K', '8K'], transparent: 'native', maps: true, svg: true },
   { match: /^gemini-nano-banana-2\.1/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K'] },
   { match: /^gemini-3\.1-flash-image/, ratios: GEMINI_RATIOS, resolutions: ['512', '1K', '2K', '4K'] },
   { match: /^(gemini-3-pro-image|nano-banana-pro)/, ratios: GEMINI_RATIOS_10, resolutions: ['1K', '2K', '4K'] },
@@ -58,6 +58,9 @@ export function geminiSpec(model = null) {
     ratios: known?.ratios ?? GEMINI_RATIOS,
     resolutions: known?.resolutions ?? GEMINI_RESOLUTIONS,
     transparent: known?.transparent ?? 'emulated',
+    // Depth, normals and segments drawn to the pixel, and a picture as an SVG (D622).
+    maps: known?.maps === true,
+    svg: known?.svg === true,
     maxReferences: GEMINI_MAX_REFERENCES,
   };
 }

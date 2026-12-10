@@ -18,6 +18,7 @@ import {
   readKey, writeKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelsOf, tickedByUse, errorText, googleOutOfCredit, wireModelId,
 } from './api-keys.js';
 import { selectedModels } from './selection.js';
+import { pictureCost } from './key-prices.js';
 
 /**
  * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
@@ -1153,11 +1154,12 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * (D606): `background: "transparent"`, which Nano Banana 3 answers with a
    * PNG and its alpha channel. The tool asks it only of such a model.
    */
-  function imageConfigOf(aspectRatio, resolution, transparent = false) {
+  function imageConfigOf(aspectRatio, resolution, transparent = false, task = null) {
     const config = {
       ...(aspectRatio ? { aspectRatio } : {}),
       ...(resolution ? { imageSize: resolution } : {}),
       ...(transparent ? { background: 'transparent' } : {}),
+      ...(task ? { task } : {}),
     };
     return Object.keys(config).length ? { imageConfig: config } : {};
   }
@@ -1176,8 +1178,18 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * picture model, the request as the subscription sends it without the
    * envelope. Billed to the key, so one more try only on a dropped
    * connection or a 5xx.
+   *
+   * For the drawboard (D622), on Nano Banana 3: `svg` asks for the picture as
+   * an SVG (`task: "SVG_LAYERING"`), which comes beside its PNG as `svg`;
+   * `all` gives every picture of the answer, in order, as `pictures` (a
+   * picture split into layers); `thinking` its level (`minimal`, `medium` or
+   * `high`: `low` is refused). `cost` is in dollars, by the tokens Google
+   * counted, where the model's price is known.
    */
-  async function generateKeyImage({ prompt, aspectRatio = null, resolution = null, transparent = false, references = [], signal, model: asked = null, count = 1 } = {}) {
+  async function generateKeyImage({
+    prompt, aspectRatio = null, resolution = null, transparent = false, references = [], signal, model: asked = null, count = 1,
+    svg = false, all = false, thinking = null,
+  } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     // The model a chat's Settings chose, which the key must list, else the
@@ -1192,18 +1204,19 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         parts: [...references.map((r) => ({ inlineData: { mimeType: r.mediaType, data: r.data } })), { text: prompt }],
       }],
       generationConfig: {
-        responseModalities: ['IMAGE'],
+        responseModalities: svg ? ['TEXT', 'IMAGE'] : ['IMAGE'],
         // Several in one request (D437): a candidate each.
         ...(count > 1 ? { candidateCount: count } : {}),
         // The shape and the size (D411), by model (D606): `imageSize` is 512,
         // 1K, 2K, 4K or 8K; and a transparent background where drawn natively.
-        ...imageConfigOf(aspectRatio, resolution, transparent),
+        ...imageConfigOf(aspectRatio, resolution, transparent, svg ? 'SVG_LAYERING' : null),
+        ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
       },
       // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).
       ...(record.projectLogs === true ? {} : { store: false }),
     };
-    // A 4K or 8K picture takes "300 seconds or higher" (D606).
-    const waitMs = resolution === '4K' || resolution === '8K' ? KEY_IMAGE_LARGE_TIMEOUT_MS : KEY_IMAGE_TIMEOUT_MS;
+    // A 4K or 8K picture takes "300 seconds or higher" (D606); an SVG took up to 155, a split 30 (D622).
+    const waitMs = svg || all || resolution === '4K' || resolution === '8K' ? KEY_IMAGE_LARGE_TIMEOUT_MS : KEY_IMAGE_TIMEOUT_MS;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const limit = AbortSignal.timeout(waitMs);
       let res;
@@ -1245,8 +1258,11 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Google answered with something that is not JSON.'); }
       rememberStatus(model, data?.modelStatus);
       const parts = data?.candidates?.[0]?.content?.parts ?? [];
-      // A picture from every candidate (D437), the first as before.
-      const pictureOf = (c) => (c?.content?.parts ?? []).find((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data);
+      // A picture from every candidate (D437), the first as before; a thinking picture is not one.
+      const filesOf = (c) => (c?.content?.parts ?? []).filter((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data && p.thought !== true);
+      const isSvg = (p) => /^image\/svg/.test(p.inlineData.mimeType ?? '');
+      const pictureOf = (c) => filesOf(c).find((p) => !isSvg(p));
+      const vector = svg ? filesOf(data?.candidates?.[0]).find(isSvg) : null;
       const pictures = (data?.candidates ?? []).map(pictureOf).filter(Boolean);
       const picture = pictures[0];
       if (!picture) {
@@ -1254,10 +1270,15 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         const why = said || data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason;
         throw new ProviderError('image_failed', why ? `No picture: ${String(why).slice(0, 300)}` : 'Google answered with no picture.');
       }
+      if (svg && !vector) throw new ProviderError('image_failed', 'Google answered with a picture and no SVG.');
       const asPicture = (p) => ({ data: Buffer.from(p.inlineData.data, 'base64'), mediaType: p.inlineData.mimeType || 'image/png' });
+      const cost = pictureCost(model, data?.usageMetadata);
       return {
         ...asPicture(picture),
         model: data?.modelVersion || model,
+        ...(cost !== null ? { cost } : {}),
+        ...(vector ? { svg: Buffer.from(vector.inlineData.data, 'base64') } : {}),
+        ...(all ? { pictures: filesOf(data.candidates[0]).filter((p) => !isSvg(p)).map(asPicture) } : {}),
         ...(pictures.length > 1 ? { extra: pictures.slice(1).map(asPicture) } : {}),
       };
     }

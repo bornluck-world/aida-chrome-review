@@ -22,8 +22,9 @@ AI assistant that lives in Chrome and can reach the local machine.
 groups inside groups, 3 levels by default, changeable; and the same layers
 in 3D, with every feature of the user's Map→3D video. Nano Banana 3 draws a
 picture's maps (depth, normals, segments, background, background depth),
-which cut its objects out and give them shape and light. Step 1 of nine, the
-test on the user's Google key, is done: the plan holds. The screens, in text: [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).
+which cut its objects out and give them shape and light. Of nine steps, two
+are done: the test on the user's Google key, and the agent's side (maps,
+splits and SVGs, as jobs). The screens, in text: [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).
 
 ### Manage → Net Proxy and MCP as Models — D621, 2026-12-10
 

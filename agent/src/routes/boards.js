@@ -5,12 +5,13 @@ import { sep } from 'node:path';
 
 import {
   BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveFont, saveLayer, checkBoardId, checkLayerId,
-  saveSend, readTray, removeFromTray, readOps, ackOps, boardSummary, notePageLook, setOpResult,
+  saveSend, saveMap, saveInput, mapPath, readTray, removeFromTray, readOps, ackOps, boardSummary, notePageLook, setOpResult,
 } from '../boards.js';
 import { recordUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
 import { downloadsDir } from '../downloads.js';
 import { generatorRows } from '../chat/board-tools.js';
+import { createBoardJobs } from '../board-jobs.js';
 
 /**
  * A drawboard's own calls (D440), behind the token or the web session like
@@ -21,6 +22,7 @@ import { generatorRows } from '../chat/board-tools.js';
 export function boardRoutes(ctx) {
   const router = Router();
   const home = () => ctx.config.home;
+  ctx.boardJobs ??= createBoardJobs(ctx);
 
   const fail = (res, err) => {
     if (err instanceof BoardError) return res.status(err.status).json({ error: err.code, detail: err.message });
@@ -36,6 +38,8 @@ export function boardRoutes(ctx) {
   };
   const send = async (res, path, type) => {
     const info = await stat(path);
+    // An SVG comes from outside (D622): opened by itself, it runs nothing and reaches nothing.
+    if (/svg/.test(type)) res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox");
     res.setHeader('Content-Type', type);
     res.setHeader('Content-Length', info.size);
     res.setHeader('Cache-Control', 'no-store');
@@ -87,6 +91,11 @@ export function boardRoutes(ctx) {
     if (found.error) return res.status(404).json({ error: 'unknown_model', detail: found.error });
     const { target, family, rows } = found;
     return res.json({ provider: target.name, label: target.label ?? target.name, model, family, rows });
+  });
+
+  /** The keys that make maps, splits and SVGs (D622), and about what each costs in dollars, by size. */
+  router.get('/boards/drawers', (_req, res) => {
+    res.json({ drawers: ctx.boardJobs.drawers(), prices: ctx.boardJobs.prices() });
   });
 
   /* ---------- the board ---------- */
@@ -155,6 +164,20 @@ export function boardRoutes(ctx) {
       const root = await realpath(downloadsDir(home())).catch(() => null);
       if (!real || !root || !real.startsWith(`${root}${sep}`)) return res.status(404).json({ error: 'not_found', detail: 'The picture is no longer in Downloads.' });
       return await send(res, real, picture.mediaType || 'image/png');
+    } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /** A Tray picture's SVG (D622), where it was made as one. */
+  router.get('/boards/:id/tray/:n/svg', async (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const picture = readTray(req.params.id, home()).pictures.find((p) => String(p.n) === req.params.n);
+      const real = picture?.svg ? await realpath(picture.svg).catch(() => null) : null;
+      const root = await realpath(downloadsDir(home())).catch(() => null);
+      if (!real || !root || !real.startsWith(`${root}${sep}`)) return res.status(404).json({ error: 'not_found', detail: 'It has no SVG in Downloads.' });
+      return await send(res, real, 'image/svg+xml');
     } catch (err) {
       return fail(res, err);
     }
@@ -249,6 +272,80 @@ export function boardRoutes(ctx) {
       return res.json({ ok: true, bytes });
     } catch (err) {
       res.set('Connection', 'close');
+      return fail(res, err);
+    }
+  });
+
+  /* ---------- Nano Banana 3 (D622): maps, splits, SVGs, a layer edited ---------- */
+
+  /** What a job is to be made of, as the page drew it. */
+  router.put('/boards/:id/input/:name', async (req, res) => {
+    if (!rawOnly(req, res)) return undefined;
+    try {
+      return res.json({ ok: true, bytes: await saveInput(req.params.id, req.params.name, req, home()) });
+    } catch (err) {
+      res.set('Connection', 'close');
+      return fail(res, err);
+    }
+  });
+
+  router.get('/boards/:id/maps/:layer/:map', async (req, res) => {
+    try {
+      return await send(res, mapPath(req.params.id, req.params.layer, req.params.map, home()), 'image/png');
+    } catch (err) {
+      if (err?.code === 'ENOENT') return res.status(404).json({ error: 'not_found', detail: 'This map has not been made.' });
+      return fail(res, err);
+    }
+  });
+
+  router.put('/boards/:id/maps/:layer/:map', async (req, res) => {
+    if (!rawOnly(req, res)) return undefined;
+    try {
+      return res.json({ ok: true, ...await saveMap(req.params.id, req.params.layer, req.params.map, req, home()) });
+    } catch (err) {
+      res.set('Connection', 'close');
+      return fail(res, err);
+    }
+  });
+
+  router.get('/boards/:id/jobs', (req, res) => {
+    try {
+      res.json({ jobs: ctx.boardJobs.list(req.params.id) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.post('/boards/:id/jobs', async (req, res) => {
+    try {
+      res.status(202).json({ job: await ctx.boardJobs.start(req.params.id, req.body ?? {}) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.get('/boards/:id/jobs/:job', (req, res) => {
+    try {
+      res.json({ job: ctx.boardJobs.get(req.params.id, req.params.job) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.delete('/boards/:id/jobs/:job', (req, res) => {
+    try {
+      res.json({ job: ctx.boardJobs.stop(req.params.id, req.params.job) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.get('/boards/:id/jobs/:job/files/:name', async (req, res) => {
+    try {
+      const { path, mediaType } = ctx.boardJobs.file(req.params.id, req.params.job, req.params.name);
+      return await send(res, path, mediaType);
+    } catch (err) {
+      if (err?.code === 'ENOENT') return res.status(404).json({ error: 'not_found', detail: 'That file is gone.' });
       return fail(res, err);
     }
   });

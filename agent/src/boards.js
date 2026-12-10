@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 
 import { aidaHome } from './config.js';
 import { isSessionId } from './sessions/store.js';
+import { MAPS } from './chat/board-maps.js';
 
 /**
  * Drawboards (D440): one board a conversation, under
@@ -13,6 +14,10 @@ import { isSessionId } from './sessions/store.js';
  *   - `board.json`, the board: its size, the next layer id, its layers
  *     (bottom first) and, later, its Generator sections and Tray;
  *   - `layers/<layer id>.png`, each layer's pixels;
+ *   - `maps/<layer id>-<map>.png`, a picture's depth, normals, segments,
+ *     background and its depth (D622), named on its layer;
+ *   - `input/`, what the page sends a request for Nano Banana 3 to be made
+ *     of, and `made/<job>/`, what came back of one;
  *   - `exports/`, what was downloaded from it (listed in Manage → Image).
  * `.aida/drawboards/last.json` names the board last saved, for `/drawboard`
  * opened with none chosen. Uploaded fonts are `.aida/fonts/`, on every board.
@@ -71,6 +76,29 @@ const finite = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v)
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const COLOUR = /^#[0-9a-f]{6}$/i;
 
+/** A layer's maps (D622), each what the agent or the page says of it; null when it has none. */
+function cleanMaps(maps) {
+  if (!maps || typeof maps !== 'object') return null;
+  const out = {};
+  for (const map of MAPS) {
+    const m = maps[map];
+    if (!m || typeof m !== 'object') continue;
+    out[map] = {
+      w: Math.max(0, Math.round(finite(m.w))),
+      h: Math.max(0, Math.round(finite(m.h))),
+      at: Math.max(0, Math.round(finite(m.at))),
+      edits: Number.isInteger(m.edits) ? m.edits : 0,
+      ...(typeof m.size === 'string' ? { size: m.size.slice(0, 8) } : {}),
+      ...(m.dropped === true ? { dropped: true } : {}),
+      ...(Array.isArray(m.names) && m.names.length ? {
+        names: m.names.slice(0, 40).filter((n) => n && typeof n.name === 'string' && Array.isArray(n.color))
+          .map((n) => ({ name: n.name.slice(0, 60), color: n.color.slice(0, 3).map((v) => Math.min(255, Math.max(0, Math.round(finite(v))))) })),
+      } : {}),
+    };
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 /** One layer as kept: what the page sent, its fields checked and bounded. */
 function cleanLayer(layer) {
   if (!layer || typeof layer !== 'object') throw new BoardError(400, 'invalid_board', 'Each layer is an object.');
@@ -97,6 +125,10 @@ function cleanLayer(layer) {
   // A picture the agent put on the board from the Tray (D452): where the page
   // takes its pixels from while the board has none saved for it.
   if (layer.kind === 'image' && Number.isInteger(layer.from?.tray) && layer.from.tray > 0) out.from = { tray: layer.from.tray };
+  // How many times its pixels have changed, so a map knows whether it still fits them (D622).
+  if (Number.isInteger(layer.edits) && layer.edits !== 0) out.edits = layer.edits;
+  const maps = cleanMaps(layer.maps);
+  if (maps) out.maps = maps;
   if (layer.kind === 'text' && layer.text && typeof layer.text === 'object') {
     out.text = {
       value: text(layer.text.value, 20_000),
@@ -300,6 +332,37 @@ const notPng = (head) => (head.subarray(0, 8).equals(PNG_MAGIC) ? null : 'A laye
 export async function saveLayer(id, layer, stream, home = aidaHome()) {
   const path = layerPath(id, layer, home);
   await mkdir(join(boardDir(id, home), 'layers'), { recursive: true, mode: 0o700 });
+  return (await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng })).bytes;
+}
+
+/* ---------- a picture's maps, and what goes to and comes from Nano Banana 3 (D622) ---------- */
+
+export function checkMap(map) {
+  if (!MAPS.includes(map)) throw new BoardError(400, 'invalid_map', `A map is one of ${MAPS.join(', ')}.`);
+  return map;
+}
+
+export const mapPath = (id, layer, map, home = aidaHome()) => join(boardDir(checkBoardId(id), home), 'maps', `${checkLayerId(layer)}-${checkMap(map)}.png`);
+export const madeDir = (id, home = aidaHome()) => join(boardDir(checkBoardId(id), home), 'made');
+
+const INPUT_NAME = /^(l\d{3,7}(-marks)?|board)$/;
+export function inputPath(id, name, home = aidaHome()) {
+  if (!INPUT_NAME.test(name ?? '')) throw new BoardError(400, 'invalid_layer', 'What is sent is named by its layer, as l001.');
+  return join(boardDir(checkBoardId(id), home), 'input', `${name}.png`);
+}
+
+/** A map dropped on the board, as a PNG; its layer is told of it by the page. */
+export async function saveMap(id, layer, map, stream, home = aidaHome()) {
+  const path = mapPath(id, layer, map, home);
+  await mkdir(join(boardDir(id, home), 'maps'), { recursive: true, mode: 0o700 });
+  const { bytes, head } = await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng });
+  return { bytes, ...(pngSize(head) ?? {}) };
+}
+
+/** What a request is to be made of, as the page drew it: a group flattened, the objects to take away. */
+export async function saveInput(id, name, stream, home = aidaHome()) {
+  const path = inputPath(id, name, home);
+  await mkdir(join(boardDir(id, home), 'input'), { recursive: true, mode: 0o700 });
   return (await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng })).bytes;
 }
 
@@ -547,7 +610,7 @@ export function ticksOf(board, ops) {
  * save is refused until it has taken them (`saveBoard`), so a page left open
  * cannot write over one.
  */
-export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick', 'add']);
+export const DIRECT_OPS = new Set(['layer', 'move', 'delete', 'generator', 'size', 'tick', 'add', 'maps']);
 /** How many queued actions are kept for a page that never opens: the oldest applied ones go first. */
 const OPS_KEPT = 500;
 const LAYER_PROPS = ['name', 'visible', 'tick', 'opacity', 'x', 'y', 'scale', 'rotation', 'color', 'description'];
@@ -696,6 +759,7 @@ const findLayer = (board, id) => {
  * - `delete`: `{ id }`.
  * - `generator`: `{ action: add|set|remove, id, generator }`, the generator
  *   already checked (`cleanGenerator`).
+ * - `maps`: `{ id, maps }`: maps made for a picture (D622), or `null` for one taken off.
  * - `size`: `{ width, height }`: only larger once the board is sized, as on
  *   the page; flat drawing layers grow with it.
  */
@@ -748,6 +812,13 @@ export function applyChange(input, change) {
     return { board, op: { op: 'layer', id: layer.id, props } };
   }
   if (op === 'add') return addLayer(board, change);
+  if (op === 'maps') {
+    const layer = findLayer(board, change.id);
+    if (layer.kind === 'mask' || layer.kind === 'placement') throw new BoardError(400, 'not_a_picture', `#${layer.id} is not a picture.`);
+    layer.maps = { ...layer.maps, ...change.maps };
+    for (const [map, info] of Object.entries(change.maps ?? {})) if (info === null) delete layer.maps[map];
+    return { board, op: { op: 'maps', id: layer.id, maps: change.maps } };
+  }
   if (op === 'tick') {
     const ids = [...new Set(change.ids ?? [])];
     for (const id of ids) findLayer(board, id).tick = change.tick === true;

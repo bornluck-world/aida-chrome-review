@@ -1,7 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **step 1, the test, done 2026-12-11** ([what it found](#step-1-the-test)):
-the plan holds. Step 2 is next.
+Status: **steps 1 and 2 of nine done**, 2026-12-11. Step 3 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -383,7 +382,7 @@ One commit each, with tests and docs.
 | # | Step | Done when |
 |---|---|---|
 | 1 | Test Nano Banana 3 | **done** |
-| 2 | Agent: maps, splits, SVG | a test server's maps, layers and SVG are kept, priced and shown |
+| 2 | Agent: maps, splits, SVG | **done** |
 | 3 | Flat: groups and SVG | old boards look the same; groups survive a reload; SVG exports |
 | 4 | Layering: nested, Levels, Split | an object taken out, and a part out of it, all undoable |
 | 5 | 3D: maps, view, geometry | a picture and its maps dropped in turn, and every switch does its job |
@@ -438,6 +437,23 @@ The prompts that worked, for step 2:
   objects from image 1 …, with their shadows, and fill in what was behind
   them … Keep everything else in image 1 exactly as it is: same framing, same
   camera, every other pixel in its place."
+
+### Step 2: the agent
+
+- **Jobs** (`agent/src/board-jobs.js`): `POST /boards/:id/jobs` starts one
+  (`maps`, `split`, `svg` or `edit`), `GET` says how far it is and what it has
+  cost, `DELETE` stops it. Each request is sent once. A job goes on with the
+  page closed; it is forgotten when the agent restarts, its files are not.
+- **A map is on the board as it comes,** through the queue the chat's changes
+  use, so a page left open cannot save over it.
+- **What a job is made of** is the layer's saved pixels, or what the page sends
+  first (`PUT /boards/:id/input/…`): a group flattened, the objects to take away.
+- **Out of date:** a layer counts how many times its pixels have changed
+  (`edits`), and each map keeps the count it was made at.
+- **An SVG** is kept as it came, in Downloads too, and served with
+  `default-src 'none'; sandbox`. Its PNG goes to the Tray.
+- **The cost** comes from the tokens Google counts, and is now shown for every
+  picture a Google key makes.
 
 ## Open
 

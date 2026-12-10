@@ -149,7 +149,7 @@ test('the key\'s request: imageConfig.background "transparent" when asked, 8K as
   assert.equal(KEY_IMAGE_TIMEOUT_MS, 120_000);
   assert.ok(KEY_IMAGE_LARGE_TIMEOUT_MS >= 300_000, 'Google: "300 seconds or higher" for 4K and 8K');
   const src = readFileSync(new URL('../src/providers/antigravity.js', import.meta.url), 'utf8');
-  assert.match(src, /const waitMs = resolution === '4K' \|\| resolution === '8K' \? KEY_IMAGE_LARGE_TIMEOUT_MS : KEY_IMAGE_TIMEOUT_MS;/);
+  assert.match(src, /const waitMs = svg \|\| all \|\| resolution === '4K' \|\| resolution === '8K' \? KEY_IMAGE_LARGE_TIMEOUT_MS : KEY_IMAGE_TIMEOUT_MS;/);
 });
 
 test('Settings → Image: the Gemini column is the drawing model\'s, named; with none, every value and where each applies', () => {

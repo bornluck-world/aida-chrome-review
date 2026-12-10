@@ -32805,3 +32805,8 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   background keeps the rest; an SVG nests four deep with named groups.
   Google's own split put one of six layers in the wrong place at the wrong
   size, so cutting out stays the default.
+- **Step 2, the agent** (2026-12-11): maps, splits, SVGs and one-layer edits
+  run as jobs under `/boards/:id/jobs`, each request sent once, its cost by
+  Google's own token count. Maps are named on their layer through the queue
+  the chat's changes use; a layer's `edits` count says when one is out of
+  date. An SVG is kept as it came and served sandboxed.
