@@ -145,7 +145,7 @@ const lift = (name) => {
 };
 
 test('the panel says a turn\'s cost after its time, explains it on hover, and sums the conversation\'s', () => {
-  const h = new Function(`let messages = null; let compactions = [];\n${lift('duration')}\n${lift('tookLabel')}\n${lift('costLabel')}\n${lift('costTitle')}\n${lift('drawTook')}\n${lift('movedTotals')}\n${lift('conversationCost')}\nreturn { costLabel, costTitle, drawTook, conversationCost, own: (list, groups) => { messages = list; compactions = groups; return conversationCost(); } };`)();
+  const h = new Function(`let messages = null; let compactions = []; let session = null;\n${lift('duration')}\n${lift('tookLabel')}\n${lift('costLabel')}\n${lift('costTitle')}\n${lift('drawTook')}\n${lift('movedTotals')}\n${lift('spendOf')}\n${lift('compactionsSpend')}\n${lift('conversationSpend')}\n${lift('conversationCost')}\nreturn { costLabel, costTitle, drawTook, conversationCost, own: (list, groups, s = null) => { messages = list; compactions = groups; session = s; return conversationCost(); }, tokens: (list, groups, s = null) => { messages = list; compactions = groups; session = s; return conversationSpend(); } };`)();
   assert.equal(h.costLabel({ usd: 0.001234 }), '$0.0012');
   assert.equal(h.costLabel({ usd: 0.0567 }), '$0.057');
   assert.equal(h.costLabel({ usd: 12.345, approx: true }), '~$12.35');
@@ -170,5 +170,13 @@ test('the panel says a turn\'s cost after its time, explains it on hover, and su
   const moved = [{ id: 'k-1', moved: { spend: { total: 3, cost: { usd: 0.5, approx: true } } } }];
   assert.deepEqual(h.own([{ spend: { cost: { usd: 0.25 } } }], moved), { usd: 0.75, approx: true });
   assert.deepEqual(h.own([], moved), { usd: 0.5, approx: true });
+  // And what its compactions spent (D620): each record's calls, and those of
+  // compactions that saved none (`compactSpend`), tokens and cost.
+  const compacted = [{ id: 'k-2', covers: ['m1'], spend: { in: 1_000, out: 100, cost: { usd: 0.2 } } }, { id: 'k-3', covers: [], spend: { in: 50, out: 5 } }];
+  const failed = { compactSpend: { in: 300, out: 0, times: 1, cost: { usd: 0.05 } } };
+  assert.deepEqual(h.own([{ spend: { in: 10, out: 1, cost: { usd: 0.25 } } }], compacted, failed), { usd: 0.5 });
+  assert.equal(h.tokens([{ spend: { in: 10, out: 1 } }], compacted, failed), 11 + 1_100 + 55 + 300);
+  assert.deepEqual(h.own([], [{ id: 'k-4', spend: { in: 5 } }]), null, 'a subscription\'s compaction: tokens, no cost');
+  assert.equal(h.tokens([], [{ id: 'k-4', spend: { in: 5 } }]), 5);
   assert.match(panelJs, /const cost = conversationCost\(\);/);
 });

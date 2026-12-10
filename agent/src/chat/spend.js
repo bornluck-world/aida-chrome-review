@@ -62,3 +62,94 @@ export function windowOfCall(call) {
   if (Number.isFinite(call.n) && call.n > 1) return Number.isFinite(call.last) ? call.last : 0;
   return call.in + (Number.isFinite(call.out) ? call.out : 0);
 }
+
+/**
+ * A running count of what calls spent (D173, D461), summed as a turn sums
+ * its rounds: `addUsage` per call's usage, `countedOf` for what is kept.
+ * A turn's and a compaction's (D620) are the same count.
+ */
+export function newSpend() {
+  return { in: 0, out: 0, moved: 0, rounds: 0, reported: false, calls: [] };
+}
+
+/** One call's usage, as its provider reported it, into `spend`. */
+export function addUsage(spend, usage) {
+  if (!usage || typeof usage !== 'object') return;
+  // Each call's cache, as the provider counted it, for Overview (D461).
+  const call = callOf(usage);
+  if (call && spend.calls.length < MAX_CALLS) spend.calls.push(call);
+  // An adapter that runs its own tool loop says how many requests it
+  // made; one that hands each round back is worth exactly one.
+  spend.rounds += Number.isFinite(usage.turnCalls) ? usage.turnCalls : 1;
+  // `turn*` first, and it has to be first: where an adapter reports its
+  // own total that total already includes the last request, so reading
+  // both would count that one twice.
+  const prompt = usage.turnPrompt ?? usage.prompt_tokens ?? usage.input_tokens;
+  const completion = usage.turnCompletion ?? usage.completion_tokens ?? usage.output_tokens;
+  if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
+  if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
+  if (Number.isFinite(usage.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
+}
+
+/** What is kept of a count: null when no provider reported anything. */
+export function countedOf(spend) {
+  if (!spend?.reported) return null;
+  return { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) };
+}
+
+/** Tokens a kept count stands for: prompt and reply, else how far a local sequence moved. */
+export function tokensOf(spend) {
+  if (!spend || typeof spend !== 'object') return 0;
+  const hosted = (Number.isFinite(spend.in) ? spend.in : 0) + (Number.isFinite(spend.out) ? spend.out : 0);
+  return hosted || (Number.isFinite(spend.moved) ? spend.moved : 0);
+}
+
+/**
+ * What a conversation's compactions spent (D620): each record's own summary
+ * calls, and those of compactions that failed before a record was saved
+ * (`compactSpend`), as their providers reported them. A call cut off before
+ * its provider said anything (a Stop, a dropped connection) is not counted.
+ */
+export function compactionsSpend(session) {
+  let input = 0;
+  let output = 0;
+  let total = 0;
+  let usd = 0;
+  let priced = false;
+  let approx = false;
+  const add = (s) => {
+    if (!s || typeof s !== 'object') return;
+    input += Number.isFinite(s.in) ? s.in : 0;
+    output += Number.isFinite(s.out) ? s.out : 0;
+    total += tokensOf(s);
+    if (s.cost && Number.isFinite(s.cost.usd)) {
+      usd += s.cost.usd;
+      priced = true;
+      approx ||= s.cost.approx === true;
+    }
+  };
+  for (const g of Array.isArray(session?.compactions) ? session.compactions : []) add(g?.spend);
+  add(session?.compactSpend);
+  return { in: input, out: output, total, ...(priced ? { cost: { usd: Math.round(usd * 1e6) / 1e6, ...(approx ? { approx: true } : {}) } } : {}) };
+}
+
+/** Two kept counts as one (D620): totals added, calls kept up to the cap, costs added. */
+export function addCounted(a, b) {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  const calls = [...(a.calls ?? []), ...(b.calls ?? [])].slice(0, MAX_CALLS);
+  const ca = a.cost && Number.isFinite(a.cost.usd) ? a.cost : null;
+  const cb = b.cost && Number.isFinite(b.cost.usd) ? b.cost : null;
+  const cost = ca || cb
+    ? { usd: Math.round(((ca?.usd ?? 0) + (cb?.usd ?? 0)) * 1e6) / 1e6, ...((ca?.approx || cb?.approx) ? { approx: true } : {}) }
+    : null;
+  return {
+    in: (a.in ?? 0) + (b.in ?? 0),
+    out: (a.out ?? 0) + (b.out ?? 0),
+    moved: (a.moved ?? 0) + (b.moved ?? 0),
+    rounds: (a.rounds ?? 0) + (b.rounds ?? 0),
+    ...(Number.isFinite(a.times) || Number.isFinite(b.times) ? { times: (a.times ?? 0) + (b.times ?? 0) } : {}),
+    ...(calls.length ? { calls } : {}),
+    ...(cost ? { cost } : {}),
+  };
+}

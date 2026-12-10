@@ -4,6 +4,7 @@ import { TURN_STATE } from '../chat/turns.js';
 import { liveTail, wireMessages } from '../chat/wire.js';
 import { workingFor, summaryState } from '../chat/delegate.js';
 import { movedTotals } from '../sessions/moved.js';
+import { compactionsSpend } from '../chat/spend.js';
 
 const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
 
@@ -11,7 +12,7 @@ const ENDED = new Set([TURN_STATE.DONE, TURN_STATE.STOPPED, TURN_STATE.FAILED]);
  * What a conversation has spent, over every reply it has ever had (D460):
  * each reply's `spend`, summed across its rounds by the chat route (D173).
  * Over the whole archive, compacted lines included, so it only goes up, as
- * the Chat tab's own total does. A local model's figure is how far its
+ * the Chat tab's own total does, and its compactions' calls (D620). A local model's figure is how far its
  * sequence moved. Null when nothing was counted.
  */
 export function spentOf(session) {
@@ -37,7 +38,12 @@ export function spentOf(session) {
   output += moved.out;
   total += moved.total;
   replies += moved.replies;
-  return total ? { in: input, out: output, total, replies } : null;
+  // And what its compactions spent (D620): each summary is its own model call.
+  const compacted = compactionsSpend(session);
+  input += compacted.in;
+  output += compacted.out;
+  total += compacted.total;
+  return total ? { in: input, out: output, total, replies, ...(compacted.total ? { compacted: compacted.total } : {}) } : null;
 }
 
 /**

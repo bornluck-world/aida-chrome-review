@@ -995,6 +995,8 @@ export function sessionRoutes(ctx) {
       ?? (req.body?.applied !== undefined ? 'applied is the agent\'s own' : null)
       // Held ticks are written by the hold below, never sent (D471).
       ?? (req.body?.pending !== undefined ? 'pending is the agent\'s own' : null)
+      // What failed compactions spent (D620), counted by the agent alone.
+      ?? (req.body?.compactSpend !== undefined ? 'compactSpend is the agent\'s own' : null)
       ?? invalidPatch(req.body) ?? invalidAgents(ctx, req.params.id, req.body.agents);
     if (invalid) return res.status(400).json({ error: 'invalid_request', detail: invalid });
 

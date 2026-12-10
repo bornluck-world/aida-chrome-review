@@ -34,7 +34,7 @@ import { tellParentTool } from '../chat/tell-parent.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
-import { callOf, MAX_CALLS, windowOfCall } from '../chat/spend.js';
+import { addCounted, addUsage, countedOf, newSpend, windowOfCall } from '../chat/spend.js';
 import { keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
 import { accountSwitchedOff, switchedOffText } from '../subs/index.js';
@@ -862,12 +862,36 @@ function outputCeilingFor(provider, model) {
     ?? 8_192;
 }
 
+/**
+ * What a count of calls cost through an API key (D540), at the key's tier
+ * (Fast or standard); null for a subscription, a local model, or a model
+ * with no price. A turn's and a compaction's (D620).
+ */
+function keyCostOf(ctx, provider, model, counted, where = {}) {
+  const vendor = keyVendorOf(provider);
+  if (!vendor || !counted) return null;
+  try {
+    const fast = readKey(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})?.fast === true;
+    return turnCost(counted, { vendor, model: model ?? provider.model, fast });
+  } catch (err) {
+    log.warn('turn_cost_failed', { ...where, message: err?.message });
+    return null;
+  }
+}
+
 async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 4_096, signal, model = null, effort = undefined, workdir = null, conversationIds = null, progress = null }) {
   let summary = '';
   let thought = 0;
   let failure = null;
   let stopReason = null;
   let stopDetail = null;
+  /*
+   * What the provider said the request used (D620), on every answer, a
+   * failed one too: it was billed. A request cut off before the provider
+   * said (a Stop, a dropped connection) has none, and nothing is guessed.
+   */
+  const used = [];
+  const withUsage = (answer) => (used.length ? { ...answer, usage: used } : answer);
   // Whatever the caller gave us, or nothing at all. A compaction runs until it
   // finishes or until someone stops it; there is no clock here any more.
   const deadline = signal ?? new AbortController().signal;
@@ -935,6 +959,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       // are three different problems with three different fixes.
       if (event.type === 'error') failure = event;
       if (event.type === 'done') {
+        if (event.usage && typeof event.usage === 'object') used.push(event.usage);
         stopReason = event.stopReason ?? stopReason;
         // Why it ended, in the adapter's words (D451): a reply that ended on a
         // tool call it could not make reads as empty without them.
@@ -947,10 +972,10 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // model for a rule we imposed.
     if (deadline.aborted) {
       log.info('summarise_stopped', { provider: provider.name, model: asked, ms: Date.now() - startedAt });
-      return stopped();
+      return withUsage(stopped());
     }
     log.warn('summarise_failed', { provider: provider.name, model: asked, code: err?.code, message: err?.message });
-    return { status: 502, error: err?.code ?? 'compact_failed', detail: err?.message };
+    return withUsage({ status: 502, error: err?.code ?? 'compact_failed', detail: err?.message });
   }
 
   // A local adapter turns an abort into a normal `done` rather than a throw, so
@@ -960,7 +985,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // missing whatever came after the cut.
   if (deadline.aborted) {
     log.info('summarise_stopped', { provider: provider.name, model: asked, ms: Date.now() - startedAt });
-    return stopped();
+    return withUsage(stopped());
   }
 
   // A provider that said what was wrong is quoted rather than summarised as
@@ -968,11 +993,11 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
   // naming the parameter that caused it.
   if (failure) {
     log.warn('summarise_provider_error', { provider: provider.name, model: asked, code: failure.code });
-    return {
+    return withUsage({
       status: 502,
       error: failure.code ?? 'compact_failed',
       detail: `${asked}: ${failure.message ?? 'the provider reported an error'}`,
-    };
+    });
   }
 
   summary = summary.trim();
@@ -985,7 +1010,7 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
     // Ended for a reason of its own that is not a refusal (D451): said in the
     // adapter's words, not as thinking or silence, and the caller may split.
     if (stopReason === 'other') {
-      return { status: 502, error: 'empty_summary', endedEarly: true, detail: `${asked} wrote nothing. ${stopDetail ?? 'It ended the reply early.'}` };
+      return withUsage({ status: 502, error: 'empty_summary', endedEarly: true, detail: `${asked} wrote nothing. ${stopDetail ?? 'It ended the reply early.'}` });
     }
     const detail = stopReason === 'refusal'
       // Measured on claude-opus-5 over the claude-code path: the same request
@@ -998,9 +1023,9 @@ async function askForSummary(ctx, provider, { text, system, advice, maxTokens = 
       : thought
         ? `${asked} spent the whole reply thinking (${thought.toLocaleString()} characters of reasoning) and wrote nothing. Lower its reasoning effort in Tools, or try a shorter one.`
         : `${asked} returned nothing${stopReason && stopReason !== 'end_turn' ? ` (${stopReason})` : ''}.`;
-    return { status: 502, error: stopReason === 'refusal' ? 'compact_refused' : 'empty_summary', detail };
+    return withUsage({ status: 502, error: stopReason === 'refusal' ? 'compact_refused' : 'empty_summary', detail });
   }
-  return { summary };
+  return withUsage({ summary });
 }
 
 /**
@@ -1592,23 +1617,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
    * sequence moved, which is the same fact for a persistent session and is
    * the only exact one available there.
    */
-  const spend = { in: 0, out: 0, moved: 0, rounds: 0, reported: false, calls: [] };
-  const addSpend = (usage) => {
-    // Each call's cache, as the provider counted it, for Overview (D461).
-    const call = callOf(usage);
-    if (call && spend.calls.length < MAX_CALLS) spend.calls.push(call);
-    // An adapter that runs its own tool loop says how many requests it
-    // made; one that hands each round back is worth exactly one.
-    spend.rounds += Number.isFinite(usage?.turnCalls) ? usage.turnCalls : 1;
-    // `turn*` first, and it has to be first: where an adapter reports its
-    // own total that total already includes the last request, so reading
-    // both would count that one twice.
-    const prompt = usage?.turnPrompt ?? usage?.prompt_tokens ?? usage?.input_tokens;
-    const completion = usage?.turnCompletion ?? usage?.completion_tokens ?? usage?.output_tokens;
-    if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
-    if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
-    if (Number.isFinite(usage?.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
-  };
+  const spend = newSpend();
+  const addSpend = (usage) => addUsage(spend, usage);
+
   // Set only by a real error. An abort unwinds through the same catch and is
   // deliberately not one, so the three terminal states stay distinguishable.
   let failure = null;
@@ -1804,18 +1815,9 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
             };
             if (finished.sent) sentByDone = true;
             if (spend.reported) {
-              const counted = { in: spend.in, out: spend.out, moved: spend.moved, rounds: spend.rounds, ...(spend.calls.length ? { calls: spend.calls } : {}) };
+              const counted = countedOf(spend);
               // What it cost, for a turn through an API key (D540).
-              const vendor = keyVendorOf(provider);
-              let cost = null;
-              if (vendor) {
-                try {
-                  const fast = readKey(provider.name, ctx.config?.home ? { home: ctx.config.home } : {})?.fast === true;
-                  cost = turnCost(counted, { vendor, model: model ?? provider.model, fast });
-                } catch (err) {
-                  log.warn('turn_cost_failed', { id: turn.id, message: err?.message });
-                }
-              }
+              const cost = keyCostOf(ctx, provider, model, counted, { turn: turn.id });
               turn.emit({ ...finished, spend: { ...counted, ...(cost ? { cost } : {}) } });
             } else {
               turn.emit(finished);
@@ -2227,6 +2229,20 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   // The last line a finished part touched, half a message included (D472).
   let reached = -1;
   let derailedSplits = 0;
+  /*
+   * What its calls spent (D620), added up over every part — one divided and
+   * asked again, and one that failed, were billed too — as each provider
+   * reported it, and priced for a key with the model that wrote it. A call
+   * cut off before its provider said what it used is not counted.
+   */
+  const spend = newSpend();
+  const take = (answer) => { for (const u of [].concat(answer?.usage ?? [])) addUsage(spend, u); };
+  const spent = () => {
+    const counted = countedOf(spend);
+    if (!counted) return null;
+    const cost = keyCostOf(ctx, provider, model, counted, { compact: sessionId });
+    return { ...counted, ...(cost ? { cost } : {}) };
+  };
   try {
     /*
      * An `agy` conversation (D517): `agy` writes the summary in its own
@@ -2257,6 +2273,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
             + (memoryBlock ? `\n\n${memoryBlock.trim()}` : ''),
           progress,
         });
+        take(byAgy);
       }
       if (byAgy.summary) {
         answer = { summary: byAgy.summary, parts: 1, agyClosed: byAgy.conversationId };
@@ -2299,6 +2316,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
         conversationIds: sessionId ? conversationIdsOf(ctx.sessions?.get?.(sessionId)) : null,
         progress,
       });
+      take(asked);
       if (asked.error) {
         // Ended early with nothing written (D451): the model reached for a
         // tool, say. A smaller part is asked again, as a part too long is: in
@@ -2332,7 +2350,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       // Saved before the next part is asked (D489): an agent stopped there keeps these.
       if (onPart && parts.length && covered > 0) {
         try {
-          await onPart({ summary: written, parts: done, covered, reached, of: done + parts.length, model, provider: provider.name });
+          await onPart({ summary: written, parts: done, covered, reached, of: done + parts.length, model, provider: provider.name, spend: spent() });
         } catch (err) {
           log.warn('compact_part_save_failed', { message: err.message });
         }
@@ -2366,6 +2384,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
       error: answer.error,
       detail: answer.detail,
       ...(answer.partial ? { partial: { ...answer.partial, model, provider: provider.name } } : {}),
+      ...(spent() ? { spend: spent() } : {}),
     };
   }
 
@@ -2377,6 +2396,8 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
     summary: answer.summary, replaced: body.messages.length, model, provider: provider.name, parts: answer.parts,
     // The `agy` conversation whose own summary this is (D517).
     ...(answer.agyClosed ? { agyClosed: answer.agyClosed } : {}),
+    // What it spent (D620), for the record.
+    ...(spent() ? { spend: spent() } : {}),
   };
 }
 
@@ -2428,6 +2449,26 @@ function closeAgyConversation(ctx, sessionId) {
   runAgy(['conversations', 'compact', '--yes', held.conversationId], { config: ctx.config, timeoutMs: 120_000 })
     .then((r) => log.info('agy_conversation_shrunk', { sessionId, code: r.code }))
     .catch((err) => log.warn('agy_conversation_not_shrunk', { sessionId, code: err?.code ?? null }));
+}
+
+/**
+ * What a compaction that saved nothing spent (D620): added to the
+ * conversation's `compactSpend`, which its totals count with its records'.
+ * Only what the providers reported; the calls themselves are not kept.
+ */
+async function noteFailedSpend(ctx, sessionId, spend) {
+  if (!spend) return;
+  try {
+    const now = ctx.sessions.get(sessionId);
+    if (!now) return;
+    const { calls: _calls, ...rest } = addCounted(now.compactSpend ?? null, { ...spend, times: 1 }) ?? {};
+    const saved = ctx.sessions.update(sessionId, { compactSpend: rest });
+    await ctx.sessions.flush(sessionId);
+    ctx.live?.announce?.(sessionId, saved?.at, null);
+    log.info('compact_failed_spend', { id: sessionId, in: spend.in, out: spend.out, ...(spend.cost ? { usd: spend.cost.usd } : {}) });
+  } catch (err) {
+    log.warn('compact_failed_spend_not_saved', { id: sessionId, message: err?.message });
+  }
 }
 
 export async function compactStoredSession(ctx, sessionId, { id = null, provider = null, model = null, held = false } = {}) {
@@ -2490,6 +2531,8 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
       summary: written.summary,
       provider: written.provider,
       ...(written.model ? { model: written.model } : {}),
+      // What its calls spent so far (D620), as their providers reported it.
+      ...(written.spend ? { spend: written.spend } : {}),
       // How many requests it took, when one was not enough (D434); stopped
       // partway, how many parts were done of how many (D472).
       ...(written.parts > 1 || Number.isInteger(written.of) ? { parts: written.parts } : {}),
@@ -2536,8 +2579,12 @@ export async function compactStoredSession(ctx, sessionId, { id = null, provider
   // they finished, and it is still answered as the failure it is, saying so.
   const kept = done.error && done.partial ? keptOf(done.partial) : { covers: [], overlap: [] };
   const partly = kept.covers;
-  if (done.error && partly.length === 0) return refuse(done.status, done.error, done.detail);
-  const written = partly.length ? { ...done.partial, covers: partly } : { ...done, covers: tail.map((m) => m.id) };
+  if (done.error && partly.length === 0) {
+    // Billed all the same (D620): kept on the conversation, with no record to go on.
+    await noteFailedSpend(ctx, sessionId, done.spend);
+    return refuse(done.status, done.error, done.detail);
+  }
+  const written = partly.length ? { ...done.partial, covers: partly, ...(done.spend ? { spend: done.spend } : {}) } : { ...done, covers: tail.map((m) => m.id) };
   if (!partly.length && done.agyClosed) groupId = `kagy-${done.agyClosed}`;
   const put = await save(written, kept.overlap);
   // A finished compaction closes the `agy` conversation it was in (D517): the

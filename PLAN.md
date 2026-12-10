@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A compaction's tokens and cost count — D620, 2026-12-10
+
+[D620](SUMMARIZE.md#d620): every compaction's own summary calls are counted
+as reported by the provider and priced through a key; the summary's footer,
+the chat's total and Manage's total include them. A cut-off call counts
+nothing. Not yet tried with a live model.
+
 ### Scheduler: Compact after — D619, 2026-12-10
 
 [D619](SUMMARIZE.md#d619): a prompt task's **Compact after** tick, before

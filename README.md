@@ -650,6 +650,17 @@ you open it again. A compaction in parts is saved after each part, so if the
 agent itself is stopped partway, the finished parts are kept and the next
 Compact carries on ([D489](SUMMARIZE.md#d489)).
 
+**A compaction's own tokens and cost count.** AIDA writes a summary with a
+model call of its own (the whole transcript and an instruction), so each
+compaction's calls are counted as a reply's are, as the provider reported
+them, over every part: one divided and asked again and one that failed
+included ([D620](SUMMARIZE.md#d620)). The summary's footer says it
+("gpt-6.1-sol · in 3 parts · 48,210 tokens · $0.31"), priced through a key
+with the model that wrote it (hover for how), and the chat's "· … spent" and
+Manage's total add it. A compaction that failed before saving anything still
+counts what was reported. A call cut off before its provider said what it
+used (a Stop, a dropped connection) counts nothing: nothing is estimated.
+
 **Past 32 compactions, the older messages move out.** A conversation is
 kept in `.aida/sessions/<id>.json`. Once it has more than 32 compactions,
 the messages under all but the newest 16 move to
@@ -2123,9 +2134,10 @@ agent for another conversation, where the line under it reads "working for
 over every reply the conversation has had, compacted ones included, so it only
 goes up (the same total as the Chat tab's "· … spent"). Hover for in, out and
 how many replies. A conversation on a local model counts how far its sequence
-moved. A subagent's work counts on its own row; summaries (Compact, auto,
-idle) aren't counted. Nothing shows when nothing was counted
-([D460](SUMMARIZE.md#d460)).
+moved. A subagent's work counts on its own row. Its compactions' calls
+(Compact, auto, idle, a task's) count too, and the hover says how many went
+on compacting ([D620](SUMMARIZE.md#d620)). Nothing shows when nothing was
+counted ([D460](SUMMARIZE.md#d460)).
 
 **Image** ([D420](SUMMARIZE.md#d420)):
 - **What's listed:** pictures `generate_image` made, still in
@@ -2552,7 +2564,8 @@ subscription, and it doesn't use up Codex limits.
   its time ("Took 12s · $0.014"), priced call by call from the prompt, the
   part read from the cache and the reply, at the long-prompt or Fast price
   when that applied; the hover says how. The line above the composer adds
-  the conversation's total. "~" marks one that is about, where calls were
+  the conversation's total, its compactions' cost included
+  ([D620](SUMMARIZE.md#d620)). "~" marks one that is about, where calls were
   counted together. A subscription, a local model and OpenRouter show none
   ([D540](SUMMARIZE.md#d540)).
 - **How much a turn may hold**: a conversation through an OpenAI key budgets

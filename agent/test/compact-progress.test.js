@@ -298,6 +298,9 @@ test('agy from the record: which message it is reading, its reply as written, ho
   const written = calls.filter(([k]) => k === 'text').map(([, v]) => v).join('');
   assert.match(written, /OK[\s\S]*- Tea is green\./, 'the OKs, then the summary');
   assert.ok(calls.some(([k, v]) => k === 'thought' && v === 70));
+  // What agy counted for its steps (D620), for the compaction's record.
+  assert.ok(done.usage?.turnCalls >= 1, JSON.stringify(done.usage));
+  assert.equal(typeof done.usage.turnPrompt, 'number');
 });
 
 test('agy from the record in one message says no "reading message"; condensing is a step', async (t) => {
@@ -404,7 +407,7 @@ function liftCard() {
     now: 10_000,
   };
   const names = ['noteCompacting', 'noteCompactProgress', 'forgetCompactProgress', 'compactRunParts', 'fillCompactRun', 'tookWords', 'atScrollEnd',
-    'compactCardElement', 'fillCompactCard', 'renderCompactCard', 'compactedBlock', 'compactedParts', 'attachCompactRun'];
+    'compactCardElement', 'fillCompactCard', 'renderCompactCard', 'compactedBlock', 'compactedParts', 'compactedSpent', 'spendOf', 'costLabel', 'costTitle', 'attachCompactRun'];
   const api = new Function('scope', `with (scope) { ${names.map(panelSlice).join('\n')}\nreturn { ${names.join(', ')} }; }`)(scope);
   return { api, scope, log, stops, timers };
 }
@@ -508,6 +511,18 @@ test('the saved compaction is the dashed box: the summary folded, as markdown, a
   const bare = api.compactedBlock({ id: 'k-2', covers: ['m1'], summary: 's', at: 1 });
   api.attachCompactRun(bare, null, 400);
   assert.equal(bare.parts.box.hidden, true);
+  assert.equal(bare.children.at(-1).textContent, 'stamp 1', 'nothing reported, nothing said');
+
+  // What its calls spent (D620), as the providers reported it, and for a key what it cost.
+  const spent = api.compactedBlock({
+    id: 'k-3', covers: ['m1'], summary: 's', provider: 'k', model: 'gpt-x', parts: 2, at: 7,
+    spend: { in: 48_000, out: 210, rounds: 2, cost: { usd: 0.31, vendor: 'openai', model: 'gpt-x', tier: 'standard', read: '2026-12-02' } },
+  });
+  const by = spent.children.at(-1);
+  assert.equal(by.textContent, '<k>/gpt-x · in 2 parts · 48,210 tokens · $0.310 · stamp 7');
+  assert.match(by.title, /^This compaction cost \$0\.310000 at OpenAI’s standard price for gpt-x/);
+  const agy = api.compactedBlock({ id: 'k-4', covers: ['m1'], summary: 's', at: 8, spend: { in: 1_000, out: 50, rounds: 3 } });
+  assert.equal(agy.children.at(-1).textContent, '1,050 tokens · stamp 8', 'a subscription: tokens, no cost');
 });
 
 test('the reasoning and the steps follow their end only while you are at it (D574)', () => {

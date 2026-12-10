@@ -879,7 +879,13 @@ export function createSessionStore({ home = aidaHome() } = {}) {
         : null;
       const moved = (nextMessages !== null && !sameLines(session.messages, nextMessages))
         || (nextCompactions !== null && !sameLines(session.compactions, nextCompactions));
-      if (moved) {
+      /*
+       * What compactions that saved no record spent (D620), the agent's
+       * alone: a transcript change for the devices, which redraw the total.
+       */
+      const spentFailed = patch.compactSpend && typeof patch.compactSpend === 'object' && !Array.isArray(patch.compactSpend);
+      if (spentFailed) session.compactSpend = patch.compactSpend;
+      if (moved || spentFailed) {
         session.at = nextStamp();
       }
       if (nextCompactions !== null) {

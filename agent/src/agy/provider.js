@@ -312,12 +312,14 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         else if (ev?.event === 'result') result = ev.result;
         else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
       }
-      if (signal?.aborted) return { error: 'compact_stopped', detail: 'Stopped.' };
+      // The steps agy finished, as it counted them (D620), on every answer.
+      const counted = (answer) => (sum.calls ? { ...answer, usage: doneUsage(sum) } : answer);
+      if (signal?.aborted) return counted({ error: 'compact_stopped', detail: 'Stopped.' });
       if (!result || result.status !== 'SUCCESS' || !text.trim()) {
-        return { error: 'agy_failed', detail: result?.error || stderr.trim().split(/\r?\n/).pop() || 'agy wrote no summary.' };
+        return counted({ error: 'agy_failed', detail: result?.error || stderr.trim().split(/\r?\n/).pop() || 'agy wrote no summary.' });
       }
       log.info('agy_summarised', { sessionId, chars: text.length });
-      return { summary: text.trim(), conversationId: trajectoryId };
+      return counted({ summary: text.trim(), conversationId: trajectoryId });
     } finally {
       release();
     }
@@ -393,15 +395,17 @@ export function createAgyProvider({ name = AGY_ID, config = {} } = {}) {
         else if (ev?.event === 'result') result = ev.result;
         else if (ev && !ev.event && typeof ev.status === 'string') result = ev;
       }
-      if (signal?.aborted) return { status: 409, error: 'compact_stopped', detail: 'Stopped.' };
-      if (condensed) return { status: 502, error: 'agy_condensed', tooLong: true, detail: 'agy condensed its context while it read this part, so the summary could miss some of it.' };
+      // The steps agy finished, as it counted them (D620), on every answer.
+      const counted = (answer) => (sum.calls ? { ...answer, usage: doneUsage(sum) } : answer);
+      if (signal?.aborted) return counted({ status: 409, error: 'compact_stopped', detail: 'Stopped.' });
+      if (condensed) return counted({ status: 502, error: 'agy_condensed', tooLong: true, detail: 'agy condensed its context while it read this part, so the summary could miss some of it.' });
       const said = result?.error || stderr.trim().split(/\r?\n/).pop() || '';
       if (!result || result.status !== 'SUCCESS') {
-        return { status: 502, error: RATE_LIMITED.test(said) ? 'rate_limited' : 'agy_failed', detail: said || 'agy stopped without an answer.' };
+        return counted({ status: 502, error: RATE_LIMITED.test(said) ? 'rate_limited' : 'agy_failed', detail: said || 'agy stopped without an answer.' });
       }
-      if (!reply.trim()) return { status: 502, error: 'empty_summary', endedEarly: true, detail: 'agy wrote nothing.' };
+      if (!reply.trim()) return counted({ status: 502, error: 'empty_summary', endedEarly: true, detail: 'agy wrote nothing.' });
       log.info('agy_summarised_text', { chars: text.length, messages: messages.length, summary: reply.length });
-      return { summary: reply.trim() };
+      return counted({ summary: reply.trim() });
     } finally {
       release();
     }

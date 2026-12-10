@@ -2069,15 +2069,19 @@ test('the line above the composer counts the send and totals the conversation', 
   const spendOf = panelJs.match(/function spendOf\(spend\) \{[\s\S]*?\n\}/)?.[0];
   const total = panelJs.match(/function conversationSpend\(list = messages\) \{[\s\S]*?\n\}/)?.[0];
   const moved = panelJs.match(/function movedTotals\(groups\) \{[\s\S]*?\n\}/)?.[0];
-  assert.ok(spendOf && total && moved, 'all three are liftable');
+  const compacting = panelJs.match(/function compactionsSpend\(\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(spendOf && total && moved && compacting, 'all four are liftable');
   const ctx = {};
-  const sum = (list, { own = false, compactions = [] } = {}) => runInNewContext(
-    `{ ${spendOf}\n${moved}\n${total}\nresult = conversationSpend(${own ? '' : 'list'}); }`,
-    Object.assign(ctx, { list, messages: list, compactions, result: null }),
+  const sum = (list, { own = false, compactions = [], session = null } = {}) => runInNewContext(
+    `{ ${spendOf}\n${moved}\n${compacting}\n${total}\nresult = conversationSpend(${own ? '' : 'list'}); }`,
+    Object.assign(ctx, { list, messages: list, compactions, session, result: null }),
   ) ?? ctx.result;
   // What moved to the `.jsonl` (D583) keeps counting, on the conversation's own total.
   const movedGroup = { id: 'k-1', covers: ['m-1'], moved: { count: 1, chat: 1, spend: { in: 40, out: 2, total: 42, replies: 1 } } };
   assert.equal(sum([{ spend: { in: 100, out: 20 } }], { own: true, compactions: [movedGroup] }), 162);
+  // And its compactions' own calls (D620): a record's, and those that saved none.
+  const compactedGroup = { id: 'k-2', covers: ['m-2'], spend: { in: 500, out: 5 } };
+  assert.equal(sum([{ spend: { in: 100, out: 20 } }], { own: true, compactions: [movedGroup, compactedGroup], session: { compactSpend: { in: 30, out: 0 } } }), 162 + 505 + 30);
 
   // A hosted vendor reports both halves and the turn cost both.
   assert.equal(sum([{ spend: { in: 100, out: 20 } }]), 120);

@@ -614,6 +614,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D617](#d617) | `install-windows.ps1` no longer stops at the Codex step when VS Code's `code.cmd` writes a warning to stderr: programs whose output it reads run through `Invoke-Native`, outside `Stop` | 2026-12-10 |
 | [D618](#d618) | Chat → Skills/Capabilities, Skills first, with a Refresh; `manage_skills`, an AIDA tool on by default, lists, reads, makes, changes and removes skills, a made one saved in `skills/<id>/` off until ticked; it never ticks, so no cache moves by itself; the shipped skills renamed `aida-machine-facts` and `aida-machine-facts-unix`, old ticks kept | 2026-12-10 |
 | [D619](#d619) | Scheduler: **Compact after** on a prompt task, a tick just before Then: once the run is over the conversation is compacted however full, after its agents' answers, and its next task fires only after the compaction; also `compactAfter` in `schedule_task` / `update_task` | 2026-12-10 |
+| [D620](#d620) | A compaction's own tokens and cost count: its summary calls' usage, as the providers reported it, summed over every part (a failed one too), priced through a key with the writing model, kept on the record (or `compactSpend` when none was saved), and added to the chat's and Manage's totals; a cut-off call counts nothing | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32693,3 +32694,38 @@ comes after it, and the tick sits before Then.
   `scheduler-chain-agents.test.js`, the stored-field list in
   `scheduler-store.test.js`; 534 pass across the scheduler, house-tool,
   cache and panel tests.
+
+## D620
+
+**A compaction's own tokens and cost count.** 2026-12-10.
+
+Asked: compaction counts in pricing and tokens, since AIDA's compact is a
+model call of its own (the transcript plus an instruction, apart from the
+conversation's cache); a call that cannot be traced is left uncounted, with
+no estimate.
+
+- **Counted:** `askForSummary` keeps each `done` event's `usage` and returns
+  it on every answer, a failure too; `agy`'s `summarise` and `summariseText`
+  return their finished steps' (`doneUsage`). `compactTranscript` adds them
+  up over every part, a part divided and asked again and the one that failed
+  included, with the turn's own counting (`newSpend`/`addUsage`/`countedOf`,
+  moved into `chat/spend.js`; the turn uses them too).
+- **Priced:** `keyCostOf` (lifted from the turn's D540 code) for a key, with
+  the model that wrote the summary (the Compact model, D592, when one is
+  chosen) and the key's Fast. A subscription or a local model: tokens only.
+- **Kept:** on the record as `spend` (rewritten with each part saved, D489).
+  A compaction that saved no record adds what was reported to the
+  conversation's `compactSpend` (`{in, out, moved, rounds, times, cost}`, no
+  calls); its save moves `at` so every device redraws, and a save from a
+  panel may not send it.
+- **Not counted:** a call cut off before its provider said what it used (a
+  Stop, a dropped connection, a deadline). Nothing is estimated.
+- **Shown:** the summary's footer adds "N tokens · $x" (hover: "This
+  compaction cost …"); the chat's "· … spent" and cost and Manage's total add
+  every record's and `compactSpend` (`compactionsSpend`), and Manage's hover
+  says how many went on compacting. The context line is unchanged.
+- Tests: `compact-spend.test.js` (5); the panel harnesses in
+  `turn-cost`, `compact-progress`, `compaction` and `chat-ui`; agy's usage in
+  `compact-progress`. 271 pass across the compaction, spend, cost and Manage
+  tests, 625 across the other tests that read a turn's spend, 119 in
+  `chat-ui`.

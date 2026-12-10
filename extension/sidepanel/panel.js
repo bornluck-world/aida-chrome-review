@@ -268,10 +268,10 @@ function costLabel(cost) {
 }
 
 /** The hover over a turn's cost (D540): what it was priced at, and from when. */
-function costTitle(cost) {
+function costTitle(cost, what = 'This turn') {
   if (!cost || !Number.isFinite(cost.usd)) return '';
   const who = cost.vendor === 'google' ? 'Google' : cost.vendor === 'openai' ? 'OpenAI' : cost.vendor;
-  const lines = [`This turn cost $${cost.usd.toFixed(6)} at ${who}’s ${cost.tier === 'fast' ? 'Fast' : 'standard'} price for ${cost.model}${cost.read ? `, as read on ${cost.read}` : ''}.`];
+  const lines = [`${what} cost $${cost.usd.toFixed(6)} at ${who}’s ${cost.tier === 'fast' ? 'Fast' : 'standard'} price for ${cost.model}${cost.read ? `, as read on ${cost.read}` : ''}.`];
   if (cost.long) lines.push('Its prompt passed the long-prompt line, so it is priced at the long rates.');
   if (cost.noFastPrice) lines.push('Fast was on, but no Fast price is listed for this model, so it is priced at standard.');
   if (cost.approx) lines.push('About: some calls were counted together, so the long-prompt line is judged by their average.');
@@ -683,7 +683,34 @@ function spendOf(spend) {
 function conversationSpend(list = messages) {
   // And what moved to the `.jsonl` (D583): the total only goes up.
   const moved = list === messages ? movedTotals(compactions).spend : null;
-  return list.reduce((total, m) => total + spendOf(m.spend), 0) + (moved?.total ?? 0);
+  // And what its compactions spent (D620): each summary is a model call of its own.
+  const compacted = list === messages ? compactionsSpend().total : 0;
+  return list.reduce((total, m) => total + spendOf(m.spend), 0) + (moved?.total ?? 0) + compacted;
+}
+
+/**
+ * What this conversation's compactions spent (D620): each record's summary
+ * calls, and those of compactions that failed before saving one
+ * (`compactSpend`), as their providers reported them. A call cut off before
+ * its provider said anything is not counted.
+ */
+function compactionsSpend() {
+  let total = 0;
+  let usd = 0;
+  let priced = false;
+  let approx = false;
+  const add = (s) => {
+    if (!s || typeof s !== 'object') return;
+    total += spendOf(s);
+    if (s.cost && Number.isFinite(s.cost.usd)) {
+      usd += s.cost.usd;
+      priced = true;
+      approx ||= s.cost.approx === true;
+    }
+  };
+  for (const g of compactions) add(g?.spend);
+  add(session?.compactSpend);
+  return { total, cost: priced ? { usd, ...(approx ? { approx: true } : {}) } : null };
 }
 
 /**
@@ -730,9 +757,11 @@ function spentTail() {
  */
 function conversationCost(list = messages) {
   const moved = list === messages ? movedTotals(compactions).spend.cost : null;
-  let usd = moved?.usd ?? 0;
-  let priced = Boolean(moved);
-  let approx = moved?.approx === true;
+  // Its compactions' too (D620).
+  const compacted = list === messages ? compactionsSpend().cost : null;
+  let usd = (moved?.usd ?? 0) + (compacted?.usd ?? 0);
+  let priced = Boolean(moved) || Boolean(compacted);
+  let approx = moved?.approx === true || compacted?.approx === true;
   for (const m of list) {
     const cost = m?.spend?.cost;
     if (!cost || !Number.isFinite(cost.usd)) continue;
@@ -10393,13 +10422,23 @@ function compactedBlock(group) {
   // and showing one of them made a summary the one thing in the transcript
   // that said less than it knew.
   const wrote = [group.provider ? providerShown(group.provider) : null, group.model].filter(Boolean).join('/');
-  by.textContent = [wrote, compactedParts(group), stamp(group.at)].filter(Boolean).join(' · ');
+  by.textContent = [wrote, compactedParts(group), compactedSpent(group), stamp(group.at)].filter(Boolean).join(' · ');
+  // What it cost, priced as a turn is (D620).
+  if (group.spend?.cost) by.title = costTitle(group.spend.cost, 'This compaction');
 
   details.append(head, body, run.box);
   if (by.textContent) details.append(by);
   if (moved) details.append(moved.row);
   details.parts = run;
   return details;
+}
+
+/** What a compaction's calls spent (D620), as their providers reported it: "48,210 tokens · $0.31". */
+function compactedSpent(group) {
+  const tokens = spendOf(group?.spend);
+  if (!tokens) return '';
+  const cost = costLabel(group.spend.cost);
+  return `${tokens.toLocaleString()} tokens${cost ? ` · ${cost}` : ''}`;
 }
 
 /**
@@ -20531,6 +20570,8 @@ function manageSpentLine(spent) {
   const parts = [];
   if (spent.in || spent.out) parts.push(`In ${(spent.in ?? 0).toLocaleString()} · Out ${(spent.out ?? 0).toLocaleString()}`);
   if (spent.replies) parts.push(`${spent.replies.toLocaleString()} repl${spent.replies === 1 ? 'y' : 'ies'}`);
+  // Its compactions' own calls (D620), counted in the total.
+  if (spent.compacted) parts.push(`${spent.compacted.toLocaleString()} on compacting`);
   line.title = parts.join(' · ');
   return line;
 }
