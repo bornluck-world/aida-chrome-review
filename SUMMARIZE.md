@@ -32800,3 +32800,8 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   maps at 1K, changeable; six samples; Three.js allowed, beside D439's
   `perfect-freehand`.
 - **The screens, in text:** [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).
+- **Step 1, the test** (2026-12-11, ten requests, $0.96): `generateContent`
+  takes it all. Segments line up and go a second level down; an emptied
+  background keeps the rest; an SVG nests four deep with named groups.
+  Google's own split put one of six layers in the wrong place at the wrong
+  size, so cutting out stays the default.

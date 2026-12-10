@@ -123,23 +123,23 @@ levels down: raise Levels to split it again."
 │ (●) Keep my pixels                                             │
 │       Cuts the objects out of your picture.                    │
 │       As many as it finds. Hard edges.                         │
-│       2 requests · about $0.07                                 │
+│       2 requests · about $0.10                                 │
 │                                                                │
 │ ( ) Fill in what is hidden                                     │
 │       Nano Banana 3 draws the layers again, 3 to 6 of them.    │
-│       Soft edges; may shift a little.                          │
-│       1 request · about $0.20                                  │
+│       Soft edges; one may come back wrong. Shown first.        │
+│       1 request · about $0.22                                  │
 │                                                                │
 │ Objects, if you want to name them                              │
 │ [ lantern, bicycle, plant pots                           ]     │
 │                                                                │
 │ Drawn by [Google key · Nano Banana 3 ▾]        Size [1K ▾]     │
 │                                                                │
-│                          [ Cancel ]  [ Split · about $0.07 ]   │
+│                          [ Cancel ]  [ Split · about $0.10 ]   │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-The price falls when a map is made already ("1 request · about $0.03:
+The price falls when a map is made already ("1 request · about $0.05:
 segments made already").
 
 **While it works,** the board can still be drawn on:
@@ -167,7 +167,7 @@ segments made already").
 │                                                                │
 │ Tap an object to choose it ║ or leave it out │                 │
 ├────────────────────────────────────────────────────────────────┤
-│                [ Cancel ]  [ Make 6 layers · about $0.03 ]     │
+│                [ Cancel ]  [ Make 6 layers · about $0.05 ]     │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -190,6 +190,7 @@ segments made already").
 │ Shape [3:4 ▾]   Size [1K ▾]   Drawn by [Nano Banana 3 ▾]       │
 │                                                                │
 │ Your picture is sent. The SVG comes back as a new group.       │
+│ About $0.13 to $0.28, and 1 to 3 minutes.                      │
 │                                   [ Cancel ]  [ Make SVG ]     │
 └────────────────────────────────────────────────────────────────┘
 ```
@@ -200,7 +201,7 @@ segments made already").
 ├────────────────────────────────────────────────────────────────┤
 │ [ Paint it red                                            ]    │
 │                                                                │
-│ Drawn by [Nano Banana 3 ▾]        1 request · about $0.03      │
+│ Drawn by [Nano Banana 3 ▾]        1 request · about $0.05      │
 │ The one now is kept, hidden.                                   │
 │                                       [ Cancel ]  [ Edit ]     │
 └────────────────────────────────────────────────────────────────┘
@@ -275,13 +276,13 @@ segments made already").
 │                                                                │
 │ (●) Quick: depth and normals                                   │
 │       Enough for 3D and light. Holes show behind objects.      │
-│       2 pictures × 2 requests · about $0.14                    │
+│       2 pictures × 2 requests · about $0.21                    │
 │ ( ) Full: all five maps                                        │
 │       Holes filled, and ready to split.                        │
-│       2 pictures × 5 requests · about $0.34                    │
+│       2 pictures × 5 requests · about $0.50                    │
 │                                                                │
 │ Size [1K ▾]                                                    │
-│        [ Open without maps ]  [ Make maps · about $0.14 ]      │
+│        [ Open without maps ]  [ Make maps · about $0.21 ]      │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -320,7 +321,7 @@ Six new scenes of our own; the names are to be settled when they are made.
 │   ┌ ─ ─ ─ ─ ─ ─ ┐   ┌ ─ ─ ─ ─ ─ ─ ┐            │
 │     drop or click     drop or click            │
 │   └ ─Background─┘   └ ─Bg depth ─ ┘            │
-│   [ Make what is missing · 3 · about $0.10 ]   │
+│   [ Make what is missing · 3 · about $0.15 ]   │
 └────────────────────────────────────────────────┘
 ```
 
@@ -328,7 +329,7 @@ Six new scenes of our own; the names are to be settled when they are made.
   here: sorted by themselves. Then said: "Sorted: Street, depth, normals.
   Wrong? Drag one to its slot."
 - **✕** clears a map. Colour has none: that is the picture itself.
-- A map out of date says so on itself, with **Make again · about $0.03**.
+- A map out of date says so on itself, with **Make again · about $0.05**.
 
 **View**
 

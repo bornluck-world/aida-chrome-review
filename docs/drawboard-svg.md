@@ -1,6 +1,7 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **the go given 2026-12-11.** Step 1, the test, is next.
+Status: **step 1, the test, done 2026-12-11** ([what it found](#step-1-the-test)):
+the plan holds. Step 2 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -22,7 +23,7 @@ The drawboard as it is today: [drawboard.md](drawboard.md).
 |---|---|
 | **Both** | |
 | How deep layers nest | 3 levels by default, can be changed |
-| The test on the user's Google key, about $1 | allowed, and started |
+| The test on the user's Google key, about $1 | allowed; done, $0.96 |
 | Size of maps and filled backgrounds | 1K, can be changed |
 | **Flat** | |
 | Where the layer list sits | the Layering tab at the right, as now |
@@ -77,11 +78,12 @@ user drops their own in. Not all are needed:
 
 | To | Maps to make | Requests | About (1K / 2K) |
 |---|---|---|---|
-| see it in 3D and light it | depth, normals | 2 | $0.07 / $0.10 |
-| cut objects out | segments, background | 2 | $0.07 / $0.10 |
-| everything, holes filled | all five | 5 | $0.17 / $0.25 |
+| see it in 3D and light it | depth, normals | 2 | $0.10 / $0.14 |
+| cut objects out | segments, background | 2 | $0.10 / $0.14 |
+| everything, holes filled | all five | 5 | $0.25 / $0.34 |
 
-Thinking tokens are extra. A map is made once and kept.
+The 1K prices are as measured, thinking included; 2K is not tried yet. A map
+takes about 15 seconds, is made once and kept.
 
 **The 6 is maps, not layers.** A picture can have more than 6 objects: 6 is
 only the most that Google's own split gives (see Split).
@@ -128,11 +130,11 @@ On a picture's ⋯ menu. Two ways, the price shown on each:
 | | **Keep my pixels** (default) | **Fill in what is hidden** |
 |---|---|---|
 | How | the segments map cuts the picture | Nano Banana 3's own split |
-| Pixels | the picture's own | drawn again; may shift |
+| Pixels | the picture's own | drawn again; may come back the wrong size or in the wrong place |
 | How many | as many as it finds | 3 to 6 |
 | An object partly behind another | stays partly cut off | drawn whole |
 | Hair, glass, smoke | hard edges | soft edges |
-| Cost, at 1K | 2 requests, about $0.07 | 1 request, about $0.20 |
+| Cost, at 1K | 2 requests, about $0.10 | 1 request, about $0.22 |
 
 **Keep my pixels,** step by step:
 1. The objects found are outlined on the board. The 6 largest are chosen to
@@ -175,7 +177,7 @@ until it is pressed; 3D opens without them otherwise.
 
 | In the video | On the drawboard |
 |---|---|
-| **Samples:** six ready scenes | six of our own, made with Nano Banana 3; tapping one adds it to the board as a picture with its maps. About $1.20 to make once, asked first |
+| **Samples:** six ready scenes | six of our own, made with Nano Banana 3; tapping one adds it to the board as a picture with its maps. The street made in the test is the first; the other five about $1.45, asked first |
 | **Drop a picture and its maps anywhere,** sorted automatically | the same, on the canvas or the tab. One sorted wrong is dragged to the right slot |
 | **Six map slots,** drop or click, ✕ to clear | the same, for the chosen picture; and **Make what is missing,** which Map→3D does not show |
 | **Colour, Depth, Normals, Segments** | the same |
@@ -255,7 +257,8 @@ this plan's.
 [Image docs](https://aistudio.google.com/docs/image-generation),
 [model page](https://aistudio.google.com/docs/models/gemini-nano-banana-3),
 [developers' guide](https://cloud.google.com/blog/topics/developers-practitioners/devs-guide-to-nano-banana-3),
-read 2026-12-11 (the image docs' last half not in full). None tried yet.
+read 2026-12-11 (the image docs' last half not in full). What the test found
+is under [Step 1](#step-1-the-test).
 
 | | Asked with | Documented | Not stated |
 |---|---|---|---|
@@ -280,6 +283,10 @@ so five maps are five requests.
 - **Today a split would lose every layer but the first:** `pictureOf` takes
   one picture a candidate. It must keep all, in order, without thinking
   pictures, and keep `image/svg+xml` beside its PNG.
+- **`generateContent` takes everything** (the test), `store: false` with it.
+  Thinking can be minimal, medium or high; low is refused. Maps at medium:
+  high on an SVG cost more than its pictures did ($0.16 of $0.28). Opaque
+  pictures come as JPEG, and asking for PNG is refused.
 - Splits and SVGs wait 6 minutes (`KEY_IMAGE_LARGE_TIMEOUT_MS`). One that
   times out is not sent again: it may have been billed.
 - **A layer's shape is kept:** Google draws 14 ratios, a layer can be any.
@@ -299,7 +306,13 @@ so five maps are five requests.
   and they are made again only when asked.
 - **Segments:** the near-black is background; each other colour is an
   object, its edge colours given to the nearest, specks dropped. Objects the
-  user names are asked for in set colours, so each colour has a name.
+  user names are asked for in set colours, so each colour has a name. The map
+  comes as a JPEG, so about 2% of it, at edges, is between colours.
+- **A part is kept inside its object:** on the second level the map drew
+  spokes the cut-out had lost.
+- **The Background's depth is on a scale of its own** (1.29 times the
+  picture's, in the test): fitted to the picture's depth where nothing was
+  taken away.
 - **Dropped files** are sorted by what they look like (mostly black and flat
   colours: segments; mostly blue-violet: normals; rainbow: depth), then by
   file name.
@@ -310,6 +323,9 @@ so five maps are five requests.
   pushed back by its depth map, cut where the depth jumps (Edge cut), one
   mesh for each cut-out object and one for the Background behind.
 - The depth's range is fitted to the normals; the normals give the light.
+- **Objects must meet the ground.** The test's depth had the ground near the
+  camera too close: a pot 1.7 m away stood on ground 0.3 m away. Settled in
+  step 5; the Background's depth had it nearer right (0.8 m).
 - **Detail:** High is 720 points across, as in the video (about 290,000
   points); Medium 480; Low 320. It covers the whole board, so several
   pictures share it.
@@ -346,10 +362,14 @@ so five maps are five requests.
 It comes from outside and goes into a page that holds the login session.
 
 - The page reads it inert (`DOMParser`) and copies across only what is on a
-  list: groups, text, shapes, paths, gradients, filters, clips and embedded
-  PNG, JPEG or WebP.
+  list: groups, text, shapes, paths, gradients, filters, masks, clips, `use`
+  of something in the same file, and embedded PNG, JPEG or WebP.
 - Dropped: scripts, event attributes, `foreignObject`, links, style sheets,
-  and any address outside the file.
+  and any address outside the file. Both SVGs in the test fetched Google Fonts
+  from a style sheet: the fonts are named to the user instead.
+- **A group may be a mask over a picture other groups share** (the test's
+  hat, dress and basket were): each is drawn out to a picture of its own, so
+  it can be moved.
 - Size and element limits; ids renamed, so two SVGs cannot clash.
 - The agent keeps the file as it came and serves it sandboxed
   (`Content-Security-Policy`). A board not open gets it when next opened, as
@@ -362,7 +382,7 @@ One commit each, with tests and docs.
 
 | # | Step | Done when |
 |---|---|---|
-| 1 | Test Nano Banana 3 | the table below is filled in |
+| 1 | Test Nano Banana 3 | **done** |
 | 2 | Agent: maps, splits, SVG | a test server's maps, layers and SVG are kept, priced and shown |
 | 3 | Flat: groups and SVG | old boards look the same; groups survive a reload; SVG exports |
 | 4 | Layering: nested, Levels, Split | an object taken out, and a part out of it, all undoable |
@@ -374,30 +394,52 @@ One commit each, with tests and docs.
 
 ### Step 1: the test
 
-On the user's Google key, with two made-up pictures: nothing of the user's
-is sent. **Ten requests at 1K, about $1 in all.** Any more is asked first.
+Done 2026-12-11 on the user's Google key, with two made-up pictures. Ten
+requests at 1K, **$0.96** by the tokens Google counted and its listed prices.
+The pictures are in `aida-temp-script/d622-nb3-test/` on the user's PC, not
+in git.
 
-| # | Request | To find out |
-|---|---|---|
-| 1 | an SVG poster from words, with groups inside groups | does `generateContent` take it; does it nest; are groups named |
-| 2 | an SVG from that poster's PNG | how much becomes vector; which fonts |
-| 3 | the poster split into 6 named layers | are 6 kept, in order; how far the background drifts |
-| 4 | a street scene to test on | |
-| 5 | its depth | do the colours follow the prompt's distances |
-| 6 | its normals | do they agree with the depth |
-| 7 | its segments, two objects named with colours of their own | do the edges line up; are colours flat; are the colours asked for used |
-| 8 | its background | do untouched pixels stay |
-| 9 | the background's depth | does it match 5 where nothing was taken away |
-| 10 | segments of one object cut from 4 | does a second level work |
+| # | Request | Time | Cost | What came back |
+|---|---|---|---|---|
+| 1 | an SVG poster from words | 155 s | $0.28 | **nested 4 deep, every group named as asked.** Text and lines vector; two pictures; the parts (hat, dress, basket) rough masks over one of them |
+| 2 | an SVG from that poster's PNG | 79 s | $0.13 | the picture kept well, the title back as text, two levels of groups |
+| 3 | the poster split into 6 | 30 s | $0.22 | all 6, in order, what was hidden drawn in; **the basket came back about three times too large and in the wrong place** |
+| 4 | a street scene | 6 s | $0.04 | 1344 × 756 |
+| 5 | its depth | 16 s | $0.05 | follows the colours asked for; the near ground too close |
+| 6 | its normals | 16 s | $0.05 | lines up; right by eye, not measured against the depth |
+| 7 | its segments | 12 s | $0.05 | **six objects, lined up to thin leaves and brackets; the two named came in the colours asked for** |
+| 8 | its background | 14 s | $0.05 | no shift; 2% of untouched pixels changed noticeably |
+| 9 | the background's depth | 16 s | $0.05 | the same shape at another scale; once fitted, 7% off at the middle |
+| 10 | segments of the bicycle | 10 s | $0.05 | **a second level works:** basket, wheels, saddle, handlebars, frame |
 
-Also noted for each: time, size and cost.
+**So:**
+- **Keep my pixels is the default,** as planned. With the six objects cut out
+  and moved about, the street still looked like a photograph.
+- **Fill in what is hidden** shows its layers before they are taken, since one
+  can be wrong.
+- **What cutting out gets wrong:** wheel spokes are lost at 1K; a cat's tail
+  behind an armrest stays in two pieces; a lantern's glow stays on the wall
+  when the lantern is moved.
+- **Make SVG** is the dearest and slowest: its price and about 1 to 3 minutes
+  are said before it is asked for.
 
-**What changes with the answer:**
-- **1 is flat:** nesting comes from Split, as planned.
-- **7 or 10 is poor:** Split's default becomes Nano Banana 3's own.
-- **5 or 6 is poor:** 3D is asked about again before step 5.
+The prompts that worked, for step 2:
+
+- **Depth:** Google's, with its sixteen distances, and "Keep every object at
+  its exact pixel position."
+- **Normals:** Google's, with the formula.
+- **Segments:** "Segment each foreground object in a distinct solid color; the
+  other pixels will be solid black. The bicycle is pure red (255,0,0). … Every
+  other separate object is a distinct solid color of its own. Buildings,
+  ground and sky are solid black. Keep every object at its exact pixel
+  position. No gradients, no borders, just solid colors."
+- **Background:** the picture and its segments: "Image 1 is a photograph.
+  Image 2 marks in colour the objects to take away. Remove exactly those
+  objects from image 1 …, with their shadows, and fill in what was behind
+  them … Keep everything else in image 1 exactly as it is: same framing, same
+  camera, every other pixel in its place."
 
 ## Open
 
-- **The samples' scenes:** settled when they are made.
+- **The samples' scenes:** the test's street, and five to settle when made.
 - **iPad and Samsung:** tried by the user after steps 3 and 6.

@@ -60,7 +60,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
-- **hard** · The drawboard's nested layers, SVG and 3D, on Nano Banana 3: nine steps in docs/drawboard-svg.md — D622
+- **hard** · The drawboard's nested layers, SVG and 3D, on Nano Banana 3: nine steps in docs/drawboard-svg.md, the first done — D622
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 
 ## feat(images)
