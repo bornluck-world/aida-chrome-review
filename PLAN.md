@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The message box: Up and Down — D627, 2026-12-11
+
+[D627](SUMMARIZE.md#d627): in an empty box, they bring back what you sent in
+this conversation.
+
 ### The viewer: two fingers scroll — D626, 2026-12-11
 
 [D626](SUMMARIZE.md#d626): on a tablet, two fingers dragged on the app's

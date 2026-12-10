@@ -1904,6 +1904,10 @@ whole handover in its message instead. A queued task keeps its handover.
     when it fired. **Resume** in the list's heading sends it in order and
     restarts what was stopped first. Sending a message yourself still works
     while it is paused.
+- **Up and Down bring back what you sent** ([D627](SUMMARIZE.md#d627)). In an
+  empty message box, Up shows your last message in this conversation, Up again
+  the one before, and Down the newer ones, back to an empty box. Once you
+  change it, or click into it, the arrows move the caret as usual.
 - **Queue a message while a turn runs.** The message box stays open during a
   turn, and Send becomes **Queue**: the message waits in the Queue list
   ("You · … · sent next", × to take it back) and is sent when the turn ends,

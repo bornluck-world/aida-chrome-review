@@ -229,7 +229,11 @@ test('no polled list scrolls itself on every render', () => {
   const queueBody = panelJs.slice(queueAt, panelJs.indexOf('\n}\n', queueAt));
   assert.equal([...panelJs.matchAll(/(?<!function )holdQueuePlace\(/g)].length, 1, 'the queue list is the only caller');
   assert.match(queueBody, /rows\.scrollHeight \?\? 0\) - \(rows\.clientHeight \?\? 0\) - fromFoot/, 'back to where the reader was, from the foot');
-  const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').replace(queueBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
+  // And `recallPrompt` (D627): the message box, to its caret, on Up or Down.
+  const recallAt = panelJs.indexOf('function recallPrompt(');
+  const recallBody = panelJs.slice(recallAt, panelJs.indexOf('\n}\n', recallAt));
+  assert.equal([...panelJs.matchAll(/(?<!function )recallPrompt\(/g)].length, 1, 'the key press is the only caller');
+  const scrolls = [...panelJs.replace(sentBody, '').replace(panBody, '').replace(queueBody, '').replace(recallBody, '').matchAll(/^.*scrollTop = .*$/gm)].map((m) => m[0].trim());
   assert.ok(scrolls.length >= 3, 'expected the chat log and both histories');
   for (const line of scrolls) {
     // `readerIsAway()` is the third: a command still printing goes to the end

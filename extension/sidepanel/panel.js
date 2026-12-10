@@ -5397,10 +5397,76 @@ function enterSends(e) {
   return !enterAddsLine();
 }
 
+/**
+ * What the person wrote in this conversation, oldest first, for Up and Down
+ * (D627): their messages, the steers a reply took, and what waits in the
+ * queue. Not an agent's task or answer, a Continue, a scheduled fire or a
+ * command run again: nobody typed those here.
+ */
+function sentPrompts() {
+  const out = [];
+  const add = (content) => {
+    const text = Array.isArray(content)
+      ? content.filter((b) => b?.type === 'text').map((b) => b.text ?? '').join('\n\n')
+      : String(content ?? '');
+    // A picture does not come back with its line, so the line says so.
+    const said = text.split(PICTURE_INLINE).join(PICTURE_QUEUED).trim();
+    if (said && said !== out.at(-1)) out.push(said);
+  };
+  for (const m of messages) {
+    if (m.role === 'assistant') {
+      for (const a of Array.isArray(m.arrived) ? m.arrived : []) if (a?.kind === 'steer') add(a.text);
+    } else if (m.role === 'user' && !m.from && !m.answer && !m.continued && !m.scheduled && !m.rerun && !m.aside) {
+      add(m.content);
+    }
+  }
+  for (const entry of queueEntries(queueView)) if (entry.kind === 'prompt') add(entry.text);
+  return out;
+}
+
+/** The sent message in the box, while Up and Down step through them (D627): `{ id, list, at }`, or null. */
+let recalled = null;
+
+/**
+ * Up and Down in the box bring back what was sent (D627). True when the key
+ * was used for that.
+ *
+ * Up starts it in an empty box. After that both keys step, for as long as the
+ * box holds that message unchanged with the caret at its end: a change, or a
+ * click into it, and they move the caret as they always do.
+ */
+function recallPrompt(e) {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return false;
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing || input.readOnly) return false;
+  const end = input.value.length;
+  const stepping = Boolean(recalled) && recalled.id === (session?.id ?? null) && input.value === recalled.list[recalled.at]
+    && input.selectionStart === end && input.selectionEnd === end;
+  if (!stepping) {
+    if (e.key === 'ArrowDown' || input.value.trim()) return false;
+    const list = sentPrompts();
+    if (!list.length) return false;
+    recalled = { id: session?.id ?? null, list, at: list.length };
+  }
+  const at = recalled.at + (e.key === 'ArrowUp' ? -1 : 1);
+  // At the oldest, Up leaves it there.
+  if (at < 0) return true;
+  const text = recalled.list[at] ?? '';
+  // Down past the newest empties the box again.
+  if (at < recalled.list.length) recalled.at = at;
+  else recalled = null;
+  input.value = text;
+  input.dispatchEvent(new Event('input'));
+  input.setSelectionRange(text.length, text.length);
+  input.scrollTop = input.scrollHeight;
+  return true;
+}
+
 input.addEventListener('keydown', (e) => {
   if (enterSends(e)) {
     e.preventDefault();
     el('composer').requestSubmit();
+  } else if (recallPrompt(e)) {
+    e.preventDefault();
   }
 });
 // The page is written with the desktop line; a phone gets its own from the start.

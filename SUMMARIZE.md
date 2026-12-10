@@ -621,6 +621,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D624](#d624) | Chat List's dot is yellow while anything waits in that conversation's queue: messages, scheduled fires, agents' answers and notes, and tasks handed to it; over green and blue, under amber (compacting); its hover says how many | 2026-12-11 |
 | [D625](#d625) | The Agents tab has Apply and Discard: a change on a row is drawn at once and saved only by Apply, in one go; while a cache run holds changes, the two act as Overview's | 2026-12-11 |
 | [D626](#d626) | In `/electron/<port>`'s viewer, two fingers dragged on the picture scroll the app, up, down and sideways, as far as they move | 2026-12-11 |
+| [D627](#d627) | Up and Down in an empty message box bring back what you sent in that conversation | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32930,3 +32931,20 @@ has no wheel: a tap clicked in the app, and nothing scrolled it.
 Checked in headless Chrome with real touch events: up, down, sideways, over
 an inner list, with DevTools open, and that taps click and nothing else
 scrolls.
+
+## D627
+
+**Up and Down bring back what you sent.** 2026-12-11.
+
+Asked: "when keyboard up and down, showing my previous prompt when the chatbox
+is empty".
+
+- **Up starts it, in an empty box only.** Up then goes back and Down forward,
+  past the newest to an empty box, while the box holds that message unchanged
+  with the caret at its end. A change, or a click into it, and the arrows move
+  the caret again, so a message of many lines can be edited.
+- **This conversation's, and yours:** messages, steers and what waits in the
+  queue. Not an agent's task or answer, a Continue, a scheduled fire or a
+  command run again. The same one twice in a row is shown once.
+- **A picture is not sent again.** Its line comes back with the saved copy's
+  path, saying it is not attached.
