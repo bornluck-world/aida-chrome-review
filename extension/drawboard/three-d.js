@@ -4,6 +4,7 @@ import * as G from './geometry.js';
 import { money } from './making.js';
 import * as S from './scene.js';
 import { pixelsIn, pixelsOf, upToDate } from './split.js';
+import { inkOf } from './svgin.js';
 import * as T from './tree.js';
 
 /**
@@ -25,7 +26,7 @@ const SHAPE = 0.03;
 const LAMP_COLOURS = ['#ffb070', '#70a8ff', '#ff70b0', '#90ffb0', '#ffffff', '#c090ff', '#fff070', '#70ffff'];
 
 export function createThreeD(board) {
-  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, $: el$ } = board;
+  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, $: el$ } = board;
   let on = false;
   let view = null;
   let opening = false;
@@ -926,6 +927,123 @@ export function createThreeD(board) {
     ], lamps.length ? `${lamps.length} light${lamps.length === 1 ? '' : 's'}` : '');
   }
 
+  /* ---------- kept, in Flat ---------- */
+
+  /**
+   * The scene as it is seen, lit and turned, on the board: a new group, "Lit
+   * 1", of a picture for each layer, nested as they are; or one picture. What
+   * it was made from is hidden.
+   */
+  async function keep(whole) {
+    if (!on) return;
+    const label = whole ? 'Keep as a picture' : 'Keep as layers';
+    update();
+    const leaves = standing().filter((l) => current.some((p) => p.layer === l));
+    if (!leaves.length) {
+      note('There is nothing here to keep.');
+      return;
+    }
+    note('Keeping it…', 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    if (!on) return;
+    const k = Math.min(1, view.largest / Math.max(state.width, state.height));
+    const [w, h] = [Math.round(state.width * k), Math.round(state.height * k)];
+    const little = Math.min(1, 360 / Math.max(w, h));
+    const [lw, lh] = [Math.max(1, Math.round(w * little)), Math.max(1, Math.round(h * little))];
+    /** A layer's picture, cut to what is drawn in it; null for nothing. */
+    const cutTo = (canvas) => {
+      const c = makeCanvas(w, h);
+      c.getContext('2d').drawImage(canvas, 0, 0);
+      const ink = inkOf(c);
+      if (!ink) return null;
+      const out = makeCanvas(ink.w, ink.h);
+      out.getContext('2d').drawImage(c, -ink.x, -ink.y);
+      const small = makeCanvas(lw, lh);
+      small.getContext('2d').drawImage(c, 0, 0, lw, lh);
+      return { canvas: out, at: { x: ink.x / k, y: ink.y / k, scale: 1 / k, w: ink.w, h: ink.h }, small: pixelsIn(small).data };
+    };
+    const shots = new Map();
+    let all = null;
+    view.keeping(w, h, (shoot) => {
+      if (whole) all = cutTo(shoot());
+      else {
+        for (const l of leaves) {
+          const it = cutTo(shoot({ ids: new Set(current.filter((p) => p.layer === l).map((p) => p.id)), plain: true }));
+          if (it) shots.set(l, { ...it, mark: shots.size + 1 });
+        }
+      }
+    });
+    if (!all && !shots.size) {
+      note('There is nothing in view to keep.');
+      return;
+    }
+    // Which of two that are one over the other is in front, in the scene.
+    let seen = null;
+    if (shots.size > 1 && shots.size < 256) {
+      view.keeping(lw, lh, (shoot) => {
+        const small = makeCanvas(lw, lh);
+        small.getContext('2d').drawImage(shoot({ marks: new Map(current.map((p) => [p.id, shots.get(p.layer)?.mark ?? 0])) }), 0, 0);
+        seen = pixelsIn(small).data;
+      });
+    }
+    const leavesIn = (layer) => T.leavesOf(state.layers, layer).filter((l) => shots.has(l));
+    /** How much of where `a` and `b` both are shows `a`. */
+    const front = (a, b) => {
+      let n = 0;
+      for (const x of leavesIn(a)) {
+        const { mark, small } = shots.get(x);
+        for (const y of leavesIn(b)) {
+          const other = shots.get(y).small;
+          for (let i = 0; i < seen.length; i += 4) if (seen[i] === mark && small[i + 3] > 200 && other[i + 3] > 200) n += 1;
+        }
+      }
+      return n;
+    };
+    /** What a group holds (or the board), bottom first, as the scene has one over another. */
+    const within = (parent) => {
+      const nodes = T.childrenOf(state.layers, parent).filter((l) => l.visible && leavesIn(l).length);
+      if (!seen || nodes.length < 2) return nodes;
+      const wins = nodes.map((a) => nodes.map((b) => (a === b ? 0 : front(a, b))));
+      return S.stacked(nodes.length, (i, j) => wins[i][j] > 4 && wins[i][j] > wins[j][i]).map((i) => nodes[i]);
+    };
+
+    const hidden = T.childrenOf(state.layers).filter((l) => T.leavesOf(state.layers, l).some((x) => leaves.includes(x)));
+    const tops = whole ? [] : within(null);
+    const n = Math.max(0, ...state.layers.map((l) => Number(/^Lit (\d+)$/.exec(l.name)?.[1] ?? 0))) + 1;
+    const added = [];
+    const pictureOf = (it, fields) => {
+      const layer = newLayer('image', { ...it.at, ...fields });
+      layer.canvas = it.canvas;
+      return layer;
+    };
+    let top;
+    if (whole) {
+      top = pictureOf(all, { name: `Lit ${n}` });
+      added.push(top);
+    } else {
+      top = newLayer('group', { name: `Lit ${n}` });
+      const copy = (nodes, parent) => {
+        for (const l of nodes) {
+          const made = T.isGroup(l) ? newLayer('group', { name: l.name, opacity: l.opacity, parent }) : pictureOf(shots.get(l), { name: l.name, opacity: l.opacity, parent });
+          if (T.isGroup(l)) copy(within(l.id), made.id);
+          added.push(made);
+        }
+      };
+      // One group alone is not put in another.
+      const alone = tops.length === 1 && T.isGroup(tops[0]) && tops[0].opacity >= 1;
+      copy(alone ? within(tops[0].id) : tops, top.id);
+      added.push(top);
+    }
+    close();
+    setTab('layering');
+    asOne(label, () => {
+      setEach(hidden.map((l) => [l, { visible: false }]), label);
+      state.chosen = null;
+      addLayers(added, label, { choose: top.id, onBoard: true });
+    });
+    note(`Kept as "${top.name}". What it was made from is hidden.`, 5000);
+  }
+
   /* ---------- files dropped ---------- */
 
   /** The pictures that have maps, or could: with nothing said, the chosen one. */
@@ -1267,7 +1385,12 @@ export function createThreeD(board) {
       ]),
       lightPart(),
     ];
-    pane.replaceChildren(...parts, el('div', { className: 'three-row' }, [reset]), el('p', { className: 'note', id: 'threeSaid' }));
+    const keeps = [['Keep as layers', false, 'A new group of pictures, lit and turned as here; what it was made from is hidden'], ['Keep as a picture', true, 'One picture, lit and turned as here; what it was made from is hidden']].map(([textContent, whole, title]) => {
+      const b = el('button', { type: 'button', className: 'small main', textContent, title });
+      b.addEventListener('click', () => keep(whole));
+      return b;
+    });
+    pane.replaceChildren(...parts, el('div', { className: 'three-row' }, [reset]), el('div', { className: 'three-row' }, keeps), el('p', { className: 'note', id: 'threeSaid' }));
     renderSaid();
     pane.scrollTop = top;
   }

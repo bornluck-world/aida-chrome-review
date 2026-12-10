@@ -32831,3 +32831,6 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   Relight, kept with the board; a lamp or an object chosen in 3D has handles,
   and an object moved there is moved in Flat: nearer, it is larger and above
   what it passed.
+- **Step 7, Keep** (2026-12-11): the scene as it is seen becomes "Lit 1", a
+  nested group of pictures or one picture, and what it was made from is
+  hidden. Not turned or lit, it is the original to the pixel.

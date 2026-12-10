@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 6 of nine done**, 2026-12-11. Step 7 is next.
+Status: **steps 1 to 7 of nine done**, 2026-12-11. Step 8 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -385,7 +385,7 @@ One commit each, with tests and docs.
 | 4 | Layering: nested, Levels, Split | **done** |
 | 5 | 3D: maps, view, geometry | **done** |
 | 6 | 3D: light, moving | **done** |
-| 7 | The two joined | a layer moved in one moves in the other; Keep as layers comes back nested, and out as SVG |
+| 7 | The two joined | **done** |
 | 8 | Samples, generator, Make SVG, Edit this layer only | each works on the board |
 | 9 | Chat tools | the chat's model reads, splits and moves layers |
 
@@ -530,6 +530,18 @@ The prompts that worked, for step 2:
   show.
 - **A tap, or a drag of a handle, no longer counts as the view being moved,**
   and Sway stops where it is while something is held.
+
+### Step 7: the two joined
+
+- **Keep takes what the board covers,** seen from where the camera is, as
+  large as the board. Not turned or lit, the test street comes back as it
+  was: 0.14 of 255 apart on average.
+- **Each layer is kept whole,** where something in front hides it too, so it
+  can be moved. Their order is the scene's where the two differ: that of
+  Layering, but for one seen over another.
+- **A group alone** on the board is not put inside Lit 1: what it holds is.
+- **What is kept is plain pictures.** They have no maps: in 3D again they
+  are cards, until maps are made of them.
 
 ## Open
 

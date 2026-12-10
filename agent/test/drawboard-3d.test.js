@@ -228,6 +228,12 @@ test('nearer goes above what it passed, farther below; a background is never gon
   assert.equal(S.passing(list, 'me', 2.5, 2.5), null);
 });
 
+test('what is kept is in the scene’s order: each over what it is in front of, and otherwise as it was', () => {
+  assert.deepEqual(S.stacked(4, () => false), [0, 1, 2, 3]);
+  assert.deepEqual(S.stacked(4, (i, j) => i === 0 && j === 2), [1, 2, 0, 3]);
+  assert.deepEqual(S.stacked(3, (i, j) => (i + 1) % 3 === j).toSorted(), [0, 1, 2], 'in a ring, each is there still');
+});
+
 test('a new lamp has the first name not used', () => {
   assert.equal(S.lampId([]), 'a1');
   assert.equal(S.lampId([{ id: 'a1' }, { id: 'a3' }]), 'a2');

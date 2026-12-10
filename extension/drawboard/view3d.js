@@ -38,6 +38,7 @@ const FRAGMENT = `
   uniform bool asOther;
   uniform mat2 turn;
   uniform float opacity;
+  uniform float mark;
   uniform float relight;
   uniform float sun;
   uniform vec3 sunAt;
@@ -54,8 +55,16 @@ const FRAGMENT = `
   // Too bright goes to white slowly, not at once.
   vec3 soft(vec3 c) { return mix(c, 0.8 + 0.2 * (1.0 - exp((0.8 - c) / 0.2)), step(0.8, c)); }
   void main() {
+    // Past the picture's edge there is none of it.
+    if (any(greaterThan(abs(vUv - 0.5), vec2(0.5001)))) discard;
     vec4 p = texture2D(picture, vUv);
     if (p.a * opacity < 0.02) discard;
+    // Which part it is, instead of how it looks: for what is in front of what.
+    if (mark > 0.0) {
+      if (p.a < 0.5) discard;
+      gl_FragColor = vec4(mark, 0.0, 0.0, 1.0);
+      return;
+    }
     // Kept multiplied by its opacity, so an edge does not darken between pixels.
     vec3 c = p.rgb / p.a;
     float alpha = p.a * opacity;
@@ -159,7 +168,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
       uniforms: {
         ...shared,
         picture: { value: blank }, faces: { value: blank }, other: { value: blank },
-        hasFaces: { value: false }, hasOther: { value: false }, turn: { value: [1, 0, 0, 1] }, opacity: { value: 1 },
+        hasFaces: { value: false }, hasOther: { value: false }, turn: { value: [1, 0, 0, 1] }, opacity: { value: 1 }, mark: { value: 0 },
       },
     });
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
@@ -470,6 +479,49 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     }
   }
 
+  /**
+   * Pictures of the scene from where the camera is, `w × h`, of what the board
+   * covers from the front; no handles in them. `act` is given
+   * `shoot({ ids, plain, marks })`, which draws some parts (all, with no
+   * `ids`) and answers the canvas, to be copied at once; `plain`: each as solid as
+   * it is of itself; `marks`: a Map of part to 1–255, drawn instead as that red.
+   */
+  function keeping(w, h, act) {
+    const cam = new THREE.PerspectiveCamera(frame.fov, frame.aspect, camera.near, camera.far);
+    cam.position.copy(camera.position);
+    cam.quaternion.copy(camera.quaternion);
+    const ratio = renderer.getPixelRatio();
+    const point = shared.pointSize.value;
+    const away = [handles, ...marks.values()].map((o) => [o, o.visible]);
+    shared.pointSize.value = (point / ratio) * (h / (canvas.clientHeight || h));
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    for (const [o] of away) o.visible = false;
+    try {
+      act(({ ids = null, plain = false, marks: as1 = null } = {}) => {
+        const had = [...parts.values()].map((p) => [p, p.material.uniforms.opacity.value]);
+        for (const [p] of had) {
+          p.pushed.visible = !ids || ids.has(p.id);
+          p.material.uniforms.mark.value = (as1?.get(p.id) ?? 0) / 255;
+          if (plain) p.material.uniforms.opacity.value = 1;
+        }
+        renderer.render(scene, cam);
+        for (const [p, opacity] of had) {
+          p.pushed.visible = true;
+          p.material.uniforms.mark.value = 0;
+          p.material.uniforms.opacity.value = opacity;
+        }
+        return canvas;
+      });
+    } finally {
+      for (const [o, visible] of away) o.visible = visible;
+      shared.pointSize.value = point;
+      renderer.setPixelRatio(ratio);
+      fit();
+      draw(0);
+    }
+  }
+
   let last = 0;
   let slow = 0;
   let going = 0;
@@ -515,9 +567,11 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   }
 
   return {
-    put, push, drop, setFrame, look, setLook, setLamps, setHandle, close, onFrame, redraw, under, parts, scene, camera, controls, canvas, THREE,
+    keeping, put, push, drop, setFrame, look, setLook, setLamps, setHandle, close, onFrame, redraw, under, parts, scene, camera, controls, canvas, THREE,
     ids: () => [...parts.keys()],
     get dragging() { return gizmo.dragging; },
+    /** The longest side of a picture it can draw. */
+    largest: Math.min(4096, renderer.capabilities.maxTextureSize),
     /** How much is drawn: `{ points, triangles }`. */
     size: () => {
       let points = 0;

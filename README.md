@@ -2424,7 +2424,8 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   Under **Light**: Relight darkens it all, Sun and up to eight lamps light it.
   Tap a lamp or an object for its handles; what is moved in 3D is moved in
   Flat. The bar above the canvas has its **Distance**, and **Back to its
-  place**.
+  place**. Flat shows no light until **Keep as layers** (a nested group of
+  pictures) or **Keep as a picture**; what it was made from is hidden.
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.

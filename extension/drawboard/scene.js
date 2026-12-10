@@ -119,6 +119,22 @@ export function passing(list, id, from, to) {
   return next === at ? null : next;
 }
 
+/**
+ * `n` things in order, bottom first, put so that each is over what it must be
+ * (`over(i, j)`: i over j), and otherwise left as they are. Where no order
+ * does, as they are.
+ */
+export function stacked(n, over) {
+  const left = Array.from({ length: n }, (_, i) => i);
+  const out = [];
+  while (left.length) {
+    const next = left.find((i) => !left.some((j) => j !== i && over(i, j))) ?? left[0];
+    left.splice(left.indexOf(next), 1);
+    out.push(next);
+  }
+  return out;
+}
+
 /** A name for a new lamp: the first not used. */
 export function lampId(lamps) {
   let n = 1;
