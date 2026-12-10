@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Scheduler: Compact after — D619, 2026-12-10
+
+[D619](SUMMARIZE.md#d619): a prompt task's **Compact after** tick, before
+Then, compacts the conversation once the run is over (after its agents'
+answers) and only then fires the next task. Not yet tried with a live model.
+
 ### Skills: `manage_skills`, Skills first, `aida-` names — D618, 2026-12-10
 
 [D618](SUMMARIZE.md#d618): Chat → Skills/Capabilities with Skills first and a

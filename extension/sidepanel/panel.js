@@ -15849,6 +15849,8 @@ function paintTaskShape(row, { kind, when }) {
   row.querySelector('.task-shell').hidden = kind !== 'command';
   // Only a command opens a window, or not (D595).
   row.querySelector('.task-window').hidden = kind !== 'command';
+  // Only a prompt compacts after it runs (D619).
+  row.querySelector('.task-compact').hidden = kind !== 'prompt';
   // A command runs no model: no model to choose.
   row.querySelector('.task-sendwith').hidden = kind === 'command';
   row.querySelector('.task-time').hidden = when !== 'at';
@@ -16214,19 +16216,34 @@ function taskRow(task) {
   after.append(afterText, afterShow);
 
   // What runs when this one ends: one task set to Next, or none (D567).
-  const then = document.createElement('label');
+  // A prompt's Compact after sits before it (D619), in the order things
+  // happen: the run, the compaction, then the next task.
+  const then = document.createElement('div');
   then.className = 'task-then';
+  const compactBox = document.createElement('label');
+  compactBox.className = 'task-compact';
+  compactBox.title = 'Compact this conversation once the run is over, however full it is, before the next task runs. Not after a failed or stopped run';
+  const compactTick = document.createElement('input');
+  compactTick.type = 'checkbox';
+  compactTick.className = 'task-compact-tick';
+  compactTick.checked = task.compactAfter === true;
+  const compactWord = document.createElement('span');
+  compactWord.textContent = 'Compact after';
+  compactBox.append(compactTick, compactWord);
+  const thenLabel = document.createElement('label');
+  thenLabel.className = 'task-then-label';
   const thenWord = document.createElement('span');
   thenWord.className = 'task-then-word';
   thenWord.textContent = 'Then';
   const thenPick = document.createElement('select');
   thenPick.className = 'task-then-pick';
   thenPick.setAttribute('aria-label', 'The task that runs when this one ends');
+  thenLabel.append(thenWord, thenPick);
   const thenNote = document.createElement('span');
   thenNote.className = 'task-then-note models-caption';
   // Its agents' answers in first, when it queued any (D584).
   thenNote.textContent = 'done or failed, after its agents answer';
-  then.append(thenWord, thenPick, thenNote);
+  then.append(compactBox, thenLabel, thenNote);
 
   const chip = document.createElement('span');
   chip.className = 'task-chip';
@@ -16303,6 +16320,8 @@ function taskRow(task) {
   windowWord.textContent = 'Show window';
   windowBox.append(windowTick, windowWord);
   windowTick.addEventListener('change', chosen);
+  // Saved at once too (D619).
+  compactTick.addEventListener('change', chosen);
 
   const timing = document.createElement('div');
   timing.className = 'task-timing';
@@ -16350,6 +16369,7 @@ function renderScheduler() {
         row.querySelector('.task-kind').value = task.kind ?? 'prompt';
         row.querySelector('.task-shell').value = task.shell ?? '';
         row.querySelector('.task-window-tick').checked = task.showWindow === true;
+        row.querySelector('.task-compact-tick').checked = task.compactAfter === true;
         row.querySelector('.task-model').value = taskModelKey(task);
         paintTaskTuning(row, task);
         row.querySelector('.task-when').value = task.when ?? 'at';
@@ -16497,6 +16517,7 @@ async function saveTaskRow(row) {
   const kind = row.querySelector('.task-kind').value;
   const shell = row.querySelector('.task-shell').value || null;
   const showWindow = row.querySelector('.task-window-tick').checked;
+  const compactAfter = row.querySelector('.task-compact-tick').checked;
   const modelKey = row.querySelector('.task-model').value;
   const [provider, model] = modelKey ? modelKey.split('::') : [null, null];
   const sendWith = { provider: provider || null, model: model || null };
@@ -16518,6 +16539,7 @@ async function saveTaskRow(row) {
       kind,
       text,
       ...(kind === 'command' ? { shell, showWindow } : { ...sendWith, ...taskTuningFields(row) }),
+      ...(kind === 'prompt' && compactAfter ? { compactAfter } : {}),
       ...(when === 'at' ? { when, at: at ?? draftTask.at } : timing),
     });
     draftSaving = false;
@@ -16545,6 +16567,7 @@ async function saveTaskRow(row) {
   if (text !== task.text && text.trim()) fields.text = text;
   if (kind === 'command' && shell !== (task.shell ?? null)) fields.shell = shell;
   if (kind === 'command' && showWindow !== (task.showWindow === true)) fields.showWindow = showWindow;
+  if (kind === 'prompt' && compactAfter !== (task.compactAfter === true)) fields.compactAfter = compactAfter;
   if (kind !== 'command' && modelKey !== taskModelKey(task)) Object.assign(fields, { provider: sendWith.provider, model: sendWith.model });
   // Against the task's own for its own model; a model just picked starts from its defaults (D375).
   if (kind !== 'command') Object.assign(fields, taskTuningFields(row, modelKey === taskModelKey(task) ? task : {}));
@@ -20550,7 +20573,9 @@ function manageTaskRow(task, number = null, afterNumber = null) {
   const timing = task.when === 'every' ? `every ${task.cron}`
     : task.when === 'next' ? (task.after ? `next after ${Number.isInteger(afterNumber) ? `#t${afterNumber}` : 'another task'}` : 'next after nothing')
       : 'once';
-  kind.textContent = `${kindName} · ${timing}${sendWith}`;
+  // Compacted once it has run (D619).
+  const compacts = task.kind === 'prompt' && task.compactAfter === true ? ' · compacts after' : '';
+  kind.textContent = `${kindName} · ${timing}${sendWith}${compacts}`;
   kind.title = kind.textContent;
 
   const what = document.createElement('div');

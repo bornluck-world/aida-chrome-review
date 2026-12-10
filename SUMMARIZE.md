@@ -613,6 +613,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D616](#d616) | The pre-installation scripts install cloudflared, which Manage → MCP's tunnels run: winget's `Cloudflare.cloudflared` on Windows, Cloudflare's GitHub release on macOS checked against GitHub's SHA-256 and its code signature; optional on both, a failure only warns | 2026-12-10 |
 | [D617](#d617) | `install-windows.ps1` no longer stops at the Codex step when VS Code's `code.cmd` writes a warning to stderr: programs whose output it reads run through `Invoke-Native`, outside `Stop` | 2026-12-10 |
 | [D618](#d618) | Chat → Skills/Capabilities, Skills first, with a Refresh; `manage_skills`, an AIDA tool on by default, lists, reads, makes, changes and removes skills, a made one saved in `skills/<id>/` off until ticked; it never ticks, so no cache moves by itself; the shipped skills renamed `aida-machine-facts` and `aida-machine-facts-unix`, old ticks kept | 2026-12-10 |
+| [D619](#d619) | Scheduler: **Compact after** on a prompt task, a tick just before Then: once the run is over the conversation is compacted however full, after its agents' answers, and its next task fires only after the compaction; also `compactAfter` in `schedule_task` / `update_task` | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32660,3 +32661,35 @@ in the skills folder, so conversations read it; aware of the cache.
   in words does it), and no `my-` folder prefix; both offered and declined.
 - Tests: `manage-skills.test.js` (10); the shelf test updated for the order;
   815 pass across the skill, session, house-tool, cache and panel tests.
+
+## D619
+
+**Scheduler: Compact after on a prompt task.** 2026-12-10.
+
+Asked: the Scheduler compacts after a prompt task's run finishes; the chain
+comes after it, and the tick sits before Then.
+
+- **Field:** `compactAfter`, stored only on a prompt (`stored()` makes it
+  false on a ping or a command, and on a prompt changed to either), checked as
+  a boolean by `add`/`update`, kept by Copy, passed by the routes.
+- **Order:** run, compact, then `then`. `runPrompt` marks a done turn
+  (`entry.compactRun`, the task's own model or `{}`); `settle` calls
+  `compact` in the same step as the let-go, so the summary's lock is taken
+  before anything else can start a turn, and fires the next task only when it
+  has ended. With agents queued (D584), the owed compaction is kept on the
+  run note (`runs[].compact`, so it survives a restart's read) and runs when
+  `queueChanged` finds their answers in, before the next task.
+- **Not done:** after a failed or stopped turn. A failure is the task's
+  `lastError` ("It ran, but compacting after it failed: …") and the chain
+  goes on; `nothing_to_compact` is not a failure. The 70% compaction (D394)
+  is unchanged for unticked prompts; a ticked one does not compact twice.
+- **Panel:** the Then line is `[Compact after] Then [pick] note`, the tick
+  hidden unless the row is a prompt, saved at once; Manage → Tasks adds
+  "· compacts after".
+- **Model:** `schedule_task` and `update_task` take `compactAfter`, used only
+  when the user asks; `list_tasks` shows it on prompts. The schemas grew one
+  field, which changes every conversation's tool list once after the update.
+- Tests: `scheduler-compact-after.test.js` (8), one in
+  `scheduler-chain-agents.test.js`, the stored-field list in
+  `scheduler-store.test.js`; 534 pass across the scheduler, house-tool,
+  cache and panel tests.

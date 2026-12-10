@@ -99,15 +99,15 @@ function planner({ plan = [], onAnswer = null } = {}) {
 }
 
 /** A conversation on the planner with A and B attached as #a1 and #a2, and the chain first → second. */
-async function setup(t, { plan = [], onAnswer = null } = {}) {
+async function setup(t, { plan = [], onAnswer = null, compact = null, compactAfter = false } = {}) {
   const p = planner({ plan, onAnswer });
   const kids = { A: child('A'), B: child('B') };
-  const kit = await schedulerAgent({ providers: [p, kids.A, kids.B] });
+  const kit = await schedulerAgent({ providers: [p, kids.A, kids.B], ...(compact ? { compact } : {}) });
   t.after(() => kit.close());
   const ids = {};
   for (const name of ['A', 'B']) ids[name] = kit.conversation(name, kids[name]);
   kit.ctx.sessions.update(kit.sessionId, { agents: [{ id: ids.A }, { id: ids.B }] });
-  const first = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'first', at: kit.clock.t + HOUR, description: 'first' });
+  const first = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'first', at: kit.clock.t + HOUR, description: 'first', compactAfter });
   const second = kit.scheduler.add({ sessionId: kit.sessionId, prompt: 'second', when: 'next', after: first.id, description: 'second' });
   const byId = (id) => kit.scheduler.list(kit.sessionId).find((x) => x.id === id);
   const queued = () => kit.ctx.agentQueue.view(kit.sessionId).tasks ?? [];
@@ -134,6 +134,37 @@ test('the next task waits for the agents the first one queued, and goes in after
   assert.deepEqual(p.seen.said, ['first', 'answer B', 'answer A', 'second'], 'each answer taken in, then the next task');
   assert.equal(byId(second.id).afterAgents, null);
   assert.deepEqual(byId(first.id).runs, [], 'the run is over for its chain');
+});
+
+test('Compact after waits for the agents\' answers, and the next task waits for the compaction (D619)', async (t) => {
+  const compacted = [];
+  let said = null;
+  let open = null;
+  const { kit, p, kids, first, second, byId } = await setup(t, {
+    plan: [['#a1', 'long']],
+    compactAfter: true,
+    compact: (id, options) => {
+      compacted.push({ id, options });
+      said = [...p.seen.said];
+      return new Promise((r) => { open = r; });
+    },
+  });
+  kids.A.seen.gates[0] = gate();
+  kit.scheduler.sendNow(first.id);
+  await kit.until(() => p.seen.said.includes('first') && byId(second.id).afterAgents === 1);
+  await wait(50);
+  assert.equal(compacted.length, 0, 'not while its agent works');
+  assert.ok(byId(first.id).runs[0].compact, 'the compaction it owes is noted on the run');
+
+  kids.A.seen.gates[0].open();
+  await kit.until(() => compacted.length === 1);
+  assert.deepEqual(said, ['first', 'answer A'], 'after the answer is taken in');
+  await wait(50);
+  assert.ok(!p.seen.said.includes('second'), 'the next task waits for the summary');
+
+  open({ ok: true, replaced: 3 });
+  await kit.until(() => p.seen.said.includes('second'));
+  assert.deepEqual(compacted.map((c) => [c.id, c.options]), [[kit.sessionId, {}]]);
 });
 
 test('an agent that fails and one cancelled are over too', async (t) => {

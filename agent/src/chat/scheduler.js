@@ -84,6 +84,13 @@ import { accountSwitchedOff, switchedOffText } from '../subs/index.js';
  *     a card that ends on the exit code (D321), so a command waits for the
  *     conversation to be free, as a prompt does, but does not hold it.
  *
+ * **`compactAfter`** (D619), prompt tasks only: once the run is over the
+ * conversation is compacted, however full its window, and only then does
+ * the chain go on — run, then compact, then `then`. After its agents'
+ * answers are in when the turn queued any (D584). Not after a failed or
+ * stopped turn; a compaction that fails, or finds nothing to compact, still
+ * lets the chain go on.
+ *
  * Chains (D567): any task may name one task to run after it, `then`, and
  * that task is set to `when: "next"`. When a run of the first ends — its
  * turn answered or failed, its command exited — the next is fired, as a time
@@ -126,7 +133,16 @@ const isRunId = (id) => typeof id === 'string' && /^r-[0-9a-f-]{36}$/.test(id);
  */
 function runsOf(value) {
   if (!Array.isArray(value)) return [];
-  return value.filter((r) => isRunId(r?.id)).map((r) => ({ id: r.id, waiting: r.waiting === true })).slice(-RUNS_KEPT);
+  return value.filter((r) => isRunId(r?.id)).map((r) => ({
+    id: r.id,
+    waiting: r.waiting === true,
+    // The compaction a Compact after run still owes once its agents are done (D619).
+    ...(r.compact && typeof r.compact === 'object' ? { compact: compactWithOf(r.compact) } : {}),
+  })).slice(-RUNS_KEPT);
+}
+/** A compaction's model as kept: the task's own `{ provider, model }`, or `{}` for the conversation's. */
+function compactWithOf(value) {
+  return typeof value?.provider === 'string' ? { provider: value.provider, model: typeof value.model === 'string' ? value.model : null } : {};
 }
 /** How long a scheduled command's window has to fail to open before the queue moves on. */
 export const WINDOW_GRACE_MS = 1_500;
@@ -203,6 +219,8 @@ function stored(task) {
     shell: task.kind === 'command' ? (task.shell ?? null) : null,
     // A command runs in the background unless this is ticked (D595).
     showWindow: task.kind === 'command' && task.showWindow === true,
+    // A prompt compacts its conversation once its run is over (D619).
+    compactAfter: task.kind === 'prompt' && task.compactAfter === true,
     // A command runs no model, so it has neither.
     provider: task.kind !== 'command' ? (task.provider ?? null) : null,
     model: task.kind !== 'command' && task.provider ? (task.model ?? null) : null,
@@ -432,6 +450,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       const entry = {
         taskId: task.id, sessionId: task.sessionId, kind: task.kind, text: task.text, shell: task.shell ?? null,
         showWindow: stored(task).showWindow,
+        compactAfter: stored(task).compactAfter,
         provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null, how, firedAt: t,
         // Switched on by the model (D479): checked against the shell mode for
@@ -479,10 +498,12 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
   }
 
   /** Note a run on its task, or mark it waiting (D584). */
-  function noteRun(task, id, waiting) {
+  function noteRun(task, id, waiting, compact = undefined) {
     const run = task.runs?.find((r) => r.id === id);
-    if (run) run.waiting = waiting;
-    else task.runs = [...(task.runs ?? []), { id, waiting }].slice(-RUNS_KEPT);
+    if (run) {
+      run.waiting = waiting;
+      if (compact) run.compact = compact;
+    } else task.runs = [...(task.runs ?? []), { id, waiting, ...(compact ? { compact } : {}) }].slice(-RUNS_KEPT);
     save();
   }
 
@@ -515,13 +536,19 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     const task = tasks.get(entry.taskId);
     const pending = entry.run ? pendingFor(entry.run) : 0;
     if (pending && task) {
-      // A next task chosen while it ran is waited for too.
-      noteRun(task, entry.run, true);
+      // A next task chosen while it ran is waited for too, and a Compact
+      // after waits for the answers with it (D619).
+      noteRun(task, entry.run, true, entry.compactRun ?? undefined);
       log.info('scheduler_then_waits', { id: task.id, agents: pending });
       announce(task.sessionId);
       return;
     }
     endRun(task, entry.run);
+    if (entry.compactRun && compact) {
+      // Run, then compact, then the next task (D619).
+      compactRun(entry.taskId, entry.sessionId, entry.compactRun).finally(() => fireThen(entry.taskId));
+      return;
+    }
     fireThen(entry.taskId);
   }
 
@@ -568,7 +595,9 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
           lastPending.delete(run.id);
           log.info('scheduler_then_agents_done', { id: task.id });
           endRun(task, run.id);
-          fireThen(task.id);
+          // Its answers are in: a Compact after now, then the next (D619).
+          if (run.compact && compact) compactRun(task.id, task.sessionId, run.compact).finally(() => fireThen(task.id));
+          else fireThen(task.id);
           announce(task.sessionId);
         }
       }
@@ -707,8 +736,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     // A prompt that filled the window past the panel's line is compacted once
     // the conversation is let go (D394), with the model that answered when it
     // was the task's own, else the conversation's.
-    if (entry.kind === 'prompt' && snap.state === 'done' && wantsCompact(usage, provider, model)) {
-      entry.compactWith = chosen ? { provider: provider.name, model } : {};
+    // Ticked to compact after (D619): however full, once the run is over,
+    // before its next task — `settle` starts it, after any agents' answers.
+    const compactWith = chosen ? { provider: provider.name, model } : {};
+    if (entry.kind === 'prompt' && snap.state === 'done' && entry.compactAfter === true) {
+      entry.compactRun = compactWith;
+    } else if (entry.kind === 'prompt' && snap.state === 'done' && wantsCompact(usage, provider, model)) {
+      entry.compactWith = compactWith;
     }
     return undefined;
   }
@@ -829,6 +863,44 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
   }
 
   /**
+   * A Compact after (D619): the conversation compacted, however full, once a
+   * prompt task's run is over. Resolves when it has ended, compacted or not,
+   * never rejects: a failure is noted on the task and the chain goes on.
+   */
+  function compactRun(taskId, sessionId, compactWith) {
+    // Called in the same step as the let-go, so the summary's lock is taken
+    // before the next entry, or anyone, can start a turn here.
+    let started;
+    try {
+      started = Promise.resolve(compact(sessionId, compactWithOf(compactWith)));
+    } catch (err) {
+      started = Promise.reject(err);
+    }
+    return started
+      .then((done) => {
+        if (done?.ok) log.info('scheduler_compacted_after', { id: taskId, sessionId, covers: done.replaced });
+        else if (done?.error === 'nothing_to_compact') log.info('scheduler_compact_after_nothing', { id: taskId, sessionId });
+        else {
+          log.warn('scheduler_compact_after_failed', { id: taskId, sessionId, error: done?.error ?? null });
+          noteCompactFailed(taskId, done?.detail ?? done?.error ?? null);
+        }
+      })
+      .catch((err) => {
+        log.warn('scheduler_compact_after_failed', { id: taskId, sessionId, message: err?.message });
+        noteCompactFailed(taskId, err?.message ?? null);
+      })
+      .finally(() => ctx.agentQueue?.wake?.());
+  }
+
+  function noteCompactFailed(taskId, why) {
+    const task = tasks.get(taskId);
+    if (!task) return;
+    task.lastError = `It ran, but compacting after it failed${why ? `: ${why}` : ''}.`;
+    save();
+    announce(task.sessionId);
+  }
+
+  /**
    * Run one fire the conversation's line handed over (D475): the line has
    * checked the conversation is free, and this claims it in the same step,
    * so nothing can start in it between. A prompt holds it to the end of its
@@ -925,6 +997,11 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
   function checkShowWindow(showWindow) {
     if (typeof showWindow !== 'boolean') throw new SchedulerError('invalid_show_window', 'showWindow must be true or false.');
     return showWindow;
+  }
+
+  function checkCompactAfter(compactAfter) {
+    if (typeof compactAfter !== 'boolean') throw new SchedulerError('invalid_compact_after', 'compactAfter must be true or false.');
+    return compactAfter;
   }
 
   function checkEnabled(enabled) {
@@ -1097,7 +1174,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
      * the default, or every) with `at` or `cron`. `createdBy` and `armedBy`
      * are the agent's own to set (D313, D479): the route never passes them.
      */
-    add({ sessionId, kind = 'prompt', text, prompt, shell = null, showWindow = false, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null, after = null } = {}) {
+    add({ sessionId, kind = 'prompt', text, prompt, shell = null, showWindow = false, compactAfter = false, provider = null, model = null, effort = null, cacheTtl = null, when = 'at', at, cron, enabled = true, description = '', createdBy = null, armedBy = null, after = null } = {}) {
       checkConversation(sessionId);
       // The task it runs after (D567): this conversation's, with no next yet.
       const before = after === null || after === undefined || after === '' ? null : (isTaskId(after) ? tasks.get(after) : null);
@@ -1109,12 +1186,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       const timing = checkWhen(when, { at, cron });
       const picked = kind === 'command' ? checkShell(shell) : null;
       const shown = checkShowWindow(showWindow ?? false) && kind === 'command';
+      const compacts = checkCompactAfter(compactAfter ?? false) && kind === 'prompt';
       const chosen = kind !== 'command' ? checkModel(provider, model) : { provider: null, model: null };
       const tuning = checkTuning(chosen.provider, effort, cacheTtl);
       const on = checkEnabled(enabled);
       const label = checkDescription(description);
       checkRoom(sessionId);
-      const made = created(sessionId, { kind, text: words, shell: picked, showWindow: shown, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
+      const made = created(sessionId, { kind, text: words, shell: picked, showWindow: shown, compactAfter: compacts, ...chosen, ...tuning, ...timing, enabled: on, description: label, createdBy: createdByOf(createdBy), armedBy: armedByOf(armedBy) });
       if (!before) return made;
       before.then = made.id;
       before.updatedAt = now();
@@ -1136,12 +1214,13 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
     update(id, patch = {}, { by = 'user', armedBy = null } = {}) {
       const task = find(id);
       const has = (k) => Object.hasOwn(patch ?? {}, k);
-      const keys = ['kind', 'text', 'prompt', 'shell', 'showWindow', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then'];
+      const keys = ['kind', 'text', 'prompt', 'shell', 'showWindow', 'compactAfter', 'provider', 'model', 'effort', 'cacheTtl', 'when', 'at', 'cron', 'enabled', 'description', 'then'];
       if (!keys.some(has)) throw new SchedulerError('nothing_to_change', `Send any of ${keys.join(', ')}.`);
       const kind = has('kind') ? checkKind(patch.kind) : task.kind;
       const text = has('text') || has('prompt') ? checkText(has('text') ? patch.text : patch.prompt, kind) : task.text;
       const shell = kind === 'command' ? (has('shell') ? checkShell(patch.shell) : (task.shell ?? null)) : null;
       const showWindow = (has('showWindow') ? checkShowWindow(patch.showWindow) : task.showWindow === true) && kind === 'command';
+      const compactAfter = (has('compactAfter') ? checkCompactAfter(patch.compactAfter) : task.compactAfter === true) && kind === 'prompt';
       const when = has('when') ? patch.when : task.when;
       const timing = has('when') || has('at') || has('cron')
         ? checkWhen(when, { at: has('at') ? patch.at : task.at, cron: has('cron') ? patch.cron : task.cron })
@@ -1163,7 +1242,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
         has('effort') ? patch.effort : (sameModel ? task.effort : null),
         has('cacheTtl') ? patch.cacheTtl : (sameModel ? task.cacheTtl : null),
       );
-      Object.assign(task, { kind, text, shell, showWindow, ...chosen, ...tuning, ...timing, enabled, description, then });
+      Object.assign(task, { kind, text, shell, showWindow, compactAfter, ...chosen, ...tuning, ...timing, enabled, description, then });
       // No longer a next task: the one before it lets it go (D567).
       if (task.when !== 'next') {
         const before = parentOf(task.id);
@@ -1189,7 +1268,7 @@ export function createScheduler(ctx, { runTurn, validate, compact = null, home =
       checkRoom(task.sessionId);
       const { kind, text, shell, when, at, cron } = task;
       return created(task.sessionId, {
-        kind, text, shell, showWindow: task.showWindow === true, provider: task.provider ?? null, model: task.model ?? null,
+        kind, text, shell, showWindow: task.showWindow === true, compactAfter: task.compactAfter === true, provider: task.provider ?? null, model: task.model ?? null,
         effort: task.effort ?? null, cacheTtl: task.cacheTtl ?? null,
         when, at, cron, enabled: false, description: task.description ?? '',
       });

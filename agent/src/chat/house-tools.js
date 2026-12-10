@@ -381,7 +381,8 @@ function taskRead(task) {
     ...(task.kind === 'command' ? { shell: task.shell ?? null } : { model: taskModelWords(task) }),
     when: task.when,
     ...(task.when === 'at' ? { at: localStamp(task.at) } : task.when === 'every' ? { cron: task.cron } : { after: task.after ?? null }),
-    // What runs when it ends (D567).
+    // What runs when it ends (D567), and a prompt's compaction before it (D619).
+    ...(task.kind === 'prompt' ? { compactAfter: task.compactAfter === true } : {}),
     then: task.then ?? null,
     next: Number.isFinite(task.next) ? localStamp(task.next) : null,
     enabled: task.enabled !== false,
@@ -435,6 +436,7 @@ function scheduleTool(ctx, session) {
         at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
         cron: { type: 'string', description: 'For "every": minute hour day-of-month month day-of-week.' },
         after: { type: 'string', description: 'For "next": the task it runs after, by its id; that task must have no next yet.' },
+        compactAfter: { type: 'boolean', description: 'For a prompt: compact this conversation once its run is over, before any next task runs. Off unless the user asks.' },
         description: { type: 'string', description: 'A short label the user sees on the task.' },
       },
       required: ['text', 'when'],
@@ -495,6 +497,7 @@ function updateTool(ctx, session) {
         at: { type: 'string', description: 'For "at": the local time, like 2026-10-14T09:00.' },
         cron: { type: 'string', description: 'For "every": minute hour day-of-month month day-of-week.' },
         then: { type: 'string', description: 'The task that runs when this one ends, by its id, or "" for none.' },
+        compactAfter: { type: 'boolean', description: 'For a prompt: compact this conversation once its run is over, before any next task runs. Off unless the user asks.' },
         description: { type: 'string', description: 'A short label the user sees on the task.' },
         enabled: { type: 'boolean', description: 'On or off.' },
       },
@@ -739,6 +742,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
           at,
           cron: when === 'every' ? input?.cron : undefined,
           after: when === 'next' ? after : null,
+          // Compact after (D619): a prompt's, when the model was asked for it.
+          compactAfter: kind === 'prompt' && input?.compactAfter === true,
           // A command the model adds runs only where its run_shell would
           // run it unattended (D479); anywhere else it waits for the user.
           enabled: kind !== 'command' || verdict.unattended,
@@ -854,6 +859,10 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
         patch.at = at;
       }
       if (given('cron')) patch.cron = input.cron;
+      if (given('compactAfter')) {
+        if (typeof input.compactAfter !== 'boolean') return done({ status: 'refused', detail: '`compactAfter` must be true or false.' }, 'Not changed');
+        patch.compactAfter = input.compactAfter;
+      }
       if (!Object.keys(patch).length) {
         return done({ status: 'refused', detail: 'Nothing to change: pass at least one field besides `id`.' }, 'Not changed');
       }

@@ -1976,6 +1976,18 @@ A conversation can hold **tasks**. Open **Scheduler** (left of Overview), press
   - **A prompt fills the window like a typed message.** Once it passes 70% of
     the model's window, the agent compacts the conversation, even with every
     panel closed.
+  - **Compact after** ([D619](SUMMARIZE.md#d619)), a tick on a prompt's row
+    just before **Then**: once the run is over, the conversation is compacted
+    however full it is, so a repeating task starts each run from the summary
+    instead of the whole history. Off unless ticked; not on pings or
+    commands. The order is the run, then the compaction, then the next task:
+    a chain waits for the summary, and when the prompt queued tasks for its
+    agents, the compaction waits for their answers first. A failed or stopped
+    run compacts nothing. A compaction that fails still lets the chain go on,
+    and says so on the task's chip. It uses the task's own model when it has
+    one, else the conversation's, as the 70% compaction does. The model can
+    set it too (`compactAfter` in `schedule_task` and `update_task`), when
+    asked; Manage → Tasks shows "compacts after".
 - **A prompt's or ping's model** (D363), on the line under the head:
   "The conversation's model" (the default), or any model the chat picker
   offers. A chosen model is used for this task's sends only; the conversation
