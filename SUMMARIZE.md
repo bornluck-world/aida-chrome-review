@@ -620,6 +620,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D623](#d623) | A turn ending puts the caret back in the message box in the extension only: on the web panel it brought a tablet's keyboard up over the reply | 2026-12-11 |
 | [D624](#d624) | Chat List's dot is yellow while anything waits in that conversation's queue: messages, scheduled fires, agents' answers and notes, and tasks handed to it; over green and blue, under amber (compacting); its hover says how many | 2026-12-11 |
 | [D625](#d625) | The Agents tab has Apply and Discard: a change on a row is drawn at once and saved only by Apply, in one go; while a cache run holds changes, the two act as Overview's | 2026-12-11 |
+| [D626](#d626) | In `/electron/<port>`'s viewer, two fingers dragged on the picture scroll the app, up, down and sideways, as far as they move | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32904,3 +32905,28 @@ discard button, if apply button clicked, then only the status will change
 - **Kept by conversation**, until Apply, Discard or the panel is closed: a
   turn sent meanwhile uses the agents as applied. An agent the model attaches
   or takes off meanwhile is not undone by Apply.
+
+## D626
+
+**Two fingers scroll the app in the viewer.** 2026-12-11.
+
+Asked: "debugging port scrolling on tablet: unable to scroll using touch
+event, expected able to scroll by touch (2 finger touch screen and swipe up
+and down)".
+
+DevTools' screencast passes on the mouse and its wheel, and a touch screen
+has no wheel: a tap clicked in the app, and nothing scrolled it.
+
+- **Two fingers on the picture** are sent as the wheel
+  (`Input.dispatchMouseEvent`, `mouseWheel`) on the viewer's own connection,
+  at the point between them, so an inner list scrolls when they are on it.
+  The app moves as far as they do, whatever size the picture is shown at, the
+  window's zoom included.
+- **One finger stays DevTools':** a tap still clicks. DevTools' own side
+  scrolls by itself, as before.
+- **Sent one at a time**, what moved meanwhile going with the next, so a slow
+  link scrolls in larger steps rather than falling behind.
+
+Checked in headless Chrome with real touch events: up, down, sideways, over
+an inner list, with DevTools open, and that taps click and nothing else
+scrolls.

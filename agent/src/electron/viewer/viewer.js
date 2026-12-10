@@ -614,6 +614,105 @@
     try { frame.contentWindow.addEventListener('keydown', onFrameKey, true); } catch { /* not this origin: DevTools' keys alone */ }
   });
 
+  /* ---------- two fingers on the picture scroll the app (D626) ---------- */
+  /*
+   * The screencast passes on the mouse and its wheel, and a touch screen has
+   * no wheel: a tap clicked in the app, and nothing scrolled it. Two fingers
+   * dragged are sent as the wheel, turned between them, as far as they moved.
+   * One finger is DevTools' as before, and so is every other part of it,
+   * which scrolls by itself.
+   */
+  const PICTURE = '.screencast-canvas-container'; // DevTools' name for it
+  const SCROLL_WAIT_MS = 120;
+  /** The scroll going on: the fingers' middle in the frame, the picture, and how far not sent yet. */
+  let scrolling = null;
+  let scrollSending = false;
+
+  const pictureAt = (event) => event.composedPath?.().find((n) => n.matches?.(PICTURE))?.querySelector('canvas') ?? null;
+
+  function middleOf(touches) {
+    const [a, b] = touches;
+    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+  }
+
+  /** The window's own size, in the pixels input is given in: its CSS size by its zoom. */
+  async function windowSize(link) {
+    const [size, metrics] = await Promise.all([
+      link.call('Runtime.evaluate', { expression: '[innerWidth, innerHeight]', returnByValue: true }),
+      link.call('Page.getLayoutMetrics'),
+    ]);
+    const [width, height] = size.result?.result?.value ?? [];
+    const zoom = Number(metrics.result?.cssVisualViewport?.zoom) || 1;
+    return width > 0 && height > 0 ? { width: width * zoom, height: height * zoom } : null;
+  }
+
+  /** What the fingers moved, sent on: one at a time, what moved meanwhile going with the next. */
+  async function sendScroll() {
+    if (scrollSending) return;
+    scrollSending = true;
+    try {
+      let s = scrolling;
+      while (s && (s.dx || s.dy)) {
+        const link = control();
+        const size = link && await s.size;
+        const box = s.canvas.getBoundingClientRect();
+        if (!size || !box.width || !box.height) return;
+        const across = size.width / box.width;
+        const down = size.height / box.height;
+        const { dx, dy } = s;
+        s.dx = 0;
+        s.dy = 0;
+        const at = (value, most) => Math.min(Math.max(Math.round(value), 0), Math.floor(most) - 1);
+        // Not held up by a window that is slow to answer.
+        await Promise.race([pause(SCROLL_WAIT_MS), link.call('Input.dispatchMouseEvent', {
+          type: 'mouseWheel',
+          x: at((s.x - box.left) * across, size.width),
+          y: at((s.y - box.top) * down, size.height),
+          deltaX: -dx * across,
+          deltaY: -dy * down,
+        })]);
+        // A scroll the fingers have left is sent to its end before the next.
+        if (!s.dx && !s.dy) s = scrolling;
+      }
+    } finally {
+      scrollSending = false;
+    }
+  }
+
+  function onFrameTouch(event) {
+    const two = event.touches.length === 2;
+    if (event.type === 'touchstart') {
+      const canvas = two ? pictureAt(event) : null;
+      if (!canvas) { scrolling = null; return; }
+      const link = control();
+      scrolling = { ...middleOf(event.touches), canvas, dx: 0, dy: 0, size: link ? windowSize(link) : null };
+    }
+    if (!scrolling) return;
+    // Not a pinch of the page, nor a click once they lift.
+    if (event.cancelable) event.preventDefault();
+    if (!two) {
+      if (event.type !== 'touchmove') scrolling = null;
+      return;
+    }
+    if (event.type !== 'touchmove') return;
+    const to = middleOf(event.touches);
+    scrolling.dx += to.x - scrolling.x;
+    scrolling.dy += to.y - scrolling.y;
+    Object.assign(scrolling, to);
+    sendScroll();
+  }
+  frame.addEventListener('load', () => {
+    try {
+      for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+        frame.contentWindow.addEventListener(type, onFrameTouch, { capture: true, passive: false });
+      }
+      // The browser must not take the fingers for its own pan or pinch first.
+      const style = frame.contentDocument.createElement('style');
+      style.textContent = `${PICTURE} { touch-action: none; }`;
+      frame.contentDocument.head.append(style);
+    } catch { /* not this origin */ }
+  });
+
   /* ---------- the Input Sender, the bar's other mode (D582) ---------- */
   /*
    * A box of its own, apart from the clipboard: typed on this PC, so any

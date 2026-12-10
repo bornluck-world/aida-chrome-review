@@ -32,6 +32,10 @@ Difficulty, on each point:
 
 - **easy** · `board_read` of another conversation needs its id, and the model cannot find it from the title ("I need the conversation's ID", 2026-12-07). Let it name the conversation by title, or list the ones with a board — D452
 
+## test(electron)
+
+- **easy** · On the tablet, open a window from Manage → Debugging Ports and drag two fingers on it: it scrolls up, down and sideways, and one finger still taps — D626
+
 ## test(net-proxy)
 
 - **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588

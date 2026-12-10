@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The viewer: two fingers scroll — D626, 2026-12-11
+
+[D626](SUMMARIZE.md#d626): on a tablet, two fingers dragged on the app's
+picture in `/electron/<port>` scroll it. Not yet tried on a real tablet.
+
 ### The Agents tab: Apply and Discard — D625, 2026-12-11
 
 [D625](SUMMARIZE.md#d625): a change on a row is drawn at once and saved only

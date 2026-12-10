@@ -471,6 +471,64 @@ test('the viewer\'s script: tabs cut at 10 characters; DevTools\' side kept past
   assert.ok(existsSync(new URL('../src/electron/viewer/LICENSE-balloon.txt', import.meta.url)));
 });
 
+test('two fingers dragged on the picture are the wheel in the app, between them and as far as they moved; nothing else is (D626)', async () => {
+  const src = readFileSync(new URL('../src/electron/viewer/viewer.js', import.meta.url), 'utf8');
+  const from = src.indexOf("  const PICTURE = '.screencast-canvas-container';");
+  const to = src.indexOf("  frame.addEventListener('load'", from);
+  assert.ok(from > 0 && to > from);
+  // A 2000×1000 window at 125% zoom, its picture 1000 wide at (100, 50).
+  const sent = [];
+  const link = {
+    async call(method, params) {
+      if (method === 'Runtime.evaluate') return { result: { result: { value: [1600, 800] } } };
+      if (method === 'Page.getLayoutMetrics') return { result: { cssVisualViewport: { zoom: 1.25 } } };
+      sent.push([method, params]);
+      return { result: {} };
+    },
+  };
+  let linked = link;
+  const { onFrameTouch } = new Function('control', 'pause', `${src.slice(from, to)}\nreturn { onFrameTouch };`)(() => linked, () => new Promise(() => {}));
+  const canvas = { getBoundingClientRect: () => ({ left: 100, top: 50, width: 1000, height: 500 }) };
+  const picture = { matches: (sel) => sel === '.screencast-canvas-container', querySelector: () => canvas };
+  const touch = (type, points, path = [picture]) => {
+    const event = { type, touches: points.map(([x, y]) => ({ clientX: x, clientY: y })), cancelable: true, prevented: false, preventDefault() { this.prevented = true; }, composedPath: () => [{}, ...path] };
+    onFrameTouch(event);
+    return event.prevented;
+  };
+  const settled = () => new Promise((r) => setTimeout(r, 5));
+
+  // One finger is DevTools', then a second lands.
+  assert.equal(touch('touchstart', [[300, 400]]), false);
+  assert.equal(touch('touchmove', [[300, 390]]), false);
+  assert.equal(touch('touchstart', [[300, 400], [500, 400]]), true, 'not a pinch of the page');
+  assert.equal(touch('touchmove', [[300, 350], [500, 350]]), true);
+  await settled();
+  assert.deepEqual(sent, [['Input.dispatchMouseEvent', { type: 'mouseWheel', x: 600, y: 600, deltaX: -0, deltaY: 100 }]], 'up by 50 on the picture is down by 100 in the app');
+  // Moved while one is on its way, and lifted: it all goes.
+  sent.length = 0;
+  touch('touchmove', [[300, 340], [500, 340]]);
+  touch('touchmove', [[310, 330], [510, 330]]);
+  assert.equal(touch('touchend', [[310, 330]]), true, 'and no click');
+  await settled();
+  assert.deepEqual([sent.reduce((n, [, p]) => n + p.deltaX, 0), sent.reduce((n, [, p]) => n + p.deltaY, 0)], [-20, 40]);
+
+  // The finger left, three fingers, two elsewhere in DevTools, and no connection: nothing sent.
+  sent.length = 0;
+  assert.equal(touch('touchmove', [[310, 300]]), false);
+  assert.equal(touch('touchstart', [[1, 1], [2, 2], [3, 3]]), false);
+  assert.equal(touch('touchmove', [[1, 9], [2, 9], [3, 9]]), false);
+  assert.equal(touch('touchstart', [[300, 400], [500, 400]], [{ matches: () => false }]), false);
+  assert.equal(touch('touchmove', [[300, 300], [500, 300]], [{ matches: () => false }]), false);
+  linked = null;
+  touch('touchstart', [[300, 400], [500, 400]]);
+  touch('touchmove', [[300, 300], [500, 300]]);
+  touch('touchcancel', []);
+  await settled();
+  assert.deepEqual(sent, []);
+  // Listened for in DevTools' frame, where a touch can still be refused.
+  assert.match(src, /for \(const type of \['touchstart', 'touchmove', 'touchend', 'touchcancel'\]\) \{\n\s+frame\.contentWindow\.addEventListener\(type, onFrameTouch, \{ capture: true, passive: false \}\);/);
+});
+
 test('the socket: passed through both ways on the session and this origin; refused otherwise; the app sees no Origin', async (t) => {
   const app = await fakeApp(t);
   const agent = await startTestAgent({}, { peerAddress: (req) => req.headers['x-test-peer'] ?? req.socket.remoteAddress });
