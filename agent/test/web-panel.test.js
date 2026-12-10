@@ -474,6 +474,22 @@ test('host is loopback by default, 0.0.0.0 by opt-in, and nothing in between', (
   assert.deepEqual([...LISTEN_HOSTS].sort(), ['0.0.0.0', '127.0.0.1', 'localhost']);
 });
 
+test('a turn ending puts the caret back in the box in the extension only (D623)', () => {
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const at = panelJs.indexOf('function setBusy(busy) {');
+  const body = panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2);
+  for (const [web, focused] of [[undefined, 1], [{ csrf: 'x' }, 0]]) {
+    let count = 0;
+    const ids = {};
+    const el = (id) => { ids[id] ??= { hidden: false, focus() { count += 1; } }; return ids[id]; };
+    const scope = { el, globalThis: { __AIDA_WEB__: web }, document: { querySelector: () => null }, previewRun: {} };
+    // Everything else it calls does nothing here.
+    const run = new Function('scope', `with (new Proxy(scope, { has: (_, k) => typeof k === 'string' && k !== 'undefined', get: (o, k) => (typeof k === 'symbol' ? undefined : (k in o ? o[k] : () => {})) , set: () => true })) { ${body}\n setBusy(true); setBusy(false); }`);
+    run(scope);
+    assert.equal(count, focused, web ? 'the web panel: no keyboard over the reply' : 'the extension');
+  }
+});
+
 test('the banner lists a Tailscale address as such, and only when listening on every interface', () => {
   const interfaces = {
     Tailscale: [{ address: '100.101.102.103', family: 'IPv4', internal: false }],

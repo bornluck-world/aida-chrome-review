@@ -617,6 +617,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D620](#d620) | A compaction's own tokens and cost count: its summary calls' usage, as the providers reported it, summed over every part (a failed one too), priced through a key with the writing model, kept on the record (or `compactSpend` when none was saved), and added to the chat's and Manage's totals; a cut-off call counts nothing | 2026-12-10 |
 | [D621](#d621) | Manage → Net Proxy and MCP laid out as Models: sub-tabs (Outgoing/Incoming; As MCP Server/As MCP Client, the last greyed, D614), every block a card that folds with its state in its header, folds and sub-tab kept in the browser, a header's On saved at once; changed from any signed-in panel, the web panel's too | 2026-12-10 |
 | [D622](#d622) | Drawboard on nested layers, SVG and 3D: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
+| [D623](#d623) | A turn ending puts the caret back in the message box in the extension only: on the web panel it brought a tablet's keyboard up over the reply | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32850,3 +32851,15 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   keeps, "Drawboard 3D samples (D622)". They showed a fault: what is behind an
   object, worked out from round it, could come out nearer than the object,
   so the floor covered its feet. It is now never nearer than the object.
+
+## D623
+
+**On the web panel, a turn ending leaves the message box alone.** 2026-12-11.
+
+Asked: "remove autofocus on chatbox after the turn is done (in web only,
+maintain in extension)".
+
+`setBusy(false)` focused the box, which on a tablet opens the on-screen
+keyboard over the reply just written. It now does so only where
+`__AIDA_WEB__` is not set. Pressing New, Branch or a refused Send still puts
+the caret there, on both.

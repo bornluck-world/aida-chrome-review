@@ -3209,7 +3209,9 @@ function setBusy(busy) {
   // And a steer goes into the running turn at its next round (D478).
   if (el('steerSend')) el('steerSend').hidden = !busy;
   el('input').disabled = false;
-  if (!busy) el('input').focus();
+  // Back to the box once a turn is over, in the extension only (D623): on the
+  // web panel it brought a tablet's keyboard up over the reply.
+  if (!busy && !globalThis.__AIDA_WEB__) el('input').focus();
   // The round counter and the rate-limit countdown both borrow this line while
   // a turn is in flight, so the end of the turn has to give it back —
   // including a turn that ended by being stopped, which is the case where a

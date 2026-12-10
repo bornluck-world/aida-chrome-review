@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The web panel leaves the box alone after a turn — D623, 2026-12-11
+
+[D623](SUMMARIZE.md#d623): only the extension puts the caret back in the
+message box when a turn ends.
+
 ### The drawboard's nested layers, SVG and 3D — D622, 2026-12-11
 
 [docs/drawboard-svg.md](docs/drawboard-svg.md): layers in groups inside
