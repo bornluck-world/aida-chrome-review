@@ -616,6 +616,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D619](#d619) | Scheduler: **Compact after** on a prompt task, a tick just before Then: once the run is over the conversation is compacted however full, after its agents' answers, and its next task fires only after the compaction; also `compactAfter` in `schedule_task` / `update_task` | 2026-12-10 |
 | [D620](#d620) | A compaction's own tokens and cost count: its summary calls' usage, as the providers reported it, summed over every part (a failed one too), priced through a key with the writing model, kept on the record (or `compactSpend` when none was saved), and added to the chat's and Manage's totals; a cut-off call counts nothing | 2026-12-10 |
 | [D621](#d621) | Manage → Net Proxy and MCP laid out as Models: sub-tabs (Outgoing/Incoming; As MCP Server/As MCP Client, the last greyed, D614), every block a card that folds with its state in its header, folds and sub-tab kept in the browser, a header's On saved at once; changed from any signed-in panel, the web panel's too | 2026-12-10 |
+| [D622](#d622) | Drawboard on nested layers, SVG and 3D, planned, not built: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32767,3 +32768,35 @@ may change both.
 - Tests: `manage-folds.test.js` (6); the remote tests in `net-proxy` and
   `mcp-server` now sign in as the web panel and change both; 924 pass across
   the Manage, web, MCP, Net Proxy and markup tests.
+
+## D622
+
+**The drawboard on nested layers, SVG and 3D, planned.** 2026-12-11. Not built;
+the design is [docs/drawboard-svg.md](docs/drawboard-svg.md).
+
+Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
+"layering max 6?".
+
+- **6 is Google's limit for one split** (3 to 6 PNG layers); none is stated
+  for an SVG. Splitting a layer again puts its parts inside it.
+- **3 levels by default, changeable** (the user's answer). It limits
+  splitting only.
+- **The test on the user's Google key is allowed** (the user's answer, about
+  $1); the go was given the same day.
+- **The user's video, Map→3D** (2026-12-11): a picture and six maps (colour,
+  depth, normals, segments, background, background depth) as a 3D scene
+  whose lights move. So the plan gained Light and 3D, and cutting objects
+  out by the segments map became the main way to nest: it keeps the
+  picture's own pixels, where Google's split draws them again.
+- **Combined, with every feature in the video** (the user's answer): one
+  board with two views, Flat and 3D, over the same nested layers. A lit,
+  turned scene comes back to Flat as layers, and out as SVG.
+- **Flat** (the user's answers): the layer list stays the Layering tab; a tap
+  chooses the outermost first, then deeper; pen strokes stay pixels; the area
+  behind cut-out objects is filled at once, when splitting.
+- **3D** (the user's answers): a 3D tab at the right; the whole board in one
+  scene; its light not in Flat until kept; objects moved with the lamp's
+  handles; asks before making missing maps; text and drawings as flat cards;
+  maps at 1K, changeable; six samples; Three.js allowed, beside D439's
+  `perfect-freehand`.
+- **The screens, in text:** [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).

@@ -1,5 +1,8 @@
 # Drawboard — `/drawboard`
 
+**Planned next:** nested layers, SVG and 3D, on Nano Banana 3
+([drawboard-svg.md](drawboard-svg.md), D622).
+
 **Built, all three steps:** step 1 ([D440](../SUMMARIZE.md#d440)), the page,
 the board, its tools, pens and layers; steps 2 and 3
 ([D441](../SUMMARIZE.md#d441)), the Conversation, Generator and Tray. Agreed
