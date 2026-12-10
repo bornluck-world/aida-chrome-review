@@ -4,7 +4,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { sep } from 'node:path';
 
 import {
-  BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveFont, saveLayer, checkBoardId, checkLayerId,
+  BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveSvgExport, saveFont, saveLayer, checkBoardId, checkLayerId,
   saveSend, saveMap, saveInput, mapPath, readTray, removeFromTray, readOps, ackOps, boardSummary, notePageLook, setOpResult,
 } from '../boards.js';
 import { recordUsedImages } from '../images-used.js';
@@ -359,7 +359,15 @@ export function boardRoutes(ctx) {
     if (!rawOnly(req, res)) return undefined;
     try {
       const id = checkBoardId(req.params.id);
-      const name = typeof req.query.name === 'string' && req.query.name.trim() ? req.query.name.trim().slice(0, 200) : 'drawboard.png';
+      const asked = typeof req.query.name === 'string' ? req.query.name.trim().slice(0, 200) : '';
+      // An SVG (D622) is kept in Downloads: no picture AIDA shows.
+      if ((req.get('content-type') ?? '').startsWith('image/svg+xml')) {
+        const name = asked || 'drawboard.svg';
+        const saved = await saveSvgExport(id, req, name, home());
+        log.info('board_exported', { bytes: saved.bytes });
+        return res.status(201).json({ name, bytes: saved.bytes, width: null, height: null });
+      }
+      const name = asked || 'drawboard.png';
       const saved = await saveExport(id, req, home());
       // Recorded by its real path, the one Manage → Image reads it by.
       const real = await realpath(saved.path).catch(() => saved.path);

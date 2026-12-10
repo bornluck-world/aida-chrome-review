@@ -1,7 +1,7 @@
 # Drawboard D622: the screens, in text
 
-The plan these belong to: [drawboard-svg.md](drawboard-svg.md). Not built
-yet. Names, numbers and prices in the pictures are examples.
+The plan these belong to: [drawboard-svg.md](drawboard-svg.md), which says
+which are built. Names, numbers and prices in the pictures are examples.
 
 In every picture: `◉` shown, `○` hidden, `☑` `☐` sent to the model or not,
 `▾` `▸` open or folded, `⋯` its menu, `≡` drag to move, `[ ]` a button or

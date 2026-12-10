@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 and 2 of nine done**, 2026-12-11. Step 3 is next.
+Status: **steps 1 to 3 of nine done**, 2026-12-11. Step 4 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -48,8 +48,8 @@ above the canvas:
                  [ Flat | 3D ]
 ```
 
-- **Flat** is the drawing board: an SVG of layers inside groups, 3 levels
-  deep by default. Draw, type, move, split, export.
+- **Flat** is the drawing board: layers inside groups, 3 levels deep by
+  default, read from an SVG and saved as one. Draw, type, move, split, export.
 - **3D** is everything in the video, on those same layers: turn the picture,
   move lamps about in it, change the sun.
 - **Nano Banana 3's maps join them.** The map that shows which pixels are
@@ -347,14 +347,12 @@ so five maps are five requests.
 
 ### On screen
 
-- One `<svg>` in place of the stack of canvases: `<g>`, `<image>`, `<text>`,
-  `<path>`.
-- The pixel layer being drawn on is lifted out to a canvas, between what is
-  below and above it, and put back when another layer is chosen. A stroke
-  therefore costs what it does today.
-- **The main risk is the iPad** (Chrome there is WebKit). If one SVG is slow
-  or wrong there: nested page elements, one a layer, and the SVG made only
-  on export.
+- **Nested page elements, one a layer; the SVG is made on export** (step 3).
+  One `<svg>` for the whole board was the plan, with this as what to do if an
+  iPad drew it slowly or wrong. Taken from the start: a stroke costs what it
+  did, and a painted layer is never made into a PNG just to be shown.
+- A group is a box, a painted layer or picture a `<canvas>`, and text, a
+  shape or a vector part an `<svg>` of its own, sharp at any zoom.
 
 ### An SVG is not trusted
 
@@ -383,7 +381,7 @@ One commit each, with tests and docs.
 |---|---|---|
 | 1 | Test Nano Banana 3 | **done** |
 | 2 | Agent: maps, splits, SVG | **done** |
-| 3 | Flat: groups and SVG | old boards look the same; groups survive a reload; SVG exports |
+| 3 | Flat: groups and SVG | **done** |
 | 4 | Layering: nested, Levels, Split | an object taken out, and a part out of it, all undoable |
 | 5 | 3D: maps, view, geometry | a picture and its maps dropped in turn, and every switch does its job |
 | 6 | 3D: light, moving | lamps, sun and objects move; what is set is there after a reload |
@@ -454,6 +452,28 @@ The prompts that worked, for step 2:
   `default-src 'none'; sandbox`. Its PNG goes to the Tray.
 - **The cost** comes from the tokens Google counts, and is now shown for every
   picture a Google key makes.
+
+### Step 3: groups and SVG
+
+- **A group has no place of its own.** Each layer keeps its own on the board;
+  moving, sizing or turning a group changes each layer in it. A group's eye
+  and opacity are its own.
+- **The list** stays bottom first, a group straight after what it holds
+  (`extension/drawboard/tree.js`, used by the page and the agent).
+- **An SVG comes in** by **+ Picture** (`svgin.js` reads it, `svg.js` says
+  what is let in). Text set in one face on one line is a text layer; a run of
+  shapes is one vector layer; a group that is masked, clipped, filtered,
+  skewed or mirrored is kept whole. Both of the test's posters come in with
+  their groups and names, and look as Google drew them but for the fonts.
+- **An SVG goes out** by **↓ SVG**, on the top bar and on a group: kept on the
+  device and in Downloads. The fonts are named in it, not packed into it. One
+  that went out comes back in as the same layers.
+- **The shapes tool makes a shape layer,** which its options change while it
+  is chosen; on a chosen mask it draws into the mask, as before.
+- **Boards from before** were compared picture by picture, old page and new:
+  the same but for the edges of text, which are sharper.
+- **Mended on the way:** the first picture on an empty board gave it no size,
+  so nothing could be saved.
 
 ## Open
 

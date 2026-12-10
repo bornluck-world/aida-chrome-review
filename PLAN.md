@@ -18,13 +18,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ### The drawboard's nested layers, SVG and 3D — D622, 2026-12-11
 
-[docs/drawboard-svg.md](docs/drawboard-svg.md): the board as one SVG with
-groups inside groups, 3 levels by default, changeable; and the same layers
+[docs/drawboard-svg.md](docs/drawboard-svg.md): layers in groups inside
+groups, 3 levels by default, changeable, in from an SVG and out as one; and the same layers
 in 3D, with every feature of the user's Map→3D video. Nano Banana 3 draws a
 picture's maps (depth, normals, segments, background, background depth),
-which cut its objects out and give them shape and light. Of nine steps, two
-are done: the test on the user's Google key, and the agent's side (maps,
-splits and SVGs, as jobs). The screens, in text: [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).
+which cut its objects out and give them shape and light. Of nine steps, three
+are done: the test on the user's Google key; the agent's side (maps, splits
+and SVGs, as jobs); groups and SVG on the board. The screens, in text: [docs/drawboard-svg-ui.md](docs/drawboard-svg-ui.md).
 
 ### Manage → Net Proxy and MCP as Models — D621, 2026-12-10
 

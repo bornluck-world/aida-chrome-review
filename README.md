@@ -2397,7 +2397,18 @@ chat itself; **Generator**, picture generators; and the **Tray**.
 - **Layers** (Layering): each has an id, `#l001`, `#l002`…, never given
   again. A row shows its picture, id and name (tap the name to rename), its
   eye, its tick (what will go to the model, from step 2), and its opacity.
-  Drag **≡** to change the order. **+ Layer**, **+ Mask**, **+ Picture**.
+  Drag **≡** to move it. **+ Layer**, **+ Group**, **+ Mask**, **+ Picture**.
+- **Groups** ([D622](SUMMARIZE.md#d622)): **+ Group** puts the chosen layer in
+  one; drag a row onto a group to put it in, between rows to place it; ▾
+  folds it. A group is hidden, moved, sized, turned, ticked, duplicated,
+  ungrouped and deleted as one thing, and groups go inside groups. With
+  object placement, a tap chooses the outermost, the next tap what is inside;
+  Esc lets go.
+- **SVG** ([D622](SUMMARIZE.md#d622)): **+ Picture** takes one and makes its
+  groups, text, shapes and pictures layers; what is unsafe in it is left out
+  and said. **↓ SVG** saves the board, or a group, as one: kept on the device
+  and in Manage → Files → Downloads. Text and shapes stay sharp at any zoom;
+  a shape is a layer of its own, changed later with the shapes tool.
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.

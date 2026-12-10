@@ -77,6 +77,28 @@ export function aboutCentre(layer, { scale = layer.scale, rotation = layer.rotat
   return { scale, rotation, x: cx - ox, y: cy - oy };
 }
 
+/**
+ * Where something at `x, y, scale, rotation` comes to when all round a board
+ * point is sized by `k`, turned by `turn` degrees, and moved: what a group
+ * does to each layer in it (D622).
+ */
+export function about({ x, y, scale, rotation }, [cx, cy], { k: size = 1, turn = 0, dx = 0, dy = 0 }) {
+  const k = Math.max(0.01 / scale, size);
+  const r = (turn * Math.PI) / 180;
+  const cos = Math.cos(r) * k;
+  const sin = Math.sin(r) * k;
+  return { x: cx + cos * (x - cx) - sin * (y - cy) + dx, y: cy + sin * (x - cx) + cos * (y - cy) + dy, scale: scale * k, rotation: rotation + turn };
+}
+
+/** The four corners of the upright box round some points, clockwise from its top-left; null for none. */
+export function boxRound(points) {
+  if (!points.length) return null;
+  const xs = points.map((p) => p[0]);
+  const ys = points.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
 /** A ratio's height for a width: `16:9` at 1920 is 1080. `Free` keeps none. */
 export function ratioHeight(width, ratio) {
   const m = /^(\d+):(\d+)$/.exec(ratio ?? '');

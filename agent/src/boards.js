@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import { aidaHome } from './config.js';
+import { downloadPart, placeDownload } from './downloads.js';
 import { isSessionId } from './sessions/store.js';
 import { MAPS } from './chat/board-maps.js';
+import { childrenOf, inOrder, isGroup, placed, withInside, wrongWith } from '../../extension/drawboard/tree.js';
 
 /**
  * Drawboards (D440): one board a conversation, under
@@ -18,6 +20,7 @@ import { MAPS } from './chat/board-maps.js';
  *     background and its depth (D622), named on its layer;
  *   - `input/`, what the page sends a request for Nano Banana 3 to be made
  *     of, and `made/<job>/`, what came back of one;
+ *   - `board.v1.json`, the board as it was before it had groups (D622);
  *   - `exports/`, what was downloaded from it (listed in Manage → Image).
  * `.aida/drawboards/last.json` names the board last saved, for `/drawboard`
  * opened with none chosen. Uploaded fonts are `.aida/fonts/`, on every board.
@@ -29,7 +32,13 @@ import { MAPS } from './chat/board-maps.js';
 
 export const BOARDS_DIR = 'drawboards';
 export const FONTS_DIR = 'fonts';
-export const LAYER_KINDS = ['paint', 'image', 'text', 'mask', 'placement'];
+export const LAYER_KINDS = ['paint', 'image', 'text', 'mask', 'placement', 'group', 'shape', 'vector'];
+export const SHAPES = ['rect', 'ellipse', 'line', 'arrow'];
+/** A vector layer's SVG, at most; a longer one is kept as a picture. */
+export const VECTOR_MAX = 512 * 1024;
+/** How many times down a picture may be split (D622): what a new board starts with, and the most. */
+export const LEVELS = 3;
+export const LEVELS_MAX = 6;
 /** A layer's pixels, as one PNG: past this, refused (an 8K board is 256 MB raw, far less as PNG). */
 export const LAYER_MAX_BYTES = 512 * 1024 * 1024;
 export const FONT_MAX_BYTES = 20 * 1024 * 1024;
@@ -69,12 +78,26 @@ export function layerId(n) {
 
 /** An empty board: the starting size, nothing drawn, ids from l001. */
 export function newBoard() {
-  return { version: 1, width: NEW_BOARD_SIZE, height: NEW_BOARD_SIZE, sized: false, nextId: 1, layers: [], sections: [], opsSeen: 0 };
+  return { version: 2, width: NEW_BOARD_SIZE, height: NEW_BOARD_SIZE, sized: false, nextId: 1, levels: LEVELS, layers: [], sections: [], opsSeen: 0 };
 }
 
 const finite = (v, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
 const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 const COLOUR = /^#[0-9a-f]{6}$/i;
+
+/** A shape (D622): which, from and to where on its own layer, how thick, its colour, filled or not. */
+function cleanShape(shape) {
+  const s = shape && typeof shape === 'object' ? shape : {};
+  const point = (p) => (Array.isArray(p) ? [finite(p[0]), finite(p[1])] : [0, 0]);
+  return {
+    kind: SHAPES.includes(s.kind) ? s.kind : 'rect',
+    from: point(s.from),
+    to: point(s.to),
+    size: Math.min(4000, Math.max(0.1, finite(s.size, 6))),
+    color: COLOUR.test(s.color ?? '') ? s.color : '#000000',
+    filled: s.filled === true,
+  };
+}
 
 /** A layer's maps (D622), each what the agent or the page says of it; null when it has none. */
 function cleanMaps(maps) {
@@ -118,6 +141,24 @@ function cleanLayer(layer) {
     w: Math.max(0, Math.round(finite(layer.w))),
     h: Math.max(0, Math.round(finite(layer.h))),
   };
+  // Its group (D622). Masks and the placement mask stay outside groups.
+  if (layer.parent != null && layer.kind !== 'mask' && layer.kind !== 'placement') out.parent = checkLayerId(layer.parent);
+  if (layer.kind === 'group' && layer.folded === true) out.folded = true;
+  // Where it stands in 3D, when it was moved nearer or farther.
+  if (Number.isFinite(layer.distance)) out.distance = layer.distance;
+  if (layer.kind === 'shape') out.shape = cleanShape(layer.shape);
+  if (layer.kind === 'vector') out.svg = text(layer.svg, VECTOR_MAX);
+  // An object cut out of a picture: which, and where in it, so it finds its part of the picture's maps.
+  if (layer.kind === 'image' && layer.cut && typeof layer.cut === 'object' && LAYER_ID.test(layer.cut.of ?? '')) {
+    out.cut = {
+      of: layer.cut.of,
+      x: finite(layer.cut.x),
+      y: finite(layer.cut.y),
+      k: Math.min(1000, Math.max(0.001, finite(layer.cut.k, 1))),
+      level: Math.min(99, Math.max(1, Math.round(finite(layer.cut.level, 1)))),
+      ...(layer.cut.back === true ? { back: true } : {}),
+    };
+  }
   if (layer.kind === 'mask') {
     out.color = COLOUR.test(layer.color ?? '') ? layer.color : '#ff3b30';
     out.description = text(layer.description, 2000);
@@ -135,6 +176,10 @@ function cleanLayer(layer) {
       font: text(layer.text.font, 200),
       size: Math.min(4000, Math.max(1, finite(layer.text.size, 48))),
       color: COLOUR.test(layer.text.color ?? '') ? layer.text.color : '#000000',
+      // As a line of an SVG set it (D622).
+      ...(Number.isFinite(layer.text.weight) && layer.text.weight !== 400 ? { weight: Math.min(1000, Math.max(1, layer.text.weight)) } : {}),
+      ...(layer.text.italic === true ? { italic: true } : {}),
+      ...(Number.isFinite(layer.text.spacing) && layer.text.spacing !== 0 ? { spacing: Math.min(1000, Math.max(-1000, layer.text.spacing)) } : {}),
     };
   }
   return out;
@@ -147,18 +192,23 @@ export function cleanBoard(board) {
   const height = Math.round(finite(board.height));
   if (width < 1 || height < 1) throw new BoardError(400, 'invalid_board', 'A board is at least 1 × 1.');
   if (!Array.isArray(board.layers)) throw new BoardError(400, 'invalid_board', 'layers is a list.');
-  const layers = board.layers.map(cleanLayer);
+  const cleaned = board.layers.map(cleanLayer);
+  // Groups (D622): a tree, or refused; then each group's layers together.
+  const wrong = wrongWith(cleaned);
+  if (wrong) throw new BoardError(400, 'invalid_board', wrong);
+  const layers = inOrder(cleaned);
   const ids = new Set(layers.map((l) => l.id));
   if (ids.size !== layers.length) throw new BoardError(400, 'invalid_board', 'Two layers have the same id.');
   if (layers.filter((l) => l.kind === 'placement').length > 1) throw new BoardError(400, 'invalid_board', 'A board has one placement mask.');
   const highest = Math.max(0, ...layers.map((l) => Number(l.id.slice(1))));
   return {
-    version: 1,
+    version: 2,
     width,
     height,
     sized: board.sized === true,
     // Never reused (D439): at least one past every id the board holds.
     nextId: Math.max(highest + 1, Math.round(finite(board.nextId, 1))),
+    levels: Math.min(LEVELS_MAX, Math.max(1, Math.round(finite(board.levels, LEVELS)))),
     layers,
     sections: uniqueIds((Array.isArray(board.sections) ? board.sections : []).slice(0, SECTIONS_MAX).map(cleanSection)),
     // The model's actions the page has applied (D441), so a save never undoes one it has not seen.
@@ -265,6 +315,7 @@ export async function saveBoard(id, board, home = aidaHome()) {
   }
   const dir = boardDir(id, home);
   await mkdir(join(dir, 'layers'), { recursive: true, mode: 0o700 });
+  keepFirst(dir);
   await writeAtomic(join(dir, 'board.json'), `${JSON.stringify({ ...clean, savedAt: Date.now() }, null, 2)}\n`);
   const kept = new Set(clean.layers.map((l) => `${l.id}.png`));
   for (const file of await readdir(join(dir, 'layers'))) {
@@ -278,6 +329,17 @@ export async function saveBoard(id, board, home = aidaHome()) {
   }
   await writeAtomic(join(boardsDir(home), 'last.json'), `${JSON.stringify({ id })}\n`);
   return clean;
+}
+
+/** The board as it was before it had groups (D622), kept once, before it is first saved with them. */
+function keepFirst(dir) {
+  const from = join(dir, 'board.json');
+  const to = join(dir, 'board.v1.json');
+  if (existsSync(to) || !existsSync(from)) return;
+  try {
+    const text = readFileSync(from, 'utf8');
+    if ((JSON.parse(text).version ?? 1) === 1) writeFileSync(to, text, { mode: 0o600 });
+  } catch { /* one that cannot be read is refused where it is read */ }
 }
 
 /** The board last saved, or null. */
@@ -326,6 +388,7 @@ async function saveStream(stream, path, { max, check }) {
   }
 }
 
+const notSvg = (head) => (head.length && head.toString('latin1').replace(/^\xEF\xBB\xBF/, '').trimStart().startsWith('<') ? null : 'An SVG is sent as one.');
 const notPng = (head) => (head.subarray(0, 8).equals(PNG_MAGIC) ? null : 'A layer is sent as a PNG.');
 
 /** A layer's pixels, as a PNG. Its board must be saved first, so the layer is one it has. */
@@ -378,6 +441,15 @@ export async function saveExport(id, stream, home = aidaHome()) {
   const path = join(dir, `${stamp}-${randomBytes(6).toString('hex')}.png`);
   const { bytes, head } = await saveStream(stream, path, { max: LAYER_MAX_BYTES, check: notPng });
   return { path, bytes, ...(pngSize(head) ?? {}) };
+}
+
+/** An SVG downloaded from a board (D622), kept in Downloads: text, so never among the pictures AIDA shows. */
+export async function saveSvgExport(id, stream, name, home = aidaHome()) {
+  checkBoardId(id);
+  const part = downloadPart(home);
+  const { bytes } = await saveStream(stream, part, { max: LAYER_MAX_BYTES, check: notSvg });
+  const placed = await placeDownload({ home, part, name, record: { kind: 'svg', sessionId: id, mediaType: 'image/svg+xml' } });
+  return { ...placed, bytes };
 }
 
 /** A PNG's width and height from its header, or null. */
@@ -668,9 +740,12 @@ function insertAt(board, layers, above) {
     const other = findLayer(board, above);
     if (other.kind === 'placement') throw new BoardError(400, 'not_movable', 'Nothing goes above the placement mask.');
     at = board.layers.indexOf(other) + 1;
+    // Above a layer that is in a group is in that group too (D622), but for a mask.
+    if (other.parent) for (const l of pixels) if (l.kind !== 'mask') l.parent = other.parent;
   }
   board.layers.splice(at, 0, ...pixels);
   board.layers.push(...placement);
+  board.layers = inOrder(board.layers);
 }
 
 /**
@@ -798,6 +873,9 @@ export function applyChange(input, change) {
       const { x, y } = cornerFor(layer, centre, layer.scale, layer.rotation);
       Object.assign(props, { text: t, w: layer.w, h: layer.h, x: round(x), y: round(y) });
     }
+    if (isGroup(layer) && (Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation))) {
+      throw new BoardError(400, 'not_movable', `#${layer.id} is a group: move what is in it.`);
+    }
     const placing = Array.isArray(set.centre) || Number.isFinite(set.scale) || Number.isFinite(set.rotation);
     if (placing) {
       if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask follows the layers; it is not moved itself.');
@@ -827,23 +905,30 @@ export function applyChange(input, change) {
   if (op === 'move') {
     const layer = findLayer(board, change.id);
     if (layer.kind === 'placement') throw new BoardError(400, 'not_movable', 'The placement mask stays over the layers.');
-    const rest = board.layers.filter((l) => l !== layer);
+    let parent = layer.parent ?? null;
     let at;
-    if (change.to === 'top') at = rest.filter((l) => l.kind !== 'placement').length;
+    if (change.to === 'top') at = Infinity;
     else if (change.to === 'bottom') at = 0;
     else if (change.to === 'above' || change.to === 'below') {
       if (change.of === layer.id) throw new BoardError(400, 'same_layer', 'A layer is moved above or below another one.');
       const other = findLayer(board, change.of);
       if (other.kind === 'placement') throw new BoardError(400, 'not_movable', 'Nothing goes above the placement mask.');
-      at = rest.indexOf(other) + (change.to === 'above' ? 1 : 0);
+      parent = other.parent ?? null;
+      at = childrenOf(board.layers, parent).filter((l) => l !== layer).indexOf(other) + (change.to === 'above' ? 1 : 0);
     } else throw new BoardError(400, 'invalid_move', '`to` is top, bottom, above or below.');
-    rest.splice(at, 0, layer);
-    board.layers = rest;
+    const list = placed(board.layers, layer.id, parent, at);
+    if (!list) throw new BoardError(400, 'not_movable', layer.kind === 'mask' ? 'A mask stays outside groups.' : 'A group cannot go inside itself.');
+    board.layers = list.map(({ layer: l, parent: p }) => {
+      const { parent: was, ...own } = l;
+      return p ? { ...own, parent: p } : own;
+    });
     return { board, op: { op: 'move', id: layer.id, to: change.to, ...(change.of ? { of: change.of } : {}) } };
   }
   if (op === 'delete') {
     const layer = findLayer(board, change.id);
-    board.layers = board.layers.filter((l) => l !== layer);
+    // A group goes with all it holds (D622).
+    const gone = new Set(withInside(board.layers, layer.id));
+    board.layers = board.layers.filter((l) => !gone.has(l));
     return { board, op: { op: 'delete', id: layer.id } };
   }
   if (op === 'generator') {
@@ -896,6 +981,7 @@ export function changeBoard(id, change, home = aidaHome()) {
   }
   const { board: next, op } = applyChange(board, change);
   const clean = cleanBoard(next);
+  keepFirst(dir);
   writeJsonSync(join(dir, 'board.json'), { ...clean, savedAt: Date.now() });
   // A deleted layer's pixels, and the renders of what is no longer ticked, go (as `saveBoard`).
   const kept = new Set(clean.layers.map((l) => `${l.id}.png`));

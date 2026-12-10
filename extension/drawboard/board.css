@@ -131,13 +131,14 @@ button:disabled { opacity: 0.4; cursor: default; }
   background-position: 0 0, 0 16px, 16px -16px, -16px 0;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
 }
-.layers, .layers canvas, .placement {
+.layers, .layers canvas, .layers svg, .layers .group, .placement {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
 }
-.layers canvas { display: block; }
+.layers canvas, .layers svg { display: block; }
+.layers svg text { white-space: pre; }
 .board.pixelated canvas { image-rendering: pixelated; }
 .placement { overflow: visible; pointer-events: none; }
 .placement polygon { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
@@ -166,6 +167,27 @@ button:disabled { opacity: 0.4; cursor: default; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 .tag.chosen { background: #ff9500; }
+
+.crumbs {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  max-width: calc(100% - 16px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+  z-index: 3;
+}
+.crumbs[hidden] { display: none; }
+.crumbs button { border: 0; background: none; padding: 4px; min-height: 28px; }
+.crumbs button.here { font-weight: 600; }
+.crumbs span { color: var(--muted); }
 
 .edge { position: absolute; touch-action: none; z-index: 2; }
 .edge-r { width: 14px; cursor: ew-resize; }
@@ -235,10 +257,10 @@ button:disabled { opacity: 0.4; cursor: default; }
 .tray-acts { display: flex; flex-wrap: wrap; gap: 4px; }
 .tray-acts .small { padding: 3px 6px; font-size: 12px; }
 
-.layer-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.layer-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; position: relative; }
 .layer-row {
   display: grid;
-  grid-template-columns: 22px 44px minmax(0, 1fr) auto;
+  grid-template-columns: calc(22px + var(--deep, 0) * 12px) 44px minmax(0, 1fr);
   gap: 6px;
   align-items: center;
   padding: 4px;
@@ -247,7 +269,14 @@ button:disabled { opacity: 0.4; cursor: default; }
   background: var(--field);
 }
 .layer-row.chosen { border-color: var(--chosen); box-shadow: 0 0 0 1px var(--chosen); }
-.layer-row.dragging { opacity: 0.6; }
+.layer-row.dragging { opacity: 0.45; }
+/* How deep in groups (D622): the grip stays at the edge, the rest moves in. */
+.layer-row > .grip { margin-right: calc(var(--deep, 0) * 12px); }
+.layer-row.drop-in { border-color: var(--chosen); background: rgba(47, 124, 246, 0.15); }
+.drop-line { position: absolute; left: calc(var(--deep, 0) * 12px + 4px); right: 0; height: 3px; border-radius: 2px; background: var(--chosen); pointer-events: none; }
+.drop-line[hidden] { display: none; }
+.fold { border: 0; background: none; padding: 0 2px; width: 20px; height: 22px; font-size: 13px; flex: none; align-self: center; }
+.layer-kind { font-size: 11px; color: var(--muted); flex: none; margin-left: auto; padding-right: 4px; }
 .grip { touch-action: none; cursor: grab; text-align: center; color: var(--muted); font-size: 18px; }
 .thumb {
   width: 44px;
@@ -261,9 +290,10 @@ button:disabled { opacity: 0.4; cursor: default; }
 .layer-id { font-family: "JetBrains Mono", var(--mono); font-size: 11px; color: var(--muted); }
 .layer-name { border: 0; background: none; padding: 0; text-align: left; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .layer-name-input { font-size: 13px; width: 100%; }
-.layer-opacity { width: 100%; }
-.layer-desc { width: 100%; font-size: 12px; box-sizing: border-box; }
-.layer-side { display: flex; gap: 2px; align-items: center; }
+.layer-foot { display: flex; gap: 4px; align-items: center; min-width: 0; }
+.layer-opacity { flex: 1; min-width: 0; }
+.layer-desc { flex: 1; min-width: 0; font-size: 12px; box-sizing: border-box; }
+.layer-side { display: flex; gap: 2px; align-items: center; margin-left: auto; }
 .layer-side button { border: 0; background: none; width: 30px; height: 30px; font-size: 15px; }
 .layer-side input[type="checkbox"] { width: 20px; height: 20px; }
 .swatch-btn { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); padding: 0; }

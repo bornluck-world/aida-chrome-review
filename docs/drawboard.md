@@ -1,7 +1,8 @@
 # Drawboard — `/drawboard`
 
-**Planned next:** nested layers, SVG and 3D, on Nano Banana 3
-([drawboard-svg.md](drawboard-svg.md), D622).
+**Being built now:** nested layers, SVG and 3D, on Nano Banana 3
+([drawboard-svg.md](drawboard-svg.md), D622). Where it differs from this
+page, it is right.
 
 **Built, all three steps:** step 1 ([D440](../SUMMARIZE.md#d440)), the page,
 the board, its tools, pens and layers; steps 2 and 3
@@ -670,5 +671,5 @@ never showed.
 
 Cutting an object out of a picture to place it; two devices drawing on one
 board at once; brushes beyond the four; moving, copying or deleting with
-the lasso; flipping a layer; cropping the board; merging, duplicating or
-grouping layers; exporting as PSD.
+the lasso; flipping a layer; cropping the board; merging
+layers; exporting as PSD. (Duplicating and grouping came with D622.)

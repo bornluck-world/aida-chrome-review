@@ -48,6 +48,7 @@
           <button type="button" id="zoomIn" class="small" title="Zoom in" aria-label="Zoom in">+</button>
           <span class="zoom-said" id="zoomSaid"></span>
           <button type="button" id="exportBoard" class="small" title="Download the visible layers as one PNG">↓ PNG</button>
+          <button type="button" id="exportSvg" class="small" title="Download the visible layers as one SVG: text and shapes stay as they are, pictures go inside it">↓ SVG</button>
           <button type="button" id="boardToChat" class="small" title="Attach the visible layers, as one picture, to the message being written">→ Chat</button>
           <span class="save-status" id="saveStatus" role="status"></span>
           <button type="button" id="sideToggle" class="small" title="Show or hide the side" aria-label="Show or hide the side">☰</button>
@@ -64,6 +65,7 @@
           <div class="edge edge-r" id="edgeR" title="Drag to make the board wider"></div>
           <div class="edge edge-b" id="edgeB" title="Drag to make the board taller"></div>
           <div class="edge edge-rb" id="edgeRB" title="Drag to make the board larger"></div>
+          <nav class="crumbs" id="crumbs" aria-label="Where the chosen layer is" hidden></nav>
           <div class="stage-note" id="stageNote" hidden></div>
         </div>
       </main>
@@ -97,16 +99,17 @@
         <section class="pane" data-pane="layering">
           <div class="layer-acts">
             <button type="button" id="addLayer" class="small">+ Layer</button>
+            <button type="button" id="addGroup" class="small" title="Put the chosen layer in a new group">+ Group</button>
             <button type="button" id="addMask" class="small">+ Mask</button>
             <button type="button" id="placePicture" class="small">+ Picture</button>
           </div>
-          <p class="note">Tick a layer to send it to the model. Drag ≡ to change the order.</p>
+          <p class="note">Tick a layer to send it to the model. Drag ≡ to move it.</p>
           <ol class="layer-list" id="layerList"></ol>
         </section>
       </aside>
     </div>
 
-    <input type="file" id="pictureInput" accept="image/*" hidden />
+    <input type="file" id="pictureInput" accept="image/*,.svg" hidden />
     <input type="file" id="fontInput" accept=".ttf,.otf,.woff,.woff2" hidden />
 
     <!-- The colour picker: palette and recent, a full picker with hex, the eyedropper. -->

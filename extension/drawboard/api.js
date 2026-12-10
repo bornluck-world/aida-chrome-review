@@ -60,7 +60,7 @@ export const api = {
     return res.blob();
   },
   // `op`: an export the chat asked for (D454), so its path goes back to it.
-  saveExport: (id, name, blob, op = null) => json(`/boards/${enc(id)}/exports?name=${enc(name)}${op ? `&op=${enc(op)}` : ''}`, { method: 'POST', raw: blob, type: 'image/png' }),
+  saveExport: (id, name, blob, op = null) => json(`/boards/${enc(id)}/exports?name=${enc(name)}${op ? `&op=${enc(op)}` : ''}`, { method: 'POST', raw: blob, type: blob.type || 'image/png' }),
   // What the page made of a drawing the chat asked for (D454).
   opResult: (id, n, result) => json(`/boards/${enc(id)}/ops/${enc(n)}/result`, { method: 'POST', json: result }),
   // Steps 2 and 3 (D441): what goes to the model, the Tray, the model's actions, the sections' models.

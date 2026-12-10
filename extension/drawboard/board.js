@@ -3,14 +3,19 @@ import { api } from './api.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
 import * as P from './paint.js';
+import * as S from './svg.js';
+import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
+import * as T from './tree.js';
 
 /**
  * The drawboard (D440): a layered canvas for a pen and fingers first, in
  * Chrome on an iPad or a Samsung tablet, and a mouse workable on the PC.
  *
- * Each layer is a `<canvas>` of its own size, placed on the board by a CSS
- * matrix; the board is placed on the screen by the view (zoom and pan, the
- * view only). A stroke is drawn on a scratch canvas laid over its layer with
+ * Each layer is an element of its own size, placed on the board by a CSS
+ * matrix: a `<canvas>` of pixels, or an `<svg>` for text, shapes and what is
+ * read from an SVG (D622), so those stay sharp at any zoom. A group is a box
+ * round its layers' elements, and has no place of its own. The board is placed
+ * on the screen by the view (zoom and pan, the view only). A stroke is drawn on a scratch canvas laid over its layer with
  * the same matrix and pressed into the layer when the pen lifts, so only that
  * one is redrawn while drawing. Pointer Events only (D439).
  */
@@ -61,7 +66,9 @@ const state = {
   height: 1024,
   sized: false,
   nextId: 1,
+  // Bottom first, each group straight after what it holds (D622).
   layers: [],
+  levels: 3,
   sections: [],
   tray: [],
   chosen: null,
@@ -103,7 +110,11 @@ function note(text, ms = 2600) {
 const layerById = (id) => state.layers.find((l) => l.id === id) ?? null;
 const chosenLayer = () => layerById(state.chosen);
 const numberOf = (layer) => Number(layer.id.slice(1));
-const isPixels = (layer) => layer && layer.kind !== 'placement';
+const isPixels = T.hasPixels;
+/** Anything but the placement mask: a layer, or a group of them. */
+const isLayer = (layer) => Boolean(layer) && layer.kind !== 'placement';
+const isMask = (layer) => layer.kind === 'mask';
+const VECTOR = new Set(['text', 'shape', 'vector']);
 const paintable = (layer) => layer && ['paint', 'image', 'mask'].includes(layer.kind);
 
 function makeCanvas(w, h) {
@@ -133,7 +144,7 @@ function newLayer(kind, fields = {}) {
   const layer = {
     id,
     kind,
-    name: fields.name ?? `Layer ${numberOf({ id })}`,
+    name: fields.name ?? (kind === 'group' ? 'Group' : `Layer ${numberOf({ id })}`),
     visible: true,
     tick: false,
     opacity: 1,
@@ -145,29 +156,68 @@ function newLayer(kind, fields = {}) {
     h: state.height,
     ...fields,
   };
-  if (kind !== 'placement') layer.canvas = makeCanvas(layer.w, layer.h);
+  if (isPixels(layer)) layer.canvas = makeCanvas(layer.w, layer.h);
+  else Object.assign(layer, { w: 0, h: 0 });
   return layer;
 }
 
-/** Each layer's canvas in order, placed by its matrix; a mask half see-through (D439). */
-function syncLayers() {
-  const want = state.layers.filter(isPixels).map((l) => l.canvas);
-  const have = [...layersEl.children].filter((c) => !c.classList.contains('live'));
+/** What shows a layer: its pixels, its SVG, or the box a group's layers are in. */
+function nodeOf(layer) {
+  if (layer.kind === 'group') {
+    layer.node ??= el('div', { className: 'group' });
+    return layer.node;
+  }
+  return VECTOR.has(layer.kind) && layer.node ? layer.node : layer.canvas;
+}
+
+/** A group's elements (or the board's) as its layers are, in order. */
+function fillNode(box, parent) {
+  const kids = T.childrenOf(state.layers, parent).filter(isLayer);
+  const want = kids.map(nodeOf);
+  const have = [...box.children].filter((c) => !c.classList.contains('live'));
   if (want.length !== have.length || want.some((c, i) => c !== have[i])) {
     for (const c of have) c.remove();
-    for (const c of want) layersEl.append(c);
+    box.append(...want);
   }
+  for (const kid of kids) if (T.isGroup(kid)) fillNode(nodeOf(kid), kid.id);
+}
+
+/** Each layer's element in its group, in order, placed by its matrix; a mask half see-through (D439). */
+function syncLayers() {
+  fillNode(layersEl, null);
   for (const layer of state.layers) {
-    if (!isPixels(layer)) continue;
-    const c = layer.canvas;
-    c.style.width = `${c.width}px`;
-    c.style.height = `${c.height}px`;
-    c.style.transform = G.cssMatrix(G.matrixOf(layer));
-    c.style.opacity = layer.kind === 'mask' ? '0.5' : String(layer.opacity);
-    c.style.display = layer.visible ? '' : 'none';
+    if (!isLayer(layer)) continue;
+    const { style } = nodeOf(layer);
+    style.opacity = isMask(layer) ? '0.5' : String(layer.opacity);
+    style.display = layer.visible ? '' : 'none';
+    if (T.isGroup(layer)) continue;
+    style.width = `${layer.w}px`;
+    style.height = `${layer.h}px`;
+    style.transform = G.cssMatrix(G.matrixOf(layer));
   }
   renderPlacement();
 }
+
+/** Everything that shows the layers, drawn again. */
+function redraw() {
+  syncLayers();
+  renderList();
+  renderFrame();
+  renderTags();
+  renderOptions();
+}
+
+/** A layer's four corners on the board; a group's are the box round all it holds. Null for an empty one. */
+function cornersOf(layer) {
+  if (!T.isGroup(layer)) return G.corners(layer);
+  const all = T.leavesOf(state.layers, layer).filter((l) => !isMask(l));
+  const shown = all.filter((l) => T.isShown(state.layers, l));
+  return G.boxRound((shown.length ? shown : all).flatMap(G.corners));
+}
+const middleOf = (pts) => [(pts[0][0] + pts[2][0]) / 2, (pts[0][1] + pts[2][1]) / 2];
+
+/** What the placement mask shows: what lies straight on the board, a group as one thing (D622). */
+const placedLayers = () => T.childrenOf(state.layers).filter((l) => ['image', 'text', 'group', 'vector'].includes(l.kind) && cornersOf(l));
 
 /**
  * The placement mask (D439): each placed layer's outline and number, kept by
@@ -179,9 +229,8 @@ function renderPlacement() {
   placementEl.setAttribute('height', state.height);
   placementEl.setAttribute('viewBox', `0 0 ${state.width} ${state.height}`);
   placementEl.style.display = mask?.visible ? '' : 'none';
-  const placed = state.layers.filter((l) => l.kind === 'image' || l.kind === 'text');
-  placementEl.innerHTML = placed.map((l) => {
-    const pts = G.corners(l);
+  placementEl.innerHTML = placedLayers().map((l) => {
+    const pts = cornersOf(l);
     const [x, y] = pts[0];
     return `<polygon points="${pts.map((p) => p.join(',')).join(' ')}" stroke="#ff9500"></polygon>`
       + `<text x="${x + 8}" y="${y + 30}" fill="#ff9500">${numberOf(l)}</text>`;
@@ -239,11 +288,12 @@ function renderFrame() {
   const parts = [];
   if (lassoScreen?.length > 1) parts.push(`<polygon class="lasso" points="${lassoScreen.map((p) => p.join(',')).join(' ')}"></polygon>`);
   const layer = chosenLayer();
-  if (state.tool === 'object' && layer && isPixels(layer) && layer.visible) {
-    const pts = G.corners(layer).map((p) => G.toScreen(state.view, p));
+  const round = state.tool === 'object' && isLayer(layer) && layer.visible ? cornersOf(layer) : null;
+  if (round) {
+    const pts = round.map((p) => G.toScreen(state.view, p));
     parts.push(`<polygon points="${pts.map((p) => p.join(',')).join(' ')}"></polygon>`);
     const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-    const [cx, cy] = G.toScreen(state.view, G.centreOf(layer));
+    const [cx, cy] = middleOf(pts);
     const away = Math.hypot(top[0] - cx, top[1] - cy) || 1;
     const knob = [top[0] + ((top[0] - cx) / away) * 34, top[1] + ((top[1] - cy) / away) * 34];
     parts.push(`<line x1="${top[0]}" y1="${top[1]}" x2="${knob[0]}" y2="${knob[1]}"></line>`);
@@ -259,13 +309,16 @@ function renderTags() {
     tagsEl.replaceChildren();
     return;
   }
-  const tags = state.layers.filter((l) => isPixels(l) && l.visible).map((layer) => {
+  // What can be chosen from here (D622): what is on the board, and what is beside the chosen layer in its groups.
+  const chosen = chosenLayer();
+  const open = new Set(chosen ? T.pathOf(state.layers, chosen).map((l) => l.parent ?? null) : []).add(null);
+  const tags = state.layers.filter((l) => isLayer(l) && T.isShown(state.layers, l) && open.has(l.parent ?? null) && cornersOf(l)).map((layer) => {
     const tag = document.createElement('button');
     tag.type = 'button';
     tag.className = `tag${layer.id === state.chosen ? ' chosen' : ''}`;
     tag.textContent = String(numberOf(layer));
     tag.title = `#${layer.id} ${layer.name}`;
-    const [x, y] = G.toScreen(state.view, G.corners(layer)[0]);
+    const [x, y] = G.toScreen(state.view, cornersOf(layer)[0]);
     tag.style.left = `${x + 16}px`;
     tag.style.top = `${y + 16}px`;
     tag.addEventListener('pointerdown', (e) => {
@@ -283,6 +336,19 @@ function choose(id) {
   renderFrame();
   renderTags();
   renderOptions();
+}
+
+/** Where the chosen layer is, over the board (D622): `Street › Bicycle`; a tap on a name chooses that group. */
+function renderCrumbs() {
+  const layer = chosenLayer();
+  const path = layer ? T.pathOf(state.layers, layer) : [];
+  const box = $('crumbs');
+  box.hidden = path.length < 2;
+  box.replaceChildren(...path.flatMap((l, i) => {
+    const b = el('button', { type: 'button', textContent: l.name || `#${l.id}`, className: l === layer ? 'here' : '' });
+    b.addEventListener('click', () => choose(l.id));
+    return i ? [el('span', { textContent: '›' }), b] : [b];
+  }));
 }
 
 /* ---------- saving (D439): the board, then each changed layer's pixels ---------- */
@@ -308,7 +374,8 @@ function boardData() {
     nextId: state.nextId,
     sections: state.sections,
     opsSeen: state.opsSeen,
-    layers: state.layers.map(({ canvas, ...meta }) => meta),
+    levels: state.levels,
+    layers: state.layers.map(({ canvas, node, image, ...meta }) => meta),
   };
 }
 
@@ -333,7 +400,9 @@ function changed(layer = null, { urgent = false } = {}) {
 /** A ticked layer's render for the model is out of date (D441). */
 const sendDirty = new Set();
 function markSend(layer) {
-  if (layer?.tick) sendDirty.add(layer.id);
+  if (!layer) return;
+  // A ticked group goes as one picture of all it holds (D622).
+  for (const l of T.pathOf(state.layers, layer)) if (l.tick) sendDirty.add(l.id);
 }
 
 async function save() {
@@ -423,7 +492,8 @@ async function openBoard(id) {
   state.opsSeen = data.opsSeen ?? 0;
   opsAcked = state.opsSeen;
   lastStatus = null;
-  state.layers = data.layers.map((meta) => ({ ...meta, ...(meta.kind === 'placement' ? {} : { canvas: makeCanvas(meta.w, meta.h) }) }));
+  state.levels = data.levels ?? 3;
+  state.layers = T.inOrder(data.layers.map((meta) => ({ ...meta, ...(isPixels(meta) ? { canvas: makeCanvas(meta.w, meta.h) } : {}) })));
   state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
   history.clear();
   dirtyLayers.clear();
@@ -444,6 +514,7 @@ async function openBoard(id) {
       const bitmap = await createImageBitmap(blob);
       layer.canvas.getContext('2d').drawImage(bitmap, 0, 0);
       bitmap.close?.();
+      await dress(layer);
     } catch {
       note(`Layer #${layer.id} could not be read.`);
     }
@@ -475,55 +546,107 @@ async function openBoard(id) {
 
 /* ---------- undoable changes to the layers ---------- */
 
-function setProps(layer, props, label = 'Change layer') {
-  const before = Object.fromEntries(Object.keys(props).map((k) => [k, layer[k]]));
-  const put = (values) => {
-    Object.assign(layer, values);
+/** Several layers changed at once, as one step: `[[layer, props]…]`. */
+function setEach(changes, label = 'Change layer') {
+  if (!changes.length) return;
+  const before = changes.map(([layer, props]) => [layer, Object.fromEntries(Object.keys(props).map((k) => [k, layer[k]]))]);
+  const put = (list) => {
+    for (const [layer, values] of list) Object.assign(layer, values);
     syncLayers();
     renderList();
     renderFrame();
     renderTags();
-    markSend(layer);
+    for (const [layer] of list) markSend(layer);
     // A tick changes what goes with the next message (D441): saved at once, and said in the chat.
-    const urgent = 'tick' in values;
+    const urgent = list.some(([, values]) => 'tick' in values);
     changed(null, { urgent });
     if (urgent) postBoardInfo();
   };
-  put(props);
-  history.push({ label, undo: () => put(before), redo: () => put(props) });
+  put(changes);
+  history.push({ label, undo: () => put(before), redo: () => put(changes) });
+}
+const setProps = (layer, props, label) => setEach([[layer, props]], label);
+
+/** Where everything in a layer is (a group's are all in it), to be moved as one and put back. */
+const poseOf = (layer) => T.leavesOf(state.layers, layer).map((l) => [l, { x: l.x, y: l.y, scale: l.scale, rotation: l.rotation }]);
+function putPose(pose) {
+  for (const [l, at] of pose) Object.assign(l, at);
+  syncLayers();
+  renderFrame();
+  renderTags();
+}
+/** Where `pose` has come to since, as one step. */
+function poseStep(pose, label) {
+  const now = pose.map(([l]) => [l, { x: l.x, y: l.y, scale: l.scale, rotation: l.rotation }]);
+  if (pose.every(([, at], i) => Object.keys(at).every((k) => at[k] === now[i][1][k]))) return;
+  for (const [l, at] of pose) Object.assign(l, at);
+  setEach(now, label);
 }
 
-/** Add layers above the chosen one (or on top), as one step. */
-function addLayers(layers, label, { choose: pick = layers.at(-1)?.id } = {}) {
-  const at = () => {
-    const i = state.layers.findIndex((l) => l.id === state.chosen);
-    return i < 0 ? state.layers.length : i + 1;
-  };
-  const insert = () => {
-    const pixels = layers.filter((l) => l.kind !== 'placement');
-    const placement = layers.filter((l) => l.kind === 'placement');
-    state.layers.splice(at(), 0, ...pixels);
-    state.layers.push(...placement);
-    state.chosen = pick;
-    syncLayers();
-    renderList();
-    renderFrame();
-    renderTags();
-    renderOptions();
-    for (const l of pixels) changed(l);
-    changed();
-  };
-  const remove = () => {
-    state.layers = state.layers.filter((l) => !layers.includes(l));
-    if (!layerById(state.chosen)) state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
-    syncLayers();
-    renderList();
-    renderFrame();
-    renderTags();
-    changed();
-  };
-  insert();
-  history.push({ label, undo: remove, redo: insert });
+/** The layers and the group each is in, as they are now. */
+const structure = () => state.layers.map((l) => [l, l.parent ?? null]);
+
+function putStructure(layers, pick = state.chosen) {
+  const had = new Set(state.layers);
+  state.layers = layers.map(([l, parent]) => {
+    if (parent) l.parent = parent;
+    else delete l.parent;
+    return l;
+  });
+  state.chosen = pick === null || layerById(pick) ? pick : (state.layers.filter(isPixels).at(-1)?.id ?? null);
+  redraw();
+  // One come back has no pixels on the agent: they went with it.
+  for (const l of state.layers) if (!had.has(l)) changed(l);
+  for (const l of state.layers) if (l.kind === 'group' && l.tick) markSend(l);
+  changed();
+}
+
+/** A change to which layers there are and where, as one step: `act` changes `state.layers`. */
+function restructure(label, act, { choose: pick } = {}) {
+  const before = structure();
+  const was = state.chosen;
+  act();
+  const after = T.inOrder(state.layers).map((l) => [l, l.parent ?? null]);
+  const now = pick === undefined ? was : pick;
+  state.layers = before.map(([l]) => l);
+  putStructure(after, now);
+  history.push({ label, undo: () => putStructure(before, was), redo: () => putStructure(after, now) });
+}
+
+/** Several steps made at once, undone and redone as one. */
+function asOne(label, act) {
+  const from = history.done.length;
+  act();
+  const steps = history.done.splice(from);
+  if (steps.length) history.push({ label, undo: () => [...steps].reverse().forEach((x) => x.undo()), redo: () => steps.forEach((x) => x.redo()) });
+}
+
+/**
+ * Add layers above the chosen one (in its group too), in it when it is a
+ * group, or on top; as one step. Ones that are in a group already stay in it.
+ * `onBoard`: above the outermost group round it instead.
+ */
+function addLayers(layers, label, { choose: pick = layers.at(-1)?.id, onBoard = false } = {}) {
+  restructure(label, () => {
+    const beside = chosenLayer();
+    for (const l of layers) {
+      if (l.parent) continue;
+      const outside = onBoard || isMask(l) || l.kind === 'placement';
+      let parent = null;
+      let after = null;
+      if (beside && !outside) {
+        parent = T.isGroup(beside) ? beside.id : (beside.parent ?? null);
+        after = T.isGroup(beside) ? null : beside;
+      } else if (beside) [after] = T.pathOf(state.layers, beside);
+      if (parent) l.parent = parent;
+      const group = parent && !after ? state.layers.findIndex((x) => x.id === parent) : -1;
+      l.slot = after ? state.layers.indexOf(after) + 1 : (group >= 0 ? group : state.layers.length);
+    }
+    // All at the first one's place, in the order given.
+    const at = layers.find((l) => l.slot !== undefined)?.slot ?? state.layers.length;
+    for (const l of layers) delete l.slot;
+    state.layers.splice(at, 0, ...layers);
+  }, { choose: pick });
 }
 
 function addPaintLayer() {
@@ -536,34 +659,86 @@ function newMask(fields = {}) {
   return newLayer('mask', { name: `Mask ${n}`, color: P.nextMaskColour(state.layers), description: '', ...fields });
 }
 
+/** A layer gone; a group with all it holds. */
 function deleteLayer(layer) {
-  const index = state.layers.indexOf(layer);
-  if (index < 0) return;
-  const put = (on) => {
-    if (on) state.layers.splice(index, 0, layer);
-    else state.layers = state.layers.filter((l) => l !== layer);
-    if (!layerById(state.chosen)) state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
-    syncLayers();
-    renderList();
-    renderFrame();
-    renderTags();
-    changed(on ? layer : null);
-  };
-  put(false);
-  history.push({ label: 'Delete layer', undo: () => put(true), redo: () => put(false) });
+  if (!state.layers.includes(layer)) return;
+  const gone = new Set(T.withInside(state.layers, layer.id));
+  restructure(T.isGroup(layer) ? 'Delete group' : 'Delete layer', () => { state.layers = state.layers.filter((l) => !gone.has(l)); });
 }
 
-function moveLayer(from, to) {
-  if (from === to) return;
-  const order = (a, b) => {
-    const [layer] = state.layers.splice(a, 1);
-    state.layers.splice(b, 0, layer);
-    syncLayers();
-    renderList();
-    changed();
-  };
-  order(from, to);
-  history.push({ label: 'Reorder', undo: () => order(to, from), redo: () => order(from, to) });
+/** A layer, with all it holds, into a group (null: onto the board) at a place in it, bottom first. */
+function moveLayer(layer, parent, index) {
+  const list = T.placed(state.layers, layer.id, parent, index);
+  if (!list) return false;
+  if (list.every((x, i) => x.layer === state.layers[i] && (x.layer.parent ?? null) === x.parent)) return false;
+  restructure('Move layer', () => {
+    state.layers = list.map((x) => {
+      if (x.parent) x.layer.parent = x.parent;
+      else delete x.layer.parent;
+      return x.layer;
+    });
+  });
+  return true;
+}
+
+/* ---------- groups (D622) ---------- */
+
+const groupName = () => `Group ${state.layers.filter((l) => l.kind === 'group').length + 1}`;
+
+/** The chosen layer in a new group; an empty group when nothing that can go in one is chosen. */
+function groupChosen() {
+  const layer = chosenLayer();
+  const group = newLayer('group', { name: groupName() });
+  if (!layer || isMask(layer) || !isLayer(layer)) return addLayers([group], 'Add group');
+  return restructure('Group', () => {
+    if (layer.parent) group.parent = layer.parent;
+    state.layers.splice(state.layers.indexOf(layer) + 1, 0, group);
+    layer.parent = group.id;
+  }, { choose: group.id });
+}
+
+/** A group's layers put back one level up, where they were. */
+function ungroup(group) {
+  const inside = T.childrenOf(state.layers, group.id);
+  asOne('Ungroup', () => {
+    if (group.opacity < 1) for (const l of inside) setProps(l, { opacity: Math.round(l.opacity * group.opacity * 1000) / 1000 });
+    if (!group.visible) for (const l of inside) if (l.visible) setProps(l, { visible: false });
+    restructure('Ungroup', () => {
+      for (const l of inside) {
+        if (group.parent) l.parent = group.parent;
+        else delete l.parent;
+      }
+      state.layers = state.layers.filter((l) => l !== group);
+    }, { choose: inside.at(-1)?.id });
+  });
+}
+
+function moveOut(layer) {
+  const group = layerById(layer.parent);
+  if (!group) return;
+  const { parent, index } = T.placeOf(state.layers, group);
+  moveLayer(layer, parent, index + 1);
+}
+
+/** A layer, or a group with all it holds, again, just above itself. */
+async function duplicate(layer) {
+  const own = T.withInside(state.layers, layer.id);
+  const ids = new Map(own.map((l) => [l.id, nextLayerId()]));
+  const copies = [];
+  for (const l of own) {
+    // Its maps are files under the first one's id.
+    const { canvas, node, image, maps, edits, ...meta } = l;
+    const copy = { ...structuredClone(meta), id: ids.get(l.id), tick: false };
+    if (l === layer) copy.name = `${l.name} copy`.slice(0, 200);
+    else copy.parent = ids.get(l.parent);
+    if (canvas) {
+      copy.canvas = makeCanvas(canvas.width, canvas.height);
+      copy.canvas.getContext('2d').drawImage(canvas, 0, 0);
+    }
+    await dress(copy);
+    copies.push(copy);
+  }
+  restructure('Duplicate', () => { state.layers.splice(state.layers.indexOf(layer) + 1, 0, ...copies); }, { choose: ids.get(layer.id) });
 }
 
 /** The layer the tools act on: the chosen one, or a first layer made for a board with none. */
@@ -577,11 +752,15 @@ function targetLayer({ allow = paintable } = {}) {
     note('Choose a layer first, in Layering.');
     return null;
   }
-  if (!allow(layer)) {
-    note(layer.kind === 'text' ? 'A text layer is changed with the text tool: choose a picture layer or a mask to draw on.' : 'Choose a picture layer or a mask to draw on.');
+  if (T.isGroup(layer)) {
+    note(`Choose a layer inside ${layer.name} to draw on.`);
     return null;
   }
-  if (!layer.visible) {
+  if (!allow(layer)) {
+    note(VECTOR.has(layer.kind) && layer.kind !== 'text' ? 'A shape is not drawn on: choose a picture layer or a mask to draw on.' : layer.kind === 'text' ? 'A text layer is changed with the text tool: choose a picture layer or a mask to draw on.' : 'Choose a picture layer or a mask to draw on.');
+    return null;
+  }
+  if (!T.isShown(state.layers, layer)) {
     note(`#${layer.id} is hidden: show it to draw on it.`);
     return null;
   }
@@ -788,17 +967,8 @@ function brushOp(e, layer) {
   };
 }
 
-/** A shape drawn on a scratch canvas over the layer, from `start` to `end` in board points. */
-function paintShape(live, layer, { kind, filled, size, opacity }, start, end) {
-  const ctx = live.getContext('2d');
-  const inv = G.invert(G.matrixOf(layer));
-  const [r, g, b] = P.hexToRgb(colourFor(layer));
-  const alpha = layer.kind === 'mask' ? 1 : opacity;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, live.width, live.height);
-  ctx.setTransform(...inv);
-  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
-  ctx.fillStyle = ctx.strokeStyle;
+/** A shape, on a canvas already set to its measure and colour. */
+function drawShape(ctx, { kind, filled, size }, start, end) {
   ctx.lineWidth = size;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -824,6 +994,19 @@ function paintShape(live, layer, { kind, filled, size, opacity }, start, end) {
   }
 }
 
+/** A shape drawn on a scratch canvas over the layer, from `start` to `end` in board points. */
+function paintShape(live, layer, shape, start, end) {
+  const ctx = live.getContext('2d');
+  const [r, g, b] = P.hexToRgb(colourFor(layer));
+  const alpha = layer.kind === 'mask' ? 1 : shape.opacity;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, live.width, live.height);
+  ctx.setTransform(...G.invert(G.matrixOf(layer)));
+  ctx.strokeStyle = `rgba(${r},${g},${b},${alpha})`;
+  ctx.fillStyle = ctx.strokeStyle;
+  drawShape(ctx, shape, start, end);
+}
+
 /** The shape pressed into its layer, one undoable step: the rectangle it covers, or nothing for a dot. */
 function commitShape(layer, live, { kind, size }, start, end) {
   const pad = size * 4 + 4;
@@ -832,20 +1015,84 @@ function commitShape(layer, live, { kind, size }, start, end) {
   commitOverlay(layer, live, Math.hypot(end[0] - start[0], end[1] - start[1]) > 1 ? rect : null, SHAPES[kind]);
 }
 
-function shapeOp(e, layer) {
+/** A shape on a chosen mask is drawn into it; anywhere else it is a layer of its own (D622). */
+function shapeOp(e) {
   const start = boardPoint(e);
   let end = start;
-  const live = overlayFor(layer);
+  const mask = chosenLayer()?.kind === 'mask' ? targetLayer() : null;
+  if (chosenLayer()?.kind === 'mask' && !mask) return null;
   const shape = { ...state.shape };
+  const board = { kind: 'shape', x: 0, y: 0, scale: 1, rotation: 0 };
+  let live;
+  if (mask) live = overlayFor(mask);
+  else {
+    live = makeCanvas(state.width, state.height);
+    live.className = 'live';
+    layersEl.append(live);
+  }
   return {
     add(list) {
       const p = list.at(-1);
       end = [p[0], p[1]];
-      paintShape(live, layer, shape, start, end);
+      paintShape(live, mask ?? board, shape, start, end);
     },
-    up() { commitShape(layer, live, shape, start, end); },
+    up() {
+      if (mask) {
+        commitShape(mask, live, shape, start, end);
+        return;
+      }
+      live.remove();
+      if (Math.hypot(end[0] - start[0], end[1] - start[1]) > 1) addShape(shape, start, end);
+    },
     cancel() { live.remove(); },
   };
+}
+
+/** A shape from one board point to another as a new layer. */
+function addShape({ kind, filled, size, opacity }, start, end) {
+  const { x, y, w, h, from, to } = S.shapeBox({ kind, size }, start, end);
+  const n = state.layers.filter((l) => l.kind === 'shape' && l.shape.kind === kind).length;
+  const layer = newLayer('shape', {
+    name: n ? `${SHAPES[kind]} ${n + 1}` : SHAPES[kind], x, y, w, h, opacity,
+    shape: { kind, from, to, size, color: state.colour, filled: filled && (kind === 'rect' || kind === 'ellipse') },
+  });
+  showShape(layer);
+  state.sized = true;
+  addLayers([layer], SHAPES[kind], { choose: layer.id });
+}
+
+/** A shape layer's picture and SVG, from what it says it is. */
+function showShape(layer) {
+  layer.canvas = makeCanvas(layer.w, layer.h);
+  const ctx = layer.canvas.getContext('2d');
+  ctx.fillStyle = layer.shape.color;
+  ctx.strokeStyle = layer.shape.color;
+  drawShape(ctx, layer.shape, layer.shape.from, layer.shape.to);
+  layer.node = vectorNode(S.shapeSvg(layer.shape), layer.w, layer.h, '');
+}
+
+/** A shape layer changed: another kind, width or colour, staying where it is; one step. */
+function changeShape(layer, props) {
+  const shape = { ...layer.shape, ...props };
+  if (shape.kind === 'line' || shape.kind === 'arrow') shape.filled = false;
+  // Its box grows and shrinks with it, its own two points where they are on the board.
+  const box = S.shapeBox(shape, shape.from, shape.to);
+  const [x, y] = G.apply(G.matrixOf(layer), [box.x, box.y]);
+  const made = { ...layer, shape: { ...shape, from: box.from, to: box.to }, x, y, w: box.w, h: box.h };
+  showShape(made);
+  const pick = ({ shape: is, x: px, y: py, w, h, canvas, node }) => ({ shape: is, x: px, y: py, w, h, canvas, node });
+  lookStep(layer, pick(layer), pick(made), 'Change shape');
+}
+
+/** A layer's looks from one thing to another, one step. */
+function lookStep(layer, before, after, label) {
+  const put = (v) => {
+    Object.assign(layer, v);
+    redraw();
+    changed(layer);
+  };
+  put(after);
+  history.push({ label, undo: () => put(before), redo: () => put(after) });
 }
 
 function fillAt(e, layer) {
@@ -894,7 +1141,7 @@ function lassoOn(layer, points, opacity = 1) {
  */
 async function applyDraw(op) {
   const layer = layerById(op.layer);
-  if (!layer || !layer.canvas) throw new Error(`#${op.layer} is not a layer with pixels on this board`);
+  if (!paintable(layer)) throw new Error(`#${op.layer} is not a layer that can be drawn on`);
   const keep = { tool: state.tool, brush: state.brush, colour: state.colour, brushes: state.brushes, eraser: state.eraser };
   let drawn = 0;
   try {
@@ -936,8 +1183,8 @@ async function applyDraw(op) {
 /** The board as it looks, or one layer, as a PNG for the chat (D454): kept in Manage → Image, its path sent back. */
 async function applyExport(op) {
   const layer = op.layer ? layerById(op.layer) : null;
-  if (op.layer && (!layer || !layer.canvas)) throw new Error(`#${op.layer} is not a layer with pixels on this board`);
-  const canvas = layer ? flatten([layer]) : flatten(state.layers.filter((l) => isPixels(l) && l.visible && l.kind !== 'mask'));
+  if (op.layer && !isLayer(layer)) throw new Error(`#${op.layer} is not a layer with pixels on this board`);
+  const canvas = layer ? flatten([layer]) : flatten(shownLayers());
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) throw new Error('the picture could not be made: it may be larger than this device can hold');
   const name = layer ? `${safeName(state.title)} #${layer.id} ${safeName(layer.name)}.png` : `${safeName(state.title)}.png`;
@@ -985,85 +1232,81 @@ function lassoOp(e) {
 function sampleColour(point) {
   const c = makeCanvas(1, 1);
   const ctx = c.getContext('2d', { willReadFrequently: true });
-  for (const layer of state.layers) {
-    if (!isPixels(layer) || !layer.visible || layer.kind === 'mask') continue;
-    ctx.setTransform(1, 0, 0, 1, -point[0], -point[1]);
-    ctx.transform(...G.matrixOf(layer));
-    ctx.globalAlpha = layer.opacity;
-    ctx.drawImage(layer.canvas, 0, 0);
-  }
+  drawLayers(ctx, shownLayers(), [1, 0, 0, 1, -point[0], -point[1]]);
   const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
   return a ? P.rgbToHex([r, g, b]) : null;
 }
 
 /* ---------- object placement (D439) ---------- */
 
-function topLayerAt(point) {
-  return [...state.layers].reverse().find((l) => isPixels(l) && l.visible && G.hits(l, point)) ?? null;
+/** What is drawn at a board point of a layer, or not: its own pixels, whatever is over it. */
+function inkAt(layer, point) {
+  const [x, y] = G.toLayer(layer, point).map(Math.floor);
+  if (x < 0 || y < 0 || x >= layer.canvas.width || y >= layer.canvas.height) return false;
+  return layer.canvas.getContext('2d').getImageData(x, y, 1, 1).data[3] > 8;
 }
 
-function moveOp(e, layer) {
+/**
+ * The highest layer seen at a board point: one with something drawn there; or
+ * else a text, a shape or a whole picture whose frame it is in. The empty part
+ * of a drawing, a mask or a cut-out is no part of it.
+ */
+function topLayerAt(point) {
+  const shown = [...state.layers].reverse().filter((l) => isPixels(l) && T.isShown(state.layers, l) && G.hits(l, point));
+  return shown.find((l) => inkAt(l, point)) ?? shown.find((l) => VECTOR.has(l.kind) || (l.kind === 'image' && !l.cut)) ?? null;
+}
+
+/** A finger or a pen moved less than this, on the screen, has tapped. */
+const TAP_SLOP = 4;
+
+/** Dragging the chosen layer, or the group, with all in it. A tap that moves nothing chooses `tap` instead. */
+function moveOp(e, layer, tap = null) {
   const start = boardPoint(e);
-  const from = { x: layer.x, y: layer.y };
+  const from = poseOf(layer);
+  let moved = false;
   return {
     add(list) {
       const p = list.at(-1);
-      layer.x = from.x + p[0] - start[0];
-      layer.y = from.y + p[1] - start[1];
-      syncLayers();
-      renderFrame();
-      renderTags();
+      const [dx, dy] = [p[0] - start[0], p[1] - start[1]];
+      if (!moved && Math.hypot(dx, dy) * state.view.zoom < TAP_SLOP) return;
+      moved = true;
+      putPose(from.map(([l, at]) => [l, { ...at, x: at.x + dx, y: at.y + dy }]));
     },
     up() {
-      const to = { x: layer.x, y: layer.y };
-      if (to.x === from.x && to.y === from.y) return;
-      Object.assign(layer, from);
-      setProps(layer, to, 'Move');
+      if (moved) poseStep(from, 'Move');
+      else if (tap && tap.id !== state.chosen) choose(tap.id);
     },
-    cancel() {
-      Object.assign(layer, from);
-      syncLayers();
-      renderFrame();
-    },
+    cancel() { putPose(from); },
   };
 }
 
 function handleOp(e, layer, handle) {
-  const from = { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation };
-  const centre = G.toScreen(state.view, G.centreOf(layer));
+  const from = poseOf(layer);
+  const middle = middleOf(cornersOf(layer));
+  const centre = G.toScreen(state.view, middle);
   const p0 = stagePoint(e);
   const d0 = Math.hypot(p0[0] - centre[0], p0[1] - centre[1]) || 1;
   const a0 = Math.atan2(p0[1] - centre[1], p0[0] - centre[0]);
   return {
     add(_list, _extra, ev) {
       const p = stagePoint(ev);
-      Object.assign(layer, from);
-      if (handle === 'rotate') {
-        const turn = ((Math.atan2(p[1] - centre[1], p[0] - centre[0]) - a0) * 180) / Math.PI;
-        Object.assign(layer, G.aboutCentre(layer, { rotation: from.rotation + turn }));
-      } else {
-        const d = Math.hypot(p[0] - centre[0], p[1] - centre[1]);
-        Object.assign(layer, G.aboutCentre(layer, { scale: Math.max(0.01, from.scale * (d / d0)) }));
-      }
-      syncLayers();
-      renderFrame();
-      renderTags();
+      const by = handle === 'rotate'
+        ? { turn: ((Math.atan2(p[1] - centre[1], p[0] - centre[0]) - a0) * 180) / Math.PI }
+        : { k: Math.hypot(p[0] - centre[0], p[1] - centre[1]) / d0 };
+      putPose(from.map(([l, at]) => [l, G.about(at, middle, by)]));
     },
-    up() {
-      const to = { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation };
-      Object.assign(layer, from);
-      setProps(layer, to, handle === 'rotate' ? 'Turn' : 'Size');
-    },
-    cancel() {
-      Object.assign(layer, from);
-      syncLayers();
-      renderFrame();
-    },
+    up() { poseStep(from, handle === 'rotate' ? 'Turn' : 'Size'); },
+    cancel() { putPose(from); },
   };
 }
 
-/** Place a picture as a new layer (D439): the first on an empty board sets its size; else fitted, centred. */
+/** Place a picture as a new layer (D439): the first on an empty board sets its size; else fitted, centred. An SVG is read into layers (D622). */
 async function placePicture(file) {
+  const name = (file.name || 'Picture').replace(/\.[^.]+$/, '');
+  if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
+    if (await placeSvg(await file.text(), name)) setTool('object');
+    return;
+  }
   let bitmap;
   try {
     bitmap = await createImageBitmap(file);
@@ -1071,8 +1314,35 @@ async function placePicture(file) {
     note('That file is not a picture this browser can open.');
     return;
   }
-  await placeBitmap(bitmap, (file.name || 'Picture').replace(/\.[^.]+$/, ''));
+  await placeBitmap(bitmap, name);
   setTool('object');
+}
+
+/** What `act` adds to a board with nothing on it yet gives it its size (D439); one step. */
+function sizedBy(w, h, label, act) {
+  if (state.sized) return act();
+  const old = { width: state.width, height: state.height };
+  const keep = state.layers.filter((l) => l.kind === 'paint' || l.kind === 'mask').map((l) => ({ l, canvas: l.canvas, w: l.w, h: l.h }));
+  const apply = (W, H, swap) => {
+    state.width = W;
+    state.height = H;
+    for (const k of keep) {
+      k.l.canvas = swap ? makeCanvas(W, H) : k.canvas;
+      k.l.w = swap ? W : k.w;
+      k.l.h = swap ? H : k.h;
+    }
+    showSize();
+  };
+  apply(w, h, true);
+  state.sized = true;
+  act();
+  const step = history.done.pop();
+  history.push({
+    label,
+    undo: () => { step.undo(); apply(old.width, old.height, false); state.sized = false; syncLayers(); fit(); changed(); },
+    redo: () => { apply(w, h, true); state.sized = true; step.redo(); fit(); },
+  });
+  return fit();
 }
 
 /** A picture as a new layer: the first on an empty board sets its size; else fitted, centred (D439). */
@@ -1081,37 +1351,120 @@ async function placeBitmap(bitmap, name, { label = 'Place picture' } = {}) {
   layer.canvas.getContext('2d').drawImage(bitmap, 0, 0);
   bitmap.close?.();
   const added = [layer];
-  if (!state.sized) {
-    const old = { width: state.width, height: state.height };
-    const resized = state.layers.filter((l) => isPixels(l) && l.kind !== 'image' && l.kind !== 'text');
-    const keep = resized.map((l) => ({ l, canvas: l.canvas, w: l.w, h: l.h }));
-    const apply = (w, h, swap) => {
-      state.width = w;
-      state.height = h;
-      for (const k of keep) {
-        k.l.canvas = swap ? makeCanvas(w, h) : k.canvas;
-        k.l.w = swap ? w : k.w;
-        k.l.h = swap ? h : k.h;
-      }
-      showSize();
-    };
-    apply(bitmap.width, bitmap.height, true);
-    state.sized = true;
+  if (state.sized) Object.assign(layer, G.fitCentred(layer.w, layer.h, state.width, state.height));
+  sizedBy(layer.w, layer.h, label, () => {
     ensurePlacement(added);
-    addLayers(added, label, { choose: layer.id });
-    const step = history.done.pop();
-    history.push({
-      label,
-      undo: () => { step.undo(); apply(old.width, old.height, false); state.sized = false; syncLayers(); fit(); changed(); },
-      redo: () => { apply(bitmap.width, bitmap.height, true); state.sized = true; step.redo(); fit(); },
-    });
-    fit();
-  } else {
-    Object.assign(layer, G.fitCentred(layer.w, layer.h, state.width, state.height));
-    ensurePlacement(added);
-    addLayers(added, label, { choose: layer.id });
-  }
+    addLayers(added, label, { choose: layer.id, onBoard: true });
+  });
   return layer;
+}
+
+/* ---------- an SVG from outside, as layers in a group (D622) ---------- */
+
+/** The longest side of a board an SVG gives its size: a small one is drawn larger, being sharp at any. */
+const SVG_BOARD = [1024, 4096];
+
+/** An SVG's groups, texts, pictures and shapes as layers in a new group, fitted to the board. Answers the group, or null. */
+async function placeSvg(words, name, { label = 'Place SVG' } = {}) {
+  note('Reading the SVG…', 60_000);
+  let read;
+  try {
+    read = await readSvg(words, { prefix: `i${Date.now().toString(36)}-`, fonts: state.fonts.map((f) => f.family) });
+  } catch (err) {
+    if (!(err instanceof SvgError)) console.error(err);
+    note(err instanceof SvgError ? err.message : 'This SVG could not be read.', 6000);
+    return null;
+  }
+  const { width, height, said, fonts } = read;
+  let { items } = read;
+  if (items.length === 1 && items[0].kind === 'group') [{ items }] = items;
+  if (!items.length) {
+    note('There is nothing to see in this SVG.', 6000);
+    return null;
+  }
+  let W = state.width;
+  let H = state.height;
+  if (!state.sized) {
+    const long = Math.max(width, height);
+    const k = Math.min(SVG_BOARD[1], Math.max(SVG_BOARD[0], long)) / long;
+    W = Math.max(1, Math.round(width * k));
+    H = Math.max(1, Math.round(height * k));
+  }
+  const scale = Math.min(W / width, H / height);
+  const group = newLayer('group', { name: name.slice(0, 200) });
+  const made = [];
+  const put = async (list, parent) => {
+    for (const item of list) {
+      const layer = await layerOfItem(item, { scale, x: (W - width * scale) / 2, y: (H - height * scale) / 2 });
+      layer.parent = parent;
+      if (item.items) await put(item.items, layer.id);
+      made.push(layer);
+    }
+  };
+  await put(items, group.id);
+  const added = [...made, group];
+  sizedBy(W, H, label, () => {
+    ensurePlacement(added);
+    addLayers(added, label, { choose: group.id, onBoard: true });
+  });
+  const notes = [said ? `Left out of the SVG: ${said}.` : '', ...fonts.map((f) => `${f.missing} is not here: ${f.used} is used. + Font to add it.`)].filter(Boolean);
+  note(notes.join(' ') || `${group.name}: ${made.filter(isPixels).length} layers.`, notes.length ? 9000 : 2600);
+  return group;
+}
+
+/** One thing an SVG was read to, as a layer; `base` is where the SVG lies on the board. */
+async function layerOfItem(item, base) {
+  const name = String(item.name || 'Part').slice(0, 200);
+  const opacity = Math.round((item.opacity ?? 1) * 1000) / 1000;
+  if (item.kind === 'group') return newLayer('group', { name, opacity });
+  const at = { x: base.x + item.x * base.scale, y: base.y + item.y * base.scale, scale: item.scale * base.scale, rotation: item.rotation };
+  if (item.kind === 'text') {
+    const made = await renderText(item);
+    // Its place is where its words start; the layer's is its corner.
+    const [x, y] = G.apply(G.matrixOf(at), [-made.start[0], -made.start[1]]);
+    const layer = newLayer('text', { name, opacity, ...at, x, y, text: item.text, w: made.w, h: made.h });
+    return Object.assign(layer, { canvas: made.canvas, node: made.node });
+  }
+  if (item.kind === 'vector' && item.svg.length < VECTOR_MAX) {
+    const layer = newLayer('vector', { name, opacity, ...at, w: item.w, h: item.h, svg: item.svg });
+    await dress(layer);
+    return layer;
+  }
+  const { canvas } = item;
+  // A shape with too many points to keep as one: its picture.
+  const k = item.kind === 'vector' ? item.w / canvas.width : 1;
+  const layer = newLayer('image', { name, opacity, ...at, scale: at.scale * k, w: canvas.width, h: canvas.height });
+  layer.canvas = canvas;
+  return layer;
+}
+
+/** As the agent keeps one (`boards.js`): past this, a picture instead. */
+const VECTOR_MAX = 512 * 1024;
+
+/**
+ * What a text, shape or vector layer shows on the screen, made from what it
+ * says it is: its SVG. A vector layer's is also an image, so a picture of the
+ * board has it as sharp as the board does.
+ */
+async function dress(layer) {
+  if (layer.kind === 'text' && layer.text) layer.node = await textNode(layer.text, layer.w, layer.h);
+  else if (layer.kind === 'shape') layer.node = vectorNode(S.shapeSvg(layer.shape), layer.w, layer.h, '');
+  else if (layer.kind === 'vector') {
+    layer.node = vectorNode(layer.svg, layer.w, layer.h, `${layer.id}-`);
+    try {
+      layer.image = await svgImage(svgOf(layer), layer.w, layer.h);
+      const ctx = layer.canvas.getContext('2d');
+      ctx.clearRect(0, 0, layer.w, layer.h);
+      ctx.drawImage(layer.image, 0, 0, layer.w, layer.h);
+    } catch { /* the picture it was saved with */ }
+  }
+}
+
+/** A text, shape or vector layer's SVG, in words, in its own pixels. */
+function svgOf(layer) {
+  if (layer.kind === 'text') return S.textSvg(layer.text, textSpots(layer.text));
+  if (layer.kind === 'shape') return S.shapeSvg(layer.shape);
+  return svgWords(vectorNode(layer.svg, layer.w, layer.h, `${layer.id}-`));
 }
 
 /* ---------- text (D439): an editable layer of its own ---------- */
@@ -1128,23 +1481,45 @@ function fontsOptions(select, value) {
   select.value = state.fonts.some((f) => f.family === value) ? value : state.fonts[0].family;
 }
 
-async function renderText(layer) {
-  const { value, font, size, color } = layer.text;
-  try { await document.fonts.load(`${size}px "${font}"`); } catch { /* the fallback face */ }
-  const lines = (value || ' ').split('\n');
-  const probe = makeCanvas(1, 1).getContext('2d');
-  probe.font = `${size}px "${font}", sans-serif`;
+const probe = makeCanvas(1, 1).getContext('2d');
+
+/** Where a text's lines lie on its own layer: the start of the first one's baseline, and how far apart they are. */
+function textSpots({ font, size, weight, italic }) {
   const pad = Math.ceil(size * 0.2);
-  const lineHeight = Math.ceil(size * 1.25);
-  const width = Math.ceil(Math.max(...lines.map((l) => probe.measureText(l).width), 1)) + pad * 2;
-  const height = lineHeight * lines.length + pad * 2;
+  probe.font = S.fontOf({ font, size, weight, italic });
+  probe.textBaseline = 'alphabetic';
+  const over = probe.measureText('Hg').actualBoundingBoxAscent;
+  probe.textBaseline = 'top';
+  const under = probe.measureText('Hg').actualBoundingBoxAscent;
+  return { x: pad, y: pad + size * 0.1 + over - under, line: Math.ceil(size * 1.25), pad };
+}
+
+/** A text's lines, on a canvas already set to where it is. */
+function drawText(ctx, text) {
+  const { x, y, line } = textSpots(text);
+  ctx.font = S.fontOf(text);
+  ctx.fillStyle = text.color;
+  ctx.textBaseline = 'alphabetic';
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${text.spacing ?? 0}px`;
+  (text.value || ' ').split('\n').forEach((l, i) => ctx.fillText(l, x, y + i * line));
+}
+
+async function textNode(text, w, h) {
+  try { await document.fonts.load(S.fontOf(text)); } catch { /* the fallback face */ }
+  return vectorNode(S.textSvg(text, textSpots(text)), w, h, '');
+}
+
+async function renderText(layer) {
+  const { text } = layer;
+  try { await document.fonts.load(S.fontOf(text)); } catch { /* the fallback face */ }
+  const lines = (text.value || ' ').split('\n');
+  const { x, y, line, pad } = textSpots(text);
+  probe.font = S.fontOf(text);
+  const width = Math.ceil(Math.max(...lines.map((l) => probe.measureText(l).width + (text.spacing ?? 0) * l.length), 1)) + pad * 2;
+  const height = line * lines.length + pad * 2;
   const canvas = makeCanvas(width, height);
-  const ctx = canvas.getContext('2d');
-  ctx.font = probe.font;
-  ctx.fillStyle = color;
-  ctx.textBaseline = 'top';
-  lines.forEach((l, i) => ctx.fillText(l, pad, pad + i * lineHeight + size * 0.1));
-  return { canvas, w: width, h: height };
+  drawText(canvas.getContext('2d'), text);
+  return { canvas, w: width, h: height, node: await textNode(text, width, height), start: [x, y] };
 }
 
 function openTextPop(at, layer = null) {
@@ -1167,7 +1542,11 @@ async function confirmText() {
   textEditing = null;
   const value = $('textValue').value;
   if (!value.trim() && !layer) return;
-  const text = { value, font: $('textFont').value, size: Math.max(1, Number($('textSize').value) || 48), color: $('textColour').value };
+  const { weight, italic, spacing } = layer?.text ?? {};
+  const text = {
+    value, font: $('textFont').value, size: Math.max(1, Number($('textSize').value) || 48), color: $('textColour').value,
+    ...(weight ? { weight } : {}), ...(italic ? { italic } : {}), ...(spacing ? { spacing } : {}),
+  };
   state.textFont = text.font;
   state.textSize = text.size;
   saved.set('textFont', text.font);
@@ -1175,25 +1554,15 @@ async function confirmText() {
   const made = await renderText({ text });
   if (!layer) {
     const fresh = newLayer('text', { name: value.split('\n')[0].slice(0, 40) || 'Text', text, w: made.w, h: made.h, x: at[0], y: at[1] });
-    fresh.canvas = made.canvas;
+    Object.assign(fresh, { canvas: made.canvas, node: made.node });
     const added = [fresh];
     ensurePlacement(added);
     state.sized = true;
     addLayers(added, 'Add text', { choose: fresh.id });
     return;
   }
-  const before = { text: layer.text, canvas: layer.canvas, w: layer.w, h: layer.h };
-  const after = { text, canvas: made.canvas, w: made.w, h: made.h };
-  const put = (v) => {
-    Object.assign(layer, v);
-    syncLayers();
-    renderList();
-    renderFrame();
-    renderTags();
-    changed(layer);
-  };
-  put(after);
-  history.push({ label: 'Edit text', undo: () => put(before), redo: () => put(after) });
+  const look = ({ text: t, canvas, node, w, h }) => ({ text: t, canvas, node, w, h });
+  lookStep(layer, look(layer), look({ ...made, text }), 'Edit text');
 }
 
 /* ---------- pointers: pens draw, fingers move the view (D439) ---------- */
@@ -1223,7 +1592,7 @@ function startOp(e) {
   }
   if (tool === 'text') {
     const point = boardPoint(e);
-    const hit = [...state.layers].reverse().find((l) => l.kind === 'text' && l.visible && G.hits(l, point));
+    const hit = [...state.layers].reverse().find((l) => l.kind === 'text' && T.isShown(state.layers, l) && G.hits(l, point));
     openTextPop(point, hit ?? null);
     if (hit) choose(hit.id);
     return null;
@@ -1232,21 +1601,22 @@ function startOp(e) {
   if (tool === 'object') {
     const point = boardPoint(e);
     const chosen = chosenLayer();
-    const layer = chosen && isPixels(chosen) && chosen.visible && G.hits(chosen, point) ? chosen : topLayerAt(point);
-    if (!layer) {
-      choose(null);
-      return null;
+    const hit = topLayerAt(point);
+    const next = hit ? T.tapped(state.layers, hit, isLayer(chosen) ? chosen : null) : null;
+    // Over the chosen one: dragged from there; a tap alone goes one deeper (D622).
+    if (isLayer(chosen) && T.isShown(state.layers, chosen) && T.leavesOf(state.layers, chosen).some((l) => T.isShown(state.layers, l) && G.hits(l, point))) {
+      return moveOp(e, chosen, next);
     }
-    if (layer.id !== state.chosen) choose(layer.id);
-    return moveOp(e, layer);
+    choose(next?.id ?? null);
+    return next ? moveOp(e, next) : null;
   }
+  if (tool === 'shapes') return shapeOp(e);
   const layer = targetLayer();
   if (!layer) return null;
   if (tool === 'fill') {
     fillAt(e, layer);
     return null;
   }
-  if (tool === 'shapes') return shapeOp(e, layer);
   return brushOp(e, layer);
 }
 
@@ -1258,17 +1628,20 @@ function startGesture() {
   const t = touchesNow();
   const chosen = chosenLayer();
   // With object placement, two fingers on the chosen layer size and turn it; else they move the view.
-  const onLayer = state.tool === 'object' && chosen && isPixels(chosen) && t.length >= 2 && G.hits(chosen, G.toBoard(state.view, t[0].start));
+  const onLayer = state.tool === 'object' && isLayer(chosen) && t.length >= 2
+    && T.leavesOf(state.layers, chosen).some((l) => G.hits(l, G.toBoard(state.view, t[0].start)));
   gesture = {
     kind: t.length === 1 ? 'pan' : (onLayer ? 'layer' : 'view'),
     last: t.slice(0, 2).map((p) => [...p.at]),
-    from: onLayer ? { x: chosen.x, y: chosen.y, scale: chosen.scale, rotation: chosen.rotation } : null,
+    from: onLayer ? poseOf(chosen) : null,
+    middle: onLayer ? middleOf(cornersOf(chosen)) : null,
+    by: { k: 1, turn: 0, dx: 0, dy: 0 },
   };
 }
 
 stage.addEventListener('pointerdown', (e) => {
   if (!state.loaded) return;
-  if (e.target.closest('.tag, .edge')) return;
+  if (e.target.closest('.tag, .edge, .crumbs')) return;
   if (e.pointerType === 'pen') {
     penDown += 1;
     if (!state.penSeen) {
@@ -1356,14 +1729,12 @@ stage.addEventListener('pointermove', (e) => {
     const move = G.twoFingers(gesture.last, now);
     gesture.last = now;
     if (gesture.kind === 'layer') {
-      const layer = chosenLayer();
-      if (!layer) return;
-      Object.assign(layer, G.aboutCentre(layer, { scale: Math.max(0.01, layer.scale * move.scale), rotation: layer.rotation + move.turn }));
-      layer.x += (move.mid1[0] - move.mid0[0]) / state.view.zoom;
-      layer.y += (move.mid1[1] - move.mid0[1]) / state.view.zoom;
-      syncLayers();
-      renderFrame();
-      renderTags();
+      const { by } = gesture;
+      by.k *= move.scale;
+      by.turn += move.turn;
+      by.dx += (move.mid1[0] - move.mid0[0]) / state.view.zoom;
+      by.dy += (move.mid1[1] - move.mid0[1]) / state.view.zoom;
+      putPose(gesture.from.map(([l, at]) => [l, G.about(at, gesture.middle, by)]));
     } else {
       const zoomed = G.zoomAbout(state.view, move.scale, move.mid1);
       state.view = { ...zoomed, x: zoomed.x + move.mid1[0] - move.mid0[0], y: zoomed.y + move.mid1[1] - move.mid0[1] };
@@ -1394,12 +1765,7 @@ function endPointer(e, cancelled = false) {
   if (e.pointerType === 'touch') {
     const left = touchesNow();
     if (gesture?.kind === 'layer' && left.length < 2) {
-      const layer = chosenLayer();
-      if (layer && gesture.from) {
-        const to = { x: layer.x, y: layer.y, scale: layer.scale, rotation: layer.rotation };
-        Object.assign(layer, gesture.from);
-        setProps(layer, to, 'Size and turn');
-      }
+      poseStep(gesture.from, 'Size and turn');
     }
     if (left.length === 0) {
       gesture = null;
@@ -1542,13 +1908,14 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
-function slider(label, { min, max, step = 1, value, onInput }) {
+function slider(label, { min, max, step = 1, value, onInput, onDone = null }) {
   const input = el('input', { type: 'range', min, max, step, value });
   const said = el('span', { textContent: String(value) });
   input.addEventListener('input', () => {
     said.textContent = input.value;
     onInput(Number(input.value));
   });
+  if (onDone) input.addEventListener('change', () => onDone(Number(input.value)));
   return el('label', {}, [label, input, said]);
 }
 
@@ -1597,10 +1964,25 @@ function renderOptions() {
   } else if (tool === 'shapes') {
     const s = state.shape;
     const keep = () => saved.set('shape', s);
-    parts.push(seg(SHAPES, s.kind, (k) => { s.kind = k; keep(); renderOptions(); }));
-    if (s.kind === 'rect' || s.kind === 'ellipse') parts.push(seg({ outline: 'Outline', filled: 'Filled' }, s.filled ? 'filled' : 'outline', (k) => { s.filled = k === 'filled'; keep(); renderOptions(); }));
-    parts.push(slider('Width', { min: 1, max: maxSize(), value: Math.min(s.size, maxSize()), onInput: (v) => { s.size = v; keep(); } }));
-    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(s.opacity * 100), onInput: (v) => { s.opacity = v / 100; keep(); } }));
+    // With a shape chosen these change it (D622), and are what the next one starts with.
+    const own = chosenLayer()?.kind === 'shape' ? chosenLayer() : null;
+    if (own) Object.assign(s, { kind: own.shape.kind, filled: own.shape.filled, size: own.shape.size, opacity: own.opacity });
+    const change = (props) => {
+      Object.assign(s, props);
+      keep();
+      if (own) changeShape(own, props);
+      else renderOptions();
+    };
+    parts.push(seg(SHAPES, s.kind, (kind) => change({ kind })));
+    if (s.kind === 'rect' || s.kind === 'ellipse') parts.push(seg({ outline: 'Outline', filled: 'Filled' }, s.filled ? 'filled' : 'outline', (k) => change({ filled: k === 'filled' })));
+    const widest = Math.max(2, Math.round(own ? Math.max(state.width, state.height) / 2 : maxSize()));
+    parts.push(slider('Width', { min: 1, max: widest, value: Math.min(s.size, widest), onInput: (v) => { s.size = v; keep(); }, onDone: own ? (size) => change({ size }) : null }));
+    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(s.opacity * 100), onInput: (v) => { s.opacity = v / 100; keep(); }, onDone: own ? (v) => setProps(own, { opacity: v / 100 }, 'Opacity') : null }));
+    if (own) {
+      const colour = el('button', { type: 'button', className: 'small', textContent: 'Use the colour', title: 'Give this shape the colour chosen at the left' });
+      colour.addEventListener('click', () => changeShape(own, { color: state.colour }));
+      parts.push(colour);
+    }
   } else if (tool === 'fill') {
     parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(state.fillOpacity * 100), onInput: (v) => { state.fillOpacity = v / 100; saved.set('fillOpacity', state.fillOpacity); } }));
     parts.push(el('span', { className: 'note', textContent: 'Fills the area of the chosen layer alone.' }));
@@ -1613,7 +1995,7 @@ function renderOptions() {
     const place = el('button', { type: 'button', className: 'small', textContent: '+ Picture' });
     place.addEventListener('click', () => $('pictureInput').click());
     parts.push(place);
-    parts.push(el('span', { className: 'note', textContent: 'Tap a number to choose a layer. Drag to move, a corner to size, the top knob to turn; or two fingers on it.' }));
+    parts.push(el('span', { className: 'note', textContent: 'Tap to choose, again for what is inside a group. Drag to move, a corner to size, the top knob to turn; or two fingers on it.' }));
   } else if (tool === 'lasso') {
     parts.push(el('span', { className: 'note', textContent: 'Draw round an area: it becomes a new mask.' }));
   } else if (tool === 'eyedropper') {
@@ -1750,29 +2132,49 @@ function closePops() {
 const thumbTimers = new Map();
 function thumbSoon(layer) {
   clearTimeout(thumbTimers.get(layer.id));
-  thumbTimers.set(layer.id, setTimeout(() => drawThumb(layer), 300));
+  thumbTimers.set(layer.id, setTimeout(() => T.pathOf(state.layers, layer).forEach((l) => drawThumb(l)), 300));
 }
 function drawThumb(layer, canvas = document.querySelector(`.layer-row[data-id="${layer.id}"] canvas.thumb`)) {
-  if (!canvas || !layer.canvas) return;
+  if (!canvas || !isLayer(layer)) return;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (T.isGroup(layer)) {
+    const round = cornersOf(layer);
+    if (!round) return;
+    const [[x0, y0], , [x1, y1]] = round;
+    const k = Math.min(canvas.width / (x1 - x0 || 1), canvas.height / (y1 - y0 || 1));
+    drawLayers(ctx, T.childrenOf(state.layers, layer.id).filter((l) => l.visible), [k, 0, 0, k, (canvas.width - (x0 + x1) * k) / 2, (canvas.height - (y0 + y1) * k) / 2]);
+    return;
+  }
   const k = Math.min(canvas.width / layer.canvas.width, canvas.height / layer.canvas.height);
   const w = layer.canvas.width * k;
   const h = layer.canvas.height * k;
   ctx.drawImage(layer.canvas, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
 }
 
+/** The layers that have a row: all but those in a folded group. Top first. */
+const listed = () => [...state.layers].reverse().filter((l) => T.pathOf(state.layers, l).slice(0, -1).every((g) => !g.folded));
+
 function renderList() {
-  const list = $('layerList');
-  const rows = [...state.layers].reverse().map((layer) => layerRow(layer));
-  list.replaceChildren(...rows);
-  for (const layer of state.layers) if (isPixels(layer)) drawThumb(layer);
+  const rows = listed();
+  $('layerList').replaceChildren(...rows.map((layer) => layerRow(layer)));
+  for (const layer of rows) drawThumb(layer);
+  renderCrumbs();
+}
+
+/** A group folded or unfolded in the list: kept with the board, not a step. */
+function fold(group) {
+  if (group.folded) delete group.folded;
+  else group.folded = true;
+  renderList();
+  changed();
 }
 
 function layerRow(layer) {
   const row = el('li', { className: `layer-row${layer.id === state.chosen ? ' chosen' : ''}` });
   row.dataset.id = layer.id;
-  const grip = el('span', { className: 'grip', textContent: '≡', title: 'Drag to change the order' });
+  row.style.setProperty('--deep', Math.min(8, T.depthOf(state.layers, layer)));
+  const grip = el('span', { className: 'grip', textContent: layer.kind === 'placement' ? '' : '≡', title: 'Drag to move it, into a group or out' });
   const thumb = layer.kind === 'placement'
     ? el('span', { className: 'thumb', textContent: '' })
     : el('canvas', { className: 'thumb', width: 88, height: 88 });
@@ -1795,13 +2197,22 @@ function layerRow(layer) {
     input.addEventListener('blur', done, { once: true });
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') { input.value = layer.name; input.blur(); } });
   });
+  const what = { group: 'group', text: 'text', shape: 'shape', vector: 'vector', mask: 'mask' }[layer.kind];
   const head = el('div', { className: 'layer-head' }, [el('span', { className: 'layer-id', textContent: `#${layer.id}` }), name]);
-  const main = el('div', { className: 'layer-main' }, [head]);
+  if (what) head.append(el('span', { className: 'layer-kind', textContent: what }));
+  if (T.isGroup(layer)) {
+    row.classList.add('group-row');
+    const b = el('button', { type: 'button', className: 'fold', textContent: layer.folded ? '▸' : '▾', title: layer.folded ? 'Unfold' : 'Fold' });
+    b.addEventListener('click', (e) => { e.stopPropagation(); fold(layer); });
+    head.prepend(b);
+  }
+  const foot = el('div', { className: 'layer-foot' });
+  const main = el('div', { className: 'layer-main' }, [head, foot]);
   if (layer.kind === 'mask') {
     const desc = el('input', { className: 'layer-desc', value: layer.description ?? '', placeholder: 'What is to happen here', title: 'Sent with the mask' });
     desc.addEventListener('click', (e) => e.stopPropagation());
     desc.addEventListener('change', () => setProps(layer, { description: desc.value.slice(0, 2000) }, 'Describe mask'));
-    main.append(desc);
+    foot.append(desc);
   } else if (layer.kind !== 'placement') {
     const opacity = el('input', { type: 'range', className: 'layer-opacity', min: 0, max: 100, value: Math.round(layer.opacity * 100), title: 'Opacity' });
     let from = null;
@@ -1817,7 +2228,7 @@ function layerRow(layer) {
       from = null;
       setProps(layer, { opacity: to }, 'Opacity');
     });
-    main.append(opacity);
+    foot.append(opacity);
   }
   const eye = el('button', { type: 'button', textContent: layer.visible ? '👁' : '◌', title: layer.visible ? 'Hide' : 'Show' });
   eye.addEventListener('click', (e) => { e.stopPropagation(); setProps(layer, { visible: !layer.visible }, layer.visible ? 'Hide' : 'Show'); });
@@ -1834,7 +2245,8 @@ function layerRow(layer) {
   const more = el('button', { type: 'button', textContent: '⋯', title: 'More' });
   more.addEventListener('click', (e) => { e.stopPropagation(); layerMenu(layer, more); });
   side.append(more);
-  row.append(grip, thumb, main, side);
+  foot.append(side);
+  row.append(grip, thumb, main);
   row.addEventListener('click', () => choose(layer.id));
   dragRow(row, grip, layer);
   return row;
@@ -1870,62 +2282,189 @@ function layerMenu(layer, anchor) {
     b.addEventListener('click', () => { menu.remove(); act(); });
     menu.append(b);
   };
-  if (isPixels(layer)) item('↓ Download this layer', () => exportLayer(layer));
+  const group = T.isGroup(layer);
+  if (group) item('Ungroup', () => ungroup(layer));
+  if (isLayer(layer) && !isMask(layer)) {
+    item('Duplicate', () => duplicate(layer));
+    if (layer.parent) item('Move out of group', () => moveOut(layer));
+  }
+  if (group) {
+    item('↓ SVG', () => exportSvg(layer));
+    item('↓ PNG', () => exportLayer(layer));
+  } else if (isPixels(layer)) item('↓ Download this layer', () => exportLayer(layer));
   item('Delete', () => deleteLayer(layer));
   document.body.append(menu);
   const r = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, r.right - 170)}px`;
-  menu.style.top = `${Math.min(window.innerHeight - 100, r.bottom + 4)}px`;
+  menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+  menu.style.top = `${Math.max(8, Math.min(window.innerHeight - menu.offsetHeight - 8, r.bottom + 4))}px`;
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.remove(); }, { once: true }), 0);
 }
 
-/** Drag ≡ up or down to change the order a layer is drawn in. */
+/**
+ * Drag ≡ to move a layer, or a group with all in it: onto the middle of a
+ * group is into it; between two rows, a line shows where, and how deep.
+ */
 function dragRow(row, grip, layer) {
+  if (layer.kind === 'placement') return;
   grip.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
     grip.setPointerCapture(e.pointerId);
-    row.classList.add('dragging');
-    const rows = () => [...$('layerList').children];
-    const move = (ev) => {
-      const over = rows().find((r) => {
-        const b = r.getBoundingClientRect();
-        return r !== row && ev.clientY >= b.top && ev.clientY <= b.bottom;
-      });
-      if (!over) return;
-      const b = over.getBoundingClientRect();
-      if (ev.clientY < b.top + b.height / 2) over.before(row);
-      else over.after(row);
+    const list = $('layerList');
+    const pane = list.closest('.pane');
+    const own = new Set(T.withInside(state.layers, layer.id).map((l) => l.id));
+    const rows = [...list.children];
+    for (const x of rows) if (own.has(x.dataset.id)) x.classList.add('dragging');
+    const line = el('div', { className: 'drop-line', hidden: true });
+    list.append(line);
+    let to = null;
+    let at = null;
+    /** Where in the tree a place in the list is: beside a layer, or at the top of a group. */
+    const beside = (other, over) => {
+      let l = other;
+      if (!T.mayGoIn(state.layers, layer, l.parent ?? null)) [l] = T.pathOf(state.layers, other);
+      const siblings = T.childrenOf(state.layers, l.parent ?? null).filter((x) => x !== layer && x.kind !== 'placement');
+      const i = siblings.indexOf(l);
+      return { parent: l.parent ?? null, index: i < 0 ? siblings.length : i + (over ? 1 : 0), deep: T.depthOf(state.layers, l) };
     };
-    const up = () => {
+    const look = (y) => {
+      for (const x of rows) x.classList.remove('drop-in');
+      line.hidden = true;
+      to = null;
+      const others = rows.filter((x) => !own.has(x.dataset.id));
+      const boxes = others.map((x) => x.getBoundingClientRect());
+      let i = boxes.findIndex((b) => y <= b.bottom + 2);
+      if (i < 0) i = others.length - 1;
+      const over = others[i] ? layerById(others[i].dataset.id) : null;
+      if (!over) return;
+      const b = boxes[i];
+      const part = (y - b.top) / b.height;
+      let edge;
+      if (T.isGroup(over) && part > 0.25 && part < 0.75 && T.mayGoIn(state.layers, layer, over.id)) {
+        others[i].classList.add('drop-in');
+        to = { parent: over.id, index: Infinity };
+        return;
+      }
+      if (part < 0.5) {
+        to = beside(over, true);
+        edge = b.top - 3;
+      } else if (T.isGroup(over) && !over.folded && part < 1 && T.mayGoIn(state.layers, layer, over.id)) {
+        to = { parent: over.id, index: Infinity, deep: T.depthOf(state.layers, over) + 1 };
+        edge = b.bottom + 1;
+      } else if (y > b.bottom) {
+        // Under the whole list: at the bottom of the board.
+        to = { parent: null, index: 0, deep: 0 };
+        edge = b.bottom + 1;
+      } else {
+        to = beside(over, false);
+        edge = b.bottom + 1;
+      }
+      line.style.top = `${edge - list.getBoundingClientRect().top}px`;
+      line.style.setProperty('--deep', Math.min(8, to.deep));
+      line.hidden = false;
+    };
+    // Near the top or bottom of the pane, the list goes by.
+    const scroll = setInterval(() => {
+      if (at === null) return;
+      const b = pane.getBoundingClientRect();
+      const by = at < b.top + 40 ? -10 : (at > b.bottom - 40 ? 10 : 0);
+      if (!by) return;
+      pane.scrollTop += by;
+      look(at);
+    }, 30);
+    const move = (ev) => {
+      at = ev.clientY;
+      look(at);
+    };
+    const end = (act) => {
+      clearInterval(scroll);
       grip.removeEventListener('pointermove', move);
       grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
-      row.classList.remove('dragging');
-      // The list is top first; the layers are bottom first.
-      const shown = rows().map((r) => r.dataset.id);
-      const to = state.layers.length - 1 - shown.indexOf(layer.id);
-      moveLayer(state.layers.indexOf(layer), to);
+      grip.removeEventListener('pointercancel', cancel);
+      for (const x of rows) x.classList.remove('dragging', 'drop-in');
+      line.remove();
+      if (act && to) moveLayer(layer, to.parent, to.index);
     };
+    const up = () => end(true);
+    const cancel = () => end(false);
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
+    grip.addEventListener('pointercancel', cancel);
   });
 }
 
-/* ---------- export (D439): a PNG on the device, kept in Manage → Image under Layer ---------- */
+/* ---------- export (D439): a PNG on the device, kept in Manage → Image under Layer; an SVG (D622) ---------- */
 
-function flatten(layers) {
-  const c = makeCanvas(state.width, state.height);
-  const ctx = c.getContext('2d');
+/** What is seen of the board, bottom first: its layers and groups, with no masks. */
+const shownLayers = () => T.childrenOf(state.layers).filter((l) => isLayer(l) && !isMask(l) && l.visible);
+
+/** Layers drawn one over another, a group with its own opacity over all in it. `base` is where the board lies. */
+function drawLayers(ctx, layers, base = [1, 0, 0, 1, 0, 0]) {
   for (const layer of layers) {
+    if (T.isGroup(layer)) {
+      const inside = T.childrenOf(state.layers, layer.id).filter((l) => l.visible);
+      if (!inside.length) continue;
+      if (layer.opacity >= 1) {
+        drawLayers(ctx, inside, base);
+        continue;
+      }
+      const own = makeCanvas(ctx.canvas.width, ctx.canvas.height);
+      drawLayers(own.getContext('2d'), inside, base);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = layer.opacity;
+      ctx.drawImage(own, 0, 0);
+      ctx.restore();
+      continue;
+    }
     ctx.save();
-    ctx.setTransform(...G.matrixOf(layer));
-    ctx.globalAlpha = layer.kind === 'mask' ? 1 : layer.opacity;
-    ctx.drawImage(layer.canvas, 0, 0);
+    ctx.setTransform(...G.multiply(base, G.matrixOf(layer)));
+    ctx.globalAlpha = isMask(layer) ? 1 : layer.opacity;
+    // Text and shapes are drawn at the size they end up, not as a picture made larger.
+    if (layer.kind === 'text' && layer.text) drawText(ctx, layer.text);
+    else if (layer.kind === 'shape') {
+      ctx.fillStyle = layer.shape.color;
+      ctx.strokeStyle = layer.shape.color;
+      drawShape(ctx, layer.shape, layer.shape.from, layer.shape.to);
+    } else ctx.drawImage(layer.image ?? layer.canvas, 0, 0, layer.w, layer.h);
     ctx.restore();
   }
+}
+
+/** Layers as one picture of the board's size. */
+function flatten(layers) {
+  const c = makeCanvas(state.width, state.height);
+  drawLayers(c.getContext('2d'), layers);
   return c;
+}
+
+/** Layers as the items `boardSvg` writes: text and shapes as they are, pixels as pictures inside. */
+async function svgItems(layers) {
+  const items = [];
+  for (const layer of layers) {
+    if (T.isGroup(layer)) {
+      const inside = await svgItems(T.childrenOf(state.layers, layer.id).filter((l) => l.visible));
+      if (inside.length) items.push({ layer, items: inside });
+      continue;
+    }
+    const item = { layer, matrix: G.matrixOf(layer) };
+    if (VECTOR.has(layer.kind)) item.svg = svgOf(layer);
+    else Object.assign(item, { w: layer.w, h: layer.h, href: layer.canvas.toDataURL('image/png') });
+    items.push(item);
+  }
+  return items;
+}
+
+/** The board, or one group, as an SVG. */
+async function exportSvg(group = null) {
+  const items = await svgItems(group ? [group] : shownLayers());
+  if (!items.length) {
+    note('There is nothing to put in an SVG.');
+    return;
+  }
+  const words = S.boardSvg({ width: state.width, height: state.height, items, title: group?.name ?? state.title });
+  const name = group ? `${safeName(state.title)} #${group.id} ${safeName(group.name)}.svg` : `${safeName(state.title)}.svg`;
+  await downloadBlob(new Blob([words], { type: 'image/svg+xml' }), name);
 }
 
 async function download(canvas, name) {
@@ -1934,6 +2473,11 @@ async function download(canvas, name) {
     note('The picture could not be made: it may be larger than this device can hold.');
     return;
   }
+  await downloadBlob(blob, name);
+}
+
+/** A file on the device, and kept by the agent. */
+async function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = el('a', { href: url, download: name });
   document.body.append(a);
@@ -1943,15 +2487,14 @@ async function download(canvas, name) {
   try {
     await api.saveExport(state.id, name, blob);
   } catch (err) {
-    note(`Downloaded, but not kept in Manage → Image: ${err.message}`);
+    note(`Downloaded, but not kept in Manage → ${blob.type === 'image/svg+xml' ? 'Downloads' : 'Image'}: ${err.message}`);
   }
 }
 
 const safeName = (s) => String(s || 'drawboard').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'drawboard';
 
 function exportBoard() {
-  const shown = state.layers.filter((l) => isPixels(l) && l.visible && l.kind !== 'mask');
-  download(flatten(shown), `${safeName(state.title)}.png`);
+  download(flatten(shownLayers()), `${safeName(state.title)}.png`);
 }
 
 function exportLayer(layer) {
@@ -1986,6 +2529,11 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (key === 'escape') {
+    if (document.querySelector('.menu-pop') || !$('colourPop').hidden) closePops();
+    else if (state.tool === 'object') choose(null);
+    return;
+  }
   if (key === ' ') {
     spaceHeld = true;
     stage.style.cursor = 'grab';
@@ -2028,6 +2576,7 @@ $('sideClose').addEventListener('click', () => $('app').classList.add('side-hidd
 stage.addEventListener('pointerdown', () => { if (phone.matches) $('app').classList.add('side-hidden'); }, { capture: true });
 
 $('addLayer').addEventListener('click', addPaintLayer);
+$('addGroup').addEventListener('click', groupChosen);
 $('addMask').addEventListener('click', () => {
   const mask = newMask();
   addLayers([mask], 'Add mask');
@@ -2039,6 +2588,7 @@ $('pictureInput').addEventListener('change', async () => {
   if (file) await placePicture(file);
 });
 $('exportBoard').addEventListener('click', exportBoard);
+$('exportSvg').addEventListener('click', () => exportSvg());
 $('zoomIn').addEventListener('click', () => zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => zoomBy(0.8));
 $('zoomFit').addEventListener('click', fit);
@@ -2137,8 +2687,8 @@ function placementPicture() {
   ctx.fillRect(0, 0, W, H);
   const line = Math.max(3, Math.round(Math.max(W, H) / 300));
   const size = Math.max(24, Math.round(Math.max(W, H) / 22));
-  for (const l of state.layers.filter((x) => x.kind === 'image' || x.kind === 'text')) {
-    const pts = G.corners(l);
+  for (const l of placedLayers()) {
+    const pts = cornersOf(l);
     ctx.strokeStyle = '#ff9500';
     ctx.lineWidth = line;
     ctx.beginPath();
@@ -2224,15 +2774,18 @@ async function applyChange(op) {
   } else if (op.op === 'move') {
     const layer = layerById(op.id);
     if (!layer) return;
-    const rest = state.layers.filter((l) => l !== layer);
+    let parent = layer.parent ?? null;
     let at = null;
-    if (op.to === 'top') at = rest.filter((l) => l.kind !== 'placement').length;
+    if (op.to === 'top') at = Infinity;
     else if (op.to === 'bottom') at = 0;
     else {
       const other = layerById(op.of);
-      if (other) at = rest.indexOf(other) + (op.to === 'above' ? 1 : 0);
+      if (other) {
+        parent = other.parent ?? null;
+        at = T.childrenOf(state.layers, parent).filter((l) => l !== layer).indexOf(other) + (op.to === 'above' ? 1 : 0);
+      }
     }
-    if (at !== null) moveLayer(state.layers.indexOf(layer), at);
+    if (at !== null) moveLayer(layer, parent, at);
   } else if (op.op === 'delete') {
     const layer = layerById(op.id);
     if (layer) deleteLayer(layer);
@@ -2252,17 +2805,21 @@ async function applyChange(op) {
 }
 
 /** A layer the agent made has pixels only the page can draw: a text layer's words, a Tray picture (D452). */
-const needsPixels = (l) => (l.kind === 'text' && l.text) || (l.kind === 'image' && l.from?.tray);
+const needsPixels = (l) => (l.kind === 'text' && l.text) || l.kind === 'shape' || l.kind === 'vector' || (l.kind === 'image' && l.from?.tray);
 
 /** Draw such a layer's pixels: text measured and drawn, its centre kept; a picture from the Tray. */
 async function fillPixels(layer) {
   if (layer.kind === 'text' && layer.text) {
     const before = G.centreOf(layer);
     const made = await renderText(layer);
-    Object.assign(layer, { canvas: made.canvas, w: made.w, h: made.h });
+    Object.assign(layer, { canvas: made.canvas, node: made.node, w: made.w, h: made.h });
     const after = G.centreOf(layer);
     layer.x += before[0] - after[0];
     layer.y += before[1] - after[1];
+  } else if (layer.kind === 'shape') {
+    showShape(layer);
+  } else if (layer.kind === 'vector') {
+    await dress(layer);
   } else if (layer.kind === 'image' && layer.from?.tray) {
     const bitmap = await createImageBitmap(await api.trayPicture(state.id, layer.from.tray));
     if (!layer.canvas) layer.canvas = makeCanvas(layer.w, layer.h);
@@ -2299,7 +2856,7 @@ async function applyAdd(op) {
     if (layerById(m.id)) continue;
     if (m.kind === 'placement' && state.layers.some((l) => l.kind === 'placement')) continue;
     const layer = { ...m };
-    if (m.kind !== 'placement') {
+    if (isPixels(m)) {
       layer.canvas = makeCanvas(m.w, m.h);
       await fillPixels(layer);
     }
@@ -2308,30 +2865,14 @@ async function applyAdd(op) {
   if (!made.length) return;
   const pixels = made.filter((l) => l.kind !== 'placement');
   const placement = made.filter((l) => l.kind === 'placement');
-  const redraw = () => {
-    syncLayers();
-    renderList();
-    renderFrame();
-    renderTags();
-    renderOptions();
-  };
-  const put = () => {
+  // Its group may be gone from the page since: then it lies on the board.
+  for (const l of made) if (l.parent && !T.isGroup(layerById(l.parent) ?? made.find((g) => g.id === l.parent))) delete l.parent;
+  restructure('Added by the model', () => {
     const other = op.above ? layerById(op.above) : null;
     const at = other && other.kind !== 'placement' ? state.layers.indexOf(other) + 1 : state.layers.filter((l) => l.kind !== 'placement').length;
     state.layers.splice(at, 0, ...pixels);
     state.layers.push(...placement);
-    redraw();
-    for (const l of pixels) changed(l);
-    changed();
-  };
-  const take = () => {
-    state.layers = state.layers.filter((l) => !made.includes(l));
-    if (!layerById(state.chosen)) state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
-    redraw();
-    changed();
-  };
-  put();
-  history.push({ label: 'Added by the model', undo: take, redo: put });
+  });
   note(`The model added ${pixels.map((l) => `#${l.id}`).join(', ')}.`);
 }
 
@@ -2428,8 +2969,7 @@ window.addEventListener('message', (event) => {
 
 /** The visible layers as one picture, attached to the message being written (D439), and kept under Layer. */
 async function boardToChat() {
-  const shown = state.layers.filter((l) => isPixels(l) && l.visible && l.kind !== 'mask');
-  const canvas = flatten(shown);
+  const canvas = flatten(shownLayers());
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (!blob) {
     note('The picture could not be made: it may be larger than this device can hold.');
