@@ -344,7 +344,7 @@ test('the settings a signal cannot carry still move the timecode', async (t) => 
 
   for (const [field, value] of [
     ['instruction', 'be exact'],
-    ['skills', ['machine-facts']],
+    ['skills', ['aida-machine-facts']],
     ['tools', ['shell']],
     ['shortMemory', 'we agreed on the plan'],
     ['useLongMemory', false],

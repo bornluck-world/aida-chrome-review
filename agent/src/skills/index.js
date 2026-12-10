@@ -33,6 +33,26 @@ import { log } from '../logger.js';
 export const SURFACES = new Set(['chat', 'flow', 'relay']);
 
 /**
+ * AIDA's own skills are named `aida-*` (D618), a prefix `manage_skills`
+ * refuses, so a folder an update ships can never land on one a person or a
+ * conversation made. The two shipped before then were renamed; a saved tick
+ * or a config line naming the old id is read as the new one.
+ */
+export const SHIPPED_PREFIX = 'aida-';
+export const RENAMED_SKILLS = Object.freeze({
+  'machine-facts': 'aida-machine-facts',
+  'machine-facts-unix': 'aida-machine-facts-unix',
+});
+
+/** A skill id as it is named now: an old shipped id becomes its new one. */
+export const currentSkillId = (id) => (typeof id === 'string' && Object.hasOwn(RENAMED_SKILLS, id) ? RENAMED_SKILLS[id] : id);
+
+/** A list of skill ids with old shipped ids renamed, duplicates dropped; anything not an array as it is. */
+export function currentSkillIds(ids) {
+  return Array.isArray(ids) ? [...new Set(ids.map(currentSkillId))] : ids;
+}
+
+/**
  * A backstop against an unbounded skills folder. **Not a rationing device.**
  *
  * It used to be one, at 6,000 characters, and the reasoning was sound as far as
@@ -263,7 +283,7 @@ function readSkill(dir, id, kind = 'skill') {
      *
      * Absent means "any", which is right for a skill whose commands are
      * shell-neutral — `browser-control` runs `node`, and `node` is `node`.
-     * `machine-facts` is the other kind: it is a table of commands, and a table
+     * `aida-machine-facts` is the other kind: it is a table of commands, and a table
      * of PowerShell commands handed to bash is a model confidently running
      * things that do not exist.
      *
@@ -440,8 +460,10 @@ export function loadSkills(shelves = defaultShelves()) {
  */
 export function skillsFor({ skills, config, surface, provider, capability, shells = null, selected = null }) {
   const enabled = config?.skills?.[surface];
-  const named = Array.isArray(enabled) ? enabled : [];
-  const disabled = new Set(config?.skills?.disabled ?? []);
+  // Old shipped ids read as their new names (D618), in config and in a tick.
+  const named = Array.isArray(enabled) ? currentSkillIds(enabled) : [];
+  const disabled = new Set(currentSkillIds(config?.skills?.disabled ?? []));
+  selected = currentSkillIds(selected);
 
   const candidates = new Set(named);
   for (const [id, skill] of skills) {

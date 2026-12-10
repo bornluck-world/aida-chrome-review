@@ -1029,16 +1029,29 @@ unloads on idle, which is why Unload exists — measured on this machine, the
 agent sits at **~140MB** empty, **~850MB** holding LFM2.5, and **~1.8GB**
 holding MiniCPM5, and an explicit unload returns all of it.
 
-### Capabilities and skills
+### Skills and capabilities
 
 A skill teaches a model how to do a particular job, and may ask for tools it is
 allowed to use. They sit on two shelves, listed on two tabs of Chat →
-**Capabilities/Skills**, and load, gate and compose identically:
+**Skills/Capabilities** (Skills first), and load, gate and compose identically:
 
+- **Skills** are everything not AIDA's own: `aida-machine-facts` and
+  `aida-machine-facts-unix`, any you install, and any a conversation makes, in
+  `skills/`.
 - **Capabilities** are AIDA's own: `browser-control` and `traffic-capture`, in
   `capabilities/`.
-- **Skills** are everything else: `machine-facts` and `machine-facts-unix`, and
-  any you install, in `skills/`.
+
+AIDA's own skills in `skills/` are named `aida-*` ([D618](SUMMARIZE.md#d618)),
+and only those are tracked by git: everything else in `skills/` is ignored, and
+no name a conversation can give a skill starts with `aida-`, so an update never
+lands on a folder of yours. The two were `machine-facts` and
+`machine-facts-unix` before; a tick or config line with an old name still
+applies.
+
+**Refresh**, on the tab's head, reads both folders again, for a skill copied
+into `skills/` by hand or a `SKILL.md` edited there. When a skill this
+conversation sends changed its name or text, it says so: the next message
+starts a new cache.
 
 ```
 <shelf>/<id>/SKILL.md       the instructions themselves (required)
@@ -1061,7 +1074,8 @@ copies exactly what was previewed — it never fetches again. An installed skill
 - may carry scripts, and is told where its folder is (`{{SKILL_DIR}}`, or a line
   above its text), but only the model runs them, through `run_shell` and its
   approval policy. AIDA executes nothing in a skill folder;
-- cannot take a capability's name, and is the only kind **Remove** deletes.
+- cannot take a capability's name, and is the only kind **Remove** deletes
+  (with one a conversation made).
 
 Limits: 25 MB per download, 5 MB and 500 files per skill, and the 64,000-character
 prompt backstop. Unpacked, an archive may be at most 200 MB and 20,000 files,
@@ -1069,8 +1083,36 @@ checked while it is unpacked, and a folder is measured against the same before
 anything is copied; a download with no stated size stops being read at 25 MB
 ([D538](SUMMARIZE.md#d538)). Installed folders are git-ignored.
 
+**Made in a conversation: `manage_skills`** ([D618](SUMMARIZE.md#d618)). One AIDA
+tool, on in every chat unless the Skills tab's tick (*Let the model list, read
+and make skills*) turns it off, with an `action`:
+
+| Action | What it does |
+|---|---|
+| `list` | Every Chat skill: id, name, description, where it came from (`aida`, `installed`, `conversation`), and whether this chat sends it |
+| `read` | One skill's whole text, as a tool result |
+| `create` | A new `skills/<id>/SKILL.md` from a name, a one-line description and the text, with the conversation it was made in |
+| `update` | A new name, description or text, for a skill a conversation made |
+| `remove` | Deletes a skill a conversation made |
+
+Ask for one at the end of a piece of work ("make a skill from this"), and the
+steps are saved for every conversation. A skill made this way is Chat only,
+asks for no tool, and is **off until ticked**, like an installed one; its row
+says which conversation made it. Capabilities, AIDA's own skills and installed
+ones are read-only to a model. Limits: a name of 64 characters, a description
+of 300, a text of 20,000, and 5 new skills a turn.
+
+It is built not to disturb a cache. A ticked skill's text is in the system
+prompt, so ticking one starts the conversation's cache again; this tool never
+ticks. `read` brings a skill's text in as a tool result, appended and cached
+like any other message, so a model can follow a skill nobody ticked. A skill
+`create` makes is off everywhere, so no prompt changes. `update` (of the name or
+text) and `remove` say how many conversations tick the skill, as their next
+message starts a new cache; the description is in no prompt. The tool names no
+skill in its description or schema, so making one leaves the tools as they were.
+
 ```json
-{ "name": "machine-facts", "surfaces": ["chat"],
+{ "name": "aida-machine-facts", "surfaces": ["chat"],
   "tools": ["run_shell"], "shells": ["powershell"],
   "requires": { "requiresTools": true } }
 ```
@@ -1081,10 +1123,10 @@ where a skill's text would be typed into a third-party chat site. **Config**
 then says what is actually enabled:
 
 ```json
-"skills": { "chat": ["machine-facts"] }
+"skills": { "chat": ["aida-machine-facts"] }
 ```
 
-The shipped config names none: `machine-facts` has no `auto` either, so it is off
+The shipped config names none: `aida-machine-facts` has no `auto` either, so it is off
 for every model until a conversation ticks it or a config names it.
 
 Config can narrow and never widen: enabling a skill for a surface it does not
@@ -1095,7 +1137,7 @@ is skipped with a warning rather than stopping the agent.
 PowerShell commands handed to bash is a model confidently running things that do
 not exist. Absent means "any", which is right for a skill whose commands are
 shell-neutral — `browser-control` runs `node`, and `node` is `node`. That is why
-`machine-facts` is two skills, one per shell: a skill is static prose and cannot
+`aida-machine-facts` is two skills, one per shell: a skill is static prose and cannot
 ask what it landed on, and only one of them can ever load on a given machine.
 
 **A skill can also stop writing down where the repository is.** `{{AIDA_ROOT}}`
@@ -1127,7 +1169,7 @@ This is the one route by which a skill reaches a model without being named, so
 there is a refusal that beats both routes:
 
 ```json
-"skills": { "chat": ["machine-facts"], "disabled": ["browser-control"] }
+"skills": { "chat": ["aida-machine-facts"], "disabled": ["browser-control"] }
 ```
 
 **A skill never ships executable code.** It may only *request* tools that

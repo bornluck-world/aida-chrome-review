@@ -612,6 +612,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D613](#d613) | Manage → MCP → As MCP Server: the local switch, and a quick and an optional named Cloudflare tunnel to an MCP-only listener (8789, editable), each URL with its own secret; tunnel permissions off by default; MCP commands waiting for an OK listed with Allow and Deny. All in `.aida/mcp-server.json` | 2026-12-10 |
 | [D616](#d616) | The pre-installation scripts install cloudflared, which Manage → MCP's tunnels run: winget's `Cloudflare.cloudflared` on Windows, Cloudflare's GitHub release on macOS checked against GitHub's SHA-256 and its code signature; optional on both, a failure only warns | 2026-12-10 |
 | [D617](#d617) | `install-windows.ps1` no longer stops at the Codex step when VS Code's `code.cmd` writes a warning to stderr: programs whose output it reads run through `Invoke-Native`, outside `Stop` | 2026-12-10 |
+| [D618](#d618) | Chat → Skills/Capabilities, Skills first, with a Refresh; `manage_skills`, an AIDA tool on by default, lists, reads, makes, changes and removes skills, a made one saved in `skills/<id>/` off until ticked; it never ticks, so no cache moves by itself; the shipped skills renamed `aida-machine-facts` and `aida-machine-facts-unix`, old ticks kept | 2026-12-10 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32614,3 +32615,48 @@ CreateFile: The system cannot find the file specified. (0x2)` and
   `NativeCommandError`, `Invoke-Native` returns the list. A test fails if a
   `2>` redirect appears outside `Invoke-Native`. `-DryRun` on this PC runs
   through to the summary.
+
+## D618
+
+**Skills: `manage_skills`, Skills first, a Refresh, and `aida-` names.** 2026-12-10.
+
+Asked: switch capabilities and skills; a refresh button; an AIDA tool,
+`manage_skills`, on by default; after a conversation, make a skill and keep it
+in the skills folder, so conversations read it; aware of the cache.
+
+- **Tab:** Chat → **Skills/Capabilities**, Skills first and open. **Refresh**
+  (`POST /skills/reload`) reads both folders again and answers which skills
+  came, went, or changed their name or text; the panel says when one this
+  chat sends changed, as its next message starts a new cache. A description
+  is in no prompt and does not count.
+- **`manage_skills`** (`chat/skill-tools.js`, disk side `skills/manage.js`):
+  one tool, `action` `list`, `read`, `create`, `update`, `remove`. On unless the
+  Skills tab's tick turns it off (`session.autoSkills`, held during a cache run
+  like the other house-tool ticks); never offered to a chat running as an
+  agent or a model that cannot call tools.
+- **Made skills:** `create` writes `skills/<id>/SKILL.md` (name and
+  description as quoted frontmatter, then the text) and the installed-skill
+  source file with `made: { session, title }`. So it is Chat only, asks for no
+  tool, is off until ticked and never `auto`, and Remove in the tab works on
+  it. `update` and `remove` refuse anything without `made`: capabilities,
+  AIDA's own skills, installed ones. Limits: name 64, description 300, text
+  20,000, 5 a turn. An id taken on either shelf or on disk is refused.
+- **Cache:** the tool never ticks. `read` returns the text as a tool result,
+  appended and cached, so an unticked skill can be followed without the
+  prompt changing; a new skill is off everywhere; `update` of the name or text
+  and `remove` count the conversations that tick it (their own or held ticks)
+  and say their next message starts a new cache. The schema has no `enum` of
+  ids and the description names no skill (the D462 rule), so the tool list is
+  the same after a skill is made — tested.
+- **Names:** `skills/` is git-ignored but for AIDA's own, and git overwrites
+  an ignored file when an update brings a tracked one to the same path. So
+  AIDA's own skills are named `aida-*` and `create` refuses that prefix:
+  `machine-facts` → `aida-machine-facts`, `machine-facts-unix` →
+  `aida-machine-facts-unix`. An old id in a saved tick (applied or held), a
+  patch, or config's `skills.chat` / `skills.disabled` is read as the new one
+  (`RENAMED_SKILLS`, `currentSkillIds`). Installing from GitHub keeps its
+  rules as they were.
+- **Not done:** no button that asks for a skill from the conversation (asking
+  in words does it), and no `my-` folder prefix; both offered and declined.
+- Tests: `manage-skills.test.js` (10); the shelf test updated for the order;
+  815 pass across the skill, session, house-tool, cache and panel tests.

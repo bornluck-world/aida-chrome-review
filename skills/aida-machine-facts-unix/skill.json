@@ -1,5 +1,5 @@
 {
-  "name": "machine-facts-unix",
+  "name": "aida-machine-facts-unix",
   "description": "Answer questions about this macOS or Linux machine by running one short shell command instead of guessing.",
   "surfaces": [
     "chat"

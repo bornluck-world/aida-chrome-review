@@ -42,6 +42,7 @@ import { SHOW_TOOL, showTool, showFiles, rememberShown, canSee } from './show.js
 import { READY_TOOL, readyOffered, readyTool, readyImages } from './ready.js';
 import { pictureLimits } from './picture-limits.js';
 import { MEMORY_TOOLS, memoryTools, createMemoryCalls } from './memory-tools.js';
+import { MANAGE_SKILLS_TOOL, createSkillCalls, manageSkillsTool, skillsOffered } from './skill-tools.js';
 import { TELL_PARENT_TOOL, createTellParent } from './tell-parent.js';
 import { PART_CHARS, READ_HANDOVER, WRITE_HANDOVER, newHandoverId, readHandover, saveHandover } from './handover.js';
 import { AGY_PART_CHARS } from '../agy/fit.js';
@@ -75,6 +76,10 @@ import { AGY_PART_CHARS } from '../agy/fit.js';
  *     `session.autoMemory`, on unless turned off): read and change long-term
  *     and short-term memory (D399), tick short-term lines on or off (D448,
  *     chat/memory-tools.js).
+ *   - **`manage_skills`** (Skills tab, `session.autoSkills`, on unless
+ *     turned off): list, read, make, change and remove skills (D618,
+ *     chat/skill-tools.js). It never ticks one, so it never changes a
+ *     conversation's prompt by itself.
  *
  * The rules `ask_agent` keeps, kept here too: never offered to a turn running
  * as another conversation's subagent, never offered to a model that cannot
@@ -98,7 +103,7 @@ export const HOUSE_TOOLS = new Set([
   ADD_AGENT_TOOL, UPDATE_AGENT_TOOL, REMOVE_AGENT_TOOL, LIST_AGENTS_TOOL, SCHEDULE_TOOL, LIST_TOOL, UPDATE_TOOL, CANCEL_TOOL, TIME_TOOL, IMAGE_TOOL, PACK_TOOL, SHOW_TOOL,
   READY_TOOL, BOARD_PLACE_TOOL, BOARD_TICK_TOOL, BOARD_READ_TOOL, BOARD_LAYER_TOOL, BOARD_GENERATOR_TOOL, BOARD_SIZE_TOOL,
   BOARD_TRAY_TOOL, BOARD_ADD_TOOL, BOARD_DRAW_TOOL, BOARD_EXPORT_TOOL, ...MEMORY_TOOLS, TELL_PARENT_TOOL,
-  WRITE_HANDOVER, READ_HANDOVER,
+  WRITE_HANDOVER, READ_HANDOVER, MANAGE_SKILLS_TOOL,
 ]);
 
 /** How many tasks one turn may add: a scheduled prompt must not breed. */
@@ -541,6 +546,8 @@ export function houseTools(ctx, session, { delegated = false, provider = null } 
   }
   // Memory (D399): on unless the Memory tab turned it off.
   out.push(...memoryTools(ctx, session));
+  // Skills (D618): on unless the Skills tab turned it off.
+  if (skillsOffered(session)) out.push(manageSkillsTool());
   // Wherever something can draw for this chat (D378, D385): its own provider,
   // or the key its Settings chose. No tick: asking for a picture is asking
   // for this, and the Tools tab only says whether it is offered.
@@ -613,7 +620,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     // `extra` rides on the end event: a picture's record (D378). `images`
     // ride on the result only, to the model, never on an event (D418).
     const done = (payload, note, extra = {}, images = null) => {
-      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown', 'sent', 'written'].includes(payload.status);
+      const ok = ['added', 'created', 'scheduled', 'listed', 'updated', 'removed', 'shown', 'sent', 'written', 'read'].includes(payload.status);
       const output = JSON.stringify(payload, null, 2);
       // The answer drawn in the card as a command's output is, and carried on
       // the end for the record, which has no job to read it from.
@@ -1205,6 +1212,7 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
 
   // `asked`: what the user said this turn, which may name the summary to refine (D484).
   const memory = createMemoryCalls(ctx, { sessionId, call, refresh, asked });
+  const skillCalls = createSkillCalls(ctx, { sessionId, call });
   // A note to the conversation that gave this turn its task (D487).
   const tellParent = createTellParent(ctx, { sessionId, delegated, call });
 
@@ -1213,6 +1221,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
     run(name, input) {
       const remembered = memory.run(name, input);
       if (remembered) return remembered;
+      const skilled = skillCalls.run(name, input);
+      if (skilled) return skilled;
       if (name === TELL_PARENT_TOOL) return tellParent(input);
       if (name === WRITE_HANDOVER) return writeHandover(input);
       if (name === READ_HANDOVER) return readGivenHandover(input);

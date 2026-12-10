@@ -1165,6 +1165,11 @@ export async function getSkill(id) {
   return request(`/skills/${encodeURIComponent(id)}`);
 }
 
+/** Read both skill shelves again from disk (D618): which skills came, went or changed. */
+export async function reloadSkills() {
+  return request('/skills/reload', { method: 'POST', body: {} });
+}
+
 /** Fetch and unpack a source, and say which skills are in it. Nothing is installed. */
 export async function previewSkills({ url, path, zip, name }) {
   return request('/skills/preview', { method: 'POST', body: { url, path, zip, name } });

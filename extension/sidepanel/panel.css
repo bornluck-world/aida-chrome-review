@@ -1001,6 +1001,7 @@ body.panel { min-width: 360px; }
 .memory-label { font-size: 10.5px; color: var(--muted); margin-top: 8px; }
 /* Memory as lists (D399): one row per line, in the chat's Memory tab and Manage → Memory. */
 .memory-auto { font-size: 11px; color: var(--fg); margin: 2px 0 0; }
+.skills-auto { font-size: 11px; color: var(--fg); margin: 2px 0 6px; }
 .memory-list { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 .memory-row {
   display: flex; flex-direction: column; gap: 2px; padding: 5px 8px; min-width: 0;

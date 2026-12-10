@@ -281,10 +281,10 @@ test('the routes create, patch, list and delete a session', async (t) => {
   const patched = await (await agent.fetch(`/sessions/${created.id}`, {
     method: 'PATCH',
     headers: auth,
-    body: JSON.stringify({ instruction: 'be terse', skills: ['machine-facts'], useLongMemory: false }),
+    body: JSON.stringify({ instruction: 'be terse', skills: ['aida-machine-facts'], useLongMemory: false }),
   })).json();
   assert.equal(patched.instruction, 'be terse');
-  assert.deepEqual(patched.skills, ['machine-facts']);
+  assert.deepEqual(patched.skills, ['aida-machine-facts']);
   assert.equal(patched.useLongMemory, false);
 
   const { sessions } = await (await agent.fetch('/sessions', { headers: auth })).json();

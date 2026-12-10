@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { aidaHome } from '../config.js';
 import { log } from '../logger.js';
+import { currentSkillIds } from '../skills/index.js';
 import { createWriter } from './writer.js';
 import { isStamp, nextStamp, observeStamp, stampAt } from './stamp.js';
 import { conversationKeys, newConversationKeys, freshKey, isUuid } from './keys.js';
@@ -212,6 +213,11 @@ function emptySession(id, now) {
      */
     autoMemory: true,
     /**
+     * Whether the model may read, make and change skills with `manage_skills`
+     * (D618). On unless the Skills tab's tick turns it off; absent is on.
+     */
+    autoSkills: true,
+    /**
      * Whether the model may read and change the drawboard from the chat
      * (D452): `board_read`, `board_layer`, `board_generator`, `board_size`,
      * `board_tray`, `board_place` and `board_tick`. Off until the Tools tab's
@@ -330,6 +336,7 @@ const metaOf = (s) => JSON.stringify([
   s.shortMemory ?? null, s.useLongMemory ?? null, s.agents ?? null,
   s.fast ?? null, s.cacheTtl ?? null, s.autoAgents === true, s.autoTasks === true,
   s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
+  s.autoSkills !== false,
   s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.fallbackEffort ?? null, s.compactModel ?? null, s.compactEffort ?? null,
   // Held ticks are settings too: another device draws them (D471).
   s.pending ?? null,
@@ -337,7 +344,7 @@ const metaOf = (s) => JSON.stringify([
 
 /**
  * The settings a tick changes, held until Apply while a cache run is going
- * (D471): what the tools and skills are, which agents, and the four
+ * (D471): what the tools and skills are, which agents, and the five
  * house-tool ticks. Each with the value it has when it was never set.
  */
 export const HELD_SETTINGS = {
@@ -348,6 +355,7 @@ export const HELD_SETTINGS = {
   autoTasks: false,
   autoMemory: true,
   autoBoard: false,
+  autoSkills: true,
 };
 
 const heldValue = (field, value) => JSON.stringify(value ?? HELD_SETTINGS[field]);
@@ -457,6 +465,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
     }
     observeStamp(session.at);
     observeStamp(session.metaAt);
+    // A tick saved under a shipped skill's old id keeps applying (D618).
+    if (Array.isArray(session.skills)) session.skills = currentSkillIds(session.skills);
+    if (Array.isArray(session.pending?.skills)) session.pending.skills = currentSkillIds(session.pending.skills);
     return session;
   }
 
@@ -746,7 +757,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
 
       if (typeof patch.title === 'string') session.title = patch.title.trim().slice(0, TITLE_LIMIT) || 'New session';
       if (patch.instruction === null || typeof patch.instruction === 'string') session.instruction = patch.instruction;
-      if (patch.skills === null || Array.isArray(patch.skills)) session.skills = patch.skills;
+      if (patch.skills === null || Array.isArray(patch.skills)) session.skills = currentSkillIds(patch.skills);
       if (patch.tools === null || Array.isArray(patch.tools)) session.tools = patch.tools;
       if (patch.agents === null || Array.isArray(patch.agents)) {
         session.agents = patch.agents === null
@@ -765,6 +776,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       if (Array.isArray(patch.longOff)) session.longOff = [...new Set(patch.longOff.filter((id) => typeof id === 'string' && id !== CORE_ID))];
       if (typeof patch.autoMemory === 'boolean') session.autoMemory = patch.autoMemory;
       if (typeof patch.autoBoard === 'boolean') session.autoBoard = patch.autoBoard;
+      if (typeof patch.autoSkills === 'boolean') session.autoSkills = patch.autoSkills;
       if (typeof patch.fast === 'boolean') session.fast = patch.fast;
       if (typeof patch.autoAgents === 'boolean') session.autoAgents = patch.autoAgents;
       if (typeof patch.autoTasks === 'boolean') session.autoTasks = patch.autoTasks;
@@ -773,6 +785,7 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       else if (patch.pending && typeof patch.pending === 'object' && !Array.isArray(patch.pending)) {
         const pending = { ...patch.pending };
         if (Array.isArray(pending.agents)) pending.agents = pending.agents.map(agentRow);
+        if (Array.isArray(pending.skills)) pending.skills = currentSkillIds(pending.skills);
         session.pending = pending;
       }
       // Checked by the route; null puts each back to its default (D385).

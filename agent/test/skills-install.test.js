@@ -333,9 +333,14 @@ test('preview, install, read and remove through the agent, which reloads what it
 test('the panel lists the two shelves on two tabs, and a tick saves both together', () => {
   const html = readFileSync(new URL('../../extension/sidepanel/index.html', import.meta.url), 'utf8');
   const js = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
-  assert.match(html, /id="chatTabSkill"[^>]*>Capabilities\/Skills</);
+  assert.match(html, /id="chatTabSkill"[^>]*>Skills\/Capabilities</);
   assert.match(html, /id="skillTabCapabilities"[^>]*>Capabilities</);
   assert.match(html, /id="skillTabSkills"[^>]*>Skills</);
+  // Skills first, and open (D618).
+  assert.ok(html.indexOf('id="skillTabSkills"') < html.indexOf('id="skillTabCapabilities"'));
+  assert.match(html, /id="skillTabSkills" aria-selected="true"/);
+  assert.match(html, /id="capabilityList" hidden>/);
+  assert.match(js, /let skillShelf = 'skill';/);
   assert.ok(html.indexOf('id="capabilityList"') > 0 && html.indexOf('id="skillList"') > 0);
   // A selection is one list: ticking on one tab must not drop what is ticked on the other.
   assert.match(js, /querySelectorAll\('#capabilityList \.section-item, #skillList \.section-item'\)/);
@@ -369,7 +374,7 @@ test('the panel draws each shelf into its own list, with Read on every row and R
     disabled: [],
     skills: [
       { id: 'browser-control', name: 'browser-control', kind: 'capability', surfaces: ['chat'], tools: ['run_shell'], auto: { requiresTools: true }, chatDefault: 'auto', installed: null },
-      { id: 'machine-facts', name: 'machine-facts', kind: 'skill', surfaces: ['chat'], tools: [], auto: null, chatDefault: null, installed: null },
+      { id: 'aida-machine-facts', name: 'aida-machine-facts', kind: 'skill', surfaces: ['chat'], tools: [], auto: null, chatDefault: null, installed: null },
       { id: 'pdf', name: 'pdf', kind: 'skill', surfaces: ['chat'], tools: ['run_shell'], auto: null, chatDefault: null, installed: { type: 'github', owner: 'o', repo: 'r', path: 'skills/pdf' } },
     ],
   };
@@ -380,13 +385,14 @@ test('the panel draws each shelf into its own list, with Read on every row and R
     ${fn('ticked')}
     ${fn('skillRow')}
     ${fn('installedFrom')}
+    ${fn('madeIn')}
     return { setSkillShelf, renderSkills, shelf: () => skillShelf };`);
   const panel = make({ createElement: node }, (id) => ids[id], catalog, { skills: null }, null, null, () => {}, () => {}, () => {});
 
   panel.renderSkills();
   const names = (host) => host.children.map((row) => row.dataset.skill);
   assert.deepEqual(names(ids.capabilityList), ['browser-control']);
-  assert.deepEqual(names(ids.skillList), ['machine-facts', 'pdf']);
+  assert.deepEqual(names(ids.skillList), ['aida-machine-facts', 'pdf']);
   assert.equal(ids.skillCount.textContent, '1 of 1 on by default', 'counts the shelf on screen');
 
   const buttons = (row) => row.children[1].children[2].children.map((b) => b.textContent);

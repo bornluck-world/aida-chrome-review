@@ -54,7 +54,7 @@ function invalidPatch(body) {
     }
   }
   if (body.fast !== undefined && typeof body.fast !== 'boolean') return 'fast must be true or false';
-  for (const field of ['autoAgents', 'autoTasks', 'autoMemory', 'autoBoard']) {
+  for (const field of ['autoAgents', 'autoTasks', 'autoMemory', 'autoBoard', 'autoSkills']) {
     if (body[field] !== undefined && typeof body[field] !== 'boolean') return `${field} must be true or false`;
   }
   if (body.cacheTtl !== undefined && body.cacheTtl !== null && body.cacheTtl !== '5m' && body.cacheTtl !== '1h') {
@@ -638,6 +638,27 @@ export function sessionRoutes(ctx) {
     return res.status(500).json({ error: 'install_failed', detail: err.message });
   };
   const reloadSkills = () => Object.assign(ctx.skills, loadSkills());
+
+  /**
+   * Both shelves read again from disk (D618): the Skills tab's Refresh, for a
+   * folder copied into `skills/` by hand or a `SKILL.md` edited there. Says
+   * which skills came, went, or changed what a prompt carries (the name or the
+   * text), so the panel can say a ticked one starts a new cache.
+   */
+  router.post('/skills/reload', (_req, res) => {
+    const promptOf = (skill) => `${skill.name}\n${skill.body}`;
+    const before = new Map([...ctx.skills.skills].map(([id, skill]) => [id, promptOf(skill)]));
+    reloadSkills();
+    const after = ctx.skills.skills;
+    const added = [...after.keys()].filter((id) => !before.has(id));
+    const removed = [...before.keys()].filter((id) => !after.has(id));
+    const changed = [...after].filter(([id, skill]) => before.has(id) && before.get(id) !== promptOf(skill)).map(([id]) => id);
+    if (added.length || removed.length || changed.length) {
+      log.info('skills_reloaded', { added: added.length, removed: removed.length, changed: changed.length });
+      ctx.live?.announceActivity?.('skills', 'skills');
+    }
+    res.json({ skills: after.size, broken: ctx.skills.broken.size, added, removed, changed });
+  });
 
   router.post('/skills/preview', async (req, res) => {
     const { url, path, zip, name } = req.body ?? {};

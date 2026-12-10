@@ -16,6 +16,14 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Skills: `manage_skills`, Skills first, `aida-` names — D618, 2026-12-10
+
+[D618](SUMMARIZE.md#d618): Chat → Skills/Capabilities with Skills first and a
+Refresh; `manage_skills`, on by default, makes skills from a conversation into
+`skills/<id>/`, off until ticked, and reads any skill as a tool result so the
+cache stays put. The shipped skills are `aida-machine-facts` and
+`aida-machine-facts-unix`. Not yet tried with a live model.
+
 ### cloudflared in the pre-installation scripts — D616, 2026-12-10
 
 [D616](SUMMARIZE.md#d616): both installers now install cloudflared, which

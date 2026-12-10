@@ -1,5 +1,5 @@
 {
-  "name": "machine-facts",
+  "name": "aida-machine-facts",
   "description": "Answer questions about this Windows machine by running one short PowerShell command instead of guessing.",
   "surfaces": [
     "chat"

@@ -196,6 +196,8 @@ export const MSG = {
   SKILL_PREVIEW: 'aida/skillPreview',
   SKILL_INSTALL: 'aida/skillInstall',
   SKILL_REMOVE: 'aida/skillRemove',
+  // Both shelves read again from disk: the Skills tab's Refresh (D618).
+  SKILLS_RELOAD: 'aida/skillsReload',
   // Tabs, read by the agent over the debug port rather than by the extension
   // through `chrome.scripting`, which can only reach a host the manifest
   // lists. Also the only way to see another browser's tabs.

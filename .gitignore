@@ -21,8 +21,11 @@ scratch-*.mjs
 # mitmproxy compiles proxy/passthrough.py when a capture loads it
 __pycache__/
 
-# Skills installed from the panel land in skills/<id>/ beside the two this
-# repository ships; they are the user's, not the repository's.
+# Skills installed from the panel, or made in a conversation with
+# manage_skills, land in skills/<id>/ beside the ones this repository ships;
+# they are the user's, not the repository's. Shipped skills are named aida-*,
+# a prefix manage_skills refuses, so an update never lands on a user's folder
+# (D618).
 /skills/*
-!/skills/machine-facts/
-!/skills/machine-facts-unix/
+!/skills/aida-machine-facts/
+!/skills/aida-machine-facts-unix/

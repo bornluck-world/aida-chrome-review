@@ -916,7 +916,7 @@
         <button class="chat-tab" id="chatTabAgents" type="button" aria-selected="false">Agents</button>
         <button class="chat-tab" id="chatTabInstruction" type="button" aria-selected="false">Instruction</button>
         <button class="chat-tab" id="chatTabTools" type="button" aria-selected="false">Tools</button>
-        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Capabilities/Skills</button>
+        <button class="chat-tab" id="chatTabSkill" type="button" aria-selected="false">Skills/Capabilities</button>
         <button class="chat-tab" id="chatTabMemory" type="button" aria-selected="false">Memory</button>
         <button class="chat-tab" id="chatTabScheduler" type="button" aria-selected="false">Scheduler</button>
         <button class="chat-tab" id="chatTabOverview" type="button" aria-selected="false">Overview</button>
@@ -1184,27 +1184,34 @@
 
       <!--
         Two shelves over one mechanism. Capabilities are AIDA's own; skills are
-        everything else, including any installed here. Ticking works the same on
-        both, and Overview shows what either adds.
+        everything else, including any installed here or made in a conversation
+        with manage_skills. Ticking works the same on both, and Overview shows
+        what either adds. Skills first (D618).
       -->
       <section class="chat-section" id="chatSkillPanel" hidden>
         <!-- Ticks held until Apply in Overview while a cache run is going (D471). -->
         <div class="held-note" data-held hidden></div>
         <div class="section-head">
-          <span>Capabilities &amp; skills</span>
+          <span>Skills &amp; capabilities</span>
           <span class="section-count" id="skillCount"></span>
+          <button type="button" class="linky sent-refresh settings-refresh" id="skillsRefresh"
+            title="Read the skills and capabilities folders again, for a skill copied or edited there">Refresh</button>
         </div>
-        <nav class="skill-tabs" aria-label="Capabilities or skills">
-          <button type="button" class="chat-tab active" id="skillTabCapabilities" aria-selected="true">Capabilities</button>
-          <button type="button" class="chat-tab" id="skillTabSkills" aria-selected="false">Skills</button>
+        <nav class="skill-tabs" aria-label="Skills or capabilities">
+          <button type="button" class="chat-tab active" id="skillTabSkills" aria-selected="true">Skills</button>
+          <button type="button" class="chat-tab" id="skillTabCapabilities" aria-selected="false">Capabilities</button>
         </nav>
         <p class="section-note">
           Each adds instructions, and may <em>ask</em> for a tool it can never grant.
           Unticking narrows what this conversation loads; it cannot switch on one
           this surface does not declare.
         </p>
-        <div class="section-list" id="capabilityList"></div>
-        <div id="skillShelf" hidden>
+        <div class="section-list" id="capabilityList" hidden></div>
+        <div id="skillShelf">
+          <label class="option-label skills-auto">
+            <input type="checkbox" id="skillsAuto" />
+            Let the model list, read and make skills (manage_skills)
+          </label>
           <div class="section-list" id="skillList"></div>
           <details class="skill-install" id="skillInstall">
             <summary>Install a skill</summary>

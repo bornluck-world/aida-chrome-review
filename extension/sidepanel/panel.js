@@ -11822,6 +11822,12 @@ function startLive() {
       refreshMcp();
       return;
     }
+    if (event?.type === 'activity' && event.change === 'skills') {
+      // A skill made, changed or removed by a conversation, or read again
+      // from disk (D618): the tabs that list skills read them again.
+      if (activeView === 'chat' && (chatSection === 'skill' || chatSection === 'tools')) loadSkills();
+      return;
+    }
     if (event?.type === 'activity' && event.change === 'net-proxy') {
       // Incoming's Recent list moved (D588): only the tab showing it reads again.
       if (activeView === 'manage' && manageSection === 'net') loadNetRecent();
@@ -14924,12 +14930,12 @@ async function saveAgents(next) {
 // A function rather than a constant, so a render during start-up — before
 // this line has run — still finds it.
 function autoTicks() {
-  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks'], ['memoryAuto', 'autoMemory'], ['boardAuto', 'autoBoard']];
+  return [['agentAuto', 'autoAgents'], ['schedulerAuto', 'autoTasks'], ['memoryAuto', 'autoMemory'], ['boardAuto', 'autoBoard'], ['skillsAuto', 'autoSkills']];
 }
 
-/** Whether a tick is on: memory's is on unless turned off (D399); the others are off unless turned on. */
+/** Whether a tick is on: memory's (D399) and skills' (D618) are on unless turned off; the others are off unless turned on. */
 function autoTickOn(field, record) {
-  return field === 'autoMemory' ? record?.[field] !== false : record?.[field] === true;
+  return field === 'autoMemory' || field === 'autoSkills' ? record?.[field] !== false : record?.[field] === true;
 }
 
 function renderAutoTicks() {
@@ -16671,10 +16677,11 @@ async function loadSkills() {
 }
 
 /**
- * Which shelf the Capabilities/Skills section is showing. Capabilities are
- * AIDA's own; skills are everything else, and where installing happens.
+ * Which shelf the Skills/Capabilities section is showing. Skills are first
+ * (D618): everything not AIDA's own, where installing happens and where a
+ * skill a conversation made lands. Capabilities are AIDA's own.
  */
-let skillShelf = 'capability';
+let skillShelf = 'skill';
 
 function setSkillShelf(kind) {
   skillShelf = kind;
@@ -16688,6 +16695,52 @@ function setSkillShelf(kind) {
 }
 el('skillTabCapabilities')?.addEventListener('click', () => setSkillShelf('capability'));
 el('skillTabSkills')?.addEventListener('click', () => setSkillShelf('skill'));
+
+/** The skills this conversation sends, as the tab draws them: its ticks, or with none, the ones on by default. */
+function skillsInUse() {
+  const chosen = ticked()?.skills ?? null;
+  const all = skillCatalog?.skills ?? [];
+  return new Set(chosen ?? all.filter((s) => s.chatDefault !== null && s.chatDefault !== undefined).map((s) => s.id));
+}
+
+/**
+ * Refresh (D618): both folders read again from disk, for a skill copied into
+ * `skills/` by hand or a `SKILL.md` edited there, then the lists drawn again.
+ * A skill this conversation sends whose name or text changed is said, as its
+ * next message starts a new cache.
+ */
+async function refreshSkillShelves() {
+  const button = el('skillsRefresh');
+  if (button?.disabled) return;
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Refreshing…';
+  }
+  try {
+    const inUse = skillsInUse();
+    const res = await send(MSG.SKILLS_RELOAD);
+    if (!res.ok) {
+      notice(`Could not read the skills again: ${explainReply(res)}`);
+      return;
+    }
+    await loadSkills();
+    const changed = (res.data?.changed ?? []).filter((id) => inUse.has(id));
+    const gone = (res.data?.removed ?? []).filter((id) => inUse.has(id));
+    const nameOf = (id) => (skillCatalog?.skills ?? []).find((s) => s.id === id)?.name ?? id;
+    const parts = [
+      changed.length ? `changed: ${changed.map(nameOf).join(', ')}` : '',
+      gone.length ? `gone: ${gone.join(', ')}` : '',
+    ].filter(Boolean);
+    if (parts.length) notice(`Skills this conversation sends were ${parts.join('; ')}. Its next message starts a new cache.`);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = 'Refresh';
+    }
+  }
+}
+
+el('skillsRefresh')?.addEventListener('click', refreshSkillShelves);
 
 function renderSkills() {
   if (!skillCatalog) return;
@@ -16703,7 +16756,7 @@ function renderSkills() {
 
   for (const [kind, hostId, none] of [
     ['capability', 'capabilityList', 'No capabilities declare the chat surface.'],
-    ['skill', 'skillList', 'No skills yet. Install one below.'],
+    ['skill', 'skillList', 'No skills yet. Install one below, or ask the model to make one from a conversation.'],
   ]) {
     const host = el(hostId);
     if (!host) continue;
@@ -16756,7 +16809,7 @@ function skillRow(skill, { chosen, disabled, onByDefault }) {
     wrongModel ? `only on ${skill.providers.join(', ')} — not the model in use` : '',
     skill.tools?.length ? `asks for ${skill.tools.join(', ')}` : '',
     skill.auto ? 'loads automatically when the model qualifies' : '',
-    skill.installed ? `installed from ${installedFrom(skill.installed)}` : '',
+    skill.installed ? (skill.installed.made ? `made in ${madeIn(skill.installed)}` : `installed from ${installedFrom(skill.installed)}`) : '',
     // Said on the row because it is the one fact about this skill the box
     // cannot show: ticking it is what turns it on, here and nowhere else.
     skill.chatDefault === null && !disabled.has(skill.id) ? 'off by default — tick to use it in this conversation' : '',
@@ -16780,7 +16833,9 @@ function skillRow(skill, { chosen, disabled, onByDefault }) {
     remove.type = 'button';
     remove.className = 'linky skill-remove';
     remove.textContent = 'Remove';
-    remove.title = `Delete ${skill.name}'s folder; installing it again fetches it afresh`;
+    remove.title = skill.installed.made
+      ? `Delete ${skill.name}'s folder; a conversation made it, and nothing can bring it back`
+      : `Delete ${skill.name}'s folder; installing it again fetches it afresh`;
     // Two presses, as Remove does for an endpoint: the folder is deleted.
     let armed = false;
     const disarm = () => {
@@ -16810,6 +16865,12 @@ function skillRow(skill, { chosen, disabled, onByDefault }) {
 }
 
 /** Where an installed skill came from, in a few words. */
+/** The conversation a skill was made in with manage_skills (D618), by its title then. */
+function madeIn(source) {
+  const title = source.made?.title;
+  return title ? `“${title}”` : 'a conversation';
+}
+
 function installedFrom(source) {
   if (source.type === 'github') return `${source.owner}/${source.repo}${source.path ? `/${source.path}` : ''}`;
   if (source.type === 'folder') return source.path;

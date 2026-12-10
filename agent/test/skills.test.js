@@ -297,19 +297,19 @@ test('the shipped browser-control skill reaches every model that can call tools,
   assert.ok(!pick({ contextTokens: 1_050_000, supportsTools: false }).includes('browser-control'));
 });
 
-test('machine-facts is off until ticked, for every model, and a tick reaches any model that can call tools', () => {
+test('aida-machine-facts is off until ticked, for every model, and a tick reaches any model that can call tools', () => {
   // D263 auto-enabled it for any model with tools, and the shipped config also
   // named both variants under `skills.chat` — either one alone put it in every
   // conversation's prompt. Off by decision (D264): nothing turns it on but a
   // tick in a conversation, or somebody naming it in their own config.
   const { skills } = loadSkills();
-  for (const id of ['machine-facts', 'machine-facts-unix']) {
+  for (const id of ['aida-machine-facts', 'aida-machine-facts-unix']) {
     assert.equal(skills.get(id).auto, null, `${id} has no auto block`);
     assert.equal(skills.get(id).providers, null, `${id} names no provider`);
     assert.equal(skills.get(id).requires.requiresTools, true);
   }
   const shipped = JSON.parse(readFileSync(fileURLToPath(new URL('../../config.json', import.meta.url)), 'utf8'));
-  for (const id of ['machine-facts', 'machine-facts-unix']) {
+  for (const id of ['aida-machine-facts', 'aida-machine-facts-unix']) {
     assert.ok(!(shipped.skills?.chat ?? []).includes(id), `the shipped config does not name ${id}`);
   }
 
@@ -319,13 +319,13 @@ test('machine-facts is off until ticked, for every model, and a tick reaches any
 
   // Nobody asked: neither variant, however capable the model.
   const quiet = pick('openrouter', { contextTokens: 1_050_000, supportsTools: true }, ['powershell', 'bash']);
-  assert.ok(!quiet.includes('machine-facts') && !quiet.includes('machine-facts-unix'));
-  assert.ok(!pick('lfm2.5-230m', { contextTokens: 32_768, supportsTools: true }, ['bash']).includes('machine-facts-unix'));
+  assert.ok(!quiet.includes('aida-machine-facts') && !quiet.includes('aida-machine-facts-unix'));
+  assert.ok(!pick('lfm2.5-230m', { contextTokens: 32_768, supportsTools: true }, ['bash']).includes('aida-machine-facts-unix'));
 
   // Ticked: any provider with tools, the shell still choosing the variant.
-  const both = ['machine-facts', 'machine-facts-unix'];
-  assert.deepEqual(pick('openrouter', { supportsTools: true }, ['powershell'], both), ['machine-facts']);
-  assert.deepEqual(pick('qwen', { contextTokens: 32_768, supportsTools: true }, ['bash'], both), ['machine-facts-unix']);
+  const both = ['aida-machine-facts', 'aida-machine-facts-unix'];
+  assert.deepEqual(pick('openrouter', { supportsTools: true }, ['powershell'], both), ['aida-machine-facts']);
+  assert.deepEqual(pick('qwen', { contextTokens: 32_768, supportsTools: true }, ['bash'], both), ['aida-machine-facts-unix']);
   // And a tick is still not a way past the floor: no tools, neither.
   assert.deepEqual(pick('openrouter', { supportsTools: false }, ['powershell', 'bash'], both), []);
 });
@@ -337,7 +337,7 @@ test('a skill a model cannot use is refused, not trimmed', () => {
   // 1,050,000-token one alike — because it sorted last. Nothing was wrong with
   // the model; the skill just lost a race nobody entered it in.
   const { skills } = loadSkills();
-  const config = { skills: { chat: ['machine-facts', 'machine-facts-unix'] } };
+  const config = { skills: { chat: ['aida-machine-facts', 'aida-machine-facts-unix'] } };
   const run = (capability) => {
     const chosen = skillsFor({ skills, config, surface: 'chat', capability, shells: ['bash'] });
     const { trimmed } = composeSkills(chosen);
@@ -481,13 +481,13 @@ test('a skill is left out when its shell is not on the machine', () => {
   assert.deepEqual(pick(null), ['any']);
 });
 
-test('the shipped machine-facts skills are one per shell, and shell-scoped', () => {
+test('the shipped aida-machine-facts skills are one per shell, and shell-scoped', () => {
   // Two skills rather than one with a branch, because a skill is static prose
   // and cannot ask what it landed on. Only one of them can ever load on a given
   // machine, so this costs nothing against the budget.
   const { skills } = loadSkills();
-  assert.deepEqual(skills.get('machine-facts')?.shells, ['powershell']);
-  assert.deepEqual(skills.get('machine-facts-unix')?.shells, ['bash']);
+  assert.deepEqual(skills.get('aida-machine-facts')?.shells, ['powershell']);
+  assert.deepEqual(skills.get('aida-machine-facts-unix')?.shells, ['bash']);
   // And the shell-neutral one declares nothing, so it reaches both.
   assert.equal(skills.get('browser-control')?.shells, null);
 });

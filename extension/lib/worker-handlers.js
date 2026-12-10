@@ -143,6 +143,7 @@ export function createHandlers(extras = {}) {
     [MSG.SKILL_PREVIEW]: ({ url, path, zip, name } = {}) => agent.previewSkills({ url, path, zip, name }),
     [MSG.SKILL_INSTALL]: ({ token, ids } = {}) => agent.installSkills({ token, ids }),
     [MSG.SKILL_REMOVE]: ({ id }) => agent.removeSkill(id),
+    [MSG.SKILLS_RELOAD]: () => agent.reloadSkills(),
     [MSG.BROWSER_TABS]: ({ port } = {}) => agent.browserTabs({ port }),
     [MSG.BROWSER_PAGE]: ({ id, port, text } = {}) => agent.browserPage({ id, port, text }),
     [MSG.BROWSER_CLOSE_TAB]: ({ id, port } = {}) => agent.browserCloseTab({ id, port }),
