@@ -32821,3 +32821,9 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   page, its objects chosen by tapping, and what is behind them laid only
   where they were, with their shadows. One undo step; the picture is kept,
   hidden. A part of an object gets no background, only Rest of it.
+- **Step 5, 3D** (2026-12-11): each picture a surface from its depth map,
+  fitted to and refined by its normals; objects put on the floor under their
+  feet, which the test's depth had wrong. A board point is a ray from the
+  camera, so 3D from the front is Flat exactly. Text and drawings stand as
+  cards. Three.js 0.187.0 is bundled at `extension/vendor/three/`, loaded only
+  when 3D opens.

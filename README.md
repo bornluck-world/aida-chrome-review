@@ -2415,6 +2415,12 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   behind them filled in; **Fill in what is hidden** has the layers drawn
   again and shows them first. The price is on the button. A cut-out can be
   split again, as deep as **Levels** allows (3, or 1 to 6).
+- **3D** ([D622](SUMMARIZE.md#d622)): **[ Flat | 3D ]** above the board, or the
+  3 key. Pictures get their shape from maps Nano Banana 3 makes (it asks
+  first, with the price) or that you drop in: a picture and its maps dropped
+  together are sorted. Drag to turn, right-drag or two fingers to pan, scroll
+  or pinch to zoom, W A S D Q E to fly. The **3D** tab has the maps, what is
+  shown, and how the shape is made. Text and drawings stand as flat cards.
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.
@@ -2844,6 +2850,11 @@ The drawboard ([D440](SUMMARIZE.md#d440)) vendors
 [Fontsource](https://fontsource.org) 5.3.0, each under the SIL Open Font
 Licence 1.1 with its licence beside it in `extension/vendor/fonts/`: Inter,
 Lora, JetBrains Mono and Caveat (Latin, regular).
+
+[Three.js](https://threejs.org) 0.187.0 (MIT, © 2010–2026 three.js authors)
+draws the drawboard in 3D ([D622](SUMMARIZE.md#d622)), bundled with its
+OrbitControls and TransformControls at `extension/vendor/three/three.js`, its
+licence beside it, loaded only when 3D is opened.
 
 [balloon.css](https://kazzkiq.github.io/balloon.css/) 1.2.0 (MIT, © 2016 Claudio
 Holanda) provides the hover tooltips in both front-ends. It is **vendored, never

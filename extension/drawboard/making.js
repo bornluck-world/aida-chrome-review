@@ -9,6 +9,8 @@ const NO_PRICE = { map: 0, split: 0, edit: 0, svg: [0, 0] };
 
 export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
   let known = { drawers: [], prices: {} };
+  /** Layers whose maps are being made. */
+  const going = new Set();
 
   /** The keys that can make these, and about what each thing costs. Read again each time one is asked for. */
   async function drawers() {
@@ -135,6 +137,7 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
   /** Ask for something and wait for it: the job as it ended, what went wrong said; null when it could not be asked. */
   async function run(body, words, onStep = null) {
     const board = state.id;
+    if (body.kind === 'maps') going.add(body.layer);
     try {
       await saveNow();
       const { job } = await api.startJob(board, body);
@@ -147,6 +150,8 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
     } catch (err) {
       note(err.message, 9000);
       return null;
+    } finally {
+      going.delete(body.layer);
     }
   }
 
@@ -156,5 +161,5 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
     for (const j of jobs) if (j.state === 'running') watch(j, `${j.steps.map((s) => s.label).join(', ')}…`).catch(() => {});
   }
 
-  return { drawers, priceOf, dialog, choices, drawnBy, run, resume };
+  return { drawers, priceOf, dialog, choices, drawnBy, run, resume, saveNow, busy: (ids) => ids.some((id) => going.has(id)) };
 }

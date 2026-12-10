@@ -53,7 +53,7 @@ S Pen. A mouse on the PC works, but is not what it is designed around.
 ## Libraries
 
 Settled with the user: **plain HTML, CSS and JavaScript, and
-`perfect-freehand`**, nothing else.
+`perfect-freehand`**, nothing else. (3D, later, has Three.js: D622.)
 
 - **Plain**, as the panel is (no framework, no build step): the page, the
   four tabs, the layer list and its dragging, the Tray, the move, scale and

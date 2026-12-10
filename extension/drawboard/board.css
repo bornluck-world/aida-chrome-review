@@ -207,7 +207,7 @@ button:disabled { opacity: 0.4; cursor: default; }
   border-radius: 8px;
   font-size: 13px;
   max-width: 80%;
-  z-index: 3;
+  z-index: 5;
 }
 
 /* Something being made (D622): how long it has been, and which objects to cut out. */
@@ -252,6 +252,45 @@ button:disabled { opacity: 0.4; cursor: default; }
 .ask-picture { width: 100%; height: auto; border-radius: 4px; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
 .levels { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .levels select { min-height: 30px; }
+
+/* The board in 3D (D622): over the flat one. */
+.solid { position: absolute; inset: 0; z-index: 3; background: #0d0d0f; touch-action: none; }
+.solid[hidden] { display: none; }
+.solid.drop, .slot.drop { outline: 3px solid var(--accent); outline-offset: -3px; }
+.solid-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.app.three .options, .app.three .edge, .app.three .zoom-said, .app.three #zoomIn, .app.three #zoomOut, .app.three #zoomFit, .app.three #zoomOne { display: none; }
+.three-part { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+.three-part > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 10px; cursor: pointer; list-style: none; }
+.three-part > summary::-webkit-details-marker { display: none; }
+.three-part > summary::before { content: "▸"; color: var(--muted); }
+.three-part[open] > summary::before { content: "▾"; }
+.three-part > summary strong { flex: 1; }
+.three-part > summary .note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.three-part > :not(summary) { margin-left: 10px; margin-right: 10px; }
+.three-part > :last-child:not(summary) { margin-bottom: 10px; }
+.three-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.three-row select { min-height: 30px; max-width: 190px; }
+.three-line { display: grid; grid-template-columns: 108px minmax(0, 1fr) 46px; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; }
+.three-line input[type="range"] { width: 100%; min-width: 0; }
+.three-line select { grid-column: 2 / 4; min-height: 30px; }
+.three-value { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.three-tick { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 13px; }
+.three-tick input { width: auto; min-height: 0; flex: none; margin: 0; }
+.three-seg { display: flex; margin-bottom: 8px; }
+.three-seg button { flex: 1; min-height: 34px; font-size: 13px; padding: 4px 2px; }
+.slots { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0; }
+.slot { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--field); cursor: pointer; font-size: 12px; }
+.slot canvas { width: 100%; height: auto; border-radius: 4px; }
+.slot.empty { border-style: dashed; background: none; }
+.slot.old { border-color: var(--bad); }
+.slot-name { text-align: center; }
+.slot-hint { position: absolute; left: 0; right: 0; top: 34%; text-align: center; margin: 0; }
+.slot-x { position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border: 0; border-radius: 50%; padding: 0; background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 12px; line-height: 1; }
+.wide { width: 100%; }
+.ask-list { display: flex; flex-direction: column; gap: 4px; max-height: 180px; overflow-y: auto; }
+.ask-item { display: flex; align-items: center; gap: 8px; }
+.ask-item input { width: auto; min-height: 0; flex: none; }
+.ask-item span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- right: the side ---------- */
 
@@ -399,5 +438,8 @@ button:disabled { opacity: 0.4; cursor: default; }
   }
   .app.side-hidden .side { display: none; }
   .side-close { display: block; }
+  /* In 3D the side comes up from the bottom, over half of it, so the light is seen as it changes; and the tools are put away but for undo. */
+  .app.three .side { top: auto; left: 0; width: auto; height: 50%; border-top: 1px solid var(--line); box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.25); }
+  .app.three .rail .tool[data-tool], .app.three .rail .colour-chip { display: none; }
   .size-field input { width: 58px; }
 }

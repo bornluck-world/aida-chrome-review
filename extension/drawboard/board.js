@@ -4,9 +4,11 @@ import * as G from './geometry.js';
 import { History } from './history.js';
 import { createMaking } from './making.js';
 import * as P from './paint.js';
+import { cleanScene } from './scene.js';
 import { createSplit } from './split.js';
 import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
+import { createThreeD } from './three-d.js';
 import * as T from './tree.js';
 
 /**
@@ -71,6 +73,8 @@ const state = {
   // Bottom first, each group straight after what it holds (D622).
   layers: [],
   levels: 3,
+  // 3D's settings, lamps and view (D622).
+  scene: cleanScene(null),
   sections: [],
   tray: [],
   chosen: null,
@@ -198,6 +202,7 @@ function syncLayers() {
     style.transform = G.cssMatrix(G.matrixOf(layer));
   }
   renderPlacement();
+  three.soon();
 }
 
 /** Everything that shows the layers, drawn again. */
@@ -377,6 +382,7 @@ function boardData() {
     sections: state.sections,
     opsSeen: state.opsSeen,
     levels: state.levels,
+    scene: state.scene,
     layers: state.layers.map(({ canvas, node, image, ...meta }) => meta),
   };
 }
@@ -392,6 +398,7 @@ function changed(layer = null, { urgent = false } = {}) {
     dirtyLayers.add(layer.id);
     thumbSoon(layer);
     markSend(layer);
+    three.touched(layer);
   }
   if (!state.id) return;
   status('Saving…');
@@ -492,6 +499,7 @@ async function openBoard(id) {
     await save();
   }
   status('Opening…');
+  three.close();
   const data = await api.board(id);
   state.id = id;
   state.title = data.conversation?.title ?? '';
@@ -505,6 +513,7 @@ async function openBoard(id) {
   opsAcked = state.opsSeen;
   lastStatus = null;
   state.levels = data.levels ?? 3;
+  state.scene = cleanScene(data.scene);
   state.layers = T.inOrder(data.layers.map((meta) => ({ ...meta, ...(isPixels(meta) ? { canvas: makeCanvas(meta.w, meta.h) } : {}) })));
   state.chosen = state.layers.filter(isPixels).at(-1)?.id ?? null;
   history.clear();
@@ -2183,6 +2192,7 @@ function renderList() {
   $('layerList').replaceChildren(...rows.map((layer) => layerRow(layer)));
   for (const layer of rows) drawThumb(layer);
   renderCrumbs();
+  three.renderSoon();
 }
 
 /** A group folded or unfolded in the list: kept with the board, not a step. */
@@ -2554,11 +2564,17 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (key === 'escape') {
-    if (document.querySelector('.menu-pop') || !$('colourPop').hidden) closePops();
-    else if (!split.cancel() && state.tool === 'object') choose(null);
+  if (key === '3') {
+    three.toggle();
     return;
   }
+  if (key === 'escape') {
+    if (document.querySelector('.menu-pop') || !$('colourPop').hidden) closePops();
+    else if (!split.cancel() && (three.on || state.tool === 'object')) choose(null);
+    return;
+  }
+  // In 3D the letters fly (D622).
+  if (three.on) return;
   if (key === ' ') {
     spaceHeld = true;
     stage.style.cursor = 'grab';
@@ -2590,7 +2606,10 @@ function setTab(name) {
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('active', p.dataset.pane === name);
   saved.set('tab', name);
 }
-for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => setTab(t.dataset.tab));
+for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => {
+  if (t.dataset.tab === 'three' && !three.on) three.open();
+  else setTab(t.dataset.tab);
+});
 $('sideToggle').addEventListener('click', () => {
   $('app').classList.toggle('side-hidden');
   setTimeout(applyView, 0);
@@ -2598,7 +2617,7 @@ $('sideToggle').addEventListener('click', () => {
 // On a phone the side is a drawer over the board: ✕, or a touch on the board, folds it away.
 const phone = window.matchMedia('(max-width: 760px)');
 $('sideClose').addEventListener('click', () => $('app').classList.add('side-hidden'));
-stage.addEventListener('pointerdown', () => { if (phone.matches) $('app').classList.add('side-hidden'); }, { capture: true });
+stage.addEventListener('pointerdown', () => { if (phone.matches && !three.on) $('app').classList.add('side-hidden'); }, { capture: true });
 
 $('addLayer').addEventListener('click', addPaintLayer);
 $('addGroup').addEventListener('click', groupChosen);
@@ -2616,6 +2635,8 @@ $('pictureInput').addEventListener('change', async () => {
   $('pictureInput').value = '';
   if (file) await placePicture(file);
 });
+$('viewFlat').addEventListener('click', () => three.close());
+$('viewThree').addEventListener('click', () => three.open());
 $('exportBoard').addEventListener('click', exportBoard);
 $('exportSvg').addEventListener('click', () => exportSvg());
 $('zoomIn').addEventListener('click', () => zoomBy(1.25));
@@ -3263,12 +3284,15 @@ function trayMenu(p, anchor) {
 const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
 const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
 
+const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList });
+
 /* ---------- start ---------- */
 
 async function start() {
   // A phone opens with the side folded away: the board keeps the screen (D439).
   if (phone.matches) $('app').classList.add('side-hidden');
-  setTab(saved.get('tab', 'layering'));
+  const tab = saved.get('tab', 'layering');
+  setTab(tab === 'three' ? 'layering' : tab);
   setColour(state.colour, { remember: false });
   setTool('brush');
   try {

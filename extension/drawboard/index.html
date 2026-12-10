@@ -42,6 +42,7 @@
           </select>
           <button type="button" id="boardApply" class="small" disabled>Apply</button>
           <span class="topbar-gap"></span>
+          <span class="seg" id="viewSeg"><button type="button" id="viewFlat" class="on" title="The drawing board (3)">Flat</button><button type="button" id="viewThree" title="The same layers in 3D (3)">3D</button></span>
           <button type="button" id="zoomOut" class="small" title="Zoom out" aria-label="Zoom out">−</button>
           <button type="button" id="zoomFit" class="small" title="Fit to screen">Fit</button>
           <button type="button" id="zoomOne" class="small" title="100%">100%</button>
@@ -66,6 +67,7 @@
           <div class="edge edge-b" id="edgeB" title="Drag to make the board taller"></div>
           <div class="edge edge-rb" id="edgeRB" title="Drag to make the board larger"></div>
           <nav class="crumbs" id="crumbs" aria-label="Where the chosen layer is" hidden></nav>
+          <div class="solid stage-bar" id="solid" hidden></div>
           <div class="jobs stage-bar" id="jobs"></div>
           <div class="stage-note" id="stageNote" hidden></div>
         </div>
@@ -78,6 +80,7 @@
           <button type="button" class="tab" data-tab="generator" role="tab">Generator</button>
           <button type="button" class="tab" data-tab="tray" role="tab">Tray</button>
           <button type="button" class="tab" data-tab="layering" role="tab">Layering</button>
+          <button type="button" class="tab" data-tab="three" role="tab">3D</button>
           <button type="button" class="side-close" id="sideClose" title="Close" aria-label="Close">✕</button>
         </div>
         <section class="pane pane-chat" data-pane="conversation">
@@ -110,6 +113,7 @@
           <p class="note">Tick a layer to send it to the model. Drag ≡ to move it.</p>
           <ol class="layer-list" id="layerList"></ol>
         </section>
+        <section class="pane" data-pane="three" id="threePane"></section>
       </aside>
     </div>
 

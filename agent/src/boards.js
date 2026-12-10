@@ -9,6 +9,7 @@ import { downloadPart, placeDownload } from './downloads.js';
 import { isSessionId } from './sessions/store.js';
 import { MAPS } from './chat/board-maps.js';
 import { childrenOf, inOrder, isGroup, placed, withInside, wrongWith } from '../../extension/drawboard/tree.js';
+import { cleanScene } from '../../extension/drawboard/scene.js';
 
 /**
  * Drawboards (D440): one board a conversation, under
@@ -145,7 +146,7 @@ function cleanLayer(layer) {
   if (layer.parent != null && layer.kind !== 'mask' && layer.kind !== 'placement') out.parent = checkLayerId(layer.parent);
   if (layer.kind === 'group' && layer.folded === true) out.folded = true;
   // Where it stands in 3D, when it was moved nearer or farther.
-  if (Number.isFinite(layer.distance)) out.distance = layer.distance;
+  if (layer.distance > 0) out.distance = Math.min(1000, Math.max(0.01, finite(layer.distance, 1)));
   if (layer.kind === 'shape') out.shape = cleanShape(layer.shape);
   if (layer.kind === 'vector') out.svg = text(layer.svg, VECTOR_MAX);
   // An object cut out of a picture: which, and where in it, so it finds its part of the picture's maps.
@@ -209,6 +210,8 @@ export function cleanBoard(board) {
     // Never reused (D439): at least one past every id the board holds.
     nextId: Math.max(highest + 1, Math.round(finite(board.nextId, 1))),
     levels: Math.min(LEVELS_MAX, Math.max(1, Math.round(finite(board.levels, LEVELS)))),
+    // How it stands in 3D (D622), once it has been looked at there.
+    ...(board.scene && typeof board.scene === 'object' ? { scene: cleanScene(board.scene) } : {}),
     layers,
     sections: uniqueIds((Array.isArray(board.sections) ? board.sections : []).slice(0, SECTIONS_MAX).map(cleanSection)),
     // The model's actions the page has applied (D441), so a save never undoes one it has not seen.

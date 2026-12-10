@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 4 of nine done**, 2026-12-11. Step 5 is next.
+Status: **steps 1 to 5 of nine done**, 2026-12-11. Step 6 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -323,8 +323,8 @@ so five maps are five requests.
   mesh for each cut-out object and one for the Background behind.
 - The depth's range is fitted to the normals; the normals give the light.
 - **Objects must meet the ground.** The test's depth had the ground near the
-  camera too close: a pot 1.7 m away stood on ground 0.3 m away. Settled in
-  step 5; the Background's depth had it nearer right (0.8 m).
+  camera too close: a pot 1.7 m away stood on ground 0.3 m away. Put right in
+  [step 5](#step-5-3d-maps-view-geometry).
 - **Detail:** High is 720 points across, as in the video (about 290,000
   points); Medium 480; Low 320. It covers the whole board, so several
   pictures share it.
@@ -383,7 +383,7 @@ One commit each, with tests and docs.
 | 2 | Agent: maps, splits, SVG | **done** |
 | 3 | Flat: groups and SVG | **done** |
 | 4 | Layering: nested, Levels, Split | **done** |
-| 5 | 3D: maps, view, geometry | a picture and its maps dropped in turn, and every switch does its job |
+| 5 | 3D: maps, view, geometry | **done** |
 | 6 | 3D: light, moving | lamps, sun and objects move; what is set is there after a reload |
 | 7 | The two joined | a layer moved in one moves in the other; Keep as layers comes back nested, and out as SVG |
 | 8 | Samples, generator, Make SVG, Edit this layer only | each works on the board |
@@ -490,6 +490,26 @@ The prompts that worked, for step 2:
   its 3D shape can be read from that picture's maps.
 - Tried on the test's street and bicycle, with a stand-in for Google: no new
   requests were paid for.
+
+### Step 5: 3D: maps, view, geometry
+
+- **From the front, 3D is Flat.** A board point is a ray from the camera, and
+  depth is only how far along it: so a picture's shape is right, or wrong,
+  without anything moving on the board.
+- **The code:** `scene.js` (what is kept, where things stand) and `depth.js`
+  (shapes from maps) are numbers in and out, with tests; `view3d.js` draws, and
+  loads Three.js; `three-d.js` is the tab and puts them together.
+- **Objects on the ground:** the normals say how a floor lies, and are trusted
+  over the depth where it is drawn nearest. Then each object is moved to the
+  depth of the floor under its foot; what stands on another goes with it.
+- **An object's edge** takes the depth of its inside, so what is behind it does
+  not stretch its outline.
+- **Where depth jumps** (Edge cut), the surface is laid on the farther side:
+  from the front there is no gap, and turned, the nearer thing is free of it.
+- **Depth range 1 : 2.5** is what it is when there are no normals to fit to;
+  on the street it fits to about 1 : 9.
+- **Time:** about 1 second to make the street's shape at High, 0.3 at Low, on
+  the user's PC.
 
 ## Open
 
