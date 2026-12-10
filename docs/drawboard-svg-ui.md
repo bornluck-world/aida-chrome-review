@@ -305,7 +305,7 @@ Five parts, each folds. All are kept with the board but Samples.
 └────────────────────────────────────────────────┘
 ```
 
-Six new scenes of our own; the names are to be settled when they are made.
+Six scenes of our own.
 
 **Maps** – of the chosen picture.
 

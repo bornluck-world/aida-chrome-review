@@ -58,7 +58,6 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
-- **easy** · The 3D tab's other five samples, made with Nano Banana 3 for about $1.45: say go, and which scenes — D622
 - **easy** · Try D622 on the iPad and the Samsung tablet: moving a group by finger, an imported SVG, and 3D (turning, a lamp's handles, how fast) — D622
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 

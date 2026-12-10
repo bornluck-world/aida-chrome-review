@@ -23,8 +23,7 @@ groups, 3 levels by default, changeable, in from an SVG and out as one; and the 
 in 3D, with every feature of the user's Map→3D video. Nano Banana 3 draws a
 picture's maps (depth, normals, segments, background, background depth),
 which cut its objects out and give them shape and light. All nine steps are
-done, but for five of the six samples, which cost about $1.45 and wait on the
-user's OK: the test on the user's Google key; the agent's side (maps, splits
+done, and the six samples made: the test on the user's Google key; the agent's side (maps, splits
 and SVGs, as jobs); groups and SVG on the board; splitting a picture
 into layers; the board in 3D, with lamps, and objects moved
 by their handles, kept in Flat as layers or one picture; samples, Make SVG, SVGs from a

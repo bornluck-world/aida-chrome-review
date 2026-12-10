@@ -2433,7 +2433,7 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   Flat. The bar above the canvas has its **Distance**, and **Back to its
   place**. Flat shows no light until **Keep as layers** (a nested group of
   pictures) or **Keep as a picture**; what it was made from is hidden.
-  **Samples** in the 3D tab adds a street with its maps ready.
+  **Samples** in the 3D tab has six scenes with their maps ready.
 - **With Nano Banana 3** ([D622](SUMMARIZE.md#d622)), from a layer's ⋯ menu:
   **Make maps**, **Make SVG** (it comes back as a group of layers) and **Edit
   this layer only**. Each says about what it costs before it is asked for. A

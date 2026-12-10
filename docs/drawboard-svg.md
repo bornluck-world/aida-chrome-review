@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **all nine steps done**, 2026-12-11, but for five of the six samples.
+Status: **all nine steps done**, 2026-12-11.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -176,7 +176,7 @@ until it is pressed; 3D opens without them otherwise.
 
 | In the video | On the drawboard |
 |---|---|
-| **Samples:** six ready scenes | six of our own, made with Nano Banana 3; tapping one adds it to the board as a picture with its maps. The street made in the test is the first; the other five about $1.45, asked first |
+| **Samples:** six ready scenes | six of our own, made with Nano Banana 3; tapping one adds it to the board as a picture with its maps. The street made in the test is the first; the other five cost $1.52 |
 | **Drop a picture and its maps anywhere,** sorted automatically | the same, on the canvas or the tab. One sorted wrong is dragged to the right slot |
 | **Six map slots,** drop or click, ✕ to clear | the same, for the chosen picture; and **Make what is missing,** which Map→3D does not show |
 | **Colour, Depth, Normals, Segments** | the same |
@@ -386,7 +386,7 @@ One commit each, with tests and docs.
 | 5 | 3D: maps, view, geometry | **done** |
 | 6 | 3D: light, moving | **done** |
 | 7 | The two joined | **done** |
-| 8 | Samples, generator, Make SVG, Edit this layer only | **done**, with one sample of six |
+| 8 | Samples, generator, Make SVG, Edit this layer only | **done** |
 | 9 | Chat tools | **done** |
 
 ### Step 1: the test
@@ -545,9 +545,11 @@ The prompts that worked, for step 2:
 
 ### Step 8: samples, generator, Make SVG, Edit this layer only
 
-- **The Street sample** is the test's picture and its maps, as WebP: 0.9 MB in
+- **The samples:** Street (the test's picture), Library, Greenhouse, Spaceship,
+  Market and Workshop, each with its maps, as WebP: 4.3 MB in
   `extension/drawboard/samples/`. One more is a folder there and a line in
-  `samples.js`. The other five are asked about first: about $1.45.
+  `samples.js`. The last five cost $1.52. Their segments maps are tidied:
+  only the named objects are left.
 - **Output** is a generator's parameter like its others, so the chat's model
   can set it too. An SVG comes with one picture, so several are several
   requests. A mask is shown to it as a guide picture; nothing is pasted back.
@@ -583,5 +585,4 @@ The prompts that worked, for step 2:
 
 ## Open
 
-- **The samples' scenes:** the test's street, and five to settle when made.
 - **iPad and Samsung:** tried by the user after steps 3 and 6.

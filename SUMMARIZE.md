@@ -32836,7 +32836,7 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   hidden. Not turned or lit, it is the original to the pixel.
 - **Step 8** (2026-12-11): Make SVG and Edit this layer only on a layer's ⋯
   menu; a generator's Output, Picture or SVG, on Nano Banana 3; a Street
-  sample with its maps in the 3D tab. Five more samples wait on the user's OK.
+  sample with its maps in the 3D tab.
 - **Step 9, the chat** (2026-12-11): `board_read`, `board_layer` and
   `board_add` know groups, maps and shapes; new `board_split` and
   `board_maps` (`chat/board-make.js`) spend money without asking each time,
@@ -32845,3 +32845,8 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   `waiting`). `board_layer` now leaves out a field meant for another kind of
   layer, since some models send every field, and `board_export` takes an
   empty layer as the whole board.
+- **Five more samples** (2026-12-11, the user's OK, $1.52): Library,
+  Greenhouse, Spaceship, Market and Workshop, made in a conversation the user
+  keeps, "Drawboard 3D samples (D622)". They showed a fault: what is behind an
+  object, worked out from round it, could come out nearer than the object,
+  so the floor covered its feet. It is now never nearer than the object.
