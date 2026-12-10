@@ -1131,6 +1131,14 @@
           <span>Let the model manage agents
             <span class="models-caption">— when you ask, it may create a new conversation as an agent, or attach one you name, switch an agent to another conversation or model, or take one off this tab. It never renames or deletes a conversation</span></span>
         </label>
+        <!-- A change on a row waits here until Apply (D625), as Overview's held ticks do. -->
+        <div class="agents-apply" role="group" aria-label="Changes to the agents">
+          <span class="agents-apply-text" id="agentApplyText" role="status"></span>
+          <button type="button" class="icon-button" id="agentDiscard" disabled
+            title="Drop the changes not applied; with none, cancel what is held, as Overview's Discard does">Discard</button>
+          <button type="button" class="icon-button" id="agentApply" disabled
+            title="Put the changes into effect on the next message. While a cache run is going, the system prompt and tools are composed again and the cache is written fresh once">Apply</button>
+        </div>
         <div class="section-list" id="agentList"></div>
         <!-- The other way round: conversations that have this one in their Agents tab. -->
         <div class="agents-parents">

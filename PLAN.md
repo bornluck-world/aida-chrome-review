@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The Agents tab: Apply and Discard — D625, 2026-12-11
+
+[D625](SUMMARIZE.md#d625): a change on a row is drawn at once and saved only
+by Apply.
+
 ### Chat List: a yellow dot for a queue — D624, 2026-12-11
 
 [D624](SUMMARIZE.md#d624): yellow while anything waits in that

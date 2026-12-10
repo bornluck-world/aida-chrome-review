@@ -619,6 +619,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D622](#d622) | Drawboard on nested layers, SVG and 3D: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
 | [D623](#d623) | A turn ending puts the caret back in the message box in the extension only: on the web panel it brought a tablet's keyboard up over the reply | 2026-12-11 |
 | [D624](#d624) | Chat List's dot is yellow while anything waits in that conversation's queue: messages, scheduled fires, agents' answers and notes, and tasks handed to it; over green and blue, under amber (compacting); its hover says how many | 2026-12-11 |
+| [D625](#d625) | The Agents tab has Apply and Discard: a change on a row is drawn at once and saved only by Apply, in one go; while a cache run holds changes, the two act as Overview's | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32881,3 +32882,25 @@ yellow".
   still says "running now". Compacting keeps its amber.
 - **A true yellow** (`--queued`), since `--warn` is brown in the light theme.
   The hover says what it is doing and how many wait.
+
+## D625
+
+**The Agents tab's changes wait for Apply.** 2026-12-11.
+
+Asked: "agent tab with changing dropdown is delay, create an apply and
+discard button, if apply button clicked, then only the status will change
+(same function in overview apply and discard)".
+
+- **The delay** was a save for every choice: the tab was drawn again only once
+  the agent had answered. A change is now drawn at once, with nothing sent.
+- **Every change on a row waits:** conversation, model, effort, cache, on or
+  off, order, Add and ×. **Let the model manage agents** is drawn at once
+  already, and is saved as it was.
+- **Apply saves them in one go.** While a cache run would hold them
+  ([D471](#d471)), it then does what Overview's Apply does, and the button
+  says "resets the cache"; one press is enough.
+- **Discard drops them.** With none, what is held is cancelled, as Overview's
+  Discard does.
+- **Kept by conversation**, until Apply, Discard or the panel is closed: a
+  turn sent meanwhile uses the agents as applied. An agent the model attaches
+  or takes off meanwhile is not undone by Apply.

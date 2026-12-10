@@ -4290,6 +4290,22 @@ html[data-web] header.bar { position: relative; }
 .agents-head .icon-button { flex: none; white-space: nowrap; }
 /* Add is disabled at eight agents, or with nothing left to add; say so. */
 .agents-head .icon-button:disabled { opacity: 0.4; cursor: default; border-color: transparent; color: var(--muted); }
+/* Apply and Discard (D625), over the rows and kept in sight as they scroll. */
+.agents-apply {
+  position: sticky;
+  top: -10px; /* the section's own padding */
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 4px 0;
+  background: var(--bg);
+}
+.agents-apply-text { margin-right: auto; color: var(--warn); font-size: 11px; }
+.agents-apply .icon-button { border-color: var(--line); color: var(--fg); white-space: nowrap; }
+#agentApply:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.agents-apply .icon-button:disabled { opacity: 0.4; cursor: default; color: var(--muted); }
 @media (max-width: 420px) {
   .agent-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .agent-row .agent-model-pick { grid-column: 2; grid-row: 2; }

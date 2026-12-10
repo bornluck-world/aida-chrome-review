@@ -100,7 +100,7 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     refreshSentBody: () => {},
     steps,
   };
-  const renderAgents = new Function('document', 'Option', 'el', 'saveAgents', 'scope', `
+  const renderAgents = new Function('document', 'Option', 'el', 'editAgents', 'scope', `
     let { session, sessionList, providerCache, chatChoices, unofferedNote, MSG, send, notice, explainReply, overviewOpen, refreshSentBody } = scope;
     // The preview asked again after a tick (D469).
     const afterTick = () => {};
@@ -135,6 +135,11 @@ function liftAgents({ agents, list, choices = [], send = async () => ({ ok: true
     ${source('renderAutoTicks')}
     // Held ticks laid over the applied ones (D471).
     ${source('ticked')}
+    // None unapplied (D625), and its buttons: their own cases below.
+    const agentDrafts = new Map();
+    ${source('savedAgents')}
+    ${source('agentRows')}
+    const renderAgentApply = () => {};
     ${source('renderHeldNotes')}
     ${source('withoutHeld')}
     // The count line and its countdown (D458), on a clock the test holds.
@@ -317,7 +322,9 @@ test('saveAgents sends a rung and a five-minute cache only with a model the row 
     let sessionList = [];
     const { send, notice, explainReply, renderAgents, overviewOpen, refreshSentBody, MSG } = scope;
     const afterTick = () => {};
+    const agentDrafts = new Map();
     ${source('withoutHeld')}
+    ${source('agentShape')}
     ${source('saveAgents')}
     return saveAgents;
   `)({
@@ -351,45 +358,131 @@ test('Add is off at eight, and when no conversation is left to add', () => {
   assert.equal(some.ids.agentCount.textContent, 'None yet');
 });
 
+/**
+ * The tab's changes and its Apply and Discard (D625), over a stand-in agent.
+ * `hold` is a cache run under way: a save is held until Overview's Apply (D471).
+ */
+function liftApply({ agents = null, hold = false, reply = null } = {}) {
+  const ids = { agentApply: node('button'), agentDiscard: node('button'), agentApplyText: node('span') };
+  const scope = { session: { id: 'c-a', agents }, sessionList: list, sent: [], steps: [], notices: [], drawn: 0, hold, reply };
+  const api = new Function('scope', 'el', `
+    let session = scope.session;
+    let sessionList = scope.sessionList;
+    const MSG = { SESSION_PATCH: 'patch' };
+    const notice = (t) => scope.notices.push(t);
+    const explainReply = (res) => res.detail ?? res.error;
+    const heldRun = () => (scope.hold ? { key: 'k' } : null);
+    const send = async (type, body) => {
+      scope.sent.push(body.agents);
+      scope.during?.(api);
+      if (scope.reply) return scope.reply;
+      return { ok: true, data: scope.hold ? { agents: session.agents ?? null, pending: { agents: body.agents } } : { agents: body.agents } };
+    };
+    const renderAgents = () => { scope.drawn += 1; renderAgentApply(); };
+    const afterTick = () => {};
+    const applyWaiting = async () => { scope.steps.push('apply'); const { pending, ...rest } = session; session = { ...rest, ...pending }; };
+    const discardWaiting = async () => { scope.steps.push('discard'); const { pending, ...rest } = session; session = rest; };
+    const agentDrafts = new Map();
+    let applyingAgents = false;
+    ${['ticked', 'withoutHeld', 'agentChoices', 'savedAgents', 'agentRows', 'editAgents', 'renderAgentApply', 'applyAgents', 'discardAgents', 'agentShape', 'saveAgents', 'addAgentRow'].map(source).join('\n')}
+    const api = { editAgents, agentRows, applyAgents, discardAgents, addAgentRow, get session() { return session; }, set session(v) { session = v; } };
+    return api;
+  `)(scope, (id) => ids[id] ?? null);
+  return { api, ids, scope, rows: () => api.agentRows().map((r) => r.id) };
+}
+
+test('a change on the Agents tab shows at once and is saved only by Apply; Discard drops it (D625)', async () => {
+  const t = liftApply({ agents: [{ id: 'c-b', provider: null, model: null }] });
+  t.api.editAgents([{ id: 'c-b', provider: 'codex', model: 'gpt-x', effort: 'low' }]);
+  t.api.addAgentRow();
+  assert.deepEqual(t.rows(), ['c-b', 'c-c'], 'the tab has it');
+  assert.equal(t.scope.drawn, 2, 'drawn with no answer waited for');
+  assert.deepEqual(t.scope.sent, [], 'nothing saved');
+  assert.equal(t.api.session.agents.length, 1, 'what a turn is sent with is unchanged');
+  assert.deepEqual([t.ids.agentApply.disabled, t.ids.agentDiscard.disabled, t.ids.agentApply.textContent, t.ids.agentApplyText.textContent],
+    [false, false, 'Apply', 'Not applied yet']);
+
+  await t.api.discardAgents();
+  assert.deepEqual([t.rows(), t.scope.sent, t.scope.steps], [['c-b'], [], []]);
+  assert.deepEqual([t.ids.agentApply.disabled, t.ids.agentDiscard.disabled, t.ids.agentApplyText.textContent], [true, true, '']);
+
+  t.api.editAgents([{ id: 'c-b', provider: 'codex', model: 'gpt-x' }]);
+  t.api.addAgentRow();
+  await t.api.applyAgents();
+  assert.deepEqual(t.scope.sent, [[{ id: 'c-b', provider: 'codex', model: 'gpt-x' }, { id: 'c-c', provider: null, model: null }]], 'in one save');
+  assert.deepEqual(t.scope.steps, [], 'no cache run: nothing more to put into effect');
+  assert.deepEqual([t.rows(), t.ids.agentApply.disabled, t.ids.agentApply.textContent], [['c-b', 'c-c'], true, 'Apply']);
+
+  // Changed back by hand: nothing to apply.
+  t.api.editAgents([{ id: 'c-c' }]);
+  t.api.editAgents(t.api.session.agents);
+  assert.equal(t.ids.agentApply.disabled, true);
+});
+
+test('while a cache run holds changes, Apply puts them into effect as Overview\'s does, and Discard cancels what is held (D625)', async () => {
+  const t = liftApply({ hold: true });
+  t.api.addAgentRow();
+  assert.equal(t.ids.agentApply.textContent, 'Apply · resets the cache');
+  await t.api.applyAgents();
+  assert.deepEqual(t.scope.steps, ['apply']);
+  assert.deepEqual([t.api.session.agents.map((a) => a.id), t.api.session.pending], [['c-b'], undefined]);
+
+  // Held by a tick or the model, with nothing changed here.
+  t.api.session = { ...t.api.session, pending: { agents: [{ id: 'c-d' }] } };
+  t.api.editAgents(t.api.agentRows());
+  assert.deepEqual([t.ids.agentApply.disabled, t.ids.agentApplyText.textContent], [false, 'Held until Apply']);
+  await t.api.discardAgents();
+  assert.deepEqual([t.scope.steps, t.rows()], [['apply', 'discard'], ['c-b']]);
+});
+
+test('a refused Apply keeps the changes; one made while it saves is kept too; an agent the model adds or takes off meanwhile is not undone (D625)', async () => {
+  const refused = liftApply({ reply: { ok: false, error: 'x', detail: 'no' } });
+  refused.api.addAgentRow();
+  await refused.api.applyAgents();
+  assert.deepEqual([refused.rows(), refused.scope.notices, refused.ids.agentApply.disabled], [['c-b'], ['Could not save the agents: no'], false]);
+
+  const during = liftApply({});
+  during.api.addAgentRow();
+  during.scope.during = (api) => { during.scope.during = null; api.addAgentRow(); };
+  await during.api.applyAgents();
+  assert.deepEqual([during.scope.sent[0].map((a) => a.id), during.rows(), during.ids.agentApply.disabled], [['c-b'], ['c-b', 'c-c'], false]);
+
+  const other = liftApply({ agents: [{ id: 'c-b' }, { id: 'c-c' }] });
+  other.api.editAgents([{ id: 'c-b', off: true }, { id: 'c-c' }]);
+  other.api.session = { ...other.api.session, agents: [{ id: 'c-b' }, { id: 'c-d' }] };
+  assert.deepEqual(other.api.agentRows(), [{ id: 'c-b', off: true }, { id: 'c-d' }]);
+  await other.api.applyAgents();
+  assert.deepEqual([other.scope.sent[0].map((a) => a.id), other.ids.agentApply.disabled], [['c-b', 'c-d'], true]);
+
+  // Each conversation's changes are its own.
+  const two = liftApply({});
+  two.api.addAgentRow();
+  two.api.session = { id: 'c-b', agents: null };
+  assert.deepEqual(two.rows(), []);
+  two.api.session = { id: 'c-a', agents: null };
+  assert.deepEqual(two.rows(), ['c-b']);
+});
+
 test('Add adds a new conversation each press while the changes are held until Apply (D548)', async () => {
   // A cache run holds the tab's changes (D471): the applied rows stay empty
   // and the agent answers with them under `pending`. Add read the applied
   // rows, so each press added the first conversation again.
-  const sent = [];
-  const fn = new Function('scope', `
-    let session = scope.session;
-    let sessionList = scope.sessionList;
-    const { notice, explainReply, overviewOpen, refreshSentBody, MSG } = scope;
-    const send = async (type, body) => {
-      scope.sent.push(body);
-      return { ok: true, data: { agents: session.agents ?? null, pending: { agents: body.agents } } };
-    };
-    const renderAgents = () => {};
-    const afterTick = () => {};
-    ${source('ticked')}
-    ${source('withoutHeld')}
-    ${source('agentChoices')}
-    ${source('saveAgents')}
-    ${source('addAgentRow')}
-    return { add: async () => { addAgentRow(); await new Promise((r) => setTimeout(r, 0)); }, now: () => session };
-  `)({
-    session: { id: 'c-a', agents: null }, sessionList: list, sent,
-    notice() {}, explainReply() {}, overviewOpen: () => false, refreshSentBody() {},
-    MSG: { SESSION_PATCH: 'patch' },
-  });
-  await fn.add();
-  await fn.add();
-  await fn.add();
-  assert.deepEqual(sent.map((b) => b.agents.map((a) => a.id)), [['c-b'], ['c-b', 'c-c'], ['c-b', 'c-c', 'c-d']]);
-  assert.equal(fn.now().agents, null, 'still not applied: held until Apply');
-  assert.deepEqual(fn.now().pending.agents.map((a) => a.id), ['c-b', 'c-c', 'c-d']);
+  const t = liftApply({ hold: true });
+  t.api.session = { ...t.api.session, pending: { agents: [{ id: 'c-b' }] } };
+  t.api.addAgentRow();
+  t.api.addAgentRow();
+  assert.deepEqual(t.rows(), ['c-b', 'c-c', 'c-d']);
+  assert.equal(t.api.session.agents, null, 'still not applied: held until Apply');
   assert.match(panelJs, /el\('agentAdd'\)\?\.addEventListener\('click', \(\) => addAgentRow\(\)\);/);
+  // Apply and Discard sit over the list.
+  assert.match(panelHtml, /id="agentDiscard" disabled[\s\S]{0,200}>Discard<\/button>\s*<button[^>]*id="agentApply" disabled[\s\S]{0,300}>Apply<\/button>\s*<\/div>\s*<div class="section-list" id="agentList">/);
 });
 
 test('the count line\'s clock counts the rows the tab shows, held ones included (D548)', () => {
   const body = source('tickAgentCount');
   assert.doesNotMatch(body, /session\?\.agents/);
-  assert.match(body, /ticked\(\)/);
+  assert.match(body, /agentRows\(\)/);
+  assert.match(source('savedAgents'), /ticked\(\)/);
 });
 
 test('the ceiling is the agent\'s config.json, not a number in the panel', () => {
@@ -785,7 +878,9 @@ function liftSave({ list, own, reply = { ok: true, data: {} }, sessions = null }
     const afterTick = () => {};
     const renderAgents = () => { scope.drawn += 1; };
     const renderSessionPicker = () => { scope.picker += 1; };
+    const agentDrafts = new Map();
     ${source('withoutHeld')}
+    ${source('agentShape')}
     ${source('saveAgents')}
     ${source('refreshAgentLinks')}
     return { saveAgents, refreshAgentLinks, get list() { return sessionList; } };
@@ -887,7 +982,7 @@ test('each row has an on/off tick: unticked is saved as off, greyed, counted, an
 });
 
 test('saving the list keeps a row\'s off', () => {
-  assert.match(source('saveAgents'), /\.\.\.\(a\.off === true \? \{ off: true \} : \{\}\)/);
+  assert.match(source('agentShape'), /\.\.\.\(a\.off === true \? \{ off: true \} : \{\}\)/);
 });
 
 test('under each row, its conversation and model in words, before the flag', () => {

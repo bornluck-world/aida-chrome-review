@@ -1725,6 +1725,8 @@ Any conversation can be attached to another as a **subagent**. Open **Agents**
 (right of Conversation) in the conversation that will ask, press **Add agent**, and
 pick two things: which conversation, and which model it answers with here
 ("Its own model", or any the chat picker offers). That is all there is to set.
+Changes on the tab wait for **Apply**; **Discard** drops them. When applying
+resets the cache, the button says so ([D625](SUMMARIZE.md#d625)).
 
 The asking conversation's model is then offered one tool, `ask_agent`, and calls
 it on its own when a task fits. Each agent is named by its row — `#a1`,

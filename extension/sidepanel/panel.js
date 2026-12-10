@@ -3081,6 +3081,16 @@ let turnInFlight = false;
  */
 let previewRun = { id: null, run: null };
 /**
+ * The Agents tab's changes not applied yet (D625), by conversation: `rows` as
+ * the tab shows them, and `base`, the ids saved when they were last changed.
+ * Each dropdown used to be saved as it was chosen, and the tab drawn again
+ * only once the agent had answered.
+ * Declared here for a render during start-up.
+ */
+const agentDrafts = new Map();
+/** The Agents tab's Apply is saving (D625). */
+let applyingAgents = false;
+/**
  * Conversations with a turn still running, by session id → turn id.
  *
  * The panel can only draw one at a time, but the agent can run several — so
@@ -14589,7 +14599,7 @@ function moveButton(rows, index, step) {
     if (to < 0 || to >= rows.length) return;
     const next = [...rows];
     [next[index], next[to]] = [next[to], next[index]];
-    saveAgents(next);
+    editAgents(next);
   });
   return button;
 }
@@ -14793,12 +14803,9 @@ function agentCountText(rows, list = [], now = Date.now()) {
  */
 let agentCountTimer = null;
 function tickAgentCount() {
-  // The rows as the tab draws them, held ones included (D471, D548), so the
-  // count line does not swap between the two lists each second.
-  const shownRows = () => {
-    const shown = ticked();
-    return Array.isArray(shown?.agents) ? shown.agents : [];
-  };
+  // The rows as the tab draws them, held and unapplied ones included (D471,
+  // D548, D625), so the count line does not swap between lists each second.
+  const shownRows = () => agentRows();
   const showing = () => activeView === 'chat' && chatSection === 'agents'
     && shownRows()
       .some((row) => Number.isFinite((sessionList ?? []).find((s) => s.id === row.id)?.compactInMs));
@@ -14824,9 +14831,9 @@ function renderAgents() {
   const host = el('agentList');
   if (!host) return;
   host.replaceChildren();
-  // As they will be: a held change drawn, and saved on from there (D471).
-  const shown = ticked();
-  const rows = Array.isArray(shown?.agents) ? shown.agents : [];
+  // As they will be: a held or unapplied change drawn, and edited on from there (D471, D625).
+  const rows = agentRows();
+  renderAgentApply();
   el('agentCount').textContent = agentCountText(rows, sessionList);
   tickAgentCount();
 
@@ -14849,7 +14856,7 @@ function renderAgents() {
       ? 'On: the model may ask this conversation. Untick to keep it here without offering it'
       : 'Off: kept here, and not offered to the model. Tick to offer it again';
     on.setAttribute('aria-label', `Let the model ask #a${index + 1}`);
-    on.addEventListener('change', () => saveAgents(rows.map((r, i) => {
+    on.addEventListener('change', () => editAgents(rows.map((r, i) => {
       if (i !== index) return r;
       const { off: _off, ...rest } = r;
       return on.checked ? rest : { ...rest, off: true };
@@ -14874,20 +14881,20 @@ function renderAgents() {
       return chosen ? (chosen.title || 'Untitled') : 'A conversation that is gone';
     });
     // Another conversation is another agent: its model choice starts over.
-    pick.addEventListener('change', () => saveAgents(rows.map((r, i) => (
+    pick.addEventListener('change', () => editAgents(rows.map((r, i) => (
       i === index ? keepOff({ id: pick.value, provider: null, model: null }) : r))));
 
     const model = agentModelSelect(row);
     model.addEventListener('change', () => {
       const [provider, chosen] = model.value ? model.value.split('::') : [null, null];
       // Another model is another decision: its rung and cache length start over.
-      saveAgents(rows.map((r, i) => (i === index ? keepOff({ id: r.id, provider, model: chosen || null }) : r)));
+      editAgents(rows.map((r, i) => (i === index ? keepOff({ id: r.id, provider, model: chosen || null }) : r)));
     });
     // The model with its rung and cache length beside it, in one cell, so the
     // grid keeps its four columns.
     const pickCell = document.createElement('span');
     pickCell.className = 'agent-model-pick';
-    pickCell.append(model, ...agentTuning(row, (change) => saveAgents(rows.map((r, i) => (i === index ? { ...r, ...change } : r)))));
+    pickCell.append(model, ...agentTuning(row, (change) => editAgents(rows.map((r, i) => (i === index ? { ...r, ...change } : r)))));
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -14895,7 +14902,7 @@ function renderAgents() {
     remove.textContent = '×';
     remove.title = 'Remove this agent';
     remove.setAttribute('aria-label', 'Remove this agent');
-    remove.addEventListener('click', () => saveAgents(rows.filter((_, i) => i !== index)));
+    remove.addEventListener('click', () => editAgents(rows.filter((_, i) => i !== index)));
 
     const actions = document.createElement('span');
     actions.className = 'agent-actions';
@@ -14933,12 +14940,86 @@ function renderAgents() {
   }
 }
 
-async function saveAgents(next) {
-  if (!session) return;
-  const id = session.id;
-  // The rung and cache length only with a model the row chose, and only when
-  // set — the shape the agent stores.
-  const agents = next.map((a) => ({
+/** The agents as the agent has them, held changes included (D471). */
+function savedAgents() {
+  const shown = ticked();
+  return Array.isArray(shown?.agents) ? shown.agents : [];
+}
+
+/**
+ * The rows the tab shows: those not applied yet, else the saved ones. An
+ * agent attached or taken off meanwhile — by the model, or another device —
+ * is added or gone here too, so Apply does not undo it.
+ */
+function agentRows() {
+  const saved = savedAgents();
+  const draft = agentDrafts.get(session?.id);
+  if (!draft) return saved;
+  const there = new Set(saved.map((r) => r.id));
+  const mine = draft.rows.filter((r) => there.has(r.id) || !draft.base.includes(r.id));
+  const known = new Set([...draft.base, ...mine.map((r) => r.id)]);
+  return [...mine, ...saved.filter((r) => !known.has(r.id))];
+}
+
+/** A change on the tab: drawn at once, and saved by Apply (D625). */
+function editAgents(next) {
+  if (!session?.id) return;
+  const saved = savedAgents();
+  if (JSON.stringify(agentShape(next)) === JSON.stringify(agentShape(saved))) agentDrafts.delete(session.id);
+  else agentDrafts.set(session.id, { base: saved.map((r) => r.id), rows: next });
+  renderAgents();
+}
+
+/**
+ * Apply and Discard over the list (D625). On while there is a change not
+ * applied, or ticks held as Overview holds them (D471).
+ */
+function renderAgentApply() {
+  const apply = el('agentApply');
+  const discard = el('agentDiscard');
+  if (!apply || !discard) return;
+  const draft = agentDrafts.has(session?.id);
+  const held = Boolean(session?.pending && Object.keys(session.pending).length);
+  apply.disabled = discard.disabled = applyingAgents || !(draft || held);
+  apply.textContent = applyingAgents ? 'Applying…' : (heldRun() && (draft || held) ? 'Apply · resets the cache' : 'Apply');
+  el('agentApplyText').textContent = draft ? 'Not applied yet' : (held ? 'Held until Apply' : '');
+}
+
+/**
+ * Apply (D625): the tab's changes saved in one go, then, while a cache run
+ * holds them, put into effect as Overview's Apply does (D471). A save refused
+ * keeps the changes on the tab.
+ */
+async function applyAgents() {
+  const id = session?.id;
+  if (!id || applyingAgents) return;
+  applyingAgents = true;
+  renderAgentApply();
+  try {
+    if (agentDrafts.has(id) && !(await saveAgents(agentRows()))) return;
+    if (session?.id === id && session.pending && Object.keys(session.pending).length) await applyWaiting();
+  } finally {
+    applyingAgents = false;
+    renderAgentApply();
+  }
+}
+
+/** Discard (D625): the tab's changes dropped; with none, what is held, as Overview's does. */
+async function discardAgents() {
+  if (!session?.id || applyingAgents) return;
+  if (agentDrafts.delete(session.id)) renderAgents();
+  else await discardWaiting();
+}
+
+el('agentApply')?.addEventListener('click', applyAgents);
+el('agentDiscard')?.addEventListener('click', discardAgents);
+
+/**
+ * The rows in the shape the agent stores: the rung and cache length only
+ * with a model the row chose, and only when set.
+ */
+function agentShape(rows) {
+  return rows.map((a) => ({
     id: a.id,
     provider: a.provider ?? null,
     model: a.model ?? null,
@@ -14946,21 +15027,32 @@ async function saveAgents(next) {
     ...(a.provider && a.cacheTtl === '5m' ? { cacheTtl: '5m' } : {}),
     ...(a.off === true ? { off: true } : {}),
   }));
+}
+
+/** Save the conversation's agents. Resolves true once the agent has them. */
+async function saveAgents(next) {
+  if (!session) return false;
+  const id = session.id;
+  const agents = agentShape(next);
+  const draft = agentDrafts.get(id);
   const res = await send(MSG.SESSION_PATCH, { id, agents: agents.length ? agents : null });
   if (!res.ok) {
     notice(`Could not save the agents: ${explainReply(res)}`);
     renderAgents();
-    return;
+    return false;
   }
+  // Applied (D625), unless changed again while it was being saved.
+  if (agentDrafts.get(id) === draft) agentDrafts.delete(id);
   // The list's copy too: another conversation's "Used as an agent by" is
   // drawn from it, and it is not read again until something says so.
   const listed = sessionList.find((s) => s.id === id);
   if (listed) listed.agents = agents.length ? agents : null;
-  if (session?.id !== id) return;
+  if (session?.id !== id) return true;
   // The agent's answer: applied, or held until Apply (D471).
   session = res.data && typeof res.data === 'object' ? { ...withoutHeld(session), ...res.data } : { ...session, agents: agents.length ? agents : null };
   renderAgents();
   afterTick();
+  return true;
 }
 
 /**
@@ -15017,7 +15109,7 @@ function renderHeldNotes() {
   for (const note of document.querySelectorAll('[data-held]')) {
     note.hidden = !held;
     note.textContent = held
-      ? 'Changes here are held until you press Apply in Overview, so the cache is kept. The model is told about them now.'
+      ? `Changes here are held until you press Apply${note.closest?.('#chatAgentsPanel') ? ' below or' : ''} in Overview, so the cache is kept. The model is told about them now.`
       : '';
   }
 }
@@ -15067,15 +15159,14 @@ async function refreshAgentLinks() {
 
 /**
  * Add one row, on the first conversation not yet taken. From the rows as the
- * tab shows them, held ones included (D471, D548): it read the applied rows,
- * so while a cache run held the first add, the next press added that same
- * conversation again and the tab never grew past one.
+ * tab shows them, held and unapplied ones included (D471, D548, D625): it
+ * read the applied rows, so while a cache run held the first add, the next
+ * press added that same conversation again and the tab never grew past one.
  */
 function addAgentRow() {
-  const shown = ticked();
-  const rows = Array.isArray(shown?.agents) ? shown.agents : [];
+  const rows = agentRows();
   const first = agentChoices(rows)[0];
-  if (first) saveAgents([...rows, { id: first.id, provider: null, model: null }]);
+  if (first) editAgents([...rows, { id: first.id, provider: null, model: null }]);
 }
 
 el('agentAdd')?.addEventListener('click', () => addAgentRow());
