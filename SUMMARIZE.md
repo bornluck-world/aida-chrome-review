@@ -618,6 +618,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D621](#d621) | Manage → Net Proxy and MCP laid out as Models: sub-tabs (Outgoing/Incoming; As MCP Server/As MCP Client, the last greyed, D614), every block a card that folds with its state in its header, folds and sub-tab kept in the browser, a header's On saved at once; changed from any signed-in panel, the web panel's too | 2026-12-10 |
 | [D622](#d622) | Drawboard on nested layers, SVG and 3D: Nano Banana 3 draws a picture's maps, which cut its objects out (3 levels deep by default, changeable), light it again and show it in 3D; it also makes SVGs (docs/drawboard-svg.md) | 2026-12-11 |
 | [D623](#d623) | A turn ending puts the caret back in the message box in the extension only: on the web panel it brought a tablet's keyboard up over the reply | 2026-12-11 |
+| [D624](#d624) | Chat List's dot is yellow while anything waits in that conversation's queue: messages, scheduled fires, agents' answers and notes, and tasks handed to it; over green and blue, under amber (compacting); its hover says how many | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32863,3 +32864,20 @@ maintain in extension)".
 keyboard over the reply just written. It now does so only where
 `__AIDA_WEB__` is not set. Pressing New, Branch or a refused Send still puts
 the caret there, on both.
+
+## D624
+
+**Chat List's dot is yellow while something waits in a queue.** 2026-12-11.
+
+Asked: "if any task holding pending queue, under chatlist dot mark change to
+yellow".
+
+- **What counts:** everything that waits for that conversation's next turn
+  (the person's messages, scheduled fires, its agents' answers and notes) and
+  the tasks queued to it as an agent. `GET /manage` sends the total as
+  `waiting`.
+- **Over green and blue, under amber.** A queue is mostly there while a turn
+  runs, so yellow under green would hardly ever show; the line beside it
+  still says "running now". Compacting keeps its amber.
+- **A true yellow** (`--queued`), since `--warn` is brown in the light theme.
+  The hover says what it is doing and how many wait.

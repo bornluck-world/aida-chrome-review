@@ -25,6 +25,8 @@
   --ok: #2f6b3f;
   --warn: #8a5a12;
   --bad: #8c3230;
+  /* Waiting in a queue (D624): a true yellow, apart from the amber of --warn. */
+  --queued: #f2c200;
   --field: #fff;
   /* A scheduled task that is on, or off: tinted rows, never dimmed text. */
   --task-on: #e4f3e7;
@@ -64,6 +66,7 @@
     --ok: #7fbf90;
     --warn: #d9a441;
     --bad: #e0776f;
+    --queued: #ffe14d;
     --field: #232120;
     --task-on: #1e3324;
     --task-off: #3b2329;

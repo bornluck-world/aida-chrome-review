@@ -20485,12 +20485,16 @@ function manageChatRow(item) {
   row.classList.toggle('is-running', item.running === true && !compacting);
   row.classList.toggle('is-compacting', compacting);
   row.classList.toggle('is-agent', Boolean(forWhom) && !compacting);
+  // Something waits in its queue (D624): yellow, over green and blue.
+  const waiting = item.waiting > 0 ? item.waiting : 0;
+  row.classList.toggle('is-queued', waiting > 0 && !compacting);
 
   const dot = document.createElement('span');
   dot.className = 'manage-dot';
-  dot.title = compacting
+  const doing = compacting
     ? `Compacting: a summary is being written${forWhom ? ` after its task for “${forWhom}”` : ''}`
     : (forWhom ? `Working as an agent for “${forWhom}”` : (item.running ? 'A turn is running' : 'Idle'));
+  dot.title = waiting ? `${doing} · ${waiting} waiting in its queue` : doing;
   dot.setAttribute('aria-label', dot.title);
 
   const title = document.createElement('button');

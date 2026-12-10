@@ -1325,6 +1325,36 @@ test('Chat List: a conversation working as an agent says for whom, and amber sti
   assert.ok(agentRule < css.indexOf('.manage-chat.is-compacting .manage-dot {'), 'and amber over it');
 });
 
+test('Chat List: something waiting in a queue turns the dot yellow, over green and blue, under amber (D624)', async () => {
+  const t = tab({
+    data: {
+      sessions: [
+        chat({ id: 'c-a', updatedAt: T0, waiting: 2 }),
+        chat({ id: 'c-b', updatedAt: T0 - 1, running: true, waiting: 1 }),
+        chat({ id: 'c-c', updatedAt: T0 - 2, workingFor: { id: 'c-p', title: 'Planning' }, waiting: 1 }),
+        chat({ id: 'c-d', updatedAt: T0 - 3, compacting: true, waiting: 1 }),
+        chat({ id: 'c-e', updatedAt: T0 - 4, running: true, waiting: 0 }),
+      ],
+      tasks: [],
+    },
+  });
+  await t.api.loadManage();
+  const row = (id) => t.chats().find((r) => r.dataset.session === id);
+  assert.deepEqual(['c-a', 'c-b', 'c-c', 'c-d', 'c-e'].map((id) => row(id).classList.contains('is-queued')), [true, true, true, false, false]);
+  assert.equal(row('c-a').querySelector('.manage-dot').title, 'Idle · 2 waiting in its queue');
+  assert.equal(row('c-b').querySelector('.manage-dot').title, 'A turn is running · 1 waiting in its queue');
+  assert.match(row('c-d').querySelector('.manage-dot').title, /^Compacting: .* · 1 waiting in its queue$/);
+  assert.equal(row('c-e').querySelector('.manage-dot').title, 'A turn is running');
+
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const at = css.indexOf('.manage-chat.is-queued .manage-dot {');
+  assert.match(css.slice(at, at + 90), /background: var\(--queued\);/);
+  assert.ok(at > css.indexOf('.manage-chat.is-agent .manage-dot {') && at > css.indexOf('.manage-chat.is-running .manage-dot {'));
+  assert.ok(at < css.indexOf('.manage-chat.is-compacting .manage-dot {'));
+  const ui = readFileSync(new URL('../../extension/ui.css', import.meta.url), 'utf8');
+  assert.equal(ui.match(/--queued: #/g).length, 2, 'light and dark');
+});
+
 test('a row says how many tokens the conversation has spent, with in and out on hover; nothing when none was counted (D460)', async () => {
   const t = tab({
     data: {

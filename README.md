@@ -2125,7 +2125,8 @@ everything. The views inside a tab (Uploads/Downloads, Long-term/Short-term,
 Queue/By chat) keep what is typed ([D412](SUMMARIZE.md#d412)).
 
 **Chat List's dot** says what each conversation is doing: grey idle, green
-running a turn, amber compacting, and blue while it works as an
+running a turn, amber compacting, yellow while something waits in its queue
+(hover says how many; [D624](SUMMARIZE.md#d624)), and blue while it works as an
 agent for another conversation, where the line under it reads "working for
 ‹that conversation›" while that task runs ([D445](SUMMARIZE.md#d445),
 [D458](SUMMARIZE.md#d458)).

@@ -58,6 +58,13 @@ test('every conversation with its model, counts and running state, and every tas
   kit.scheduler.tick();
   await kit.until(() => kit.ctx.turns.list().some((x) => x.sessionId === kit.sessionId && x.state === 'running'));
   assert.equal((await call('GET', '/manage')).body.sessions.find((s) => s.id === kit.sessionId).running, true);
+  // A message queued behind it is counted, for the list's yellow dot (D624).
+  const waiting = async () => (await call('GET', '/manage')).body.sessions.find((s) => s.id === kit.sessionId).waiting;
+  assert.equal(await waiting(), 0);
+  const queued = kit.ctx.agentQueue.queuePrompt(kit.sessionId, 'and then this');
+  assert.equal(await waiting(), 1);
+  kit.ctx.agentQueue.removeItem(kit.sessionId, queued.id);
+  assert.equal(await waiting(), 0);
   provider.release();
   await kit.drain();
   assert.equal((await call('GET', '/manage')).body.sessions.find((s) => s.id === kit.sessionId).running, false);

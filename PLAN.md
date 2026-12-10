@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Chat List: a yellow dot for a queue — D624, 2026-12-11
+
+[D624](SUMMARIZE.md#d624): yellow while anything waits in that
+conversation's queue.
+
 ### The web panel leaves the box alone after a turn — D623, 2026-12-11
 
 [D623](SUMMARIZE.md#d623): only the extension puts the caret back in the

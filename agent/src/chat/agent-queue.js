@@ -996,6 +996,7 @@ export function createAgentQueue(ctx, { runTurn, validate, compact = null, home 
       answersWaiting: items.filter((i) => i.kind === 'answer').length,
       promptsQueued: items.filter((i) => i.kind === 'prompt').length,
       scheduledQueued: items.filter((i) => i.kind === 'scheduled').length,
+      notesWaiting: items.filter((i) => i.kind === 'note').length,
     };
   }
 

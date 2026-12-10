@@ -4630,6 +4630,11 @@ html[data-web] header.bar { position: relative; }
   background: var(--ansi-blue);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ansi-blue) 25%, transparent);
 }
+/* Something waits in its queue (D624): yellow, whatever else it is doing but compacting. */
+.manage-chat.is-queued .manage-dot {
+  background: var(--queued);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--queued) 25%, transparent);
+}
 /* A summary being written for it (D352). */
 .manage-chat.is-compacting .manage-dot {
   background: var(--warn);

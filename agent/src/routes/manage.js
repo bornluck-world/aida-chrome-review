@@ -90,6 +90,9 @@ export function manageRoutes(ctx) {
         // and how long is left on the countdown before it (D476).
         idleCompacting: after?.summary === 'idle',
         ...(after?.compactAt ? { compactInMs: Math.max(0, after.compactAt - Date.now()) } : {}),
+        // What waits in its queue (D624): messages, scheduled fires and agents'
+        // answers for its next turn, and tasks handed to it as an agent.
+        waiting: Object.values(ctx.agentQueue?.counts?.(s.id) ?? {}).reduce((n, c) => n + c, 0),
         agents: Array.isArray(s.agents) ? s.agents.length : 0,
         tasks: own.length,
         tasksOn: own.filter((t) => t.enabled !== false).length,
