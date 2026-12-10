@@ -133,6 +133,18 @@ test('behind an object: its own depth, or a Background’s brought to the same s
   assert.equal(D.behindOf(front, region, null, w, h)[0], front[0]);
 });
 
+test('what is behind an object is never nearer than it, from the front', () => {
+  const [w, h] = [12, 12];
+  const region = Uint8Array.from({ length: 144 }, (_, i) => (i % w > 3 && i % w < 8 ? 1 : 0));
+  const front = Float32Array.from({ length: 144 }, (_, i) => (region[i] ? (i < 72 ? 0.5 : 1.4) : 1));
+  const behind = new Float32Array(144).fill(1);
+  const out = D.keptBehind(behind, front, region, w, h);
+  for (let i = 0; i < 144; i += 1) if (region[i]) assert.ok(out[i] >= front[i], `behind at ${i}`);
+  assert.equal(out[2 * w + 5], 1, 'left where it was, far enough');
+  near(out[10 * w + 5], 1.4, 1e-6, 'pushed back');
+  assert.equal(out[10 * w + 1], 1, 'nothing changed away from it');
+});
+
 test('an object keeps its own depth up to its edge', () => {
   const [w, h] = [20, 20];
   const inside = Uint8Array.from({ length: 400 }, (_, i) => (i % w > 4 && i % w < 15 ? 1 : 0));

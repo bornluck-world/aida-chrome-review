@@ -500,6 +500,28 @@ export function behindOf(field, region, behind, w, h) {
   return Float32Array.from(field, (v, i) => (known[i] ? v : a * behind[i] + b + rest[i]));
 }
 
+/**
+ * What is behind objects, never nearer than they are: `behind` pushed back
+ * where it would come out in front of `front`, over `region`. A floor
+ * worked out from round an object can come out over its feet.
+ */
+export function keptBehind(behind, front, region, w, h) {
+  const out = Float32Array.from(behind);
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const i = y * w + x;
+      if (!region[i]) continue;
+      // The farthest round it too: at an edge, the front is laid on its farther side.
+      for (let v = Math.max(0, y - 1); v <= Math.min(h - 1, y + 1); v += 1) {
+        for (let u = Math.max(0, x - 1); u <= Math.min(w - 1, x + 1); u += 1) {
+          if (front[v * w + u] > out[i]) out[i] = front[v * w + u];
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /** An object's own depth up to and over its edge, where what is behind it runs in: `inside` is a 1 where it is. */
 export function within(L, inside, w, h) {
   for (const r of [-2, -1, 0]) {

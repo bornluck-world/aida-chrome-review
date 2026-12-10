@@ -190,7 +190,7 @@ export function createThreeD(board) {
     }
     // A Background drawn again differs all over: nothing to go by.
     region = n > region.length * 0.7 ? new Uint8Array(region.length) : D.grown(region, f.w, f.h, 2);
-    const L = D.behindOf(f.bare, region, f.back, f.w, f.h);
+    const L = D.keptBehind(D.behindOf(f.bare, region, f.back, f.w, f.h), f.L, region, f.w, f.h);
     f.region = { key, region, L };
     return f.region;
   }
@@ -200,7 +200,7 @@ export function createThreeD(board) {
     if (!f.labels) return null;
     if (!f.all) {
       const region = D.grown(Uint8Array.from(f.labels, (n) => (n ? 1 : 0)), f.w, f.h, 2);
-      f.all = { region, L: D.behindOf(f.bare, region, f.back, f.w, f.h) };
+      f.all = { region, L: D.keptBehind(D.behindOf(f.bare, region, f.back, f.w, f.h), f.L, region, f.w, f.h) };
     }
     return f.all;
   }
