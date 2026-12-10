@@ -2,7 +2,9 @@ import { getStroke } from '../vendor/perfect-freehand.js';
 import { api } from './api.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
+import { createMaking } from './making.js';
 import * as P from './paint.js';
+import { createSplit } from './split.js';
 import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
 import * as T from './tree.js';
@@ -454,6 +456,16 @@ async function save() {
   return undefined;
 }
 
+/** Everything saved, now; thrown when it cannot be. */
+async function saveNow() {
+  for (let tries = 0; tries < 5; tries += 1) {
+    clearTimeout(saveTimer);
+    if (boardDirty || dirtyLayers.size || saving) await save();
+    if (!boardDirty && !dirtyLayers.size) return;
+  }
+  throw new Error($('saveStatus').textContent || 'The board is not saved.');
+}
+
 /* ---------- opening a board ---------- */
 
 async function loadSessions() {
@@ -524,6 +536,8 @@ async function openBoard(id) {
   window.history.replaceState(null, '', url);
   document.title = state.title ? `${state.title} · Drawboard` : 'AIDA Drawboard';
   state.loaded = true;
+  split.cancel();
+  $('levels').value = String(state.levels);
   syncLayers();
   showSize();
   fit();
@@ -538,6 +552,7 @@ async function openBoard(id) {
   postBoardInfo();
   // What the model did while the board was closed (D441).
   if ((data.ops ?? []).some((op) => op.n > state.opsSeen)) await applyOps(data.ops);
+  making.resume();
   // Every ticked layer's render, made fresh for this visit.
   for (const l of state.layers) markSend(l);
   for (const lid of filled) dirtyLayers.add(lid);
@@ -767,16 +782,23 @@ function targetLayer({ allow = paintable } = {}) {
   return layer;
 }
 
+/** A layer's pixels changed, or changed back (`by` -1): maps made of it are of another picture (D622). */
+function edited(layer, by) {
+  layer.edits = (layer.edits ?? 0) + by;
+}
+
 /** A pixel step: only the rectangle changed, before and after. */
 function pixelStep(layer, rect, before, label) {
   const ctx = layer.canvas.getContext('2d');
   const after = ctx.getImageData(rect.x, rect.y, rect.w, rect.h);
-  const put = (data) => {
+  const put = (data, by) => {
     if (!layerById(layer.id)) return;
     layer.canvas.getContext('2d').putImageData(data, rect.x, rect.y);
+    edited(layer, by);
     changed(layer);
   };
-  history.push({ label, undo: () => put(before), redo: () => put(after) });
+  history.push({ label, undo: () => put(before, -1), redo: () => put(after, 1) });
+  edited(layer, 1);
   if (!state.sized) state.sized = true;
   changed(layer);
 }
@@ -1578,6 +1600,7 @@ let penUpAt = 0;
 const PALM_MS = 600;
 
 function startOp(e) {
+  if (split.tap(boardPoint(e))) return null;
   const tool = state.tool;
   if (tool === 'zoom') {
     zoomBy(e.altKey ? 0.5 : 2, stagePoint(e));
@@ -1641,7 +1664,7 @@ function startGesture() {
 
 stage.addEventListener('pointerdown', (e) => {
   if (!state.loaded) return;
-  if (e.target.closest('.tag, .edge, .crumbs')) return;
+  if (e.target.closest('.tag, .edge, .crumbs, .stage-bar')) return;
   if (e.pointerType === 'pen') {
     penDown += 1;
     if (!state.penSeen) {
@@ -1815,17 +1838,17 @@ function resizeBoard(W, H) {
   // Picture layers that lie flat on the board grow with it, so its new area can be drawn on.
   const grown = state.layers
     .filter((l) => (l.kind === 'paint' || l.kind === 'mask') && l.scale === 1 && l.rotation === 0)
-    .map((l) => ({ l, canvas: l.canvas, w: l.w, h: l.h }));
+    .map((l) => ({ l, canvas: l.canvas, w: l.w, h: l.h, edits: l.edits }));
   const bigger = grown.map(({ l, canvas, w, h }) => {
     const nw = Math.max(state.sized ? w : 0, Math.ceil(W - l.x));
     const nh = Math.max(state.sized ? h : 0, Math.ceil(H - l.y));
     const c = makeCanvas(nw, nh);
     c.getContext('2d').drawImage(canvas, 0, 0);
-    return { l, canvas: c, w: nw, h: nh };
+    return { l, canvas: c, w: nw, h: nh, edits: (l.edits ?? 0) + 1 };
   });
   const put = (size, sets) => {
     Object.assign(state, size);
-    for (const s of sets) Object.assign(s.l, { canvas: s.canvas, w: s.w, h: s.h });
+    for (const s of sets) Object.assign(s.l, { canvas: s.canvas, w: s.w, h: s.h, edits: s.edits });
     syncLayers();
     showSize();
     applyView();
@@ -2197,7 +2220,7 @@ function layerRow(layer) {
     input.addEventListener('blur', done, { once: true });
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') { input.value = layer.name; input.blur(); } });
   });
-  const what = { group: 'group', text: 'text', shape: 'shape', vector: 'vector', mask: 'mask' }[layer.kind];
+  const what = layer.maps ? `maps ${Object.keys(layer.maps).length + 1}/6` : { group: 'group', text: 'text', shape: 'shape', vector: 'vector', mask: 'mask' }[layer.kind];
   const head = el('div', { className: 'layer-head' }, [el('span', { className: 'layer-id', textContent: `#${layer.id}` }), name]);
   if (what) head.append(el('span', { className: 'layer-kind', textContent: what }));
   if (T.isGroup(layer)) {
@@ -2277,12 +2300,14 @@ function recolourMask(layer, colour) {
 function layerMenu(layer, anchor) {
   closePops();
   const menu = el('div', { className: 'popover menu-pop' });
-  const item = (label, act) => {
-    const b = el('button', { type: 'button', textContent: label });
+  // `why` it cannot be used now: grey, and said in its title.
+  const item = (label, act, why = null) => {
+    const b = el('button', { type: 'button', textContent: label, disabled: Boolean(why), title: why ?? '' });
     b.addEventListener('click', () => { menu.remove(); act(); });
     menu.append(b);
   };
   const group = T.isGroup(layer);
+  if (layer.kind === 'image' || layer.kind === 'paint') item('Split into layers', () => split.open(layer), split.whyNot(layer));
   if (group) item('Ungroup', () => ungroup(layer));
   if (isLayer(layer) && !isMask(layer)) {
     item('Duplicate', () => duplicate(layer));
@@ -2531,7 +2556,7 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (key === 'escape') {
     if (document.querySelector('.menu-pop') || !$('colourPop').hidden) closePops();
-    else if (state.tool === 'object') choose(null);
+    else if (!split.cancel() && state.tool === 'object') choose(null);
     return;
   }
   if (key === ' ') {
@@ -2577,6 +2602,10 @@ stage.addEventListener('pointerdown', () => { if (phone.matches) $('app').classL
 
 $('addLayer').addEventListener('click', addPaintLayer);
 $('addGroup').addEventListener('click', groupChosen);
+$('levels').addEventListener('change', () => {
+  state.levels = Number($('levels').value) || 3;
+  changed();
+});
 $('addMask').addEventListener('click', () => {
   const mask = newMask();
   addLayers([mask], 'Add mask');
@@ -2797,6 +2826,13 @@ async function applyChange(op) {
     else state.sections.push({ ...op.generator });
     renderSections();
     postBoardInfo();
+  } else if (op.op === 'maps') {
+    const layer = layerById(op.id);
+    if (!layer) return;
+    layer.maps = { ...layer.maps, ...op.maps };
+    for (const [map, info] of Object.entries(op.maps ?? {})) if (info === null) delete layer.maps[map];
+    if (!Object.keys(layer.maps).length) delete layer.maps;
+    renderList();
   } else if (op.op === 'size') {
     if (op.width !== state.width || op.height !== state.height) resizeBoard(op.width, op.height);
   } else if (op.op === 'add') {
@@ -3221,6 +3257,11 @@ function trayMenu(p, anchor) {
   menu.style.top = `${Math.min(window.innerHeight - 140, r.bottom + 4)}px`;
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.remove(); }, { once: true }), 0);
 }
+
+/* ---------- Nano Banana 3 on a layer (D622) ---------- */
+
+const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
+const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
 
 /* ---------- start ---------- */
 

@@ -45,6 +45,12 @@ async function json(path, options) {
   return data;
 }
 
+async function file(path, why) {
+  const res = await call(path);
+  if (!res.ok) throw new ApiError(res.status, 'unreadable', why);
+  return res.blob();
+}
+
 const enc = encodeURIComponent;
 
 export const api = {
@@ -73,6 +79,16 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, 'picture_unreadable', 'The picture could not be read.');
     return res.blob();
   },
+  // Nano Banana 3 (D622): the keys that have it and its prices; a job, and what it is made of and makes.
+  drawers: () => json('/boards/drawers'),
+  saveInput: (id, name, png) => json(`/boards/${enc(id)}/input/${enc(name)}`, { method: 'PUT', raw: png, type: 'image/png' }),
+  jobs: (id) => json(`/boards/${enc(id)}/jobs`),
+  startJob: (id, body) => json(`/boards/${enc(id)}/jobs`, { method: 'POST', json: body }),
+  job: (id, job) => json(`/boards/${enc(id)}/jobs/${enc(job)}`),
+  stopJob: (id, job) => json(`/boards/${enc(id)}/jobs/${enc(job)}`, { method: 'DELETE' }),
+  jobFile: (id, job, name) => file(`/boards/${enc(id)}/jobs/${enc(job)}/files/${enc(name)}`, 'What was made could not be read.'),
+  map: (id, layer, map) => file(`/boards/${enc(id)}/maps/${enc(layer)}/${enc(map)}`, 'A map could not be read.'),
+  saveMap: (id, layer, map, png) => json(`/boards/${enc(id)}/maps/${enc(layer)}/${enc(map)}`, { method: 'PUT', raw: png, type: 'image/png' }),
   media: (id) => json(`/sessions/${enc(id)}/media`),
   params: (provider, model) => json(`/boards/params?provider=${enc(provider)}&model=${enc(model)}`),
   fonts: () => json('/boards/fonts'),

@@ -2409,6 +2409,12 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   and said. **↓ SVG** saves the board, or a group, as one: kept on the device
   and in Manage → Files → Downloads. Text and shapes stay sharp at any zoom;
   a shape is a layer of its own, changed later with the shapes tool.
+- **Split into layers** ([D622](SUMMARIZE.md#d622)): on a picture's ⋯ menu,
+  with Nano Banana 3 ticked on a Google key. **Keep my pixels** finds the
+  objects, you tap the ones you want, and each becomes a layer, with what was
+  behind them filled in; **Fill in what is hidden** has the layers drawn
+  again and shows them first. The price is on the button. A cut-out can be
+  split again, as deep as **Levels** allows (3, or 1 to 6).
 - **Masks:** a mask is a layer drawn on with the same tools, shown half
   see-through in its own colour (changeable on its row), with a name and a
   description of what is to happen there.

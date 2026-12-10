@@ -66,6 +66,7 @@
           <div class="edge edge-b" id="edgeB" title="Drag to make the board taller"></div>
           <div class="edge edge-rb" id="edgeRB" title="Drag to make the board larger"></div>
           <nav class="crumbs" id="crumbs" aria-label="Where the chosen layer is" hidden></nav>
+          <div class="jobs stage-bar" id="jobs"></div>
           <div class="stage-note" id="stageNote" hidden></div>
         </div>
       </main>
@@ -98,6 +99,9 @@
         </section>
         <section class="pane" data-pane="layering">
           <div class="layer-acts">
+            <label class="levels" title="How many times down a picture may be split. Lowering it removes nothing.">Levels
+              <select id="levels"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+            </label>
             <button type="button" id="addLayer" class="small">+ Layer</button>
             <button type="button" id="addGroup" class="small" title="Put the chosen layer in a new group">+ Group</button>
             <button type="button" id="addMask" class="small">+ Mask</button>

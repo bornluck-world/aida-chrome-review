@@ -210,6 +210,49 @@ button:disabled { opacity: 0.4; cursor: default; }
   z-index: 3;
 }
 
+/* Something being made (D622): how long it has been, and which objects to cut out. */
+.jobs { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 4px; max-width: 90%; z-index: 4; }
+.job-bar, .pick-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+}
+.job-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.pick-bar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; justify-content: center; z-index: 4; }
+.pick { position: absolute; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+.small.main { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+
+/* A dialog (D622). */
+.ask { width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35); }
+.ask[open] { display: flex; flex-direction: column; }
+.ask::backdrop { background: rgba(0, 0, 0, 0.4); }
+.ask-head, .ask-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
+.ask-head { justify-content: space-between; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ask-foot { justify-content: flex-end; flex-wrap: wrap; border-top: 1px solid var(--line); }
+.ask-x { border: 0; background: none; font-size: 16px; width: 32px; height: 32px; flex: none; }
+.ask-body { padding: 12px 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.ask-body .note { margin: 2px 0; }
+.ask-body .note.bad { color: var(--bad); }
+.ask-choices { display: flex; flex-direction: column; gap: 10px; }
+.ask-choice { display: flex; gap: 8px; align-items: flex-start; }
+.ask-choice input, .ask-tile input { width: auto; min-height: 0; flex: none; margin: 3px 0 0; }
+.ask-label { display: flex; flex-direction: column; gap: 4px; }
+.ask-text { width: 100%; box-sizing: border-box; min-height: 32px; font: inherit; }
+.ask-row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.ask-row select { max-width: 260px; min-height: 30px; }
+.ask-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.ask-tile { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.ask-picture { width: 100%; height: auto; border-radius: 4px; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 12px 12px; }
+.levels { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.levels select { min-height: 30px; }
+
 /* ---------- right: the side ---------- */
 
 .side { display: flex; flex-direction: column; border-left: 1px solid var(--line); min-height: 0; min-width: 0; }
@@ -326,7 +369,7 @@ button:disabled { opacity: 0.4; cursor: default; }
 .text-gap { flex: 1; }
 .menu-pop { padding: 4px; display: flex; flex-direction: column; min-width: 160px; }
 .menu-pop button { border: 0; background: none; text-align: left; padding: 8px 10px; border-radius: 6px; }
-.menu-pop button:hover { background: var(--field); }
+.menu-pop button:hover:not(:disabled) { background: var(--field); }
 
 /* ---------- a phone: everything, compact (D439) ---------- */
 

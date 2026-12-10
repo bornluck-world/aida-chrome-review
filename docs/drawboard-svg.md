@@ -1,6 +1,6 @@
 # Plan D622 (drawboard): nested layers, SVG and 3D, on Nano Banana 3
 
-Status: **steps 1 to 3 of nine done**, 2026-12-11. Step 4 is next.
+Status: **steps 1 to 4 of nine done**, 2026-12-11. Step 5 is next.
 
 Asked:
 - "i want to revamp drawboard … mainly adopt nano banana 3";
@@ -138,8 +138,8 @@ On a picture's ⋯ menu. Two ways, the price shown on each:
 **Keep my pixels,** step by step:
 1. The objects found are outlined on the board. The 6 largest are chosen to
    start with; **tap an object** to choose it or leave it out.
-2. **Make layers:** the chosen ones become layers, in front-to-back order where there is a
-   depth map, inside a group in the picture's place. Each keeps its own part
+2. **Make layers:** the chosen ones become layers, the one standing lowest in the
+   picture in front, inside a group in the picture's place. Each keeps its own part
    of the maps, so it has its shape in 3D.
 3. At once, the picture with them taken away is made too, as the Background
    layer: filled only where they were, the rest its own pixels.
@@ -382,7 +382,7 @@ One commit each, with tests and docs.
 | 1 | Test Nano Banana 3 | **done** |
 | 2 | Agent: maps, splits, SVG | **done** |
 | 3 | Flat: groups and SVG | **done** |
-| 4 | Layering: nested, Levels, Split | an object taken out, and a part out of it, all undoable |
+| 4 | Layering: nested, Levels, Split | **done** |
 | 5 | 3D: maps, view, geometry | a picture and its maps dropped in turn, and every switch does its job |
 | 6 | 3D: light, moving | lamps, sun and objects move; what is set is there after a reload |
 | 7 | The two joined | a layer moved in one moves in the other; Keep as layers comes back nested, and out as SVG |
@@ -474,6 +474,22 @@ The prompts that worked, for step 2:
   the same but for the edges of text, which are sharper.
 - **Mended on the way:** the first picture on an empty board gave it no size,
   so nothing could be saved.
+
+### Step 4: Levels and Split
+
+- **What is cut out** is worked out on the page (`extension/drawboard/cut.js`,
+  pixels in and pixels out); asking for it and choosing is `split.js`; the
+  dialogs and the bar that shows a request being made, `making.js`.
+- **Taking an object out of a picture** makes a group with the picture's name:
+  the objects, the Background, and the picture as it was, hidden. **A part out
+  of an object** makes Rest of it instead of a Background, since nothing of a
+  scene is behind it: one request.
+- **One undo step** for either, and nothing is made unless all of it is: when a
+  request fails, the objects chosen stay chosen.
+- **A cut-out remembers its picture** (`cut`: whose, where in it, how deep), so
+  its 3D shape can be read from that picture's maps.
+- Tried on the test's street and bicycle, with a stand-in for Google: no new
+  requests were paid for.
 
 ## Open
 

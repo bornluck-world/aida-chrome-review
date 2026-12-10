@@ -32817,3 +32817,7 @@ Asked: revamp the drawboard, mainly on Nano Banana 3, SVG and nested layers;
   version 2, the old one kept as `board.v1.json`. An SVG from outside is read
   where nothing runs, and only listed elements and attributes are copied.
   A first picture on an empty board gave it no size; mended.
+- **Step 4, Levels and Split** (2026-12-11): the segments map is cut on the
+  page, its objects chosen by tapping, and what is behind them laid only
+  where they were, with their shadows. One undo step; the picture is kept,
+  hidden. A part of an object gets no background, only Rest of it.
