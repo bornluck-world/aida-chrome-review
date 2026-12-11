@@ -1,7 +1,7 @@
 # Plan D628 (drawboard): a new look, and eleven things to make
 
-Status: **being built**, 2026-12-11. Steps done are marked under
-[Steps](#steps).
+Status: **built**, 2026-12-11, all six [steps](#steps)
+([D628](../SUMMARIZE.md#d628)).
 
 Asked:
 - "back to drawboard", a list of eleven features, "checklist";
@@ -25,10 +25,10 @@ on the Google key.
 | [x] | **Custom stickers** | one press: white edge, sticker sheet, PNG or SVG; or drawn from words (step 5) | – | free cut out; $0.05 drawn |
 | [x] | **Sketch to render** | one press, six styles, a before/after slider (step 3) | – | $0.05 |
 | [x] | **Live text editing** | words inside a picture, found and typed over; or as real text (step 4) | – | $0.05; $0.28 as real text |
-| [~] | **Adaptive lighting** | lamps and a sun in 3D, live and free | the picture itself drawn again in that light: time, weather, your lamps | $0.05 |
-| [ ] | **Reflection and refraction** | – | mark a thing as glass, mirror, water or metal | $0.05 |
+| [x] | **Adaptive lighting** | lamps and a sun in 3D, live; or the picture drawn again by the hour, the weather or those lamps (step 6) | – | free live; $0.05 |
+| [x] | **Reflection and refraction** | a thing on the board made glass, a mirror, water or metal (step 6) | – | $0.05 |
 | [x] | **Wrapping graphics** | put a graphic on an object; it bends with the surface live, then is blended (step 5) | – | free live; $0.05 |
-| [ ] | **Adaptive shadows** | lamps cast none, and the picture's own shadows stay | shadows live in 3D, following what is moved; then drawn properly | free live; $0.05 |
+| [x] | **Adaptive shadows** | live in 3D, following what is moved; or drawn properly where a thing now stands (step 6) | – | free live; $0.05 |
 | [x] | **Text rendering** | a box for the exact words, read back and checked (step 4) | – | $0.05 |
 | [x] | **Translation and localization** | several languages at once, only the words changed (step 4) | – | $0.05 each |
 | [x] | **Resize** | the new part drawn to match, the picture itself not touched (step 2) | – | $0.05 |
@@ -84,8 +84,12 @@ Each one built, tested, shown with a sample, then the next.
    right and the rest of it left alone ($0.20 in all).
 5. **Stickers and wrapping.** **Done 2026-12-11.** Real ones: a fox with a
    clear ground ($0.039), and a logo blended onto a clay jar ($0.047).
-6. **Light, shadows, reflections.** The hardest, and the least sure: glass
-   and mirrors are only as good as what Nano Banana 3 draws.
+6. **Light, shadows, reflections.** **Done 2026-12-11.** Real ones: a jar
+   given its shadow on the cobbles, the jar made of glass, the street at night
+   in the rain, and a street finished in its 3D lights ($0.04 to $0.05 each).
+   Mirror, water and metal have not been asked for yet.
+
+The test requests came to $0.71 of the $2.
 
 ## Reference: Nano Banana 3
 

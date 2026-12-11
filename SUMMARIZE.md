@@ -33014,3 +33014,18 @@ the board as it was. It never replaces anything.
 - **Wrap:** the graphic chosen is bent round what is under it as you move it
   (Round, Bend), clipped to that thing's shape and given its light and dark
   (Shading). Kept as it looks at no cost, or blended in.
+- **Relight:** the picture again at another hour and in other weather, or in
+  the lights set in 3D: that view, from the front, is sent as a guide to the
+  light alone. In 3D, **Finish the light** does the same.
+- **Shadows:** a thing cut out, or marked with the lasso, is given the shadow
+  it would have where it now stands. **Reflect:** it is made of glass, a
+  mirror, water or metal. Both are asked of the whole board with the thing
+  marked, and what changed is kept over it; a thing made of glass takes the
+  place of the one before, which is hidden.
+
+**Shadows in 3D** (Shadows and Softness, under Light) are live and free: how
+far off everything is from the front is drawn to a texture, and from each
+point the way to the sun and to each lamp is walked through it. So they
+follow what is dragged, but only what the picture shows can cast one, and the
+shadows painted in it stay. Three.js was bundled again for it
+(`HalfFloatType`, `WebGLRenderTarget`), the same version.

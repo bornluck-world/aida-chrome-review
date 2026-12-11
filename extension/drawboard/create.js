@@ -2,6 +2,7 @@ import { clearShare } from './asking.js';
 import { icon } from './look.js';
 import { money } from './making.js';
 import { createDrawn } from './makes-draw.js';
+import { createLight } from './makes-light.js';
 import { createResize } from './makes-resize.js';
 import { createSticker } from './makes-sticker.js';
 import { createWords } from './makes-words.js';
@@ -166,14 +167,13 @@ export function createCreate(board) {
     return l;
   }
   /** It on the board over what it was made from, which is hidden unless the new one is only a part of it. One step. */
-  function keep(canvas, of, name, { patch = false, fields = {} } = {}) {
+  function keep(canvas, of, name, { patch = false, fields = {}, choose = null, hide: off = [] } = {}) {
     const l = layerAt(canvas, of.at, name, { opacity: of.opacity ?? 1, ...fields });
-    const hide = patch ? [] : of.layer ? (of.stack ?? [of.layer]) : shownLayers();
+    const hide = patch ? off.filter((x) => layerById(x.id)) : of.layer ? (of.stack ?? [of.layer]) : shownLayers();
     asOne(name, () => {
       if (hide.length) setEach(hide.map((x) => [x, { visible: false }]), name);
       // Over the one it was made from, in its group too; over a group, or all of the board.
-      state.chosen = of.layer && layerById(of.layer.id) ? of.layer.id : null;
-      addLayers([l], name, { choose: l.id, onBoard: !of.layer || isGroup(of.layer) });
+      addLayers([l], name, { choose: patch && choose ? choose : l.id, onBoard: !of.layer || isGroup(of.layer), beside: of.layer ? layerById(of.layer.id) ?? null : null });
     });
     note(hide.length ? `"${l.name}" is on the board. What it was made from is under it, hidden.` : `"${l.name}" is on the board, as a layer over it.`, 4000);
     return l;
@@ -212,12 +212,12 @@ export function createCreate(board) {
     ctx.globalCompositeOperation = 'source-over';
   }
   /** Shown over what it was made from, to be kept: whole, or as only what changed. */
-  function offer(title, of, got, { patch = false, recut = false, name = null, labels = false, keeps = [], said = '' } = {}) {
+  function offer(title, of, got, { patch = false, recut = false, name = null, labels = false, keeps = [], said = '', choose = null, hide = [] } = {}) {
     if (recut) for (const m of got.made) ownShape(of, m.canvas);
     const nameOf = (i) => `${name ?? title}${labels ? ` · ${got.made[i].label}` : ''}`;
     const put = (i) => {
       const { canvas, patch: part } = patch ? onlyChanged(of.canvas, got.made[i].canvas) : { canvas: got.made[i].canvas, patch: false };
-      return keep(canvas, of, nameOf(i), { patch: part });
+      return keep(canvas, of, nameOf(i), { patch: part, choose, hide });
     };
     shown.show({
       title, at: of.at, said: [got.said, said].filter(Boolean).join(' · '),
@@ -276,13 +276,15 @@ export function createCreate(board) {
     render: () => render(),
     renderGo: () => renderGo(),
     open: (key) => open(key),
+    go: () => run(),
     get now() { return now; },
     get count() { return count; },
     get active() { return active(); },
   };
   const resize = createResize(kit);
   const wrap = createWrap(kit);
-  const FEATURES = { ...createDrawn(kit).features, ...createSticker(kit).features, ...wrap.features, ...createWords(kit).features, ...resize.features };
+  const lights = createLight(kit);
+  const FEATURES = { ...createDrawn(kit).features, ...createSticker(kit).features, ...wrap.features, ...lights.features, ...createWords(kit).features, ...resize.features };
 
   /* ---------- the tab ---------- */
 
@@ -366,6 +368,7 @@ export function createCreate(board) {
     } finally {
       busy = null;
       renderGo();
+      changed();
     }
   }
 
@@ -390,5 +393,5 @@ export function createCreate(board) {
     }, 80);
   }
 
-  return { render, changed, open };
+  return { render, changed, open, finishLight: lights.finish, get busy() { return Boolean(busy); } };
 }

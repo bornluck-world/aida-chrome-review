@@ -30,6 +30,9 @@ export const SLIDERS = {
   relight: [0, 1, 0],
   sun: [0, 1, 0],
   angle: [-90, 90, 35],
+  // How dark the shadows things cast are, and how soft.
+  shade: [0, 1, 0],
+  soft: [0, 1, 0.4],
 };
 /** Switches, and which start on. */
 export const SWITCHES = { only: false, front: true, sway: true, fit: true };

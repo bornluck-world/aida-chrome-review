@@ -62,6 +62,8 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try D628 on the iPad and the Samsung tablet, upright and on its side: the tools along the bottom, the side drawer, the before/after line and a wrapped graphic dragged by finger, and how fast 3D is with Shadows on (Light → Shadows) — D628
+- **easy** · Try Reflect's Mirror, Water and Metal for real ($0.05 each); only Glass has been — D628
 - **easy** · Try D622 on the iPad and the Samsung tablet: moving a group by finger, an imported SVG, and 3D (turning, a lamp's handles, how fast) — D622
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 

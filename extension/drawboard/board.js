@@ -694,11 +694,11 @@ function asOne(label, act) {
 /**
  * Add layers above the chosen one (in its group too), in it when it is a
  * group, or on top; as one step. Ones that are in a group already stay in it.
- * `onBoard`: above the outermost group round it instead.
+ * `onBoard`: above the outermost group round it instead. `beside`: above
+ * another than the chosen one; null for on top.
  */
-function addLayers(layers, label, { choose: pick = layers.at(-1)?.id, onBoard = false } = {}) {
+function addLayers(layers, label, { choose: pick = layers.at(-1)?.id, onBoard = false, beside = chosenLayer() } = {}) {
   restructure(label, () => {
-    const beside = chosenLayer();
     for (const l of layers) {
       if (l.parent) continue;
       const outside = onBoard || isMask(l) || l.kind === 'placement';
@@ -3532,9 +3532,16 @@ const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, 
 
 const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer, layerById, flatten, shownLayers, placeSvg, setProps, asOne, restructure, setTab });
 
-const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain });
+const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight: () => {
+  setTab('create');
+  return create.finishLight();
+} });
 
-const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note, flat: () => three.close() });
+const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note, flat: () => {
+  three.close();
+  // Where the side lies over the board, it is out of the way of what is shown.
+  if (narrow.matches) $('app').classList.add('side-hidden');
+} });
 /** Create (D628): the eleven things made of what is on the board. */
 const create = createCreate({
   state, el, $, G, T, api, note, making, three, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup: T.isGroup, cornersOf, flatten, drawLayers, shownLayers,

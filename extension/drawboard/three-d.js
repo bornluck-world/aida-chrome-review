@@ -28,7 +28,7 @@ const SHAPE = 0.03;
 const LAMP_COLOURS = ['#ffb070', '#70a8ff', '#ff70b0', '#90ffb0', '#ffffff', '#c090ff', '#fff070', '#70ffff'];
 
 export function createThreeD(board) {
-  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, $: el$ } = board;
+  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight, $: el$ } = board;
   let on = false;
   let view = null;
   let opening = false;
@@ -454,17 +454,17 @@ export function createThreeD(board) {
     // The farthest drawn first; those as far, as they lie.
     parts.map((p, i) => [p, i]).sort((a, b) => b[0].depth - a[0].depth || a[1] - b[1]).forEach(([p], i) => { p.order = i; });
     const middles = [...stands.values()].map((v) => v.depth).sort((a, b) => a - b);
-    return { parts, solid: [...new Set(solid.map((l) => l.f))], middle: middles[middles.length >> 1] ?? 1.8 };
+    return { parts, solid: [...new Set(solid.map((l) => l.f))], middle: middles[middles.length >> 1] ?? 1.8, far };
   }
 
   function update() {
     if (!on) return;
     const t0 = performance.now();
-    const { parts, solid, middle } = partsNow();
+    const { parts, solid, middle, far } = partsNow();
     current = parts;
     for (const id of view.ids()) if (!parts.some((p) => p.id === id)) view.drop(id);
     for (const p of parts) view.put(p.id, p);
-    view.setFrame({ aspect: state.width / state.height, fov: state.scene.fov, middle });
+    view.setFrame({ aspect: state.width / state.height, fov: state.scene.fov, middle, far });
     view.setLook(state.scene);
     // Left where it was put; until it is, in front, turning about the middle of what there is now.
     if (!placed || (!state.scene.view && Math.abs(placed - middle) > 0.01)) view.look(state.scene.view);
@@ -619,7 +619,7 @@ export function createThreeD(board) {
   /* ---------- changing the scene ---------- */
 
   /** Drawn at once, with nothing worked out again. */
-  const LOOK = new Set(['as', 'point', 'sway', 'relight', 'sun', 'angle', 'lamps']);
+  const LOOK = new Set(['as', 'point', 'sway', 'relight', 'sun', 'angle', 'shade', 'soft', 'lamps']);
 
   function apply(props) {
     Object.assign(state.scene, props);
@@ -934,7 +934,7 @@ export function createThreeD(board) {
     const add = el('button', { type: 'button', className: 'small', textContent: '+ Add light', disabled: lamps.length >= S.LAMPS_MOST, title: lamps.length >= S.LAMPS_MOST ? `${S.LAMPS_MOST} lights at most` : '' });
     add.addEventListener('click', addLamp);
     return fold('light', 'Light', [
-      slide('Relight', 'relight'), slide('Sun strength', 'sun'), slide('Sun angle', 'angle', DEGREES),
+      slide('Relight', 'relight'), slide('Sun strength', 'sun'), slide('Sun angle', 'angle', DEGREES), slide('Shadows', 'shade'), slide('Softness', 'soft', undefined, { off: !state.scene.shade }),
       ...lamps.map(lampRow),
       el('div', { className: 'three-row' }, [add]),
       ...(lamps.length ? [el('p', { className: 'note', textContent: 'Tap a light to choose it, then drag its arrows, its small squares, or its centre.' })] : []),
@@ -1398,13 +1398,29 @@ export function createThreeD(board) {
     }))]);
   }
 
+  /** The scene from the front, lit and shaded as it is, as a picture of the board's shape; null while 3D is not open. */
+  function shot() {
+    if (!on) return null;
+    update();
+    const k = Math.min(1, 1536 / Math.max(state.width, state.height));
+    const out = makeCanvas(state.width * k, state.height * k);
+    const ctx = out.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, out.width, out.height);
+    view.keeping(out.width, out.height, (shoot) => ctx.drawImage(shoot(), 0, 0), { front: true });
+    return out;
+  }
+  /** Whether there is any light in it but the picture's own. */
+  const isLit = () => state.scene.relight + state.scene.sun + state.scene.shade > 0 || state.scene.lamps.length > 0;
+
   /** The bar under the canvas, while 3D is open. */
   function bar3d() {
     const short = (label, key) => Object.assign(slide(label, key), { className: 'sl' });
     const n = state.scene.lamps.length;
     const words = ['3D', n ? `${n} light${n === 1 ? '' : 's'}` : null, said ? `${Math.round(said.points).toLocaleString('en-US')} points` : null].filter(Boolean).join(' · ');
     return [
-      orb('cube', 'The camera back in front; lamps and objects stay', resetView), barMain(words, [short('Relight', 'relight'), short('Sun', 'sun')]),
+      orb('cube', 'The camera back in front; lamps and objects stay', resetView), barMain(words, [short('Relight', 'relight'), short('Sun', 'sun'), short('Shadows', 'shade')]),
+      ...(isLit() && drawers.drawers.length ? [button(`Finish the light · about ${money((drawers.prices['1K'] ?? { edit: 0 }).edit)}`, () => finishLight(), { name: 'spark', title: 'Nano Banana 3 draws the picture again in this light, from the front', cls: 'stay' })] : []),
       button('Keep as a picture', () => keep(true), { title: 'One picture, lit and turned as here; what it was made from is hidden' }),
       button('Back to flat', close, { main: true, name: 'image', cls: 'stay' }),
     ];
@@ -1486,6 +1502,6 @@ export function createThreeD(board) {
     get on() { return on; },
     open, close, toggle, soon, touched, chose, askMaps, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
     get view() { return view; },
-    stands, bar: bar3d,
+    stands, bar: bar3d, shot, isLit, set,
   };
 }

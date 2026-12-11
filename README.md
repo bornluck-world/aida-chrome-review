@@ -2377,6 +2377,10 @@ is [D628](SUMMARIZE.md#d628)'s.
     or an SVG for a cutting machine, or all on a sheet. Or drawn from words.
   - **Wrap:** a logo or words bent round a thing as you move them, free; then
     blended in.
+  - **Relight:** another time of day and weather, or the lights you set in 3D.
+  - **Shadows** and **Reflect**, for a thing that is cut out or drawn round
+    with the lasso: the shadow it would have where you put it, or the thing
+    made of glass, a mirror, water or metal.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another
@@ -2457,7 +2461,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   together are sorted. Drag to turn, right-drag or two fingers to pan, scroll
   or pinch to zoom, W A S D Q E to fly. The **3D** tab has the maps, what is
   shown, and how the shape is made. Text and drawings stand as flat cards.
-  Under **Light**: Relight darkens it all, Sun and up to eight lamps light it.
+  Under **Light**: Relight darkens it all, Sun and up to eight lamps light it,
+  and Shadows has things cast them, live as you move anything.
+  **Finish the light** has Nano Banana 3 draw the picture in that light.
   Tap a lamp or an object for its handles; what is moved in 3D is moved in
   Flat. The bar above the canvas has its **Distance**, and **Back to its
   place**. Flat shows no light until **Keep as layers** (a nested group of

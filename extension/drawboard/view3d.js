@@ -45,6 +45,13 @@ const FRAGMENT = `
   uniform int lamps;
   uniform vec3 lampAt[${LAMPS_MOST}];
   uniform vec3 lampColour[${LAMPS_MOST}];
+  // Shadows (D628): how far off everything is from the front, and what takes a place there.
+  uniform bool casting;
+  uniform sampler2D front;
+  uniform vec2 frontBy;
+  uniform float shade;
+  uniform float softly;
+  uniform float far;
   varying vec2 vUv;
   varying vec2 vPlace;
   varying vec3 vFace;
@@ -54,11 +61,38 @@ const FRAGMENT = `
   vec3 toScreen(vec3 c) { return mix(c * 12.92, 1.055 * pow(max(c, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
   // Too bright goes to white slowly, not at once.
   vec3 soft(vec3 c) { return mix(c, 0.8 + 0.2 * (1.0 - exp((0.8 - c) / 0.2)), step(0.8, c)); }
+  // How much of a light reaches a place, along the way to it: less where that
+  // goes behind what is nearer the front, not so far behind that it is past it.
+  float reached(vec3 at, vec3 way) {
+    float far = length(way);
+    float from = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float most = 0.0;
+    for (int i = 0; i < 28; i += 1) {
+      float t = (float(i) + 0.35 + 0.65 * from) / 28.0;
+      t *= t;
+      vec3 p = at + way * t;
+      if (p.z > -0.05) break;
+      vec2 uv = p.xy / -p.z * frontBy * 0.5 + 0.5;
+      if (any(greaterThan(abs(uv - 0.5), vec2(0.5)))) break;
+      float d = texture2D(front, uv).r;
+      if (d <= 0.0) continue;
+      float behind = -p.z - d;
+      float least = 0.012 * d;
+      float edge = 0.012 * d + (0.02 + 0.5 * softly) * t * far;
+      most = max(most, smoothstep(least, least + edge, behind) * (1.0 - smoothstep(0.2 * d, 0.6 * d, behind)));
+    }
+    return 1.0 - most;
+  }
   void main() {
     // Past the picture's edge there is none of it.
     if (any(greaterThan(abs(vUv - 0.5), vec2(0.5001)))) discard;
     vec4 p = texture2D(picture, vUv);
     if (p.a * opacity < 0.02) discard;
+    if (casting) {
+      if (p.a < 0.5) discard;
+      gl_FragColor = vec4(-vAt.z, 0.0, 0.0, 1.0);
+      return;
+    }
     // Which part it is, instead of how it looks: for what is in front of what.
     if (mark > 0.0) {
       if (p.a < 0.5) discard;
@@ -72,19 +106,24 @@ const FRAGMENT = `
       gl_FragColor = vec4(hasOther ? texture2D(other, vPlace).rgb : vec3(dot(c, vec3(0.1, 0.2, 0.03))), alpha);
       return;
     }
-    if (relight + sun > 0.0 || lamps > 0) {
+    if (relight + sun + shade > 0.0 || lamps > 0) {
       vec3 face = normalize(vFace);
       if (hasFaces && vOwn < 0.5) {
         vec3 m = texture2D(faces, vPlace).rgb;
         face = normalize(vec3(turn * vec2(1.0 - 2.0 * m.r, 2.0 * m.g - 1.0), 2.0 * m.b - 1.0));
       }
-      vec3 light = vec3(1.0 - 0.88 * relight);
-      light += vec3(1.0, 0.97, 0.9) * sun * 1.6 * max(dot(face, sunAt), 0.0);
+      // What is farthest off, the sky, takes none.
+      float dark = shade * (1.0 - smoothstep(0.7 * far, 0.9 * far, -vAt.z));
+      float sunned = dark > 0.0 ? reached(vAt, sunAt * -vAt.z * 0.6) : 1.0;
+      // The picture's own light is dimmed there too, so it shows with no sun but the one painted.
+      vec3 light = vec3(1.0 - 0.88 * relight) * (1.0 - 0.72 * dark * (1.0 - sunned));
+      light += vec3(1.0, 0.97, 0.9) * sun * 1.6 * max(dot(face, sunAt), 0.0) * mix(1.0, sunned, dark);
       for (int i = 0; i < ${LAMPS_MOST}; i += 1) {
         if (i >= lamps) break;
         vec3 way = lampAt[i] - vAt;
         float d2 = dot(way, way);
-        light += lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2);
+        float there = dark > 0.0 ? mix(1.0, reached(vAt, way), dark) : 1.0;
+        light += there * lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2);
       }
       c = toScreen(soft(toLight(c) * light));
     }
@@ -127,6 +166,12 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     lamps: { value: 0 },
     lampAt: { value: Array.from({ length: LAMPS_MOST }, () => new THREE.Vector3()) },
     lampColour: { value: Array.from({ length: LAMPS_MOST }, () => new THREE.Vector3()) },
+    casting: { value: false },
+    front: { value: null },
+    frontBy: { value: new THREE.Vector2(1, 1) },
+    shade: { value: 0 },
+    softly: { value: 0.4 },
+    far: { value: 4 },
   };
   const blank = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   blank.needsUpdate = true;
@@ -135,6 +180,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   let swaying = false;
   let held = false;
   let as = 'surface';
+  /** What is in front of what may be other than it was: shadows are worked out again. */
+  let moved = true;
   const redraw = () => { dirty = true; };
 
   /* ---------- the parts ---------- */
@@ -227,6 +274,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     part.pushed.matrixWorldNeedsUpdate = true;
     part.mesh.visible = as === 'surface';
     part.points.visible = as === 'points';
+    moved = true;
     redraw();
   }
 
@@ -237,6 +285,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     if (matrix) part.pushed.matrix.fromArray(matrix);
     else part.pushed.matrix.identity();
     part.pushed.matrixWorldNeedsUpdate = true;
+    moved = true;
     redraw();
   }
 
@@ -249,12 +298,13 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     part.points.geometry.dispose();
     for (const t of Object.values(part.textures)) t?.dispose();
     part.material.dispose();
+    moved = true;
     redraw();
   }
 
   /* ---------- how it is seen ---------- */
 
-  let frame = { aspect: 1, fov: 60, middle: 1.8 };
+  let frame = { aspect: 1, fov: 60, middle: 1.8, far: 4 };
   /** The camera's own angle, so a whole board of `aspect` is seen in a canvas of `shape`, with a little round it. */
   const seen = (shape, room = 1.06) => {
     const half = Math.tan((frame.fov * Math.PI) / 360) * Math.max(1, frame.aspect / shape) * room;
@@ -275,6 +325,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   /** The board's shape, the field of view, and how far off what it turns about is. */
   function setFrame(next) {
     frame = { ...frame, ...next };
+    shared.far.value = frame.far;
+    moved = true;
     fit();
   }
   /** The camera, where it was left; or in front of it all. */
@@ -304,7 +356,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   };
 
   /** The scene's settings that are only how it is drawn. */
-  function setLook({ show, as: how, point, sway, relight, sun, angle, lamps = [] }) {
+  function setLook({ show, as: how, point, sway, relight, sun, angle, shade = 0, soft = 0.4, lamps = [] }) {
+    if (as !== how) moved = true;
     as = how;
     for (const part of parts.values()) {
       part.mesh.visible = as === 'surface';
@@ -314,6 +367,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     shared.pointSize.value = point * renderer.getPixelRatio();
     shared.relight.value = relight;
     shared.sun.value = sun;
+    shared.shade.value = show === 'colour' ? shade : 0;
+    shared.softly.value = soft;
     const r = (angle * Math.PI) / 180;
     shared.sunAt.value.set(Math.sin(r) * 0.95, 0.5, Math.cos(r) * 0.8 + 0.15).normalize();
     shared.lamps.value = Math.min(LAMPS_MOST, lamps.length);
@@ -454,6 +509,38 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   /** Drawn before each frame: what keeps its size on the screen. */
   const onFrame = (act) => before.push(act);
 
+  /** Everything as far off as it is from the front, for the shadows: drawn again when something has moved. */
+  let depths = null;
+  const ahead = new THREE.PerspectiveCamera(60, 1, 0.02, 2000);
+  const hideMarks = () => {
+    const had = [handles, ...marks.values()].map((o) => [o, o.visible]);
+    for (const [o] of had) o.visible = false;
+    return () => { for (const [o, visible] of had) o.visible = visible; };
+  };
+  function cast() {
+    if (!moved || !shared.shade.value) return;
+    moved = false;
+    const long = touch ? 512 : 768;
+    const [w, h] = frame.aspect >= 1 ? [long, Math.round(long / frame.aspect)] : [Math.round(long * frame.aspect), long];
+    if (depths?.width !== w || depths?.height !== h) {
+      depths?.dispose();
+      depths = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+    }
+    Object.assign(ahead, { fov: frame.fov, aspect: frame.aspect });
+    ahead.updateProjectionMatrix();
+    const tall = 1 / Math.tan((frame.fov * Math.PI) / 360);
+    shared.frontBy.value.set(tall / frame.aspect, tall);
+    const shown = hideMarks();
+    shared.front.value = null;
+    shared.casting.value = true;
+    renderer.setRenderTarget(depths);
+    renderer.render(scene, ahead);
+    renderer.setRenderTarget(null);
+    shared.casting.value = false;
+    shared.front.value = depths.texture;
+    shown();
+  }
+
   let swung = 0;
   function draw(seconds) {
     const sways = swaying;
@@ -472,6 +559,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     const high = Math.tan((camera.fov * Math.PI) / 360) * 2 / (canvas.clientHeight || 1);
     for (const mark of marks.values()) mark.scale.setScalar(mark.position.distanceTo(camera.position) * high * mark.userData.size);
     for (const act of before) act(camera);
+    cast();
     renderer.render(scene, camera);
     if (sways) {
       camera.position.copy(at);
@@ -480,23 +568,26 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   }
 
   /**
-   * Pictures of the scene from where the camera is, `w × h`, of what the board
+   * Pictures of the scene from where the camera is (or, with `front`, as Flat has it), `w × h`, of what the board
    * covers from the front; no handles in them. `act` is given
    * `shoot({ ids, plain, marks })`, which draws some parts (all, with no
    * `ids`) and answers the canvas, to be copied at once; `plain`: each as solid as
    * it is of itself; `marks`: a Map of part to 1–255, drawn instead as that red.
    */
-  function keeping(w, h, act) {
+  function keeping(w, h, act, { front = false } = {}) {
     const cam = new THREE.PerspectiveCamera(frame.fov, frame.aspect, camera.near, camera.far);
-    cam.position.copy(camera.position);
-    cam.quaternion.copy(camera.quaternion);
+    if (!front) {
+      cam.position.copy(camera.position);
+      cam.quaternion.copy(camera.quaternion);
+    }
+    cam.updateProjectionMatrix();
     const ratio = renderer.getPixelRatio();
     const point = shared.pointSize.value;
-    const away = [handles, ...marks.values()].map((o) => [o, o.visible]);
     shared.pointSize.value = (point / ratio) * (h / (canvas.clientHeight || h));
     renderer.setPixelRatio(1);
     renderer.setSize(w, h, false);
-    for (const [o] of away) o.visible = false;
+    cast();
+    const back = hideMarks();
     try {
       act(({ ids = null, plain = false, marks: as1 = null } = {}) => {
         const had = [...parts.values()].map((p) => [p, p.material.uniforms.opacity.value]);
@@ -514,7 +605,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
         return canvas;
       });
     } finally {
-      for (const [o, visible] of away) o.visible = visible;
+      back();
       shared.pointSize.value = point;
       renderer.setPixelRatio(ratio);
       fit();
@@ -559,6 +650,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     gizmo.detach();
     gizmo.dispose();
     setLamps([]);
+    depths?.dispose();
     ball.dispose();
     controls.dispose();
     renderer.dispose();
