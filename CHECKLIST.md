@@ -62,6 +62,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try D630 on the iPad and the Samsung tablet: the side's edge dragged, a label shown by a hold, a Made picture pulled up onto the board, a Layers picture held over the Chat tab and let go in the chat, and a picture dragged from the desktop or Files onto the board — D630
 - **easy** · Try Split's Find them for real on this chat's model (a subscription: Claude or Codex), on a street scene and on a part cut out of one, and see the names are ones Split finds — D630
 - **easy** · Try D628 on the iPad and the Samsung tablet, upright and on its side: the tools along the bottom, the side drawer, the before/after line and a wrapped graphic dragged by finger, and how fast 3D is with Shadows on (Light → Shadows) — D628
 - **easy** · Try Reflect's Mirror, Water and Metal for real ($0.05 each); only Glass has been — D628

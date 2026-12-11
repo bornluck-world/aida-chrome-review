@@ -33120,3 +33120,32 @@ list names nothing and says so. The names fill the box, and the line says
 how many and who named them, to change before Split. In a modal dialog the
 label of step 3 goes in the dialog, as a dialog is above everything else.
 Needs an agent restart.
+
+**Step 5, drag and drop** (`drawboard/drag.js`). Where each may go: a Made
+picture to the board (a layer, its middle where it was let go) or the chat;
+a layer to the chat, attached to the message being written as the board's
+"Add to the chat" attaches (`aida-attach`); a picture from the chat to the
+board; a file to the board, or the chat. The Chat tab is a place too: held
+over for 0.45 s it opens, so a layer goes from Layers to the chat in one
+drag. Where it may go lights up: the board outlined, the chat with "Drop to
+attach it to your message", the tab shaded.
+
+- **By mouse, the browser's own drag and drop**, which is what lets a
+  picture leave the page: a Layers row's picture carries its layer as a PNG
+  (`DownloadURL`, a data address made as the drag starts), a Made picture its
+  file in Downloads. The chat is a frame and would take the drop: while
+  anything is dragged over the board's page it takes no pointer, so the drop
+  is seen by the board.
+- **By finger, a drag of its own**, with the picture above the finger. A
+  Made picture is pulled up out of its strip, so a sideways stroke still
+  scrolls it (`touch-action: pan-x`); a Layers picture any way. The tap a
+  drag ends with does not also open the picture.
+- **A layer moved on the board** and let go over the chat is attached, and
+  goes back where it was: the move is not a step.
+- **From the chat** (`sidepanel/panel.js`, inside the board only): a made
+  picture's frame is dragged by mouse, carrying its address; the board
+  reads it only from the chat's own origin or a `blob:` address of it.
+  **To the board** under each made picture puts it there by a tap
+  (`aida-to-board`), taken only from the board's own chat frame. A file
+  dropped on the chat itself is attached, never opened in the chat's place.
+- In 3D nothing is dropped on the board.

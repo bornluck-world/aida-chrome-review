@@ -175,8 +175,9 @@ test('a picture is saved in both panels, keeps its blob, and its line names it',
     `${fn('keepImage')} return keepImage;`)(async () => ({ ok: false }), (n) => n, () => {}, () => '', () => box, String)({ image: true, name: 'x' }, blob);
   assert.deepEqual([failed.blob, failed.path], [blob, undefined], 'not saved: still attached, still previewable');
 
-  // Every way a picture arrives goes through it: paste, Image…, both captures, and the drawboard's → Chat (D441).
-  assert.equal(panelJs.match(/await keepImage\(await prepareImage\(/g)?.length, 5);
+  // Every way a picture arrives goes through it: paste, Image…, both captures, the drawboard's → Chat (D441),
+  // and a file dropped on the chat inside the drawboard (D630).
+  assert.equal(panelJs.match(/await keepImage\(await prepareImage\(/g)?.length, 6);
 });
 
 test('a preview button for pictures and text only, opened from the blob the panel holds', async () => {

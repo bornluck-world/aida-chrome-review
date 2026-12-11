@@ -2371,6 +2371,13 @@ is [D628](SUMMARIZE.md#d628)'s.
   on hover; on a tablet, hold it half a second. Create lists what fits the view: in 3D, Relight
   and Shadows alone, in the lights set there; in Flat, the rest too. Each
   view opens on the card last open in it.
+  Pictures are dragged and dropped ([D630](SUMMARIZE.md#d630)): a Made
+  picture onto the board (where it lands) or into the chat; a layer, by its
+  picture in Layers or moved on the board, into the chat, attached to your
+  message; a picture in the chat onto the board, or **To the board** under
+  it; a file from your computer onto the board; and, by mouse, a layer or a
+  Made picture out to another app as a PNG. By finger, pull a Made picture
+  up out of its strip; hold over the Chat tab to open it.
   - **Resize:** the board made another shape, and its empty part drawn to
     match. Your picture is not touched.
   - **Sketch:** a rough drawing made into a finished picture, in a style.

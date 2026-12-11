@@ -87,6 +87,9 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
     notice: (text) => notices.push(text),
     prepareImage: async (blob, name) => ({ image: true, name, mediaType: 'image/png', data: 'AAAA', bytes: 4 }),
     Event: class { constructor(type) { this.type = type; } },
+    // The side panel, not the chat inside the drawboard (D630).
+    EMBED_BOARD: false,
+    tellBoard: () => {},
   };
   const code = [
     'let attachedTabsContext = [];',

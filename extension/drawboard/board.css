@@ -362,6 +362,19 @@ h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
 .sizing, .sizing * { cursor: ew-resize !important; user-select: none; }
 .sizing iframe { pointer-events: none; }
 
+/* ---------- dragged and dropped (D630): drag.js ---------- */
+
+/* A Made picture is pulled up out of its strip by a finger; sideways still scrolls it. */
+.shot:not(.new) { touch-action: pan-x; cursor: grab; }
+canvas.thumb { touch-action: none; cursor: grab; }
+/* While something is dragged the chat's frame takes no pointer: the drop is seen by the board. */
+.app.dragging iframe { pointer-events: none; }
+.drag-ghost { position: fixed; z-index: 70; width: 76px; height: 76px; margin: -92px 0 0 -38px; pointer-events: none; border-radius: 14px; background: var(--card) center / contain no-repeat; box-shadow: var(--pop); opacity: 0.92; }
+.stage.drop-on { box-shadow: inset 0 0 0 3px var(--ink); }
+.pane-chat.drop-on { position: relative; }
+.pane-chat.drop-on::after { content: "Drop to attach it to your message"; position: absolute; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--ink); border-radius: 16px; background: color-mix(in srgb, var(--card) 82%, transparent); font-size: 13px; font-weight: 600; color: var(--text); pointer-events: none; }
+.tab.drop-on { color: var(--text); background: var(--soft); border-radius: 8px 8px 0 0; }
+
 /* ---------- labels (D630): balloon.css's balloon, on one span over the control (tips.js) ---------- */
 
 span.tip-float[aria-label] { position: fixed; pointer-events: none; z-index: 60; cursor: default;

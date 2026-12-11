@@ -6898,6 +6898,26 @@ function madeImageFigure(image) {
   save.title = `Save ${image.name ?? 'the picture'}`;
   caption.append(tick, facts, save);
   fig.append(frame, caption);
+  // Inside the drawboard (D630): dragged onto the board by mouse, or put there by a tap.
+  if (EMBED_BOARD) {
+    const put = document.createElement('button');
+    put.type = 'button';
+    put.className = 'linky';
+    put.textContent = 'To the board';
+    put.title = 'Put this picture on the board as a layer. Or drag it there.';
+    caption.append(put);
+    put.addEventListener('click', async () => {
+      const { blob } = await madeImageBlob(image);
+      if (blob) tellBoard({ type: 'aida-to-board', file: new File([blob], image.name ?? 'Picture.png', { type: blob.type || 'image/png' }) });
+    });
+    frame.draggable = true;
+    frame.addEventListener('dragstart', (e) => {
+      if (!img.src) return e.preventDefault();
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('application/x-aida-picture', JSON.stringify({ url: img.src, name: image.name ?? 'Picture.png' }));
+      e.dataTransfer.setDragImage(img, Math.min(40, img.width / 2), Math.min(40, img.height / 2));
+    });
+  }
 
   madeImageBlob(image).then(({ blob, error }) => {
     if (blob) {
@@ -21940,6 +21960,25 @@ if (EMBED_BOARD) {
         el('input')?.focus();
       } catch {
         notice('Could not attach the board.');
+      }
+    }
+  });
+  // A file dropped on the chat inside the board (D630): its pictures attached,
+  // and never opened in the chat's place.
+  document.addEventListener('dragover', (e) => {
+    if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  document.addEventListener('drop', async (e) => {
+    if (![...(e.dataTransfer?.types ?? [])].includes('Files')) return;
+    e.preventDefault();
+    for (const file of [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')).slice(0, 8)) {
+      try {
+        attachedTabsContext = [...attachedTabsContext, await keepImage(await prepareImage(file, file.name ?? 'picture.png'), file)];
+        updateAttachmentUI();
+      } catch {
+        notice(`Could not attach ${file.name ?? 'the picture'}.`);
       }
     }
   });

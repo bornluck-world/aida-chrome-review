@@ -14,6 +14,7 @@ import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
 import { createThreeD } from './three-d.js';
 import { startTips } from './tips.js';
+import { createDrops } from './drag.js';
 import * as T from './tree.js';
 
 /**
@@ -1348,18 +1349,22 @@ function moveOp(e, layer, tap = null) {
   const from = poseOf(layer);
   let moved = false;
   return {
-    add(list) {
+    add(list, _ahead, ev) {
       const p = list.at(-1);
       const [dx, dy] = [p[0] - start[0], p[1] - start[1]];
       if (!moved && Math.hypot(dx, dy) * state.view.zoom < TAP_SLOP) return;
       moved = true;
       putPose(from.map(([l, at]) => [l, { ...at, x: at.x + dx, y: at.y + dy }]));
+      // Over the chat (D630): it would be attached.
+      if (ev) drops.moving(ev.clientX, ev.clientY);
     },
-    up() {
-      if (moved) poseStep(from, 'Move');
+    up(ev) {
+      // Let go over the chat: attached, and back where it was.
+      if (moved && ev && drops.movedTo(ev.clientX, ev.clientY, layer)) putPose(from);
+      else if (moved) poseStep(from, 'Move');
       else if (tap && tap.id !== state.chosen) choose(tap.id);
     },
-    cancel() { putPose(from); },
+    cancel() { putPose(from); drops.clear(); },
   };
 }
 
@@ -1384,7 +1389,7 @@ function handleOp(e, layer, handle) {
 }
 
 /** Place a picture as a new layer (D439): the first on an empty board sets its size; else fitted, centred. An SVG is read into layers (D622). */
-async function placePicture(file) {
+async function placePicture(file, { at = null } = {}) {
   const name = (file.name || 'Picture').replace(/\.[^.]+$/, '');
   if (file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '')) {
     if (await placeSvg(await file.text(), name)) setTool('object');
@@ -1397,7 +1402,7 @@ async function placePicture(file) {
     note('That file is not a picture this browser can open.');
     return;
   }
-  await placeBitmap(bitmap, name);
+  await placeBitmap(bitmap, name, { at });
   setTool('object');
 }
 
@@ -1429,12 +1434,14 @@ function sizedBy(w, h, label, act) {
 }
 
 /** A picture as a new layer: the first on an empty board sets its size; else fitted, centred (D439). */
-async function placeBitmap(bitmap, name, { label = 'Place picture' } = {}) {
+async function placeBitmap(bitmap, name, { label = 'Place picture', at = null } = {}) {
   const layer = newLayer('image', { name, w: bitmap.width, h: bitmap.height });
   layer.canvas.getContext('2d').drawImage(bitmap, 0, 0);
   bitmap.close?.();
   const added = [layer];
   if (state.sized) Object.assign(layer, G.fitCentred(layer.w, layer.h, state.width, state.height));
+  // Dropped (D630): its middle where it was let go.
+  if (state.sized && at) Object.assign(layer, { x: at[0] - (layer.w * layer.scale) / 2, y: at[1] - (layer.h * layer.scale) / 2 });
   sizedBy(layer.w, layer.h, label, () => {
     ensurePlacement(added);
     addLayers(added, label, { choose: layer.id, onBoard: true });
@@ -1843,7 +1850,7 @@ function endPointer(e, cancelled = false) {
   }
   if (op && op.id === e.pointerId) {
     if (cancelled) op.op.cancel();
-    else op.op.up();
+    else op.op.up(e);
     op = null;
   }
   if (e.pointerType === 'touch') {
@@ -2367,7 +2374,8 @@ function layerRow(layer) {
   const grip = el('span', { className: 'grip', title: 'Drag to move it, into a group or out' }, layer.kind === 'placement' ? [] : [icon('grip')]);
   const thumb = layer.kind === 'placement'
     ? el('span', { className: 'thumb', textContent: '' })
-    : el('canvas', { className: 'thumb', width: 88, height: 88 });
+    : el('canvas', { className: 'thumb', width: 88, height: 88, title: 'Drag it to the chat, or out of the page as a PNG' });
+  if (layer.kind !== 'placement' && isPixels(layer)) drops.layerSource(thumb, layer);
   const name = el('button', { type: 'button', className: 'layer-name', textContent: layer.name || '(no name)', title: 'Tap to rename' });
   name.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3266,6 +3274,9 @@ window.addEventListener('message', (event) => {
     card?.scrollIntoView({ block: 'nearest' });
     card?.classList.add('found');
     setTimeout(() => card?.classList.remove('found'), 1500);
+  } else if (m.type === 'aida-to-board' && m.file instanceof Blob) {
+    // From the chat (D630): its picture as a layer.
+    placePicture(m.file).catch((err) => note(`Not added: ${err.message}`));
   } else if (m.type === 'aida-not-found') {
     note('That picture is further up the chat than it shows: scroll up in Conversation.');
   }
@@ -3449,7 +3460,11 @@ const seen = new IntersectionObserver((list) => {
   for (const { target, isIntersecting } of list) {
     if (!isIntersecting) continue;
     seen.unobserve(target);
-    trayUrl(target.made).then((url) => { if (url) target.style.backgroundImage = `url(${url})`; });
+    trayUrl(target.made).then((url) => {
+      if (!url) return;
+      target.style.backgroundImage = `url(${url})`;
+      target.dataset.thumb = url;
+    });
   }
 }, { rootMargin: '0px 400px' });
 
@@ -3458,6 +3473,8 @@ function shotOf(p) {
   const said = el('span', { className: 'said' }, [p.svg && name !== 'Make SVG' ? `${name} · SVG` : name, el('small', { textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.model].filter(Boolean).join(' · ') })]);
   const card = Object.assign(el('button', { type: 'button', className: 'shot', title: p.prompt ? p.prompt.slice(0, 200) : name }, [said]), { made: p });
   seen.observe(card);
+  // Dragged (D630): onto the board, into the chat, out as a file.
+  drops.madeSource(card, p);
   card.addEventListener('click', () => {
     $('madePop').replaceChildren(trayTile(p));
     popUp($('madePop'), card);
@@ -3588,6 +3605,23 @@ const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
 const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
 
 const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer, layerById, flatten, shownLayers, placeSvg, setProps, asOne, restructure, setTab });
+
+/** Pictures dragged and dropped (D630). */
+const drops = createDrops({
+  $, el, state, note, stage, layerById, flatten, toChat, setTab, showSide, safeName,
+  toBoard: (p) => G.toBoard(state.view, p),
+  placeFile: (file, at) => placePicture(file, { at }),
+  async placeMade(p, at) {
+    const name = p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`;
+    if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Put on the board' });
+    else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Put on the board', at });
+    setTool('object');
+  },
+  async trayFile(p) {
+    const blob = p.svg ? await api.traySvg(state.id, p.n) : await api.trayPicture(state.id, p.n);
+    return new File([blob], `${safeName(p.section ?? 'Picture')} ${p.n}.${p.svg ? 'svg' : 'png'}`, { type: blob.type || 'image/png' });
+  },
+});
 
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight: () => {
   setTab('create');
