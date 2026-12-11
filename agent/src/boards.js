@@ -412,7 +412,7 @@ export function checkMap(map) {
 export const mapPath = (id, layer, map, home = aidaHome()) => join(boardDir(checkBoardId(id), home), 'maps', `${checkLayerId(layer)}-${checkMap(map)}.png`);
 export const madeDir = (id, home = aidaHome()) => join(boardDir(checkBoardId(id), home), 'made');
 
-const INPUT_NAME = /^(l\d{3,7}(-marks)?|board)$/;
+const INPUT_NAME = /^(l\d{3,7}|board)(-marks|-mask|-guide)?$/;
 export function inputPath(id, name, home = aidaHome()) {
   if (!INPUT_NAME.test(name ?? '')) throw new BoardError(400, 'invalid_layer', 'What is sent is named by its layer, as l001.');
   return join(boardDir(checkBoardId(id), home), 'input', `${name}.png`);

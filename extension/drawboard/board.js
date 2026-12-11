@@ -1,12 +1,14 @@
 import { getStroke } from '../vendor/perfect-freehand.js';
 import { api } from './api.js';
 import { createAsking } from './asking.js';
+import { createCreate } from './create.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
 import { drawIcons, fill, icon } from './look.js';
 import { createMaking } from './making.js';
 import * as P from './paint.js';
 import { cleanScene } from './scene.js';
+import { createShown } from './shown.js';
 import { createSplit } from './split.js';
 import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
@@ -206,6 +208,7 @@ function syncLayers() {
   }
   renderPlacement();
   three.soon();
+  create.changed();
 }
 
 /** Everything that shows the layers, drawn again. */
@@ -262,6 +265,7 @@ function applyView() {
   boardEl.style.width = `${state.width}px`;
   boardEl.style.height = `${state.height}px`;
   boardEl.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+  boardEl.style.setProperty('--zoom', zoom);
   boardEl.classList.toggle('pixelated', zoom >= 2);
   $('zoomSaid').textContent = `${Math.round(zoom * 100)}%`;
   $('sizeSaid').textContent = `${state.width} × ${state.height}`;
@@ -281,6 +285,19 @@ function fit() {
   const r = stage.getBoundingClientRect();
   state.view = G.fitView(state.width, state.height, r.width, r.height);
   fitted = true;
+  applyView();
+}
+
+/** A part of the board, or past its edges, fitted to the screen. */
+function fitTo(x, y, w, h) {
+  if (!x && !y && w === state.width && h === state.height) {
+    fit();
+    return;
+  }
+  const r = stage.getBoundingClientRect();
+  const to = G.fitView(w, h, r.width, r.height);
+  state.view = { zoom: to.zoom, x: to.x - x * to.zoom, y: to.y - y * to.zoom };
+  fitted = false;
   applyView();
 }
 
@@ -352,6 +369,7 @@ function choose(id) {
   renderTags();
   renderOptions();
   three.chose();
+  create.changed();
 }
 
 /** Where the chosen layer is, over the board (D622): `Street › Bicycle`; a tap on a name chooses that group. */
@@ -523,6 +541,7 @@ async function openBoard(id) {
     await save();
   }
   status('Opening…');
+  shown.close();
   three.close();
   const data = await api.board(id);
   state.id = id;
@@ -583,6 +602,7 @@ async function openBoard(id) {
   if (!data.saved && !state.sections.length) seedSection();
   renderSections();
   renderTray();
+  create.render();
   postBoardInfo();
   // What the model did while the board was closed (D441).
   if ((data.ops ?? []).some((op) => op.n > state.opsSeen)) await applyOps(data.ops);
@@ -1691,7 +1711,7 @@ function startGesture() {
   const t = touchesNow();
   const chosen = chosenLayer();
   // With object placement, two fingers on the chosen layer size and turn it; else they move the view.
-  const onLayer = state.tool === 'object' && isLayer(chosen) && t.length >= 2
+  const onLayer = state.tool === 'object' && !shown.on && isLayer(chosen) && t.length >= 2
     && T.leavesOf(state.layers, chosen).some((l) => G.hits(l, G.toBoard(state.view, t[0].start)));
   gesture = {
     kind: t.length === 1 ? 'pan' : (onLayer ? 'layer' : 'view'),
@@ -1745,11 +1765,11 @@ stage.addEventListener('pointerdown', (e) => {
       startGesture();
       return;
     }
-    if (state.penSeen || op) {
+    if (state.penSeen || op || shown.on) {
       startGesture();
       return;
     }
-  } else if (e.pointerType === 'mouse' && (e.button === 1 || spaceHeld)) {
+  } else if (shown.on || (e.pointerType === 'mouse' && (e.button === 1 || spaceHeld))) {
     gesture = { kind: 'pan', mouse: e.pointerId, last: [at] };
     return;
   } else if (e.button !== 0 && e.pointerType === 'mouse') {
@@ -1944,7 +1964,9 @@ for (const [id, dims] of [['edgeR', 'w'], ['edgeB', 'h'], ['edgeRB', 'wh']]) {
       el.removeEventListener('pointermove', move);
       el.removeEventListener('pointerup', up);
       el.removeEventListener('pointercancel', up);
+      const grew = W > from.w || H > from.h;
       resizeBoard(W, H);
+      if (grew && state.layers.length) note('Create → Resize can fill the new part.', 4000);
     };
     el.addEventListener('pointermove', move);
     el.addEventListener('pointerup', up);
@@ -2073,7 +2095,7 @@ function renderOptions() {
   // Not while a slider in it is being dragged.
   if (box.querySelector('input[type="range"]:active')) return;
   const held = [...box.querySelectorAll('input[type="range"]')].indexOf(document.activeElement);
-  box.replaceChildren(...(three.on ? three.bar() : toolParts()));
+  box.replaceChildren(...(shown.on ? shown.bar() : three.on ? three.bar() : toolParts()));
   if (held >= 0) box.querySelectorAll('input[type="range"]')[held]?.focus();
 }
 
@@ -2734,6 +2756,7 @@ function setTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('active', p.dataset.pane === name);
   saved.set('tab', name);
+  create.render();
 }
 for (const t of document.querySelectorAll('.tab')) t.addEventListener('click', () => {
   if (t.dataset.tab === 'three' && !three.on) three.open();
@@ -3356,7 +3379,7 @@ function trayUrl(p) {
 }
 
 /** What is made of a picture on the board, rather than from words. */
-const EDITS = new Set(['Edit this layer']);
+const EDITS = new Set(['Edit this layer', 'Resize', 'Sketch to render', 'Add words', 'Edit words', 'Translate', 'Wrap', 'Relight', 'Shadows', 'Reflect']);
 const MADE = {
   all: ['All', () => true],
   pictures: ['Pictures', (p) => !p.svg && !EDITS.has(p.section)],
@@ -3511,13 +3534,20 @@ const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer
 
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain });
 
+const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note });
+/** Create (D628): the eleven things made of what is on the board. */
+const create = createCreate({
+  state, el, $, G, T, api, note, making, three, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup: T.isGroup, cornersOf, flatten, drawLayers, shownLayers,
+  setEach, poseOf, asOne, addLayers, resizeBoard, fitTo, choose, setTab, setTool, slider, button, seg, boardEl, stage, downloadBlob, safeName, placeSvg, asking,
+});
+
 /* ---------- start ---------- */
 
 async function start() {
   // A phone opens with the side folded away: the board keeps the screen (D439).
   if (narrow.matches) $('app').classList.add('side-hidden');
   const tab = saved.get('tab', 'layering');
-  setTab(['conversation', 'generator'].includes(tab) ? tab : 'layering');
+  setTab(['conversation', 'create', 'generator'].includes(tab) ? tab : 'layering');
   setColour(state.colour, { remember: false });
   setTool('brush');
   try {
@@ -3554,6 +3584,7 @@ async function start() {
   $('drawsSaid').textContent = drawers.length ? 'Nano Banana 3' : 'No image key';
   $('drawsChip').title = drawers.length ? `Drawn by ${drawers[0].label}` : (why ?? 'Tick Nano Banana 3 on a Google key in Model → Keys.');
   $('drawsChip').querySelector('.dot').classList.toggle('on', drawers.length > 0);
+  create.render();
 }
 
 start();

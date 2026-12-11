@@ -190,5 +190,5 @@ export function placeBack(bytes, mediaType, box) {
 export function prices(size = '1K') {
   const more = size === '2K' ? 0.0504 - 0.0336 : 0;
   const cents = (v) => Math.round(v * 1000) / 1000;
-  return { map: cents(0.05 + more), split: cents(0.22 + more * 6), edit: cents(0.05 + more), svg: [cents(0.13 + more), cents(0.28 + more)] };
+  return { map: cents(0.05 + more), split: cents(0.22 + more * 6), edit: cents(0.05 + more), read: 0.01, svg: [cents(0.13 + more), cents(0.28 + more)] };
 }

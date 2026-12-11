@@ -234,3 +234,11 @@ export function pictureCost(id, usage, { now = Date.now() } = {}) {
   if (!made && !words) return null;
   return (n(usage.promptTokenCount) * price.in + words * (price.textOut ?? 0) + image * price.out) / 1e6;
 }
+
+/** The same of one that was asked for words and no picture (D628). */
+export function wordsCost(id, usage, { now = Date.now() } = {}) {
+  const price = modelPrice('google', id, { now });
+  if (!price?.picture || !usage) return null;
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  return (n(usage.promptTokenCount) * price.in + (n(usage.candidatesTokenCount) + n(usage.thoughtsTokenCount)) * (price.textOut ?? 0)) / 1e6;
+}

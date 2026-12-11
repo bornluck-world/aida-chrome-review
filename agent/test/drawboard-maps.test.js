@@ -9,6 +9,7 @@ import { applyChange, cleanBoard, readBoardSync, readOps, readTray } from '../sr
 import {
   MAPS, mapPrompt, namedColours, nearestRatio, objectNames, placeBack, preparePicture, prices, segmentsPrompt, splitNames, splitPrompt,
 } from '../src/chat/board-maps.js';
+import { MAKES, makePrompt, makeRefused, wordsRead } from '../src/chat/board-makes.js';
 import { decodePng, encodePng } from '../src/chat/cutout.js';
 import { geminiSpec } from '../src/chat/image-params.js';
 import { createAntigravityProvider } from '../src/providers/antigravity.js';
@@ -101,7 +102,7 @@ test('what it cost, by the tokens Google counted; about what it will, before', (
   assert.equal(pictureCost('gemini-nothing', usage), null);
   assert.equal(pictureCost(NB3, null), null);
   assert.equal(pictureCost(NB3, {}), null);
-  assert.deepEqual(prices('1K'), { map: 0.05, split: 0.22, edit: 0.05, svg: [0.13, 0.28] });
+  assert.deepEqual(prices('1K'), { map: 0.05, split: 0.22, edit: 0.05, read: 0.01, svg: [0.13, 0.28] });
   assert.ok(prices('2K').map > 0.06);
 });
 
@@ -159,6 +160,14 @@ test('the key’s request: an SVG beside its PNG, every picture of a split, the 
   const split = await provider.generateImage({ prompt: 'split', model: NB3, all: true });
   assert.deepEqual(split.pictures.map((p) => p.data.toString()), ['layer 0', 'layer 1', 'layer 2']);
   assert.equal(split.data.toString(), 'layer 0');
+
+  // A picture read (D628): words asked for, and words back.
+  parts = [{ thought: true, text: 'hm' }, { text: '["A"]' }];
+  const read = await provider.generateImage({ prompt: 'read', model: NB3, words: true, thinking: 'minimal', aspectRatio: '1:1' });
+  assert.deepEqual(seen.at(-1).generationConfig, { responseModalities: ['TEXT'], thinkingConfig: { thinkingLevel: 'minimal' } });
+  assert.equal(read.text, '["A"]');
+  assert.ok(read.cost > 0 && read.cost < 0.02);
+  parts = [{ inlineData: { mimeType: 'image/png', data: b64('one') } }];
 
   // Asked as before, it answers as before.
   const plain = await provider.generateImage({ prompt: 'an apple', model: NB3 });
@@ -367,4 +376,61 @@ test('a map dropped in, and one taken off; a board keeps what it says of them', 
   assert.deepEqual(Object.keys(off.board.layers[0].maps), ['normals']);
   const masked = cleanBoard({ width: 4, height: 4, layers: [{ id: 'l001', kind: 'mask' }] });
   assert.throws(() => applyChange(masked, { op: 'maps', id: 'l001', maps: { depth: { w: 1, h: 1 } } }), /not a picture/);
+});
+
+/* ---------- Create (D628) ---------- */
+
+test('what Create asks for: each thing in its own words, with what the page sent checked', () => {
+  const ask = (what, words, o, each) => makePrompt(what, words, o, each);
+  assert.match(ask('fill', 'more street'), /plain grey parts are empty[\s\S]*What is there: more street$/);
+  assert.match(ask('sketch', '', { style: 'clay', follow: 90 }), /made of clay[\s\S]*Follow its lines closely/);
+  assert.match(ask('sketch', '', { style: '__proto__', follow: 10 }), /realistic photograph[\s\S]*as an idea only/);
+  assert.match(ask('map', '', { colours: [{ hex: '#FF00FF', name: 'plant  pot' }, { hex: 'red', name: 'x' }] }), /#ff00ff is plant pot\. Make/);
+  assert.match(ask('edit', '', { pairs: [{ from: 'OPEN', to: 'SHUT' }, { from: 'Sale', to: '' }, { from: 'same', to: 'same' }] }), /Where it says "OPEN", write "SHUT" instead\. Take out the words "Sale"/);
+  assert.match(ask('translate', 'the logo', {}, 'Bahasa Melayu'), /into Bahasa Melayu[\s\S]*Leave these as they are: the logo$/);
+  assert.match(ask('light', '', { time: 'night', weather: 'rain', guide: true }), /It is night[\s\S]*It is raining[\s\S]*Image 2 is a rough guide to the light alone/);
+  assert.doesNotMatch(ask('light', '', { time: 'night' }), /Image 2/);
+  assert.match(ask('glass', '', { object: 'the Vase', material: 'mirror', bend: 90 }), /Make the Vase, shown in white in image 2, out of a polished mirror\. It reflects[^.]*strongly bent/);
+  assert.match(ask('shadow', '', { soft: 5, strength: 95 }), /the thing marked in white[\s\S]*crisp, deep shadow/);
+  for (const what of Object.keys(MAKES)) assert.ok(ask(what, 'x', { text: 'x' }, 'x').length > 80, what);
+  assert.match(makeRefused('words', { text: ' ' }), /which words/);
+  assert.match(makeRefused('edit', { pairs: [{ from: '', to: 'x' }] }), /which words/);
+  assert.match(makeRefused('translate', {}), /language/);
+  assert.match(makeRefused('map', { colours: 'x' }), /colour/);
+  assert.match(makeRefused('constructor'), /what is one of/);
+  assert.equal(makeRefused('light', {}), null);
+  assert.deepEqual(wordsRead('```json\n["A", 2, " B  c "]\n```'), ['A', 'B c']);
+  assert.deepEqual(wordsRead('none'), []);
+});
+
+test('Create: one picture for each wanted, cut to the one sent, in Made by its name', async (t) => {
+  const { home, asked, call, job } = await boardWith(t, (args, n) => {
+    if (args.words) return { text: '["RUE"]', cost: 0.001 };
+    if (n === 2) throw new Error('Google is busy.');
+    return { data: png(160, 90, () => [200, 0, 0, 255]), mediaType: 'image/png', cost: 0.05, model: NB3 };
+  });
+  // Nothing is asked for before its pictures are there, or with settings it cannot use.
+  assert.equal((await job({ kind: 'make', what: 'light', layer: null })).status, 409);
+  assert.equal((await job({ kind: 'make', what: 'words', opts: {} })).status, 400);
+  assert.equal((await job({ kind: 'make', what: 'sticker', layer: null })).status, 400);
+  assert.equal((await job({ kind: 'read', layer: null })).status, 400);
+  assert.equal(asked.length, 0);
+  await call(`${BOARD}/input/board`, { method: 'PUT', raw: png(160, 90) });
+  await call(`${BOARD}/input/board-mask`, { method: 'PUT', raw: png(160, 90) });
+  const three = (await job({ kind: 'make', what: 'translate', layer: null, opts: { languages: ['中文', 'Français', 'Français', 'தமிழ்'] } })).body.job;
+  assert.equal(asked.length, 3);
+  assert.equal(three.state, 'done');
+  assert.deepEqual(three.files.map((f) => f.label), ['中文', 'தமிழ்'], 'what failed is left out, the rest kept');
+  assert.match(three.steps[1].why, /busy/);
+  assert.equal(three.cost, 0.1);
+  assert.deepEqual(readTray(BOARD, home).pictures.map((p) => [p.section, p.cost]), [['Translate', 0.05], ['Translate', 0.05]]);
+  const fill = (await job({ kind: 'make', what: 'fill', layer: null, size: '2K', prompt: 'sea' })).body.job;
+  assert.deepEqual([asked.at(-1).references.length, asked.at(-1).aspectRatio, asked.at(-1).resolution], [2, '16:9', '2K']);
+  assert.deepEqual(fill.files.map((f) => [f.name, f.width, f.height]), [['0.png', 160, 90]]);
+  const read = (await job({ kind: 'read', layer: null, input: true })).body.job;
+  assert.deepEqual(read.words, ['RUE']);
+  assert.equal(asked.at(-1).thinking, 'minimal');
+  const drawnOne = (await job({ kind: 'make', what: 'sticker', layer: null, prompt: 'a cat', count: 9 })).body.job;
+  assert.equal(drawnOne.steps.length, 4, 'four at most');
+  assert.deepEqual([asked.at(-1).transparent, asked.at(-1).references.length, asked.at(-1).aspectRatio], [true, 0, '1:1']);
 });

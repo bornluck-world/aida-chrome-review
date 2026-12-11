@@ -18,7 +18,7 @@ import {
   readKey, writeKey, GEMINI_API, GOOGLE_KEY_TYPE, keyModelLimits, imageModelsOf, tickedByUse, errorText, googleOutOfCredit, wireModelId,
 } from './api-keys.js';
 import { selectedModels } from './selection.js';
-import { pictureCost } from './key-prices.js';
+import { pictureCost, wordsCost } from './key-prices.js';
 
 /**
  * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
@@ -1183,12 +1183,13 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    * an SVG (`task: "SVG_LAYERING"`), which comes beside its PNG as `svg`;
    * `all` gives every picture of the answer, in order, as `pictures` (a
    * picture split into layers); `thinking` its level (`minimal`, `medium` or
-   * `high`: `low` is refused). `cost` is in dollars, by the tokens Google
+   * `high`: `low` is refused); `words` asks what the picture says and gives
+   * `{ text, cost }`, no picture (D628). `cost` is in dollars, by the tokens Google
    * counted, where the model's price is known.
    */
   async function generateKeyImage({
     prompt, aspectRatio = null, resolution = null, transparent = false, references = [], signal, model: asked = null, count = 1,
-    svg = false, all = false, thinking = null,
+    svg = false, all = false, thinking = null, words = false,
   } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
@@ -1204,12 +1205,12 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         parts: [...references.map((r) => ({ inlineData: { mimeType: r.mediaType, data: r.data } })), { text: prompt }],
       }],
       generationConfig: {
-        responseModalities: svg ? ['TEXT', 'IMAGE'] : ['IMAGE'],
+        responseModalities: words ? ['TEXT'] : svg ? ['TEXT', 'IMAGE'] : ['IMAGE'],
         // Several in one request (D437): a candidate each.
         ...(count > 1 ? { candidateCount: count } : {}),
         // The shape and the size (D411), by model (D606): `imageSize` is 512,
         // 1K, 2K, 4K or 8K; and a transparent background where drawn natively.
-        ...imageConfigOf(aspectRatio, resolution, transparent, svg ? 'SVG_LAYERING' : null),
+        ...(words ? {} : imageConfigOf(aspectRatio, resolution, transparent, svg ? 'SVG_LAYERING' : null)),
         ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
       },
       // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).
@@ -1258,6 +1259,10 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
       try { data = JSON.parse(text); } catch { throw new ProviderError('image_failed', 'Google answered with something that is not JSON.'); }
       rememberStatus(model, data?.modelStatus);
       const parts = data?.candidates?.[0]?.content?.parts ?? [];
+      if (words) {
+        const cost = wordsCost(model, data?.usageMetadata);
+        return { text: parts.filter((p) => p?.thought !== true && typeof p?.text === 'string').map((p) => p.text).join(''), ...(cost !== null ? { cost } : {}) };
+      }
       // A picture from every candidate (D437), the first as before; a thinking picture is not one.
       const filesOf = (c) => (c?.content?.parts ?? []).filter((p) => typeof p?.inlineData?.data === 'string' && p.inlineData.data && p.thought !== true);
       const isSvg = (p) => /^image\/svg/.test(p.inlineData.mimeType ?? '');

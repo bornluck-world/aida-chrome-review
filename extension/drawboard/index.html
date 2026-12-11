@@ -81,10 +81,11 @@
         </section>
       </main>
 
-      <!-- Right: Chat · Layers · Generator · 3D (D439, D628). -->
+      <!-- Right: Chat · Create · Layers · Generator · 3D (D439, D628). -->
       <aside class="panel side" id="side">
         <div class="tabs" role="tablist">
           <button type="button" class="tab" data-tab="conversation" role="tab">Chat</button>
+          <button type="button" class="tab" data-tab="create" role="tab">Create</button>
           <button type="button" class="tab" data-tab="layering" role="tab">Layers</button>
           <button type="button" class="tab" data-tab="generator" role="tab">Generator</button>
           <button type="button" class="tab" data-tab="three" role="tab">3D</button>
@@ -94,6 +95,10 @@
           <!-- The panel's own chat, alone (D441): its picker chooses the conversation, and so the board. -->
           <p class="note" id="sessionNote" hidden></p>
           <iframe class="chat-frame" id="chatFrame" title="Conversation"></iframe>
+        </section>
+        <section class="pane pane-create" data-pane="create">
+          <div class="create-body" id="createBody"></div>
+          <div class="create-foot" id="createFoot"></div>
         </section>
         <section class="pane" data-pane="generator">
           <div class="layer-acts">

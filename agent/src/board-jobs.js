@@ -6,6 +6,7 @@ import { BoardError, addToTray, changeBoard, checkBoardId, checkLayerId, inputPa
 import {
   MAPS, MAP_NAMES, MAP_SIZES, OBJECTS_MAX, mapPrompt, namedColours, objectNames, placeBack, preparePicture, prices, splitNames, splitPrompt, svgPrompt,
 } from './chat/board-maps.js';
+import { COUNT_MAX, MAKES, READ_PROMPT, languagesOf, makePrompt, makeRefused, wordsRead } from './chat/board-makes.js';
 import { geminiSpec, GEMINI_RATIOS } from './chat/image-params.js';
 import { imageDimensions } from './chat/image-dims.js';
 import { imageFileName, imageTypeOf } from './chat/images.js';
@@ -15,7 +16,7 @@ import { log } from './logger.js';
 /**
  * What a drawboard asks of Nano Banana 3 (D622), as jobs the page watches:
  * a picture's maps, a picture split into layers, an SVG, a layer edited
- * alone. A job runs in the agent whether or not the page stays open; its maps
+ * alone, whatever Create makes (D628), and the words in a picture read. A job runs in the agent whether or not the page stays open; its maps
  * are put on the board as they come, its other files are kept in the board's
  * `made/<job>/`. Jobs are for this run of the agent only.
  *
@@ -23,7 +24,9 @@ import { log } from './logger.js';
  * said, and tried again only when asked.
  */
 
-export const JOB_KINDS = ['maps', 'split', 'svg', 'edit'];
+export const JOB_KINDS = ['maps', 'split', 'svg', 'edit', 'make', 'read'];
+/** Those that can be of the whole board, as the page sent it. */
+const OF_BOARD = new Set(['svg', 'make', 'read']);
 const JOBS_KEPT = 30;
 const PROMPT_MAX = 4000;
 /** An SVG past this is not kept: the ones measured were 3 to 4 MB, their pictures inside them. */
@@ -61,6 +64,8 @@ export function createBoardJobs(ctx) {
     startedAt: j.startedAt, endedAt: j.endedAt ?? null, cost: j.cost,
     steps: j.steps.map(({ name, label, state, why, seconds }) => ({ name, label, state, ...(why ? { why } : {}), ...(seconds ? { seconds } : {}) })),
     files: j.files,
+    ...(j.what ? { what: j.what } : {}),
+    ...(j.words ? { words: j.words } : {}),
     ...(j.error ? { error: j.error } : {}),
   });
 
@@ -217,7 +222,7 @@ export function createBoardJobs(ctx) {
     const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
     const dims = imageDimensions(made.data);
     const saved = await saveDownload({
-      home: home(), name: imageFileName(job.prompt, mediaType), data: made.data,
+      home: home(), name: imageFileName(job.prompt || extra.section || 'picture', mediaType), data: made.data,
       record: { kind: 'image', sessionId: job.board, mediaType, model: made.model ?? job.model, ...(dims ?? {}) },
     });
     addToTray(job.board, [{
@@ -264,7 +269,42 @@ export function createBoardJobs(ctx) {
     s.state = 'done';
   }
 
-  const RUN = { maps: runMaps, split: runSplit, svg: runSvg, edit: runEdit };
+  /** Something Create makes: a request for each one wanted, all at once; what comes back is cut to the first picture sent. */
+  async function runMake(job) {
+    const it = MAKES[job.what];
+    const sent = job.pictures.map((p, i) => preparePicture(p.bytes, p.mediaType, { size: job.size, plain: i ? 255 : it.plain ?? 255 }));
+    const references = sent.map(reference);
+    await Promise.allSettled(job.steps.map(async (s, i) => {
+      const prompt = makePrompt(job.what, job.prompt, job.opts, job.each[i]);
+      const made = await ask(job, s, {
+        prompt, references, aspectRatio: sent[0]?.ratio ?? job.ratio ?? '1:1', ...(it.transparent ? { transparent: true } : {}),
+      });
+      try {
+        const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
+        const png = placeBack(made.data, mediaType, sent[0]?.box ?? { x: 0, y: 0, w: 1, h: 1 });
+        keepFile(job, `${i}.png`, png.data);
+        job.files.push({ name: `${i}.png`, label: job.each[i] ?? it.section, width: png.width, height: png.height, mediaType: 'image/png' });
+        await keepPicture(job, { ...made, data: png.data, mediaType: 'image/png' }, {
+          section: it.section, prompt, seconds: s.seconds ?? null, cost: Number.isFinite(made.cost) ? cents(made.cost) : null,
+        });
+      } catch (err) {
+        s.state = 'failed';
+        s.why = `It could not be read: ${err.message}`;
+        throw err;
+      }
+      s.state = 'done';
+    }));
+    job.files.sort((a, b) => parseInt(a.name, 10) - parseInt(b.name, 10));
+  }
+
+  async function runRead(job) {
+    const [s] = job.steps;
+    const picture = preparePicture(job.picture.bytes, job.picture.mediaType, { size: job.size });
+    job.words = wordsRead((await ask(job, s, { prompt: READ_PROMPT, references: [reference(picture)], thinking: 'minimal', words: true })).text);
+    s.state = 'done';
+  }
+
+  const RUN = { maps: runMaps, split: runSplit, svg: runSvg, edit: runEdit, make: runMake, read: runRead };
 
   async function run(job) {
     try {
@@ -275,6 +315,7 @@ export function createBoardJobs(ctx) {
     for (const s of job.steps) if (s.state === 'waiting' || s.state === 'running') s.state = job.stop.signal.aborted ? 'stopped' : 'failed';
     job.endedAt = Date.now();
     job.picture = null;
+    job.pictures = [];
     job.state = job.stop.signal.aborted ? 'stopped' : job.steps.some((s) => s.state === 'done') ? 'done' : 'failed';
     if (job.state === 'failed') job.error ??= job.steps.find((s) => s.why)?.why ?? 'It was not made.';
     log.info('board_job_ended', { kind: job.kind, state: job.state, steps: job.steps.length, cost: job.cost });
@@ -287,16 +328,23 @@ export function createBoardJobs(ctx) {
     if (!JOB_KINDS.includes(kind)) bad(`kind is one of ${JOB_KINDS.join(', ')}.`);
     const size = body.size ?? '1K';
     if (!MAP_SIZES.includes(size)) bad(`size is one of ${MAP_SIZES.join(', ')}.`);
-    const layer = body.layer == null && kind === 'svg' ? null : checkLayerId(body.layer);
+    const layer = body.layer == null && OF_BOARD.has(kind) ? null : checkLayerId(body.layer);
     const board = await readBoard(id, home());
     const target = layer ? board.layers.find((l) => l.id === layer) : null;
     if (layer && !target) throw new BoardError(404, 'no_layer', `#${layer} is not on this board.`);
     const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, PROMPT_MAX) : '';
     if ((kind === 'svg' || kind === 'edit') && !prompt) bad('Say what to make of it.', 'no_prompt');
+    const what = kind === 'make' ? body.what : null;
+    const opts = body.opts && typeof body.opts === 'object' && !Array.isArray(body.opts) ? body.opts : {};
+    if (kind === 'make') {
+      const why = makeRefused(what, opts);
+      if (why) bad(why);
+      if (MAKES[what].words && !prompt) bad('Say what to draw.', 'no_prompt');
+    }
     const ratio = body.ratio ?? null;
     if (ratio !== null && !GEMINI_RATIOS.includes(ratio)) bad(`ratio is one of ${GEMINI_RATIOS.join(', ')}.`);
     const drawer = drawerFor(body);
-    if (of(id).some((j) => j.state === 'running' && j.kind === kind && j.layer === layer)) {
+    if (of(id).some((j) => j.state === 'running' && j.kind === kind && j.layer === layer && (j.what ?? null) === what)) {
       throw new BoardError(409, 'busy', 'That is being made already.');
     }
     let maps = [];
@@ -308,19 +356,34 @@ export function createBoardJobs(ctx) {
       if (maps.includes('background') && !have('segments') && body.marks !== true) bad('The Background needs the Segments map.', 'needs_segments');
       if (maps.includes('background-depth') && !have('background')) bad('The Background depth needs the Background.', 'needs_background');
     }
-    const label = { split: 'Splitting into layers', svg: 'Making the SVG', edit: 'Editing the layer' }[kind];
+    // The pictures sent for it, named as the page saved them: the layer's (or the board's) own, its mask, a guide.
+    const pictures = [];
+    if (kind === 'make') {
+      const names = ['', '-mask', '-guide'].slice(0, MAKES[what].pictures);
+      if (opts.guide === true && MAKES[what].pictures && !names.includes('-guide')) names.push('-guide');
+      for (const name of names) {
+        const path = inputPath(id, `${layer ?? 'board'}${name}`, home());
+        if (!existsSync(path)) throw new BoardError(409, 'no_pixels', 'The picture for it was not sent: try again.');
+        pictures.push({ bytes: readFileSync(path), mediaType: 'image/png' });
+      }
+    }
+    // One for each language, or as many of the same as are asked for.
+    const each = what === 'translate' ? languagesOf(opts) : Array.from({ length: Math.min(COUNT_MAX, Math.max(1, Math.round(body.count) || 1)) }, () => null);
+    const label = { read: 'Reading the words', split: 'Splitting into layers', svg: 'Making the SVG', edit: 'Editing the layer' }[kind];
+    if (kind === 'read' && !layer && body.input !== true) bad('Say which picture to read.', 'no_pixels');
     const job = {
       id: `j${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
-      board: id, kind, layer, size, prompt, ratio,
+      board: id, kind, what, opts, each, pictures, layer, size, prompt, ratio,
       names: objectNames(body.objects).slice(0, OBJECTS_MAX),
       part: body.part === true, of: typeof body.of === 'string' ? body.of.slice(0, 60) : null, marks: body.marks === true,
       // The layer's pixels as they are now: changed after, its maps are out of date.
       edits: target?.edits ?? 0,
       ...drawer,
-      steps: kind === 'maps' ? maps.map((name) => ({ name, label: MAP_NAMES[name], state: 'waiting' })) : [{ name: kind, label, state: 'waiting' }],
+      steps: kind === 'maps' ? maps.map((name) => ({ name, label: MAP_NAMES[name], state: 'waiting' }))
+        : kind === 'make' ? each.map((e, i) => ({ name: `${what}${i}`, label: e ?? MAKES[what].label, state: 'waiting' })) : [{ name: kind, label, state: 'waiting' }],
       files: [], cost: null, state: 'running', startedAt: Date.now(), stop: new AbortController(),
       // The whole board, as the page sent it, where no layer is named.
-      picture: layer || body.input === true ? pictureOf(id, layer, body) : null,
+      picture: kind !== 'make' && (layer || body.input === true) ? pictureOf(id, layer, body) : null,
     };
     of(id).push(job);
     const old = of(id).length > JOBS_KEPT ? of(id).findIndex((j) => j.state !== 'running') : -1;

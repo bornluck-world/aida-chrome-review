@@ -32977,3 +32977,17 @@ screenshot, and a list of eleven features. The plan:
 - **Its own font file** (`inter-ui.woff2`, Inter with its weights, OFL): the
   one before has one weight and stays what text layers are drawn in.
 - The chat in the side takes the board's colours; nowhere else.
+
+**Create**, a tab of its own: each thing is a button, with its settings under
+it and one black button with its price. The page saves the pictures it is made
+of, and the agent asks Nano Banana 3 (`kind: "make"`, the prompts in
+`chat/board-makes.js`) and keeps what comes back in Downloads and Made, under
+its own name. The page shows it over the board with a line to drag, before
+and after: **Keep** makes it a layer, as one step to undo; **Discard** leaves
+the board as it was. It never replaces anything.
+
+- **Resize and fill:** a shape (or an edge of the board dragged), and where
+  the picture lies in it. The empty part is drawn. What comes back is used in
+  that part alone, running out a little over the edge and brought to the
+  colours there; the picture itself is not touched. Keep makes the board that
+  size, with the new part as a layer, "Filled".

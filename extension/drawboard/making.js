@@ -5,7 +5,7 @@
  */
 
 export const money = (v) => `$${v.toFixed(2)}`;
-const NO_PRICE = { map: 0, split: 0, edit: 0, svg: [0, 0] };
+const NO_PRICE = { map: 0, split: 0, edit: 0, read: 0, svg: [0, 0] };
 
 export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
   let known = { drawers: [], prices: {} };
@@ -165,5 +165,11 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent }) {
     for (const j of jobs) if (j.state === 'running') watch(j, `${j.steps.map((s) => s.label).join(', ')}…`).catch(() => {});
   }
 
-  return { drawers, priceOf, dialog, choices, drawnBy, run, resume, saveNow, why: () => last, busy: (ids) => ids.some((id) => going.has(id)) };
+  /** The key a job is asked of, by its place in the list. */
+  const drawerAt = (i) => {
+    const d = known.drawers[i] ?? known.drawers[0];
+    return d ? { provider: d.provider, model: d.model } : {};
+  };
+
+  return { drawers, drawerAt, known: () => known, priceOf, dialog, choices, drawnBy, run, resume, saveNow, why: () => last, busy: (ids) => ids.some((id) => going.has(id)) };
 }

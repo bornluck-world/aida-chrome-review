@@ -2359,6 +2359,13 @@ is [D628](SUMMARIZE.md#d628)'s.
   `#ti2`…), its generator and model, size, time and cost, the prompt used,
   the layers it was made from, **Put on the board** (fitted, centred), **In
   the chat**, and ⋯ (open, download, remove).
+- **Create** ([D628](SUMMARIZE.md#d628)): things Nano Banana 3 makes of the
+  board, or of the chosen layer. Nothing is sent but by the black button,
+  which says about what it costs. What comes back is shown over the picture,
+  with a line to drag for before and after: **Keep** makes it a layer,
+  **Discard** leaves the board as it was, and either way it stays in Made.
+  - **Resize:** the board made another shape, and its empty part drawn to
+    match. Your picture is not touched.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another

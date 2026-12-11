@@ -31,7 +31,7 @@ on the Google key.
 | [ ] | **Adaptive shadows** | lamps cast none, and the picture's own shadows stay | shadows live in 3D, following what is moved; then drawn properly | free live; $0.05 |
 | [~] | **Text rendering** | ask in Chat | a box for the exact words, read back and checked | $0.05 |
 | [~] | **Translation and localization** | ask in Chat | several languages at once, only the words changed | $0.05 each |
-| [~] | **Resize** | the board can be made larger; the new part is empty | the new part drawn to match, the picture itself not touched | $0.05 |
+| [x] | **Resize** | the new part drawn to match, the picture itself not touched (step 2) | – | $0.05 |
 
 ## The look
 
@@ -73,9 +73,9 @@ on the Google key.
 
 Each one built, tested, shown with a sample, then the next.
 
-1. **The look.** No cost. **Done 2026-12-11**, but for the Create tab, which
-   comes with step 2.
-2. **Resize and fill.**
+1. **The look.** No cost. **Done 2026-12-11.**
+2. **Resize and fill.** **Done 2026-12-11**, with the Create tab and the
+   before/after preview. A real one: 10 s, $0.044, no seam to be seen.
 3. **Sketch to render, and your own painted map.**
 4. **Words:** edit, write, translate.
 5. **Stickers and wrapping.**
