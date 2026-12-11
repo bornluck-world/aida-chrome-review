@@ -10,51 +10,44 @@
     <div class="app" id="app">
       <!-- Left: the tools (D439). Each says its key in its title. -->
       <nav class="rail" id="rail" aria-label="Tools">
-        <button class="tool" type="button" data-tool="brush" title="Brush (B)" aria-label="Brush">✎</button>
-        <button class="tool" type="button" data-tool="eraser" title="Eraser (E)" aria-label="Eraser">⌫</button>
-        <button class="tool" type="button" data-tool="lasso" title="Lasso: its area becomes a new mask (L)" aria-label="Lasso">➰</button>
-        <button class="tool" type="button" data-tool="object" title="Object placement (V)" aria-label="Object placement">⬚</button>
-        <button class="tool" type="button" data-tool="fill" title="Fill (F)" aria-label="Fill">◪</button>
-        <button class="tool" type="button" data-tool="shapes" title="Shapes (S)" aria-label="Shapes">△</button>
-        <button class="tool" type="button" data-tool="text" title="Text (T)" aria-label="Text">T</button>
-        <button class="tool" type="button" data-tool="eyedropper" title="Eyedropper (I)" aria-label="Eyedropper">⌖</button>
-        <button class="tool" type="button" data-tool="zoom" title="Zoom: tap to zoom in, Alt-tap to zoom out (Z)" aria-label="Zoom">⌕</button>
+        <div class="pill dark" id="toolPill">
+          <button class="tool" type="button" data-tool="object" title="Move and choose (V)" aria-label="Object placement"><span class="ic" data-i="place"></span></button>
+          <button class="tool" type="button" data-tool="brush" title="Brush (B)" aria-label="Brush"><span class="ic" data-i="brush"></span></button>
+          <button class="tool" type="button" data-tool="eraser" title="Eraser (E)" aria-label="Eraser"><span class="ic" data-i="eraser"></span></button>
+          <button class="tool" type="button" data-tool="lasso" title="Lasso: its area becomes a new mask (L)" aria-label="Lasso"><span class="ic" data-i="lasso"></span></button>
+          <button class="tool" type="button" data-tool="fill" title="Fill (F)" aria-label="Fill"><span class="ic" data-i="fill"></span></button>
+          <button class="tool" type="button" data-tool="shapes" title="Shapes (S)" aria-label="Shapes"><span class="ic" data-i="shapes"></span></button>
+          <button class="tool" type="button" data-tool="text" title="Text (T)" aria-label="Text"><span class="ic" data-i="text"></span></button>
+          <button class="tool" type="button" data-tool="eyedropper" title="Eyedropper (I)" aria-label="Eyedropper"><span class="ic" data-i="pick"></span></button>
+          <button class="tool" type="button" data-tool="zoom" title="Zoom: tap to zoom in, Alt-tap to zoom out (Z)" aria-label="Zoom"><span class="ic" data-i="zoom"></span></button>
+        </div>
+        <div class="pill" id="addPill">
+          <button class="tool" type="button" id="colourChip" title="Colour" aria-label="Colour"><span class="swatch" id="colourNow"></span></button>
+          <button class="tool" type="button" id="placePicture" title="Add a picture" aria-label="Add a picture"><span class="ic" data-i="image"></span></button>
+          <button class="tool" type="button" id="addMask" title="Add a mask" aria-label="Add a mask"><span class="ic" data-i="mask"></span></button>
+        </div>
+        <div class="pill">
+          <button class="tool" type="button" id="undo" title="Undo (Ctrl+Z, two-finger tap)" aria-label="Undo" disabled><span class="ic" data-i="undo"></span></button>
+          <button class="tool" type="button" id="redo" title="Redo (Ctrl+Shift+Z, three-finger tap)" aria-label="Redo" disabled><span class="ic" data-i="redo"></span></button>
+        </div>
         <span class="rail-gap"></span>
-        <button class="colour-chip" type="button" id="colourChip" title="Colour" aria-label="Colour"></button>
-        <button class="tool" type="button" id="undo" title="Undo (Ctrl+Z, two-finger tap)" aria-label="Undo" disabled>↶</button>
-        <button class="tool" type="button" id="redo" title="Redo (Ctrl+Shift+Z, three-finger tap)" aria-label="Redo" disabled>↷</button>
+        <div class="pill">
+          <button class="tool" type="button" id="setOpen" title="The board: its size and levels" aria-label="The board: its size and levels"><span class="ic" data-i="gear"></span></button>
+        </div>
       </nav>
 
-      <main class="centre">
-        <header class="topbar">
-          <label class="size-field">W <input id="boardW" type="number" min="1" step="1" inputmode="numeric" /></label>
-          <span class="times">×</span>
-          <label class="size-field">H <input id="boardH" type="number" min="1" step="1" inputmode="numeric" /></label>
-          <select id="boardRatio" title="Keep a ratio">
-            <option value="free">Free</option>
-            <option value="1:1">1:1</option>
-            <option value="4:3">4:3</option>
-            <option value="3:4">3:4</option>
-            <option value="3:2">3:2</option>
-            <option value="2:3">2:3</option>
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-          </select>
-          <button type="button" id="boardApply" class="small" disabled>Apply</button>
-          <span class="topbar-gap"></span>
-          <span class="seg" id="viewSeg"><button type="button" id="viewFlat" class="on" title="The drawing board (3)">Flat</button><button type="button" id="viewThree" title="The same layers in 3D (3)">3D</button></span>
-          <button type="button" id="zoomOut" class="small" title="Zoom out" aria-label="Zoom out">−</button>
-          <button type="button" id="zoomFit" class="small" title="Fit to screen">Fit</button>
-          <button type="button" id="zoomOne" class="small" title="100%">100%</button>
-          <button type="button" id="zoomIn" class="small" title="Zoom in" aria-label="Zoom in">+</button>
-          <span class="zoom-said" id="zoomSaid"></span>
-          <button type="button" id="exportBoard" class="small" title="Download the visible layers as one PNG">↓ PNG</button>
-          <button type="button" id="exportSvg" class="small" title="Download the visible layers as one SVG: text and shapes stay as they are, pictures go inside it">↓ SVG</button>
-          <button type="button" id="boardToChat" class="small" title="Attach the visible layers, as one picture, to the message being written">→ Chat</button>
+      <main class="panel centre">
+        <header class="head">
+          <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <h1>Drawboard</h1>
+          <label class="chip chat-chip" title="The conversation this board is of"><select id="boardOf" aria-label="Conversation"></select><span class="ic" data-i="down"></span></label>
           <span class="save-status" id="saveStatus" role="status"></span>
-          <button type="button" id="sideToggle" class="small" title="Show or hide the side" aria-label="Show or hide the side">☰</button>
+          <span class="grow"></span>
+          <span class="switch" id="viewSeg"><button type="button" id="viewFlat" class="on" title="The drawing board (3)">Flat</button><button type="button" id="viewThree" title="The same layers in 3D (3)">3D</button></span>
+          <span class="chip plain" id="drawsChip" hidden><i class="dot"></i><span id="drawsSaid"></span></span>
+          <button type="button" class="icon-btn" id="exportOpen" title="Save or send the board" aria-label="Save or send the board"><span class="ic" data-i="export"></span></button>
+          <button type="button" class="icon-btn" id="sideToggle" title="Show or hide the side" aria-label="Show or hide the side"><span class="ic" data-i="panel"></span></button>
         </header>
-        <div class="options" id="options"></div>
         <div class="stage" id="stage">
           <div class="board" id="board">
             <div class="checker" id="checker"></div>
@@ -67,21 +60,35 @@
           <div class="edge edge-b" id="edgeB" title="Drag to make the board taller"></div>
           <div class="edge edge-rb" id="edgeRB" title="Drag to make the board larger"></div>
           <nav class="crumbs" id="crumbs" aria-label="Where the chosen layer is" hidden></nav>
+          <div class="float zooms stage-bar">
+            <button type="button" id="zoomOut" title="Zoom out" aria-label="Zoom out"><span class="ic" data-i="minus"></span></button>
+            <button type="button" id="zoomFit" title="Fit to the screen"><span id="zoomSaid"></span></button>
+            <button type="button" id="zoomIn" title="Zoom in" aria-label="Zoom in"><span class="ic" data-i="plus"></span></button>
+            <button type="button" id="zoomOne" title="Each pixel as one">1:1</button>
+          </div>
+          <div class="float size-said" id="sizeSaid"></div>
           <div class="solid stage-bar" id="solid" hidden></div>
           <div class="jobs stage-bar" id="jobs"></div>
           <div class="stage-note" id="stageNote" hidden></div>
         </div>
+        <div class="options" id="options"></div>
+        <section class="film" id="film">
+          <div class="film-head">
+            <button type="button" class="film-fold" id="filmFold" title="Show or hide what was made"><b>Made</b><span class="ic" data-i="down"></span></button>
+            <span class="filters" id="filters"></span>
+          </div>
+          <div class="strip" id="trayList"></div>
+        </section>
       </main>
 
-      <!-- Right: Conversation · Generator · Tray · Layering (D439). -->
-      <aside class="side" id="side">
+      <!-- Right: Chat · Layers · Generator · 3D (D439, D628). -->
+      <aside class="panel side" id="side">
         <div class="tabs" role="tablist">
-          <button type="button" class="tab" data-tab="conversation" role="tab">Conversation</button>
+          <button type="button" class="tab" data-tab="conversation" role="tab">Chat</button>
+          <button type="button" class="tab" data-tab="layering" role="tab">Layers</button>
           <button type="button" class="tab" data-tab="generator" role="tab">Generator</button>
-          <button type="button" class="tab" data-tab="tray" role="tab">Tray</button>
-          <button type="button" class="tab" data-tab="layering" role="tab">Layering</button>
           <button type="button" class="tab" data-tab="three" role="tab">3D</button>
-          <button type="button" class="side-close" id="sideClose" title="Close" aria-label="Close">✕</button>
+          <button type="button" class="side-close" id="sideClose" title="Close" aria-label="Close"><span class="ic" data-i="close"></span></button>
         </div>
         <section class="pane pane-chat" data-pane="conversation">
           <!-- The panel's own chat, alone (D441): its picker chooses the conversation, and so the board. -->
@@ -93,30 +100,55 @@
             <button type="button" id="addSection" class="small">+ Add generator</button>
             <span class="note" id="sectionTotal"></span>
           </div>
-          <p class="note">Every generator that is on (#g1…) draws with each Send the model makes a picture for, all at once, each with its own image model, prompt, parameters and number of pictures.</p>
+          <p class="note">Each one that is on draws with every Send, with its own model and prompt.</p>
           <div class="sections" id="sectionList"></div>
-        </section>
-        <section class="pane" data-pane="tray">
-          <p class="note">Every picture made for this board, newest first. + Add to layering puts one on the board.</p>
-          <div class="tray" id="trayList"></div>
         </section>
         <section class="pane" data-pane="layering">
           <div class="layer-acts">
-            <label class="levels" title="How many times down a picture may be split. Lowering it removes nothing.">Levels
-              <select id="levels"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
-            </label>
             <button type="button" id="addLayer" class="small">+ Layer</button>
             <button type="button" id="addGroup" class="small" title="Put the chosen layer in a new group">+ Group</button>
-            <button type="button" id="addMask" class="small">+ Mask</button>
-            <button type="button" id="placePicture" class="small">+ Picture</button>
             <button type="button" id="makeSvg" class="small" title="Nano Banana 3 makes an SVG of what is seen, or of your words alone: it comes back as a group of layers">Make SVG</button>
           </div>
-          <p class="note">Tick a layer to send it to the model. Drag ≡ to move it.</p>
           <ol class="layer-list" id="layerList"></ol>
+          <p class="note">A tick sends that layer with your next message. Drag a row by its grip to move it.</p>
         </section>
         <section class="pane" data-pane="three" id="threePane"></section>
       </aside>
     </div>
+
+    <!-- The board's size, and how deep a picture may be split. -->
+    <div class="popover set-pop" id="setPop" hidden>
+      <strong>The board</strong>
+      <div class="set-row">
+        <label class="size-field">W <input id="boardW" type="number" min="1" step="1" inputmode="numeric" /></label>
+        <label class="size-field">H <input id="boardH" type="number" min="1" step="1" inputmode="numeric" /></label>
+      </div>
+      <div class="set-row">
+        <select id="boardRatio" title="Keep a ratio">
+          <option value="free">Any shape</option>
+          <option value="1:1">1:1</option>
+          <option value="4:3">4:3</option>
+          <option value="3:4">3:4</option>
+          <option value="3:2">3:2</option>
+          <option value="2:3">2:3</option>
+          <option value="16:9">16:9</option>
+          <option value="9:16">9:16</option>
+        </select>
+        <button type="button" id="boardApply" class="small main" disabled>Apply</button>
+      </div>
+      <label class="levels" title="How many times down a picture may be split. Lowering it removes nothing.">Split levels
+        <select id="levels"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option></select>
+      </label>
+    </div>
+
+    <div class="popover menu-list" id="exportPop" hidden>
+      <button type="button" id="exportBoard" title="Download the visible layers as one PNG"><span class="ic" data-i="save"></span>Save as PNG</button>
+      <button type="button" id="exportSvg" title="Download the visible layers as one SVG: text and shapes stay as they are, pictures go inside it"><span class="ic" data-i="save"></span>Save as SVG</button>
+      <button type="button" id="boardToChat" title="Attach the visible layers, as one picture, to the message being written"><span class="ic" data-i="chat"></span>Add to the chat</button>
+    </div>
+
+    <!-- One thing that was made (D441): what it is, and what to do with it. -->
+    <div class="popover made-pop" id="madePop" hidden></div>
 
     <input type="file" id="pictureInput" accept="image/*,.svg" hidden />
     <input type="file" id="fontInput" accept=".ttf,.otf,.woff,.woff2" hidden />
@@ -129,7 +161,7 @@
       <canvas class="hue" id="hueBar" width="200" height="16"></canvas>
       <div class="hex-row">
         <input id="hexInput" type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="Hex colour" />
-        <button type="button" class="small" id="pickFromBoard" title="Eyedropper (I)">⌖</button>
+        <button type="button" class="small" id="pickFromBoard" title="Eyedropper (I)"><span class="ic" data-i="pick"></span></button>
         <button type="button" class="small" id="colourDone">Done</button>
       </div>
     </div>

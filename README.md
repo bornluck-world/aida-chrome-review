@@ -2329,12 +2329,14 @@ Apple Pencil, a Samsung tablet in Chrome with an S Pen. A mouse works too.
 
 **All three steps are built** ([D440](SUMMARIZE.md#d440),
 [D441](SUMMARIZE.md#d441)): the board and its layers; **Conversation**, the
-chat itself; **Generator**, picture generators; and the **Tray**.
+chat itself; **Generator**, picture generators; and **Made**. How it looks
+is [D628](SUMMARIZE.md#d628)'s.
 
-- **Conversation** is the panel's own chat, alone (no other tabs, no New or
+- **Chat** is the panel's own chat, alone (no other tabs, no New or
   Delete, no Page, Tabs or Selector): its picker chooses the conversation,
   and so the board. Attach (files, images), Send and Compact are there.
-  **→ Chat** at the top attaches the board, as one picture, to the message.
+  **Export → Add to the chat**, at the top, attaches the board, as one
+  picture, to the message. The conversation's name there changes it too.
 - **What goes with each message:** the ticked layers and masks, rendered at
   the board's size as the board changes, and the Generator sections that are
   on. The agent adds them to every turn of that conversation, so a message
@@ -2352,11 +2354,11 @@ chat itself; **Generator**, picture generators; and the **Tray**.
 - **Masks to the model:** each ticked mask goes with its name and
   description. One mask on a model that takes masks goes as the mask;
   otherwise each goes as its own guide picture. Never merged.
-- **Tray:** every picture made for the board, newest first, under each Send
-  with its time and message: its id (`#ti1`, `#ti2`…), its generator and model, size, time and cost,
-  the prompt used, the layers it was made from, **+ Add to layering**
-  (fitted, centred), **↪ Go to chat**, and ⋯ (open, download, remove from
-  the Tray).
+- **Made**, along the foot: every picture made for the board (the Tray),
+  newest first; All, Pictures, Edits or SVG. A tap shows its id (`#ti1`,
+  `#ti2`…), its generator and model, size, time and cost, the prompt used,
+  the layers it was made from, **Put on the board** (fitted, centred), **In
+  the chat**, and ⋯ (open, download, remove).
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another
@@ -2408,19 +2410,21 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   finger never draws there: one finger pans, two pinch to zoom, a two-finger
   tap undoes, a three-finger tap redoes. Until then a finger draws. A palm
   resting while the pen draws is ignored.
-- **Layers** (Layering): each has an id, `#l001`, `#l002`…, never given
+- **Layers:** each has an id, `#l001`, `#l002`…, never given
   again. A row shows its picture, id and name (tap the name to rename), its
   eye, its tick (what will go to the model, from step 2), and its opacity.
-  Drag **≡** to move it. **+ Layer**, **+ Group**, **+ Mask**, **+ Picture**.
+  Drag its grip to move it. **+ Layer** and **+ Group** are over the list,
+  + picture and + mask with the tools. With **Move and choose**, the bar under
+  the canvas has the chosen one's opacity and size.
 - **Groups** ([D622](SUMMARIZE.md#d622)): **+ Group** puts the chosen layer in
   one; drag a row onto a group to put it in, between rows to place it; ▾
   folds it. A group is hidden, moved, sized, turned, ticked, duplicated,
   ungrouped and deleted as one thing, and groups go inside groups. With
   object placement, a tap chooses the outermost, the next tap what is inside;
   Esc lets go.
-- **SVG** ([D622](SUMMARIZE.md#d622)): **+ Picture** takes one and makes its
+- **SVG** ([D622](SUMMARIZE.md#d622)): + picture takes one and makes its
   groups, text, shapes and pictures layers; what is unsafe in it is left out
-  and said. **↓ SVG** saves the board, or a group, as one: kept on the device
+  and said. **Export → Save as SVG** saves the board (a group's ⋯, the group) as one: kept on the device
   and in Manage → Files → Downloads. Text and shapes stay sharp at any zoom;
   a shape is a layer of its own, changed later with the shapes tool.
 - **Split into layers** ([D622](SUMMARIZE.md#d622)): on a picture's ⋯ menu,
@@ -2450,19 +2454,20 @@ chat itself; **Generator**, picture generators; and the **Tray**.
   description of what is to happen there.
 - **Object placement:** each layer shows its number on the board; tap one
   to choose that layer, drag it to move, a corner to size, the knob above to
-  turn, or two fingers on it. A picture placed (**+ Picture**) is fitted
+  turn, or two fingers on it. A picture placed (+ picture) is fitted
   inside the board, centred; the first one on an empty board sets the
   board's size. A placement mask outlines every placed picture and text with
   its number.
 - **Text** is a layer of its own, changed by tapping it with the text tool:
   words, size, colour and font (four built in, and fonts you upload, kept in
   `.aida/fonts/` for every board).
-- **The board's size:** W × H at the top, with a ratio to keep, or drag the
+- **The board's size:** behind the last button at the left, W × H, with a
+  ratio to keep (and Levels); or drag the
   right or bottom edge or the corner. It only grows; cropping isn't in this
   version. Zoom and pan are the view only.
 - **Undo** has no limit, for the board, while the page is open; a reload
   starts with none.
-- **↓ PNG** downloads the visible layers (not the masks) as one picture, and
+- **Export → Save as PNG** downloads the visible layers (not the masks) as one picture, and
   **↓ Download this layer** (a row's ⋯) one layer. Both are kept in Manage →
   Image under **Layer**.
 

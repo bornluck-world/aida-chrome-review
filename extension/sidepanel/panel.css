@@ -5042,6 +5042,11 @@ html[data-web] header.bar { position: relative; }
 .board-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 4px 2px 0; font-size: 12px; color: var(--muted); }
 .board-chip { border: 1px solid var(--line); background: var(--field); border-radius: 12px; padding: 3px 10px; font-size: 12px; }
 .made-image.board-found { outline: 3px solid var(--accent); outline-offset: 2px; }
+/* In the drawboard's side, in the drawboard's colours (D628). */
+:root[data-embed="board"] { --bg: #fcfcfd; --fg: #1b1b20; --muted: #6f6f7a; --line: #e9e8ee; --accent: #16161b; --field: #fff; }
+@media (prefers-color-scheme: dark) {
+  :root[data-embed="board"] { --bg: #16161b; --fg: #ececf1; --muted: #a3a3b0; --line: #26262e; --accent: #5b5bf0; --field: #1f1f26; }
+}
 :root[data-embed="board"] header.bar,
 :root[data-embed="board"] .workspace-tabs,
 :root[data-embed="board"] .chat-tabs,

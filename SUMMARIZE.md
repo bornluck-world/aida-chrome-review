@@ -622,6 +622,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D625](#d625) | The Agents tab has Apply and Discard: a change on a row is drawn at once and saved only by Apply, in one go; while a cache run holds changes, the two act as Overview's | 2026-12-11 |
 | [D626](#d626) | In `/electron/<port>`'s viewer, two fingers dragged on the picture scroll the app, up, down and sideways, as far as they move | 2026-12-11 |
 | [D627](#d627) | Up and Down in an empty message box bring back what you sent in that conversation | 2026-12-11 |
+| [D628](#d628) | The drawboard's new look (cards, a black tool bar, a bar under the canvas, Made in place of the Tray), and eleven things to make with Nano Banana 3 | 2026-12-11 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -32948,3 +32949,31 @@ is empty".
   command run again. The same one twice in a row is shown once.
 - **A picture is not sent again.** Its line comes back with the saved copy's
   path, saying it is not attached.
+
+## D628
+
+**The drawboard's new look, and eleven things to make.** 2026-12-11.
+
+Asked: "use this ui as reference, current drawboard very ugly", with a
+screenshot, and a list of eleven features. The plan:
+[docs/drawboard-look.md](docs/drawboard-look.md).
+
+**The look.** Rounded cards on a soft page, light and dark.
+
+- **The tools** in a black bar, with drawn icons; colour, + picture, + mask,
+  undo and redo under it; the board's size, ratio and Levels behind the last
+  button.
+- **The head:** the conversation (choosing another opens its board and it in
+  the chat), Flat/3D, whether Nano Banana 3 can be asked, Export (PNG, SVG,
+  to the chat), and the side's button.
+- **The bar under the canvas** is what suits the moment: the tool's settings;
+  with a layer chosen, its opacity and size, Split, Edit only this, 3D; in
+  3D, Relight, Sun, Keep as a picture, Back to flat.
+- **Made**, along the foot, replaces the Tray tab: newest first, with filters.
+  A tap shows what the Tray showed. A picture is read only once its card is
+  seen.
+- **A tablet held upright** has the tools along the bottom and the side as a
+  drawer, as a phone does.
+- **Its own font file** (`inter-ui.woff2`, Inter with its weights, OFL): the
+  one before has one weight and stays what text layers are drawn in.
+- The chat in the side takes the board's colours; nowhere else.

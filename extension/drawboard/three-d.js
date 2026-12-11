@@ -1,6 +1,7 @@
 import { fillBehind, findObjects } from './cut.js';
 import * as D from './depth.js';
 import * as G from './geometry.js';
+import { fill } from './look.js';
 import { money } from './making.js';
 import { SAMPLES, sampleUrl } from './samples.js';
 import * as S from './scene.js';
@@ -27,7 +28,7 @@ const SHAPE = 0.03;
 const LAMP_COLOURS = ['#ffb070', '#70a8ff', '#ff70b0', '#90ffb0', '#ffffff', '#c090ff', '#fff070', '#70ffff'];
 
 export function createThreeD(board) {
-  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, $: el$ } = board;
+  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, $: el$ } = board;
   let on = false;
   let view = null;
   let opening = false;
@@ -533,6 +534,7 @@ export function createThreeD(board) {
     host.hidden = true;
     app.classList.remove('three');
     buttons();
+    renderOptions();
     if (pane.classList.contains('active')) setTab('layering');
     cards.clear();
     fields.clear();
@@ -844,6 +846,7 @@ export function createThreeD(board) {
     });
     const input = el('input', { type: 'range', min: NEAREST, max: FARTHEST, step: 0.01, title: 'How far off it is in 3D. Flat stays as it is.' });
     input.value = Math.log(stand.depth);
+    fill(input);
     const ids = new Set(T.leavesOf(state.layers, layer).map((l) => l.id));
     const far = () => Math.exp(Number(input.value)) / stand.depth;
     input.addEventListener('input', () => {
@@ -896,6 +899,7 @@ export function createThreeD(board) {
     const colour = el('input', { type: 'color', value: l.color, title: 'Colour' });
     const power = el('input', { type: 'range', min: 0, max: 3, step: 0.02, title: 'Brightness' });
     power.value = l.power;
+    fill(power);
     const now = { color: () => colour.value, power: () => Number(power.value) };
     for (const [key, input] of [['color', colour], ['power', power]]) {
       let was = null;
@@ -1224,6 +1228,7 @@ export function createThreeD(board) {
     const [to, from] = log ? [Math.log, Math.exp] : [(v) => v, (v) => v];
     const input = el('input', { type: 'range', min: to(lo), max: to(hi), step: (to(hi) - to(lo)) / 200, disabled: off });
     input.value = to(state.scene[key]);
+    fill(input);
     const out = el('span', { className: 'three-value', textContent: show(state.scene[key]) });
     let was = null;
     const now = () => Math.min(hi, Math.max(lo, from(Number(input.value))));
@@ -1393,11 +1398,24 @@ export function createThreeD(board) {
     }))]);
   }
 
+  /** The bar under the canvas, while 3D is open. */
+  function bar3d() {
+    const short = (label, key) => Object.assign(slide(label, key), { className: 'sl' });
+    const n = state.scene.lamps.length;
+    const words = ['3D', n ? `${n} light${n === 1 ? '' : 's'}` : null, said ? `${Math.round(said.points).toLocaleString('en-US')} points` : null].filter(Boolean).join(' · ');
+    return [
+      orb('cube', 'The camera back in front; lamps and objects stay', resetView), barMain(words, [short('Relight', 'relight'), short('Sun', 'sun')]),
+      button('Keep as a picture', () => keep(true), { title: 'One picture, lit and turned as here; what it was made from is hidden' }),
+      button('Back to flat', close, { main: true, name: 'image', cls: 'stay' }),
+    ];
+  }
+
   const DEGREES = (v) => `${Math.round(v)}°`;
 
   function render() {
+    if (on) renderOptions();
     if (!on) {
-      pane.replaceChildren(el('p', { className: 'note', textContent: 'Press 3D, above the board, to see it in 3D.' }));
+      pane.replaceChildren(el('p', { className: 'note', textContent: 'Press 3D, over the board, to see it in 3D.' }));
       return;
     }
     // Not while a slider in it is being dragged.
@@ -1468,6 +1486,6 @@ export function createThreeD(board) {
     get on() { return on; },
     open, close, toggle, soon, touched, chose, askMaps, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
     get view() { return view; },
-    stands,
+    stands, bar: bar3d,
   };
 }

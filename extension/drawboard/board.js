@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { createAsking } from './asking.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
+import { drawIcons, fill, icon } from './look.js';
 import { createMaking } from './making.js';
 import * as P from './paint.js';
 import { cleanScene } from './scene.js';
@@ -32,6 +33,7 @@ const layersEl = $('layers');
 const placementEl = $('placement');
 const frameEl = $('frame');
 const tagsEl = $('tags');
+drawIcons();
 
 /* ---------- per-device conveniences (never the board itself) ---------- */
 
@@ -262,6 +264,7 @@ function applyView() {
   boardEl.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
   boardEl.classList.toggle('pixelated', zoom >= 2);
   $('zoomSaid').textContent = `${Math.round(zoom * 100)}%`;
+  $('sizeSaid').textContent = `${state.width} × ${state.height}`;
   const right = x + state.width * zoom;
   const bottom = y + state.height * zoom;
   Object.assign($('edgeR').style, { left: `${right}px`, top: `${y}px`, height: `${state.height * zoom}px` });
@@ -300,10 +303,14 @@ function renderFrame() {
   if (round) {
     const pts = round.map((p) => G.toScreen(state.view, p));
     parts.push(`<polygon points="${pts.map((p) => p.join(',')).join(' ')}"></polygon>`);
-    const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
     const [cx, cy] = middleOf(pts);
+    // The knob over the top; under the foot where the top is out of sight.
+    let top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
+    if (top[1] < 44) top = [2 * cx - top[0], 2 * cy - top[1]];
     const away = Math.hypot(top[0] - cx, top[1] - cy) || 1;
-    const knob = [top[0] + ((top[0] - cx) / away) * 34, top[1] + ((top[1] - cy) / away) * 34];
+    const knob = [top[0] + ((top[0] - cx) / away) * 30, top[1] + ((top[1] - cy) / away) * 30];
+    const dot = ([x, y]) => `<circle class="dot-mark" cx="${x}" cy="${y}" r="6"></circle>`;
+    parts.push(...pts.map(dot), dot(knob));
     parts.push(`<line x1="${top[0]}" y1="${top[1]}" x2="${knob[0]}" y2="${knob[1]}"></line>`);
     parts.push(`<circle data-handle="rotate" cx="${knob[0]}" cy="${knob[1]}" r="13"></circle>`);
     pts.forEach((p, i) => parts.push(`<circle data-handle="corner" data-corner="${i}" cx="${p[0]}" cy="${p[1]}" r="13"></circle>`));
@@ -494,6 +501,21 @@ function sessionNote(text) {
 
 let openingId = null;
 
+/** The conversations, in the head: choosing one opens its board, and it in the chat. */
+let conversations = [];
+function showChat(id) {
+  const box = $('boardOf');
+  const list = conversations.some((c) => c.id === id) ? conversations : [{ id, title: state.title }, ...conversations];
+  box.replaceChildren(...list.map((c) => el('option', { value: c.id, textContent: c.title || 'New chat' })));
+  box.value = id;
+}
+$('boardOf').addEventListener('change', () => {
+  const id = $('boardOf').value;
+  $('chatFrame').src = `/?embed=board&c=${encodeURIComponent(id)}`;
+  openBoard(id).catch((err) => status(`Not opened: ${err.message}`, true));
+});
+
+
 async function openBoard(id) {
   openingId = id;
   if (state.id && (boardDirty || dirtyLayers.size)) {
@@ -549,6 +571,7 @@ async function openBoard(id) {
   state.loaded = true;
   split.cancel();
   $('levels').value = String(state.levels);
+  showChat(id);
   syncLayers();
   showSize();
   fit();
@@ -582,6 +605,7 @@ function setEach(changes, label = 'Change layer') {
     renderList();
     renderFrame();
     renderTags();
+    renderOptions();
     for (const [layer] of list) markSend(layer);
     // A tick changes what goes with the next message (D441): saved at once, and said in the chat.
     const urgent = list.some(([, values]) => 'tick' in values);
@@ -1947,15 +1971,15 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
-function slider(label, { min, max, step = 1, value, onInput, onDone = null }) {
-  const input = el('input', { type: 'range', min, max, step, value });
-  const said = el('span', { textContent: String(value) });
+function slider(label, { min, max, step = 1, value, onInput, onDone = null, say = String }) {
+  const input = fill(el('input', { type: 'range', min, max, step, value }));
+  const said = el('output', { textContent: say(value) });
   input.addEventListener('input', () => {
-    said.textContent = input.value;
+    said.textContent = say(Number(input.value));
     onInput(Number(input.value));
   });
   if (onDone) input.addEventListener('change', () => onDone(Number(input.value)));
-  return el('label', {}, [label, input, said]);
+  return el('label', { className: 'sl' }, [el('span', { textContent: label }), input, said]);
 }
 
 function seg(options, value, onPick) {
@@ -1980,22 +2004,99 @@ function selectOf(options, value, onPick, title) {
 const maxSize = () => Math.max(2, Math.round((chosenLayer()?.w || state.width) * (chosenLayer()?.scale || 1)));
 const PRESSURE = { width: 'Pressure: width', opacity: 'Pressure: opacity', both: 'Pressure: both' };
 
+const percent = (v) => `${v}%`;
+
+function button(label, act, { main = false, name = null, title = '', disabled = false, cls = '' } = {}) {
+  const b = el('button', { type: 'button', className: `small${main ? ' main' : ''}${cls ? ` ${cls}` : ''}`, title, disabled }, [...(name ? [icon(name)] : []), label]);
+  b.addEventListener('click', act);
+  return b;
+}
+/** The round black button at the left of the bar. */
+function orb(name, title, act) {
+  const b = el('button', { type: 'button', className: 'orb', title }, [icon(name)]);
+  b.ariaLabel = title;
+  b.addEventListener('click', act);
+  return b;
+}
+/** The bar's middle: what it is about, in small letters, over its sliders. */
+const barMain = (said, sliders) => el('div', { className: 'bar-main' }, [el('span', { className: 'mono', textContent: said }), el('div', { className: 'bar-row' }, sliders)]);
+
+/** A layer's opacity, changed by a slider: seen at once, one step when it is let go. */
+function opacityBy(layer, input) {
+  let from = null;
+  input.addEventListener('input', () => {
+    from ??= layer.opacity;
+    layer.opacity = Number(input.value) / 100;
+    syncLayers();
+  });
+  input.addEventListener('change', () => {
+    const to = Number(input.value) / 100;
+    layer.opacity = from ?? to;
+    from = null;
+    setProps(layer, { opacity: to }, 'Opacity');
+  });
+}
+
+/** With Move and choose, the chosen layer: how clear and how large it is, and what can be made of it. */
+function chosenParts(layer) {
+  const round = cornersOf(layer);
+  const size = round ? [Math.hypot(round[1][0] - round[0][0], round[1][1] - round[0][1]), Math.hypot(round[3][0] - round[0][0], round[3][1] - round[0][1])].map(Math.round) : null;
+  const sliders = [];
+  if (!isMask(layer)) {
+    const clear = slider('Opacity', { min: 0, max: 100, value: Math.round(layer.opacity * 100), onInput: () => {}, say: percent });
+    opacityBy(layer, clear.querySelector('input'));
+    sliders.push(clear);
+  }
+  if (round) {
+    const from = poseOf(layer);
+    const middle = middleOf(round);
+    sliders.push(slider('Size', {
+      min: -100, max: 100, value: 0, say: (v) => `${Math.round(4 ** (v / 100) * 100)}%`,
+      onInput: (v) => putPose(from.map(([l, at]) => [l, G.about(at, middle, { k: 4 ** (v / 100) })])),
+      onDone: () => poseStep(from, 'Size'),
+    }));
+  }
+  const what = [layer.name || `#${layer.id}`, `#${layer.id}`, size ? size.join(' × ') : 'empty'].join(' · ');
+  const parts = [orb('cube', 'See it in 3D (3)', () => three.open()), barMain(what, sliders)];
+  if (layer.kind === 'image' || layer.kind === 'paint') {
+    const why = split.whyNot(layer);
+    parts.push(button('Split', () => split.open(layer), { title: why ?? 'Its objects as layers of their own', disabled: Boolean(why) }));
+    parts.push(button('Edit only this', () => asking.edit(layer)));
+  }
+  if (T.isGroup(layer)) parts.push(button('Ungroup', () => ungroup(layer)));
+  if (layer.kind !== 'mask') parts.push(button('Open in 3D', () => three.open(), { main: true, name: 'cube' }));
+  return parts;
+}
+
 function renderOptions() {
   const box = $('options');
+  // Not while a slider in it is being dragged.
+  if (box.querySelector('input[type="range"]:active')) return;
+  const held = [...box.querySelectorAll('input[type="range"]')].indexOf(document.activeElement);
+  box.replaceChildren(...(three.on ? three.bar() : toolParts()));
+  if (held >= 0) box.querySelectorAll('input[type="range"]')[held]?.focus();
+}
+
+/** What the tool in hand can be set to. */
+function toolParts() {
   const tool = state.tool;
   const parts = [];
   if (tool === 'brush') {
     const set = state.brushes[state.brush];
+    const dot = orb('brush', 'Colour', () => $('colourChip').click());
+    dot.style.background = state.colour;
+    dot.style.color = P.rgbToHsv(P.hexToRgb(state.colour))[2] > 0.75 && P.rgbToHsv(P.hexToRgb(state.colour))[1] < 0.5 ? '#16161b' : '#fff';
+    parts.push(dot);
     parts.push(seg(Object.fromEntries(Object.entries(BRUSHES).map(([k, v]) => [k, v.label])), state.brush, (k) => {
       state.brush = k;
       saved.set('brush', k);
       renderOptions();
     }));
     parts.push(slider('Size', { min: 1, max: maxSize(), value: Math.min(set.size, maxSize()), onInput: (v) => { set.size = v; saved.set('brushes', state.brushes); } }));
-    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(set.opacity * 100), onInput: (v) => { set.opacity = v / 100; saved.set('brushes', state.brushes); } }));
+    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(set.opacity * 100), say: percent, onInput: (v) => { set.opacity = v / 100; saved.set('brushes', state.brushes); } }));
     parts.push(selectOf(PRESSURE, set.pressure, (v) => { set.pressure = v; saved.set('brushes', state.brushes); }, 'What the pen’s pressure changes, for this brush'));
     if (state.brush !== 'airbrush') {
-      parts.push(slider('Smoothing', { min: 0, max: 100, value: Math.round(state.smoothing * 100), onInput: (v) => { state.smoothing = v / 100; saved.set('smoothing', state.smoothing); } }));
+      parts.push(slider('Smoothing', { min: 0, max: 100, value: Math.round(state.smoothing * 100), say: percent, onInput: (v) => { state.smoothing = v / 100; saved.set('smoothing', state.smoothing); } }));
     }
   } else if (tool === 'eraser') {
     parts.push(slider('Size', { min: 1, max: maxSize(), value: Math.min(state.eraser.size, maxSize()), onInput: (v) => { state.eraser.size = v; saved.set('eraser', state.eraser); } }));
@@ -2016,25 +2117,20 @@ function renderOptions() {
     if (s.kind === 'rect' || s.kind === 'ellipse') parts.push(seg({ outline: 'Outline', filled: 'Filled' }, s.filled ? 'filled' : 'outline', (k) => change({ filled: k === 'filled' })));
     const widest = Math.max(2, Math.round(own ? Math.max(state.width, state.height) / 2 : maxSize()));
     parts.push(slider('Width', { min: 1, max: widest, value: Math.min(s.size, widest), onInput: (v) => { s.size = v; keep(); }, onDone: own ? (size) => change({ size }) : null }));
-    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(s.opacity * 100), onInput: (v) => { s.opacity = v / 100; keep(); }, onDone: own ? (v) => setProps(own, { opacity: v / 100 }, 'Opacity') : null }));
+    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(s.opacity * 100), say: percent, onInput: (v) => { s.opacity = v / 100; keep(); }, onDone: own ? (v) => setProps(own, { opacity: v / 100 }, 'Opacity') : null }));
     if (own) {
-      const colour = el('button', { type: 'button', className: 'small', textContent: 'Use the colour', title: 'Give this shape the colour chosen at the left' });
-      colour.addEventListener('click', () => changeShape(own, { color: state.colour }));
-      parts.push(colour);
+      parts.push(button('Use the colour', () => changeShape(own, { color: state.colour }), { title: 'Give this shape the colour chosen at the left' }));
     }
   } else if (tool === 'fill') {
-    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(state.fillOpacity * 100), onInput: (v) => { state.fillOpacity = v / 100; saved.set('fillOpacity', state.fillOpacity); } }));
+    parts.push(slider('Opacity', { min: 1, max: 100, value: Math.round(state.fillOpacity * 100), say: percent, onInput: (v) => { state.fillOpacity = v / 100; saved.set('fillOpacity', state.fillOpacity); } }));
     parts.push(el('span', { className: 'note', textContent: 'Fills the area of the chosen layer alone.' }));
   } else if (tool === 'text') {
     parts.push(el('span', { className: 'note', textContent: 'Tap the board to add text, or tap a text to change it.' }));
-    const up = el('button', { type: 'button', className: 'small', textContent: '+ Font' });
-    up.addEventListener('click', () => $('fontInput').click());
-    parts.push(up);
+    parts.push(button('+ Font', () => $('fontInput').click()));
   } else if (tool === 'object') {
-    const place = el('button', { type: 'button', className: 'small', textContent: '+ Picture' });
-    place.addEventListener('click', () => $('pictureInput').click());
-    parts.push(place);
-    parts.push(el('span', { className: 'note', textContent: 'Tap to choose, again for what is inside a group. Drag to move, a corner to size, the top knob to turn; or two fingers on it.' }));
+    const chosen = chosenLayer();
+    if (isLayer(chosen)) parts.push(...chosenParts(chosen));
+    else parts.push(orb('cube', 'See the board in 3D (3)', () => three.open()), el('span', { className: 'note', textContent: 'Tap to choose, again for what is inside a group. Drag to move, a corner to size, the top knob to turn; or two fingers on it.' }));
   } else if (tool === 'lasso') {
     parts.push(el('span', { className: 'note', textContent: 'Draw round an area: it becomes a new mask.' }));
   } else if (tool === 'eyedropper') {
@@ -2042,7 +2138,7 @@ function renderOptions() {
   } else if (tool === 'zoom') {
     parts.push(el('span', { className: 'note', textContent: 'Tap to zoom in, Alt-tap to zoom out. Pinch works with any tool.' }));
   }
-  box.replaceChildren(...parts);
+  return parts;
 }
 
 for (const b of document.querySelectorAll('.tool[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
@@ -2054,13 +2150,14 @@ let hsv = P.rgbToHsv(P.hexToRgb(state.colour));
 function setColour(hex, { remember = true } = {}) {
   state.colour = hex;
   hsv = P.rgbToHsv(P.hexToRgb(hex));
-  $('colourChip').style.background = hex;
+  $('colourNow').style.background = hex;
   saved.set('colour', hex);
   if (remember) {
     state.recent = P.rememberColour(state.recent, hex);
     saved.set('recent', state.recent);
   }
   drawPicker();
+  if (state.tool === 'brush') renderOptions();
 }
 
 function swatchButtons(list) {
@@ -2129,7 +2226,7 @@ dragOn($('svSquare'), (x, y) => {
   hsv = [hsv[0], x, 1 - y];
   const hex = P.rgbToHex(P.hsvToRgb(...hsv));
   state.colour = hex;
-  $('colourChip').style.background = hex;
+  $('colourNow').style.background = hex;
   saved.set('colour', hex);
   drawPicker();
 });
@@ -2137,7 +2234,7 @@ dragOn($('hueBar'), (x) => {
   hsv = [x * 359.9, hsv[1] || 1, hsv[2] || 1];
   const hex = P.rgbToHex(P.hsvToRgb(...hsv));
   state.colour = hex;
-  $('colourChip').style.background = hex;
+  $('colourNow').style.background = hex;
   saved.set('colour', hex);
   drawPicker();
 });
@@ -2147,22 +2244,52 @@ $('hexInput').addEventListener('change', () => {
   if (/^#[0-9a-f]{6}$/i.test(hex)) setColour(hex.toLowerCase());
   else $('hexInput').value = state.colour;
 });
+/* ---------- popovers: beside what opened them, shut by a touch anywhere else ---------- */
+
+const narrow = window.matchMedia('(max-width: 1080px) and (orientation: portrait), (max-width: 760px)');
+let popped = null;
+function popDown() {
+  if (!popped) return;
+  popped.pop.hidden = true;
+  popped.anchor.classList.remove('open');
+  popped = null;
+}
+/** A popover by `anchor`; shut, when it is the one that is open. */
+function popUp(pop, anchor) {
+  const same = popped?.anchor === anchor;
+  popDown();
+  if (same) return;
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const [w, h] = [pop.offsetWidth, pop.offsetHeight];
+  const aside = anchor.closest('.rail') && !narrow.matches;
+  const clamp = (v, most) => `${Math.max(8, Math.min(most, v))}px`;
+  pop.style.left = clamp(aside ? r.right + 10 : Math.min(r.left, r.right - Math.min(w, r.width)), window.innerWidth - w - 8);
+  // Over it, kept there by its foot: what is in it may grow.
+  const over = !aside && r.bottom + 6 + h > window.innerHeight - 8;
+  pop.style.bottom = over ? `${Math.max(8, window.innerHeight - r.top + 8)}px` : 'auto';
+  pop.style.top = over ? 'auto' : clamp(aside ? r.top - 8 : r.bottom + 6, window.innerHeight - h - 8);
+  anchor.classList.add('open');
+  popped = { pop, anchor };
+}
+document.addEventListener('pointerdown', (e) => {
+  if (popped && !popped.pop.contains(e.target) && !popped.anchor.contains(e.target) && !e.target.closest('.menu-pop')) popDown();
+});
+
 $('colourChip').addEventListener('click', () => {
-  const pop = $('colourPop');
-  pop.hidden = !pop.hidden;
-  const r = $('colourChip').getBoundingClientRect();
-  pop.style.left = `${Math.min(window.innerWidth - 240, r.right + 8)}px`;
-  pop.style.top = `${Math.max(8, Math.min(window.innerHeight - 380, r.top - 200))}px`;
+  popUp($('colourPop'), $('colourChip'));
   drawPicker();
 });
-$('colourDone').addEventListener('click', () => { $('colourPop').hidden = true; });
+for (const id of ['set', 'export']) $(`${id}Open`).addEventListener('click', () => popUp($(`${id}Pop`), $(`${id}Open`)));
+$('exportPop').addEventListener('click', popDown);
+$('colourDone').addEventListener('click', popDown);
 $('pickFromBoard').addEventListener('click', () => {
-  $('colourPop').hidden = true;
+  popDown();
   setTool('eyedropper');
 });
 
 function closePops() {
-  $('colourPop').hidden = true;
+  popDown();
   document.querySelector('.menu-pop')?.remove();
 }
 
@@ -2211,10 +2338,10 @@ function fold(group) {
 }
 
 function layerRow(layer) {
-  const row = el('li', { className: `layer-row${layer.id === state.chosen ? ' chosen' : ''}` });
+  const row = el('li', { className: `layer-row${layer.id === state.chosen ? ' chosen' : ''}${layer.visible ? '' : ' off'}` });
   row.dataset.id = layer.id;
   row.style.setProperty('--deep', Math.min(8, T.depthOf(state.layers, layer)));
-  const grip = el('span', { className: 'grip', textContent: layer.kind === 'placement' ? '' : '≡', title: 'Drag to move it, into a group or out' });
+  const grip = el('span', { className: 'grip', title: 'Drag to move it, into a group or out' }, layer.kind === 'placement' ? [] : [icon('grip')]);
   const thumb = layer.kind === 'placement'
     ? el('span', { className: 'thumb', textContent: '' })
     : el('canvas', { className: 'thumb', width: 88, height: 88 });
@@ -2238,11 +2365,10 @@ function layerRow(layer) {
     input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') input.blur(); if (ev.key === 'Escape') { input.value = layer.name; input.blur(); } });
   });
   const what = layer.maps ? `maps ${Object.keys(layer.maps).length + 1}/6` : { group: 'group', text: 'text', shape: 'shape', vector: 'vector', mask: 'mask' }[layer.kind];
-  const head = el('div', { className: 'layer-head' }, [el('span', { className: 'layer-id', textContent: `#${layer.id}` }), name]);
-  if (what) head.append(el('span', { className: 'layer-kind', textContent: what }));
+  const head = el('div', { className: 'layer-head' }, [name, el('span', { className: 'layer-kind', textContent: [what, `#${layer.id}`].filter(Boolean).join(' · ') })]);
   if (T.isGroup(layer)) {
     row.classList.add('group-row');
-    const b = el('button', { type: 'button', className: 'fold', textContent: layer.folded ? '▸' : '▾', title: layer.folded ? 'Unfold' : 'Fold' });
+    const b = el('button', { type: 'button', className: 'fold', title: layer.folded ? 'Unfold' : 'Fold' }, [icon(layer.folded ? 'right' : 'down')]);
     b.addEventListener('click', (e) => { e.stopPropagation(); fold(layer); });
     head.prepend(b);
   }
@@ -2254,23 +2380,12 @@ function layerRow(layer) {
     desc.addEventListener('change', () => setProps(layer, { description: desc.value.slice(0, 2000) }, 'Describe mask'));
     foot.append(desc);
   } else if (layer.kind !== 'placement') {
-    const opacity = el('input', { type: 'range', className: 'layer-opacity', min: 0, max: 100, value: Math.round(layer.opacity * 100), title: 'Opacity' });
-    let from = null;
-    opacity.addEventListener('pointerdown', (e) => { e.stopPropagation(); from = layer.opacity; });
-    opacity.addEventListener('input', () => {
-      if (from === null) from = layer.opacity;
-      layer.opacity = Number(opacity.value) / 100;
-      syncLayers();
-    });
-    opacity.addEventListener('change', () => {
-      const to = Number(opacity.value) / 100;
-      layer.opacity = from ?? to;
-      from = null;
-      setProps(layer, { opacity: to }, 'Opacity');
-    });
+    const opacity = fill(el('input', { type: 'range', className: 'layer-opacity', min: 0, max: 100, value: Math.round(layer.opacity * 100), title: 'Opacity' }));
+    opacity.addEventListener('pointerdown', (e) => e.stopPropagation());
+    opacityBy(layer, opacity);
     foot.append(opacity);
   }
-  const eye = el('button', { type: 'button', textContent: layer.visible ? '👁' : '◌', title: layer.visible ? 'Hide' : 'Show' });
+  const eye = el('button', { type: 'button', title: layer.visible ? 'Hide' : 'Show' }, [icon(layer.visible ? 'eye' : 'eyeoff')]);
   eye.addEventListener('click', (e) => { e.stopPropagation(); setProps(layer, { visible: !layer.visible }, layer.visible ? 'Hide' : 'Show'); });
   const tick = el('input', { type: 'checkbox', checked: layer.tick, title: 'Send to the model' });
   tick.addEventListener('click', (e) => e.stopPropagation());
@@ -2282,7 +2397,7 @@ function layerRow(layer) {
     swatch.addEventListener('change', () => recolourMask(layer, swatch.value));
     side.prepend(swatch);
   }
-  const more = el('button', { type: 'button', textContent: '⋯', title: 'More' });
+  const more = el('button', { type: 'button', title: 'More' }, [icon('more')]);
   more.addEventListener('click', (e) => { e.stopPropagation(); layerMenu(layer, more); });
   side.append(more);
   foot.append(side);
@@ -2581,7 +2696,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (key === 'escape') {
-    if (document.querySelector('.menu-pop') || !$('colourPop').hidden) closePops();
+    if (document.querySelector('.menu-pop') || popped) closePops();
     else if (!split.cancel() && (three.on || state.tool === 'object')) choose(null);
     return;
   }
@@ -2613,6 +2728,8 @@ document.addEventListener('keyup', (e) => {
 
 /* ---------- the side ---------- */
 
+const showSide = () => $('app').classList.remove('side-hidden');
+
 function setTab(name) {
   for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t.dataset.tab === name);
   for (const p of document.querySelectorAll('.pane')) p.classList.toggle('active', p.dataset.pane === name);
@@ -2626,10 +2743,9 @@ $('sideToggle').addEventListener('click', () => {
   $('app').classList.toggle('side-hidden');
   setTimeout(applyView, 0);
 });
-// On a phone the side is a drawer over the board: ✕, or a touch on the board, folds it away.
-const phone = window.matchMedia('(max-width: 760px)');
+// On a phone, or a tablet held upright, the side is a drawer over the board: ✕, or a touch on the board, folds it away.
 $('sideClose').addEventListener('click', () => $('app').classList.add('side-hidden'));
-stage.addEventListener('pointerdown', () => { if (phone.matches && !three.on) $('app').classList.add('side-hidden'); }, { capture: true });
+stage.addEventListener('pointerdown', () => { if (narrow.matches && !three.on) $('app').classList.add('side-hidden'); }, { capture: true });
 
 $('addLayer').addEventListener('click', addPaintLayer);
 $('addGroup').addEventListener('click', groupChosen);
@@ -3086,7 +3202,7 @@ async function boardToChat() {
   const name = `${safeName(state.title)}.png`;
   toChat({ type: 'aida-attach', file: new File([blob], name, { type: 'image/png' }) });
   setTab('conversation');
-  if (phone.matches) $('app').classList.remove('side-hidden');
+  showSide();
   api.saveExport(state.id, name, blob).catch(() => {});
 }
 $('boardToChat').addEventListener('click', boardToChat);
@@ -3228,7 +3344,7 @@ $('addSection').addEventListener('click', () => {
   sectionsChanged();
 });
 
-/* ---------- the Tray (D439, D441): every picture made for the board ---------- */
+/* ---------- Made: the Tray (D439, D441), every picture made for the board, along the foot (D628) ---------- */
 
 const trayUrls = new Map();
 function trayUrl(p) {
@@ -3239,28 +3355,57 @@ function trayUrl(p) {
   return trayUrls.get(key);
 }
 
-function renderTray() {
-  const box = $('trayList');
-  const pictures = [...(state.tray ?? [])].sort((a, b) => b.n - a.n);
-  if (!pictures.length) {
-    box.replaceChildren(el('p', { className: 'note', textContent: 'Nothing made for this board yet. Ask in Conversation for a picture: every generator that is on draws it.' }));
-    return;
+/** What is made of a picture on the board, rather than from words. */
+const EDITS = new Set(['Edit this layer']);
+const MADE = {
+  all: ['All', () => true],
+  pictures: ['Pictures', (p) => !p.svg && !EDITS.has(p.section)],
+  edits: ['Edits', (p) => EDITS.has(p.section)],
+  svg: ['SVG', (p) => Boolean(p.svg)],
+};
+let madeShown = 'all';
+/** A picture is read only once its card is seen. */
+const seen = new IntersectionObserver((list) => {
+  for (const { target, isIntersecting } of list) {
+    if (!isIntersecting) continue;
+    seen.unobserve(target);
+    trayUrl(target.made).then((url) => { if (url) target.style.backgroundImage = `url(${url})`; });
   }
-  const sends = new Map();
-  for (const p of pictures) {
-    const k = p.send ?? p.at;
-    if (!sends.has(k)) sends.set(k, []);
-    sends.get(k).push(p);
-  }
-  box.replaceChildren(...[...sends].map(([at, list]) => {
-    const head = el('div', { className: 'tray-head' }, [
-      el('strong', { textContent: new Date(at).toLocaleString() }),
-      el('span', { className: 'note', textContent: list[0].message ? `“${list[0].message.slice(0, 160)}”` : '' }),
-    ]);
-    const ordered = list.sort((a, b) => String(a.section ?? '').localeCompare(String(b.section ?? '')) || a.n - b.n);
-    return el('section', { className: 'tray-send' }, [head, el('div', { className: 'tray-grid' }, ordered.map(trayTile))]);
-  }));
+}, { rootMargin: '0px 400px' });
+
+function shotOf(p) {
+  const name = p.section ?? 'Picture';
+  const said = el('span', { className: 'said' }, [p.svg && name !== 'Make SVG' ? `${name} · SVG` : name, el('small', { textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.model].filter(Boolean).join(' · ') })]);
+  const card = Object.assign(el('button', { type: 'button', className: 'shot', title: p.prompt ? p.prompt.slice(0, 200) : name }, [said]), { made: p });
+  seen.observe(card);
+  card.addEventListener('click', () => {
+    $('madePop').replaceChildren(trayTile(p));
+    popUp($('madePop'), card);
+  });
+  return card;
 }
+
+function renderTray() {
+  const pictures = [...(state.tray ?? [])].sort((a, b) => b.n - a.n);
+  if (popped?.anchor.made && !pictures.some((p) => p.n === popped.anchor.made.n)) popDown();
+  const add = el('button', { type: 'button', className: 'shot new', title: 'Put a picture on the board' }, [icon('plus'), 'Picture']);
+  add.addEventListener('click', () => $('pictureInput').click());
+  $('filters').replaceChildren(...(pictures.length ? Object.entries(MADE) : []).map(([key, [label]]) => {
+    const b = el('button', { type: 'button', textContent: label, className: key === madeShown ? 'on' : '' });
+    b.addEventListener('click', () => {
+      madeShown = key;
+      renderTray();
+    });
+    return b;
+  }));
+  const none = el('p', { className: 'note film-none', textContent: 'What is made for this board comes here. Ask in Chat for a picture.' });
+  $('trayList').replaceChildren(add, ...(pictures.length ? pictures.filter(MADE[madeShown][1]).map(shotOf) : [none]));
+}
+$('trayList').addEventListener('wheel', (e) => {
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) $('trayList').scrollLeft += e.deltaY;
+}, { passive: true });
+$('film').classList.toggle('folded', saved.get('film', 'open') === 'folded');
+$('filmFold').addEventListener('click', () => saved.set('film', $('film').classList.toggle('folded') ? 'folded' : 'open'));
 
 function trayTile(p) {
   const img = el('img', { className: 'tray-img', alt: p.name ?? `Picture ${p.n}` });
@@ -3282,18 +3427,19 @@ function trayTile(p) {
     chip.append(el('span', { textContent: `#${id}` }));
     return chip;
   }));
-  const add = el('button', { type: 'button', className: 'small', textContent: '+ Add to layering' });
+  const add = el('button', { type: 'button', className: 'small main', textContent: 'Put on the board' });
   add.addEventListener('click', async () => {
     const name = p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`;
     try {
-      if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Add to layering' });
-      else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Add to layering' });
+      if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Put on the board' });
+      else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Put on the board' });
+      popDown();
       setTab('layering');
     } catch (err) {
       note(`Not added: ${err.message}`);
     }
   });
-  const down = p.svg ? el('button', { type: 'button', className: 'small', textContent: '↓ SVG' }) : null;
+  const down = p.svg ? el('button', { type: 'button', className: 'small', textContent: 'Save SVG' }) : null;
   down?.addEventListener('click', async () => {
     try {
       const url = URL.createObjectURL(await api.traySvg(state.id, p.n));
@@ -3306,12 +3452,14 @@ function trayTile(p) {
       note(`Not downloaded: ${err.message}`);
     }
   });
-  const go = el('button', { type: 'button', className: 'small', textContent: '↪ Go to chat' });
+  const go = el('button', { type: 'button', className: 'small', textContent: 'In the chat' });
   go.addEventListener('click', () => {
+    popDown();
+    showSide();
     setTab('conversation');
     toChat({ type: 'aida-scroll', stored: p.stored });
   });
-  const more = el('button', { type: 'button', className: 'small', textContent: '⋯', title: 'More' });
+  const more = el('button', { type: 'button', className: 'small', title: 'More' }, [icon('more')]);
   more.addEventListener('click', () => trayMenu(p, more));
   img.addEventListener('click', async () => {
     const url = await trayUrl(p);
@@ -3321,7 +3469,7 @@ function trayTile(p) {
 }
 
 function trayMenu(p, anchor) {
-  closePops();
+  document.querySelector('.menu-pop')?.remove();
   const menu = el('div', { className: 'popover menu-pop' });
   const item = (label, act) => {
     const b = el('button', { type: 'button', textContent: label });
@@ -3337,12 +3485,12 @@ function trayMenu(p, anchor) {
     a.click();
     a.remove();
   });
-  item('Remove from the Tray', async () => {
+  item('Remove from Made', async () => {
     try {
       await api.removeTray(state.id, p.n);
       state.tray = state.tray.filter((x) => x.n !== p.n);
       renderTray();
-      note('Removed from the Tray; it is still in Manage → Image and Downloads.');
+      note('Removed from Made; it is still in Manage → Image and Downloads.');
     } catch (err) {
       note(`Not removed: ${err.message}`);
     }
@@ -3361,15 +3509,15 @@ const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, 
 
 const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer, layerById, flatten, shownLayers, placeSvg, setProps, asOne, restructure, setTab });
 
-const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers });
+const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain });
 
 /* ---------- start ---------- */
 
 async function start() {
   // A phone opens with the side folded away: the board keeps the screen (D439).
-  if (phone.matches) $('app').classList.add('side-hidden');
+  if (narrow.matches) $('app').classList.add('side-hidden');
   const tab = saved.get('tab', 'layering');
-  setTab(tab === 'three' ? 'layering' : tab);
+  setTab(['conversation', 'generator'].includes(tab) ? tab : 'layering');
   setColour(state.colour, { remember: false });
   setTool('brush');
   try {
@@ -3377,6 +3525,7 @@ async function start() {
     await Promise.all(fonts.map(loadFont));
   } catch { /* the built-in faces still */ }
   const sessions = await loadSessions();
+  conversations = sessions;
   const asked = new URL(location.href).searchParams.get('c');
   let id = asked && sessions.some((s) => s.id === asked) ? asked : null;
   if (!id) {
@@ -3399,6 +3548,12 @@ async function start() {
   } catch (err) {
     status(`Not opened: ${err.message}`, true);
   }
+  // Whether Nano Banana 3 can be asked for anything, and as which key.
+  const { drawers = [], why } = await making.drawers();
+  $('drawsChip').hidden = false;
+  $('drawsSaid').textContent = drawers.length ? 'Nano Banana 3' : 'No image key';
+  $('drawsChip').title = drawers.length ? `Drawn by ${drawers[0].label}` : (why ?? 'Tick Nano Banana 3 on a Google key in Model → Keys.');
+  $('drawsChip').querySelector('.dot').classList.toggle('on', drawers.length > 0);
 }
 
 start();

@@ -73,7 +73,8 @@ on the Google key.
 
 Each one built, tested, shown with a sample, then the next.
 
-1. **The look.** No cost.
+1. **The look.** No cost. **Done 2026-12-11**, but for the Create tab, which
+   comes with step 2.
 2. **Resize and fill.**
 3. **Sketch to render, and your own painted map.**
 4. **Words:** edit, write, translate.

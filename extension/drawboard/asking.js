@@ -78,7 +78,7 @@ export function createAsking(board) {
       if (state.id !== id) return;
       if (await placeSvg(words, `${name} SVG`, { label: 'Make SVG' })) setTab('layering');
     } catch (err) {
-      note(`No SVG on the board: ${err.message}. Look in the Tray.`, 8000);
+      note(`No SVG on the board: ${err.message}. Look in Made.`, 8000);
     }
   }
 
@@ -116,7 +116,7 @@ export function createAsking(board) {
       if (state.id !== id || layerById(layer.id) !== layer) return;
       put(layer, bitmap);
     } catch (err) {
-      note(`Not put on the board: ${err.message}. Look in the Tray.`, 8000);
+      note(`Not put on the board: ${err.message}. Look in Made.`, 8000);
     }
   }
 
