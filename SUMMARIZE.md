@@ -33069,3 +33069,13 @@ Relight is by the hour and the weather alone: its "A time of day | My 3D
 lights" choice went, the view being the choice. Each view keeps the card last
 open in it, so switching and back finds it; a thing being made goes on when
 the view changes. The 3D view tells Create when it opens and closes.
+
+**Step 2, the side's width.** A grip along the side's left edge, seen as
+the pointer comes over the side: dragged, the side is 280 px wide at least
+and half the window at most (as a drawer over the board on an upright
+tablet, the window less its margins). It is kept on the device
+(`aida.board.side.w`) and kept within those bounds when the window is made
+smaller; a double-click forgets it, and the arrow keys move it 16 px. While
+it is dragged the chat's frame takes no pointer, or the drag would end as it
+passed over. Not on a phone, where the side is a sheet from the bottom, nor
+in 3D on a tablet, where it is the bottom half.

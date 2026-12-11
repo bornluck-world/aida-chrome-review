@@ -2768,6 +2768,62 @@ $('sideToggle').addEventListener('click', () => {
 });
 // On a phone, or a tablet held upright, the side is a drawer over the board: ✕, or a touch on the board, folds it away.
 $('sideClose').addEventListener('click', () => $('app').classList.add('side-hidden'));
+
+/* ---------- the side's width, by dragging its left edge (D630): kept on this device ---------- */
+
+const SIDE_LEAST = 280;
+/** As wide as it may be: half the window, and never past what the drawer has. */
+const sideMost = () => Math.max(SIDE_LEAST, Math.round(narrow.matches ? window.innerWidth - 16 : window.innerWidth / 2));
+function setSideWidth(w, { keep = true } = {}) {
+  const app = $('app');
+  if (w == null) {
+    app.style.removeProperty('--side-w');
+    if (keep) saved.set('side.w', null);
+  } else {
+    const n = Math.round(Math.min(sideMost(), Math.max(SIDE_LEAST, w)));
+    app.style.setProperty('--side-w', `${n}px`);
+    if (keep) saved.set('side.w', n);
+  }
+  $('sideGrip').setAttribute('aria-valuenow', String(Math.round($('side').getBoundingClientRect().width)));
+}
+{
+  const grip = $('sideGrip');
+  let from = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    from = { x: e.clientX, w: $('side').getBoundingClientRect().width };
+    // The chat's frame would take the pointer as it passes over it.
+    $('app').classList.add('sizing');
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (from) setSideWidth(from.w + (from.x - e.clientX), { keep: false });
+  });
+  const done = () => {
+    if (!from) return;
+    from = null;
+    $('app').classList.remove('sizing');
+    setSideWidth($('side').getBoundingClientRect().width);
+  };
+  grip.addEventListener('pointerup', done);
+  grip.addEventListener('pointercancel', done);
+  grip.addEventListener('dblclick', () => setSideWidth(null));
+  grip.addEventListener('keydown', (e) => {
+    const by = { ArrowLeft: 16, ArrowRight: -16 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    setSideWidth($('side').getBoundingClientRect().width + by);
+  });
+  grip.setAttribute('aria-valuemin', String(SIDE_LEAST));
+  const had = saved.get('side.w', null);
+  if (Number.isFinite(had)) setSideWidth(had, { keep: false });
+  // A window made smaller: the side no wider than it may be.
+  window.addEventListener('resize', () => {
+    const w = saved.get('side.w', null);
+    if (Number.isFinite(w)) setSideWidth(w, { keep: false });
+  });
+}
 stage.addEventListener('pointerdown', () => { if (narrow.matches && !three.on) $('app').classList.add('side-hidden'); }, { capture: true });
 
 $('addLayer').addEventListener('click', addPaintLayer);
