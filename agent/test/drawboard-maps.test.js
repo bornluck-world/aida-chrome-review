@@ -335,6 +335,21 @@ test('Google’s own split: every layer kept in order, named, on the picture’s
   assert.equal(readTray(BOARD, one.home).pictures.length, 0, 'nothing kept of it');
 });
 
+test('a part Keep my pixels cut out: into Made under Layers, as Google\'s are; only a PNG with a name (D633)', async (t) => {
+  const { home, call } = await boardWith(t, () => { throw new Error('nothing is asked'); });
+  const kept = await call(`${BOARD}/tray/parts?part=${encodeURIComponent('Clay jar')}&of=l001`, { method: 'POST', raw: png(40, 30, () => [9, 8, 7, 128]) });
+  assert.equal(kept.status, 201);
+  const [p] = readTray(BOARD, home).pictures;
+  assert.deepEqual([p.section, p.part, p.way, p.width, p.height, p.cost, p.references], ['Split', 'Clay jar', 'keep', 40, 30, null, ['l001']]);
+  assert.match(p.name, /^split-clay-jar/);
+  const got = await call(`${BOARD}/tray/${p.n}/picture`);
+  assert.deepEqual(pixel(decodePng(got.body), 3, 3), [9, 8, 7, 128], 'as it was cut');
+  assert.equal((await call(`${BOARD}/tray/parts?part=Jar`, { method: 'POST', raw: Buffer.from('not a png at all, not at all, no') })).status, 415);
+  assert.equal((await call(`${BOARD}/tray/parts?part=`, { method: 'POST', raw: png(4, 4) })).status, 400);
+  assert.equal((await call(`${BOARD}/tray/parts?part=Jar&of=..%2Fx`, { method: 'POST', raw: png(4, 4) })).status, 400);
+  assert.equal(readTray(BOARD, home).pictures.length, 1, 'nothing else kept');
+});
+
 test('an SVG: kept as it came and served shut in, its PNG in the Tray and Downloads', async (t) => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
   const { home, asked, call, job } = await boardWith(t, () => ({ data: png(30, 40), mediaType: 'image/png', svg: Buffer.from(svg), cost: 0.2, model: NB3 }));

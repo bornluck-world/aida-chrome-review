@@ -226,7 +226,27 @@ export function createSplit(board) {
     const rest = part ? C.cutOut(picture, found, numbers, { rest: true }) : null;
     if (back) pieces.unshift(piece(layer, 'Background', { x: 0, y: 0, ...back }, { back: true }));
     else if (rest) pieces.unshift(piece(layer, `Rest of ${layer.name}`, rest));
-    return pieces.length ? take(layer, pieces) : null;
+    if (!pieces.length) return null;
+    const group = take(layer, pieces);
+    keepInMade(layer, pieces);
+    return group;
+  }
+
+  /**
+   * Each part in Made too, under Layers, as Google's split keeps its own
+   * (D633): sent one after another, in the background. Not kept, the split
+   * is still made; that is said once.
+   */
+  async function keepInMade(layer, pieces) {
+    const board = state.id;
+    for (const p of pieces) {
+      try {
+        await api.keepPart(board, p.name, layer.id, await asPng(p.canvas));
+      } catch (err) {
+        note(`Split, but not kept in Made: ${err.message}`, 6000);
+        return;
+      }
+    }
   }
 
   /* ---------- which ones ---------- */

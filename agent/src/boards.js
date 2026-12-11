@@ -447,6 +447,31 @@ export async function saveExport(id, stream, home = aidaHome()) {
   return { path, bytes, ...(pngSize(head) ?? {}) };
 }
 
+/**
+ * A part Keep my pixels cut out on the page (D633), kept as Split's own
+ * are: in Downloads and in Made, under Layers. `{ part, of, fileName }`;
+ * answers what the Tray added.
+ */
+export async function keepCutPart(id, stream, { part, of = null, fileName }, home = aidaHome()) {
+  checkBoardId(id);
+  const name = String(part ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (!name) throw new BoardError(400, 'invalid_request', 'Say what the part is.');
+  const layer = of == null || of === '' ? null : checkLayerId(of);
+  const temp = downloadPart(home);
+  try {
+    const { bytes, head } = await saveStream(stream, temp, { max: LAYER_MAX_BYTES, check: notPng });
+    const size = pngSize(head);
+    const placed = await placeDownload({ home, part: temp, name: fileName, record: { kind: 'image', sessionId: id, mediaType: 'image/png', ...(size ?? {}) } });
+    return addToTray(id, [{
+      stored: placed.stored, path: placed.path, name: placed.name, mediaType: 'image/png', bytes, width: size?.width ?? null, height: size?.height ?? null,
+      section: 'Split', part: name, way: 'keep', model: null, cost: null, references: layer ? [layer] : [],
+    }], { home })[0];
+  } catch (err) {
+    await rm(temp, { force: true });
+    throw err;
+  }
+}
+
 /** An SVG downloaded from a board (D622), kept in Downloads: text, so never among the pictures AIDA shows. */
 export async function saveSvgExport(id, stream, name, home = aidaHome()) {
   checkBoardId(id);

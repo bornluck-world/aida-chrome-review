@@ -74,6 +74,8 @@ export const api = {
   status: (id) => json(`/boards/${enc(id)}/status`),
   ackOps: (id, upTo) => json(`/boards/${enc(id)}/ops/ack`, { method: 'POST', json: { upTo } }),
   removeTray: (id, n) => json(`/boards/${enc(id)}/tray/${enc(n)}`, { method: 'DELETE' }),
+  // A part Keep my pixels cut out, into Made under Layers (D633).
+  keepPart: (id, part, of, blob) => json(`/boards/${enc(id)}/tray/parts?part=${enc(part)}&of=${enc(of)}`, { method: 'POST', raw: blob, type: 'image/png' }),
   async trayPicture(id, n) {
     const res = await call(`/boards/${enc(id)}/tray/${enc(n)}/picture`);
     if (!res.ok) throw new ApiError(res.status, 'picture_unreadable', 'The picture could not be read.');

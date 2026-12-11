@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard's Made: Keep my pixels' parts too — D633, 2026-12-12
+
+[D633](SUMMARIZE.md#d633): parts cut on the page go under Layers as
+Google's split's do. Needs an agent restart.
+
 ### The drawboard: a grid and rulers — D632, 2026-12-12
 
 [D632](SUMMARIZE.md#d632): two switches in the tools, G and R; drawn over

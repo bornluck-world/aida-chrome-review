@@ -33206,3 +33206,27 @@ that measure, no guide lines dragged out of them.
   frame) and a line where the pointer is. The zoom buttons, the crumbs and
   the size move in out of their way.
 
+## D633
+
+**The drawboard's Made: Keep my pixels' parts under Layers too.** 2026-12-12.
+
+Asked, after D631 showed Layers empty: "yes, keep my pixels parts in
+Layers too, but is code edit or data patch?" A code change: Keep my pixels
+cuts on the page, so its parts were never anywhere but the board's layers,
+with nothing to mark them as parts; there was nothing to patch, and only
+splits from now on are kept.
+
+- **Each part sent as it is made**: once the parts are a group on the
+  board, the page sends each one's PNG, one after another, in the
+  background, to `POST /boards/:id/tray/parts?part=<name>&of=<layer>`
+  (`keepCutPart` in `boards.js`). The Background and "Rest of …" too, as
+  Google's split keeps its Background.
+- **Kept as Google's are**: in Downloads as `split-<name>.png`, in Made with
+  `section: 'Split'`, `part`, `way: 'keep'`, the layer it was cut from in
+  `references`, and no cost (what it cost is the maps' job, said there).
+  Only a PNG, with a name, from a layer id; refused otherwise.
+- **Not kept, still split**: the parts are on the board either way; a
+  failure is said once ("Split, but not kept in Made: …").
+- Also when the chat's `board_split` cuts with Keep my pixels. Needs an
+  agent restart.
+

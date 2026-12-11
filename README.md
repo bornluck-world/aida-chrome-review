@@ -2357,7 +2357,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   otherwise each goes as its own guide picture. Never merged.
 - **Made**, along the foot: every picture made for the board (the Tray),
   newest first; All, Pictures, Layers, Edits or SVG. Layers is what Split
-  cut out, each part called what it is ([D631](SUMMARIZE.md#d631)). A tap shows its id (`#ti1`,
+  cut out, by Keep my pixels or Fill in what is hidden, each part called
+  what it is ([D631](SUMMARIZE.md#d631), [D633](SUMMARIZE.md#d633)); from
+  splits made since. A tap shows its id (`#ti1`,
   `#ti2`…), its generator and model, size, time and cost, the prompt used,
   the layers it was made from, **Put on the board** (fitted, centred), **In
   the chat**, and ⋯ (open, download, remove).

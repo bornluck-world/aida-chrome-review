@@ -4,12 +4,13 @@ import { realpath, stat } from 'node:fs/promises';
 import { sep } from 'node:path';
 
 import {
-  BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveSvgExport, saveFont, saveLayer, checkBoardId, checkLayerId,
+  BoardError, fontFile, layerPath, lastBoard, listFonts, readBoard, saveBoard, saveExport, saveSvgExport, saveFont, saveLayer, checkBoardId, checkLayerId, keepCutPart,
   saveSend, saveMap, saveInput, mapPath, readTray, removeFromTray, readOps, ackOps, boardSummary, notePageLook, setOpResult,
 } from '../boards.js';
 import { recordUsedImages } from '../images-used.js';
 import { log } from '../logger.js';
 import { downloadsDir } from '../downloads.js';
+import { imageFileName } from '../chat/images.js';
 import { generatorRows } from '../chat/board-tools.js';
 import { createBoardJobs } from '../board-jobs.js';
 import { cannotAsk, findObjects } from '../chat/board-objects.js';
@@ -180,6 +181,21 @@ export function boardRoutes(ctx) {
       if (!real || !root || !real.startsWith(`${root}${sep}`)) return res.status(404).json({ error: 'not_found', detail: 'It has no SVG in Downloads.' });
       return await send(res, real, 'image/svg+xml');
     } catch (err) {
+      return fail(res, err);
+    }
+  });
+
+  /** A part Keep my pixels cut out (D633), into Made as Split's are: the PNG as the body, `?part=` what it is, `?of=` the layer it was cut from. */
+  router.post('/boards/:id/tray/parts', async (req, res) => {
+    if (!rawOnly(req, res)) return undefined;
+    try {
+      const part = typeof req.query.part === 'string' ? req.query.part : '';
+      const added = await keepCutPart(req.params.id, req, {
+        part, of: typeof req.query.of === 'string' ? req.query.of : null, fileName: imageFileName(`Split ${part}`, 'image/png'),
+      }, home());
+      return res.status(201).json({ picture: added });
+    } catch (err) {
+      res.set('Connection', 'close');
       return fail(res, err);
     }
   });
