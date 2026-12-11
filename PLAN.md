@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard's Made: a Layers filter — D631, 2026-12-12
+
+[D631](SUMMARIZE.md#d631): Split's parts are kept in Made too, each named
+what it is, under a new Layers filter. Needs an agent restart.
+
 ### The drawboard: the view, the side, labels, objects, dragging — D630, 2026-12-12
 
 [D630](SUMMARIZE.md#d630), [docs/drawboard-handling.md](docs/drawboard-handling.md):

@@ -279,6 +279,16 @@ test('board_place takes a Tray id and answers the layer it made, applied by the 
   assert.equal(ticksOf(readBoardSync(ID, home), readOps(ID, home)).get('l001'), true);
 });
 
+test('one of Split\'s parts in the Tray: read as what it is, and placed under its name (D631)', async (t) => {
+  const { home, ctx } = setup(t);
+  await board(home, { width: 400, height: 300, sized: true, layers: [L(1)] });
+  trayPicture(home, 'split-lantern.png', png(400, 300), { section: 'Split', part: 'lantern', generator: null });
+  const [read] = readBoardFor(ctx, ID, { part: 'tray' }).payload.tray;
+  assert.deepEqual([read.generatorName, read.part], ['Split', 'lantern']);
+  assert.equal(placeOnBoard(ctx, ID, { picture: '#ti1' }).payload.status, 'added');
+  assert.equal(readBoardSync(ID, home).layers.find((l) => l.id === 'l002').name, 'lantern');
+});
+
 /* ---------- new layers (D452, step 2) ---------- */
 
 test('board_add: paint, masks with their colours in turn, text placed by its centre, on top or above a layer', async (t) => {

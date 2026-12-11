@@ -311,7 +311,7 @@ test('stopped: nothing more is asked for, and one running is not started twice',
 });
 
 test('Google’s own split: every layer kept in order, named, on the picture’s own place', async (t) => {
-  const { asked, call, job } = await boardWith(t, () => ({
+  const { home, asked, call, job } = await boardWith(t, () => ({
     data: png(160, 90), mediaType: 'image/png', cost: 0.22, model: NB3,
     pictures: [0, 1, 2].map((i) => ({ data: png(320, 180, () => [i * 10, 0, 0, i ? 128 : 255]), mediaType: 'image/png' })),
   }));
@@ -321,11 +321,18 @@ test('Google’s own split: every layer kept in order, named, on the picture’s
   const got = await call(`${BOARD}/jobs/${body.job.id}/files/1.png`);
   assert.deepEqual(pixel(decodePng(got.body), 9, 9), [10, 0, 0, 128], 'its transparency kept');
   assert.equal((await call(`${BOARD}/jobs/${body.job.id}/files/9.png`)).status, 404);
+  // Each part in Made too, under Layers (D631): the split's cost once, on the first.
+  const tray = readTray(BOARD, home).pictures;
+  assert.deepEqual(tray.map((p) => [p.section, p.part, p.cost, p.width]), [['Split', 'Background', 0.22, 320], ['Split', 'lantern', null, 320], ['Split', 'Object 2', null, 320]]);
+  assert.match(tray[1].name, /^split-lantern/);
+  const part = await call(`${BOARD}/tray/${tray[1].n}/picture`);
+  assert.deepEqual(pixel(decodePng(part.body), 9, 9), [10, 0, 0, 128], 'the part as the layer is');
   // One picture back is not a split.
   const one = await boardWith(t, () => ({ data: png(16, 9), mediaType: 'image/png', pictures: [{ data: png(16, 9), mediaType: 'image/png' }] }));
   const bad = (await one.job({ kind: 'split' })).body.job;
   assert.equal(bad.state, 'failed');
   assert.match(bad.steps[0].why, /one picture back, not layers/);
+  assert.equal(readTray(BOARD, one.home).pictures.length, 0, 'nothing kept of it');
 });
 
 test('an SVG: kept as it came and served shut in, its PNG in the Tray and Downloads', async (t) => {

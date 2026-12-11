@@ -191,6 +191,8 @@ function trayRead(p) {
     message: p.message ?? '',
     generator: p.generator ? `#${p.generator}` : null,
     generatorName: p.section ?? null,
+    // One of Split's parts (D631): what it is.
+    ...(p.section === 'Split' && p.part ? { part: p.part } : {}),
     model: p.model ?? null,
     provider: p.provider ?? null,
     size: p.width && p.height ? `${p.width}×${p.height}` : null,
@@ -522,7 +524,8 @@ export function addTrayPicture(ctx, sessionId, { picture, name, above = null, in
   try { bytes = readFileSync(where.path); } catch { return refusedChange('The picture could not be read.', 'Not placed'); }
   const dims = Number.isInteger(found.width) && Number.isInteger(found.height) ? { width: found.width, height: found.height } : imageDimensions(bytes);
   if (!dims?.width || !dims?.height) return refusedChange('The picture\'s size could not be read.', 'Not placed');
-  const layerName = typeof name === 'string' && name.trim() ? name.trim() : (found.section ? `${found.section} ${found.n}` : `Picture ${found.n}`);
+  const layerName = typeof name === 'string' && name.trim() ? name.trim()
+    : (found.section === 'Split' && found.part) || (found.section ? `${found.section} ${found.n}` : `Picture ${found.n}`);
   let done;
   try {
     done = changeBoard(sessionId, { op: 'add', kind: 'image', name: layerName, above, into, tick, picture: { tray: found.n, width: dims.width, height: dims.height } }, home);

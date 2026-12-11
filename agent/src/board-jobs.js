@@ -214,15 +214,22 @@ export function createBoardJobs(ctx) {
       s.why = 'Google gave one picture back, not layers. Keep my pixels cuts it instead.';
       throw new Error(s.why);
     }
+    // Each part in Made too, under Layers (D631): the split's cost is on the first.
+    // Not kept there, the split is still made: its layers come from the job's own files.
+    for (const [i, f] of job.files.entries()) {
+      await keepPicture(job, { data: readFileSync(join(madeDir(job.board, home()), job.id, f.name)), mediaType: 'image/png', model: made.model }, {
+        section: 'Split', part: f.label, fileName: `Split ${f.label}`, cost: i === 0 && Number.isFinite(job.cost) ? job.cost : null,
+      }).catch((err) => log.warn('split_part_not_kept', { error: err?.message ?? String(err) }));
+    }
     s.state = 'done';
   }
 
   /** A made picture, in Downloads and the Tray as every other: `{ stored, path }`. */
-  async function keepPicture(job, made, extra = {}) {
+  async function keepPicture(job, made, { fileName, ...extra } = {}) {
     const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
     const dims = imageDimensions(made.data);
     const saved = await saveDownload({
-      home: home(), name: imageFileName(job.prompt || extra.section || 'picture', mediaType), data: made.data,
+      home: home(), name: imageFileName(fileName || job.prompt || extra.section || 'picture', mediaType), data: made.data,
       record: { kind: 'image', sessionId: job.board, mediaType, model: made.model ?? job.model, ...(dims ?? {}) },
     });
     addToTray(job.board, [{

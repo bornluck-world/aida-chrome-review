@@ -33149,3 +33149,31 @@ attach it to your message", the tab shaded.
   (`aida-to-board`), taken only from the board's own chat frame. A file
   dropped on the chat itself is attached, never opened in the chat's place.
 - In 3D nothing is dropped on the board.
+
+## D631
+
+**The drawboard's Made: a Layers filter, with Split's parts.** 2026-12-12.
+
+Asked: "class="film" -> [All, Pictures, Layers, Edits, SVG] add layers".
+Split's parts were never in Made: they went onto the board as layers and
+stayed only in the job's own files. Asked what Layers should hold, the
+answer was Split's parts (rather than Stickers too, or the board's own
+layers shown again).
+
+- **Each part kept**, as every made picture is: in Downloads (named
+  `split-<what it is>.png`) and in Made, with `section: 'Split'` and
+  `part`, the name Split gave it (Background, a named object, or Object
+  n). The split's cost is on the first part alone, so Made does not count
+  it once for each. Kept after the split is known good (two pictures or
+  more); one not kept is logged, and the split is still made, its layers
+  coming from the job's files as before. Parts split before this are not
+  there.
+- **The filters**: All · Pictures · Layers · Edits · SVG. Layers is Split's
+  parts; Pictures no longer has them.
+- **A part is called what it is**: its card says "Lantern" over "Split ·
+  size · model", its facts "#ti4 · Split · Lantern · model", it goes onto
+  the board as a layer named "Lantern" (by Put on the board, a drop, or the
+  model's `board_place`), and out as `Split Lantern 4.png`. `board_read`
+  gives a part's `part`.
+- Needs an agent restart; the page needs a reload.
+

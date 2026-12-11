@@ -275,7 +275,7 @@ export function createDrops(board) {
 
   /** A Made picture: to the board, to the chat, out as a file. */
   function madeSource(card, p) {
-    nativeSource(card, () => ({ kind: 'made', n: p.n }), () => (p.svg ? null : { name: `${safeName(p.section ?? 'Picture')} ${p.n}.png`, url: new URL(`/boards/${encodeURIComponent(state.id)}/tray/${encodeURIComponent(p.n)}/picture`, location.origin).href }));
+    nativeSource(card, () => ({ kind: 'made', n: p.n }), () => (p.svg ? null : { name: board.madeFileName(p), url: new URL(`/boards/${encodeURIComponent(state.id)}/tray/${encodeURIComponent(p.n)}/picture`, location.origin).href }));
     fingerSource(card, () => ({ kind: 'made', n: p.n }), () => card.dataset.thumb ?? null, { up: true });
   }
   /** A Layers row's picture: to the chat, out as a file. */

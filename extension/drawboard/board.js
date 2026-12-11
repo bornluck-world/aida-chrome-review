@@ -3448,12 +3448,18 @@ function trayUrl(p) {
 
 /** What is made of a picture on the board, rather than from words. */
 const EDITS = new Set(['Edit this layer', 'Resize', 'Sketch to render', 'Add words', 'Edit words', 'Translate', 'Wrap', 'Relight', 'Shadows', 'Reflect']);
+/** Split's parts are kept too, each by the name of what it is (D631). */
+const isPart = (p) => p.section === 'Split';
 const MADE = {
   all: ['All', () => true],
-  pictures: ['Pictures', (p) => !p.svg && !EDITS.has(p.section)],
+  pictures: ['Pictures', (p) => !p.svg && !EDITS.has(p.section) && !isPart(p)],
+  layers: ['Layers', isPart],
   edits: ['Edits', (p) => EDITS.has(p.section)],
   svg: ['SVG', (p) => Boolean(p.svg)],
 };
+/** What a made picture is called as a layer, and as a file. */
+const madeLayerName = (p) => (isPart(p) && p.part) || (p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`);
+const madeFileName = (p) => `${safeName(isPart(p) && p.part ? `Split ${p.part}` : p.section ?? 'Picture')} ${p.n}.${p.svg ? 'svg' : 'png'}`;
 let madeShown = 'all';
 /** A picture is read only once its card is seen. */
 const seen = new IntersectionObserver((list) => {
@@ -3470,7 +3476,8 @@ const seen = new IntersectionObserver((list) => {
 
 function shotOf(p) {
   const name = p.section ?? 'Picture';
-  const said = el('span', { className: 'said' }, [p.svg && name !== 'Make SVG' ? `${name} · SVG` : name, el('small', { textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.model].filter(Boolean).join(' · ') })]);
+  const part = isPart(p) && p.part;
+  const said = el('span', { className: 'said' }, [part || (p.svg && name !== 'Make SVG' ? `${name} · SVG` : name), el('small', { textContent: [part ? 'Split' : null, p.width && p.height ? `${p.width}×${p.height}` : null, p.model].filter(Boolean).join(' · ') })]);
   const card = Object.assign(el('button', { type: 'button', className: 'shot', title: p.prompt ? p.prompt.slice(0, 200) : name }, [said]), { made: p });
   seen.observe(card);
   // Dragged (D630): onto the board, into the chat, out as a file.
@@ -3509,7 +3516,7 @@ function trayTile(p) {
   trayUrl(p).then((url) => { if (url) img.src = url; else img.alt = 'No longer in Downloads'; });
   const cost = typeof p.cost === 'number' && Number.isFinite(p.cost) ? `$${p.cost.toFixed(3)}` : null;
   const facts = el('div', { className: 'tray-facts' }, [
-    el('div', { textContent: [`#ti${p.n}`, p.generator ? `#${p.generator} ${p.section ?? ''}`.trim() : (p.section ?? 'No generator'), p.model].filter(Boolean).join(' · ') }),
+    el('div', { textContent: [`#ti${p.n}`, p.generator ? `#${p.generator} ${p.section ?? ''}`.trim() : (p.section ?? 'No generator'), isPart(p) ? p.part : null, p.model].filter(Boolean).join(' · ') }),
     el('div', { className: 'note', textContent: [p.width && p.height ? `${p.width}×${p.height}` : null, p.seconds ? `${p.seconds} s` : null, cost].filter(Boolean).join(' · ') }),
   ]);
   const prompt = el('details', { className: 'tray-prompt' }, [el('summary', { textContent: 'Prompt used' }), el('p', { textContent: p.prompt || '(not recorded)' })]);
@@ -3526,7 +3533,7 @@ function trayTile(p) {
   }));
   const add = el('button', { type: 'button', className: 'small main', textContent: 'Put on the board' });
   add.addEventListener('click', async () => {
-    const name = p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`;
+    const name = madeLayerName(p);
     try {
       if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Put on the board' });
       else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Put on the board' });
@@ -3612,15 +3619,16 @@ const drops = createDrops({
   toBoard: (p) => G.toBoard(state.view, p),
   placeFile: (file, at) => placePicture(file, { at }),
   async placeMade(p, at) {
-    const name = p.section ? `${p.section} ${p.n}` : `Picture ${p.n}`;
+    const name = madeLayerName(p);
     if (p.svg) await placeSvg(await (await api.traySvg(state.id, p.n)).text(), name, { label: 'Put on the board' });
     else await placeBitmap(await createImageBitmap(await api.trayPicture(state.id, p.n)), name, { label: 'Put on the board', at });
     setTool('object');
   },
   async trayFile(p) {
     const blob = p.svg ? await api.traySvg(state.id, p.n) : await api.trayPicture(state.id, p.n);
-    return new File([blob], `${safeName(p.section ?? 'Picture')} ${p.n}.${p.svg ? 'svg' : 'png'}`, { type: blob.type || 'image/png' });
+    return new File([blob], madeFileName(p), { type: blob.type || 'image/png' });
   },
+  madeFileName,
 });
 
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight: () => {
