@@ -2373,6 +2373,10 @@ is [D628](SUMMARIZE.md#d628)'s.
     words:** drawn in as typed, then checked. **Translate:** up to six
     languages at once. Only what changed is kept, as a layer over your
     picture.
+  - **Stickers:** a thing cut out, given an edge, free: on the board, as a PNG
+    or an SVG for a cutting machine, or all on a sheet. Or drawn from words.
+  - **Wrap:** a logo or words bent round a thing as you move them, free; then
+    blended in.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another

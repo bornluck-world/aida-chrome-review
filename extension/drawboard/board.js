@@ -3538,7 +3538,7 @@ const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slid
 /** Create (D628): the eleven things made of what is on the board. */
 const create = createCreate({
   state, el, $, G, T, api, note, making, three, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup: T.isGroup, cornersOf, flatten, drawLayers, shownLayers,
-  setEach, poseOf, asOne, addLayers, addPaintLayer, setColour, resizeBoard, fitTo, choose, setTab, setTool, slider, button, seg, boardEl, stage, downloadBlob, safeName, placeSvg, asking,
+  setEach, poseOf, asOne, addLayers, addPaintLayer, setColour, resizeBoard, fitTo, choose, setTab, setTool, slider, button, seg, boardEl, stage, download, downloadBlob, safeName, placeSvg, asking,
 });
 
 /* ---------- start ---------- */

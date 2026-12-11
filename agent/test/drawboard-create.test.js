@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { away, changedIn, coloursIn, emptyIn, fillOver, guessName } from '../../extension/drawboard/mend.js';
+import { acrossAt, band, downAt, outlineOf, pathOf, simpler, solidIn } from '../../extension/drawboard/edges.js';
 import { misspelled } from '../../extension/drawboard/makes-words.js';
 
 /**
@@ -91,4 +92,37 @@ test('words read back: spelled right, whatever their case and however they are b
   assert.deepEqual(misspelled(['café every day!', ''], read), []);
   assert.deepEqual(misspelled(['Winter Markets', 'every day'], read), ['Winter Markets']);
   assert.deepEqual(misspelled(['夏祭り'], ['夏祭り 土曜']), []);
+});
+
+test('a sticker’s edge: the thing, and a band round it', () => {
+  const mask = solidIn(paint(40, 40, (x, y) => [0, 0, 0, x >= 15 && x < 25 && y >= 15 && y < 25 ? 255 : 0]));
+  assert.equal(mask.reduce((t, v) => t + v, 0), 100);
+  const alpha = band(mask, 40, 40, 5);
+  assert.equal(alpha[20 * 40 + 20], 255);
+  assert.equal(alpha[20 * 40 + 11], 255, 'four pixels out');
+  assert.equal(alpha[20 * 40 + 5], 0);
+});
+
+test('its outline: closed lines, holes too, with no more corners than it needs', () => {
+  const on = (x, y) => x >= 5 && x < 35 && y >= 5 && y < 35 && !(x >= 15 && x < 25 && y >= 15 && y < 25) && !(x === 2 && y === 2);
+  const mask = solidIn(paint(40, 40, (x, y) => [0, 0, 0, on(x, y) || (x === 2 && y === 2) ? 255 : 0]));
+  const lines = outlineOf(mask, 40, 40).map((l) => simpler(l));
+  assert.deepEqual(lines.map((l) => l.length), [4, 4], 'the square and its hole; a speck is left out');
+  assert.equal(pathOf([[[0, 0], [4, 0], [4, 4.04]]]), 'M0 0L4 0L4 4Z');
+});
+
+test('two things touching at a corner are outlined whole', () => {
+  const mask = solidIn(paint(30, 30, (x, y) => [0, 0, 0, (x < 10 && y < 10) || (x >= 10 && x < 20 && y >= 10 && y < 20) ? 255 : 0]));
+  const lines = outlineOf(mask, 30, 30);
+  const corners = lines.flat();
+  assert.ok(corners.some(([x, y]) => x === 0 && y === 0) && corners.some(([x, y]) => x === 20 && y === 20));
+});
+
+test('round something: the middle as wide as it is, the sides drawn in, the ends where they were', () => {
+  assert.equal(acrossAt(0.5, 0), 0.5);
+  assert.ok(Math.abs(acrossAt(1, 0.8) - 1) < 1e-9 && Math.abs(acrossAt(-1, 0.8) + 1) < 1e-9);
+  assert.ok(acrossAt(0.5, 0.8) < 0.5);
+  assert.equal(downAt(0, true), 1);
+  assert.equal(downAt(1, true), 0);
+  assert.equal(downAt(0, false), 0);
 });

@@ -3,7 +3,9 @@ import { icon } from './look.js';
 import { money } from './making.js';
 import { createDrawn } from './makes-draw.js';
 import { createResize } from './makes-resize.js';
+import { createSticker } from './makes-sticker.js';
 import { createWords } from './makes-words.js';
+import { createWrap } from './makes-wrap.js';
 import { changedIn } from './mend.js';
 
 /**
@@ -279,7 +281,8 @@ export function createCreate(board) {
     get active() { return active(); },
   };
   const resize = createResize(kit);
-  const FEATURES = { ...createDrawn(kit).features, ...createWords(kit).features, ...resize.features };
+  const wrap = createWrap(kit);
+  const FEATURES = { ...createDrawn(kit).features, ...createSticker(kit).features, ...wrap.features, ...createWords(kit).features, ...resize.features };
 
   /* ---------- the tab ---------- */
 
@@ -287,6 +290,7 @@ export function createCreate(board) {
 
   function render() {
     resize.ghost();
+    wrap.soon();
     if (!active()) return;
     if (!FEATURES[now]) [now] = Object.keys(FEATURES);
     const f = FEATURES[now];
@@ -377,6 +381,7 @@ export function createCreate(board) {
   /** What is on the board, or chosen on it, is another. Not while something is being set. */
   let soon = 0;
   function changed() {
+    wrap.soon();
     if (soon || !active()) return;
     soon = setTimeout(() => {
       soon = 0;

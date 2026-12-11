@@ -387,6 +387,12 @@ h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
 .make-rest { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--text); }
 .make-rest > select, .make-rest > input { flex: 1; min-width: 0; width: 100%; }
 .make-card .sl { flex: none; }
+/* A sticker as it will be. */
+.make-view { display: grid; place-items: center; height: 150px; padding: 10px; border-radius: 12px; background: repeating-conic-gradient(var(--track) 0 25%, var(--soft) 0 50%) 0 0 / 16px 16px; }
+.make-view canvas { max-width: 100%; max-height: 130px; object-fit: contain; }
+/* A graphic bent round something, as it will be; the one it is of is not seen meanwhile. */
+.wrapped { position: absolute; pointer-events: none; }
+.wrapping { visibility: hidden; }
 /* Words found, and what to write instead. */
 .make-pair { display: grid; gap: 4px; }
 .make-pair > .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

@@ -19,8 +19,8 @@ AI assistant that lives in Chrome and can reach the local machine.
 ### The drawboard's new look, and eleven things to make — D628, 2026-12-11
 
 [docs/drawboard-look.md](docs/drawboard-look.md): being built, in six steps; the
-look (1), Resize and fill (2), Sketch and Painted map (3), and
-the words (4) are done.
+look (1), Resize and fill (2), Sketch and Painted map (3), the
+words (4), and Stickers and Wrap (5) are done.
 
 ### The message box: Up and Down — D627, 2026-12-11
 

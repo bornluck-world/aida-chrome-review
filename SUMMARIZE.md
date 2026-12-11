@@ -33007,3 +33007,10 @@ the board as it was. It never replaces anything.
   stay. Where more than 45% of it changed, it is kept whole. Pictures that
   lie exactly on one another count as one, so a second change builds on the
   first.
+- **Stickers:** what is cut out on the board, with a white or black edge and a
+  soft shadow, at no cost; as a layer, a PNG, an SVG whose outline is a path
+  (for a cutting machine), or everything on one sheet. Or drawn from words on
+  a clear ground.
+- **Wrap:** the graphic chosen is bent round what is under it as you move it
+  (Round, Bend), clipped to that thing's shape and given its light and dark
+  (Shading). Kept as it looks at no cost, or blended in.
