@@ -3535,7 +3535,7 @@ const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight: () => {
   setTab('create');
   return create.finishLight();
-} });
+}, onView: () => create.render() });
 
 const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note, flat: () => {
   three.close();

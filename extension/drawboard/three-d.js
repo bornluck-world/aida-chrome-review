@@ -28,7 +28,7 @@ const SHAPE = 0.03;
 const LAMP_COLOURS = ['#ffb070', '#70a8ff', '#ff70b0', '#90ffb0', '#ffffff', '#c090ff', '#fff070', '#70ffff'];
 
 export function createThreeD(board) {
-  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight, $: el$ } = board;
+  const { state, el, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain, finishLight, onView: viewChanged, $: el$ } = board;
   let on = false;
   let view = null;
   let opening = false;
@@ -545,6 +545,8 @@ export function createThreeD(board) {
     el$('viewFlat').classList.toggle('on', !on);
     el$('viewThree').classList.toggle('on', on);
     for (const b of document.querySelectorAll('.rail .tool[data-tool], #colourChip')) b.disabled = on;
+    // Create shows what fits the view (D630).
+    viewChanged?.();
   }
 
   /* ---------- asking before maps are made ---------- */

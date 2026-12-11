@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard: the view, the side, labels, objects, dragging — D630, 2026-12-12
+
+[D630](SUMMARIZE.md#d630), [docs/drawboard-handling.md](docs/drawboard-handling.md):
+five steps; built so far: 1 (Create by the view).
+
 ### The drawboard's chat: generator chips readable — D629, 2026-12-12
 
 [D629](SUMMARIZE.md#d629): the chips under the text box were white on white;

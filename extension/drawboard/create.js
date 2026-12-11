@@ -21,7 +21,9 @@ import { changedIn } from './mend.js';
  *   card(): the parts of its card; said(): what the card says at its right;
  *   ask: [label, placeholder], or false for no words; go: the button's words;
  *   price(): about what it costs, 0 for free; why(): why it cannot be, or null;
- *   one: no choice of how many; run(): does it.
+ *   one: no choice of how many; run(): does it;
+ *   views: where it is offered, ['flat'] unless it says (D630): Create
+ *   shows what fits the view, Flat or 3D.
  */
 
 /** The longest side a picture is sent at; the agent makes it smaller still. */
@@ -35,6 +37,10 @@ export function createCreate(board) {
   const foot = $('createFoot');
   const pane = body.closest('.pane');
   let now = saved.get('make', 'expand');
+  /** The card last open in each view (D630), so switching back finds it. */
+  const last = { flat: now, '3d': saved.get('make.3d', 'light') };
+  const view = () => (board.three.on ? '3d' : 'flat');
+  let drawnIn = 'flat';
   let size = '1K';
   let count = 1;
   let drawer = 0;
@@ -44,7 +50,7 @@ export function createCreate(board) {
   const kept = saved.get('makes', {});
   /** A thing's settings, as they were last left on this device. */
   function settings(key) {
-    kept[key] = { ...FEATURES[key].start, ...kept[key] };
+    kept[key] = { ...ALL[key].start, ...kept[key] };
     return kept[key];
   }
   function set(key, props) {
@@ -284,7 +290,10 @@ export function createCreate(board) {
   const resize = createResize(kit);
   const wrap = createWrap(kit);
   const lights = createLight(kit);
-  const FEATURES = { ...createDrawn(kit).features, ...createSticker(kit).features, ...wrap.features, ...lights.features, ...createWords(kit).features, ...resize.features };
+  const ALL = { ...createDrawn(kit).features, ...createSticker(kit).features, ...wrap.features, ...lights.features, ...createWords(kit).features, ...resize.features };
+  /** Those offered in the view there is now (D630). */
+  const inView = () => Object.fromEntries(Object.entries(ALL).filter(([, x]) => (x.views ?? ['flat']).includes(view())));
+  let FEATURES = inView();
 
   /* ---------- the tab ---------- */
 
@@ -294,7 +303,14 @@ export function createCreate(board) {
     resize.ghost();
     wrap.soon();
     if (!active()) return;
-    if (!FEATURES[now]) [now] = Object.keys(FEATURES);
+    FEATURES = inView();
+    // Back in a view, its own card again.
+    if (drawnIn !== view()) {
+      drawnIn = view();
+      if (FEATURES[last[drawnIn]]) now = last[drawnIn];
+    }
+    if (!FEATURES[now]) now = Object.keys(FEATURES)[0];
+    last[drawnIn] = now;
     const f = FEATURES[now];
     const top = body.scrollTop;
     const makes = el('div', { className: 'makes' }, Object.entries(FEATURES).map(([key, x]) => {
@@ -306,6 +322,7 @@ export function createCreate(board) {
       el('div', { className: 'make-top' }, [el('h2', { textContent: f.title }), el('span', { className: 'mono', textContent: f.said ? f.said() : subjectName() })]),
       hint(f.blurb), ...f.card(),
     ]);
+    pane.dataset.view = view();
     body.replaceChildren(makes, card);
     body.scrollTop = top;
     renderFoot();
@@ -362,7 +379,7 @@ export function createCreate(board) {
     busy = now;
     renderGo();
     try {
-      await FEATURES[busy].run();
+      await ALL[busy].run();
     } catch (err) {
       note(`Not made: ${err.message}`, 7000);
     } finally {
@@ -374,9 +391,11 @@ export function createCreate(board) {
 
   /** One of the eleven, opened. */
   function open(key) {
+    FEATURES = inView();
     if (!FEATURES[key]) return;
     now = key;
-    saved.set('make', key);
+    last[view()] = key;
+    saved.set(view() === '3d' ? 'make.3d' : 'make', key);
     if (state.tool !== 'object') setTool('object');
     render();
   }

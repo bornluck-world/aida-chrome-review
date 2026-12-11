@@ -2365,6 +2365,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   which says about what it costs. What comes back is shown over the picture,
   with a line to drag for before and after: **Keep** makes it a layer,
   **Discard** leaves the board as it was, and either way it stays in Made.
+  It lists what fits the view ([D630](SUMMARIZE.md#d630)): in 3D, Relight
+  and Shadows alone, in the lights set there; in Flat, the rest too. Each
+  view opens on the card last open in it.
   - **Resize:** the board made another shape, and its empty part drawn to
     match. Your picture is not touched.
   - **Sketch:** a rough drawing made into a finished picture, in a style.
@@ -2378,7 +2381,8 @@ is [D628](SUMMARIZE.md#d628)'s.
     or an SVG for a cutting machine, or all on a sheet. Or drawn from words.
   - **Wrap:** a logo or words bent round a thing as you move them, free; then
     blended in.
-  - **Relight:** another time of day and weather, or the lights you set in 3D.
+  - **Relight:** another time of day and weather; in 3D, the picture finished
+    in the lights you set there.
   - **Shadows** and **Reflect**, for a thing that is cut out or drawn round
     with the lasso: the shadow it would have where you put it, or the thing
     made of glass, a mirror, water or metal.

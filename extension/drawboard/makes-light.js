@@ -17,26 +17,25 @@ export function createLight(kit) {
 
   /* ---------- another light ---------- */
 
+  // Flat: by the hour and the weather. 3D: in the lamps set there (D630).
   const light = {
-    icon: 'sun', name: 'Relight', title: 'Another light', go: 'Relight', ask: ['Anything else', 'Lit windows, long shadows'],
-    blurb: 'The picture again at another hour, in other weather, or in the light of the lamps you set in 3D.',
-    start: { from: 'time', time: 'golden', weather: 'clear' },
+    icon: 'sun', name: 'Relight', views: ['flat', '3d'], ask: ['Anything else', 'Lit windows, long shadows'],
+    get title() { return three.on ? 'In the 3D lights' : 'Another light'; },
+    get blurb() { return three.on ? 'The picture finished in the lamps, the sun and the shadows you set in 3D.' : 'The picture again at another hour, or in other weather.'; },
+    go: () => (three.on ? 'Finish it' : 'Relight'),
+    start: { time: 'golden', weather: 'clear' },
     card() {
-      const s = kit.settings('light');
-      const parts = [kit.pick('from', { time: 'A time of day', lamps: 'My 3D lights' })];
-      if (s.from === 'time') return [...parts, kit.pick('time', TIMES), kit.pick('weather', WEATHER)];
-      return [...parts, ...(three.on ? [kit.hint(three.isLit() ? 'The picture will follow the lights as they are now.' : 'Turn up Relight, Sun or Shadows under the board, or add a light in the 3D tab.')]
-        : [kit.acts(button('Open 3D and set the lights', () => three.open(), { name: 'cube' }))])];
+      if (!three.on) return [kit.pick('time', TIMES), kit.pick('weather', WEATHER)];
+      return [kit.hint(three.isLit() ? 'The picture will follow the lights as they are now.' : 'Turn up Relight, Sun or Shadows under the board, or add a light in the 3D tab.')];
     },
     price: () => kit.count * kit.price().edit,
     why() {
       if (!kit.subject()) return 'Put a picture on the board first.';
-      if (kit.settings('light').from !== 'lamps') return null;
-      return !three.on ? 'Set the lights in 3D first.' : three.isLit() ? null : 'There is no light in 3D yet.';
+      return !three.on || three.isLit() ? null : 'There is no light in 3D yet.';
     },
     async run() {
       const s = kit.settings('light');
-      const lamps = s.from === 'lamps';
+      const lamps = three.on;
       // The scene is of all the board.
       const of = lamps ? kit.subject(null) : kit.subject();
       const guide = lamps ? three.shot() : null;
@@ -71,16 +70,18 @@ export function createLight(kit) {
   }
 
   const shadow = {
-    icon: 'shadow', name: 'Shadows', title: 'Shadows that follow', go: 'Draw it', ask: ['Anything else', 'The sun is at the left'],
-    blurb: 'A thing you moved is given the shadow it would have there. In 3D, shadows follow as you drag, free.',
+    icon: 'shadow', name: 'Shadows', views: ['flat', '3d'], title: 'Shadows that follow', go: 'Draw it', ask: ['Anything else', 'The sun is at the left'],
+    get blurb() { return three.on ? 'Shadows follow as you drag, free. Draw it gives the chosen thing its shadow in these lights.' : 'A thing you moved is given the shadow it would have there.'; },
     start: { soft: 60, strength: 70 },
     said: () => { const l = thing(); return l ? `${l.name || 'Layer'} · #${l.id}` : ''; },
     card: () => [
       kit.slide('Softness', 'soft'), kit.slide('Strength', 'strength'),
-      kit.acts(button(three.on ? 'Shadows on, in 3D' : 'See it live in 3D · free', async () => {
+      // Flat: the way to see them live. 3D: on, if they are off.
+      ...(three.on && state.scene.shade ? [] : [kit.acts(button(three.on ? 'Turn live shadows on · free' : 'See it live in 3D · free', async () => {
         await three.open();
         if (three.on && !state.scene.shade) three.set({ shade: 0.7 }, 'Shadows');
-      }, { name: 'cube' })),
+        kit.render();
+      }, { name: 'cube' }))]),
       ...(thing() ? [] : [kit.hint(which)]),
     ],
     price: () => kit.count * kit.price().edit,
@@ -115,7 +116,6 @@ export function createLight(kit) {
   /** The picture finished in the lights of 3D, as its button there asks. */
   function finish() {
     if (!three.isLit()) return note('Turn up Relight, Sun or Shadows first, or add a light in the 3D tab.', 5000);
-    kit.set('light', { from: 'lamps' });
     kit.open('light');
     return kit.go();
   }

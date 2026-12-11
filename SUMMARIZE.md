@@ -33047,3 +33047,25 @@ text box blank; then "2", the whole version over the colour alone.
   long name ends in "…" and a chip is never wider than the side.
 - **Said what they are:** "Goes with your message · 0 layers ticked" heads the
   line, where "0 ticked" followed the chips before.
+
+## D630
+
+**The drawboard: the view, the side, labels, objects, dragging.** 2026-12-12.
+
+Asked: "picture can drag and drop from the drawboard between div/frames;
+every tools come with balloon.css label; class="panel side" is width
+tunnable; create -> when showing 3d, only show 3d function; create -> when
+showing flat, only show flat function; "Objects, if you want to name them" ->
+a button for pre identify object using conversation model; show plan". The
+plan, approved ("1 yes; 2 a; proceed until complete"), is
+[docs/drawboard-handling.md](docs/drawboard-handling.md), five steps.
+
+**Step 1, Create by the view.** Each thing Create makes says where it is
+offered (`views`, Flat unless it says). In 3D there are two: **Relight**,
+the picture finished in the lamps, the sun and the shadows set there (what
+Finish the light in the 3D tab runs), and **Shadows**, live and free, or
+drawn for the chosen thing in that light. In Flat there are all eleven, and
+Relight is by the hour and the weather alone: its "A time of day | My 3D
+lights" choice went, the view being the choice. Each view keeps the card last
+open in it, so switching and back finds it; a thing being made goes on when
+the view changes. The 3D view tells Create when it opens and closes.
