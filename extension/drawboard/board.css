@@ -387,6 +387,10 @@ h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
 .make-rest { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--text); }
 .make-rest > select, .make-rest > input { flex: 1; min-width: 0; width: 100%; }
 .make-card .sl { flex: none; }
+/* Words found, and what to write instead. */
+.make-pair { display: grid; gap: 4px; }
+.make-pair > .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.make-pair > input, .make-card > textarea { width: 100%; }
 /* Paints to pick, and rows of what was found. */
 .make-paints { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .make-paints button { display: grid; justify-items: center; gap: 4px; padding: 6px 0; border-radius: 11px; background: var(--soft); font-size: 10.8px; font-weight: 450; }

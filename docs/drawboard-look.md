@@ -24,13 +24,13 @@ on the Google key.
 | [x] | **Painted maps to 3D scenes** | paint blocks of colour, each named; made into a real place, and opened in 3D (step 3) | – | $0.15 |
 | [~] | **Custom stickers** | cut-outs, and pictures with a clear background | one press: white edge, sticker sheet, PNG or SVG | free cut out; $0.05 drawn |
 | [x] | **Sketch to render** | one press, six styles, a before/after slider (step 3) | – | $0.05 |
-| [~] | **Live text editing** | text layers, and the text of an SVG | words inside a picture, found and typed over | $0.05 to $0.28 |
+| [x] | **Live text editing** | words inside a picture, found and typed over; or as real text (step 4) | – | $0.05; $0.28 as real text |
 | [~] | **Adaptive lighting** | lamps and a sun in 3D, live and free | the picture itself drawn again in that light: time, weather, your lamps | $0.05 |
 | [ ] | **Reflection and refraction** | – | mark a thing as glass, mirror, water or metal | $0.05 |
 | [ ] | **Wrapping graphics** | – | put a graphic on an object; it bends with the surface live, then is blended | $0.05 |
 | [ ] | **Adaptive shadows** | lamps cast none, and the picture's own shadows stay | shadows live in 3D, following what is moved; then drawn properly | free live; $0.05 |
-| [~] | **Text rendering** | ask in Chat | a box for the exact words, read back and checked | $0.05 |
-| [~] | **Translation and localization** | ask in Chat | several languages at once, only the words changed | $0.05 each |
+| [x] | **Text rendering** | a box for the exact words, read back and checked (step 4) | – | $0.05 |
+| [x] | **Translation and localization** | several languages at once, only the words changed (step 4) | – | $0.05 each |
 | [x] | **Resize** | the new part drawn to match, the picture itself not touched (step 2) | – | $0.05 |
 
 ## The look
@@ -79,7 +79,9 @@ Each one built, tested, shown with a sample, then the next.
 3. **Sketch to render, and your own painted map.** **Done 2026-12-11.** Real
    ones: a sketched cabin ($0.045, 10 s), and five painted blocks made a
    house by the water, then 3D ($0.16).
-4. **Words:** edit, write, translate.
+4. **Words:** edit, write, translate. **Done 2026-12-11.** Real ones on a
+   poster: two lines changed, a sign added, Spanish and Japanese, each spelled
+   right and the rest of it left alone ($0.20 in all).
 5. **Stickers and wrapping.**
 6. **Light, shadows, reflections.** The hardest, and the least sure: glass
    and mirrors are only as good as what Nano Banana 3 draws.

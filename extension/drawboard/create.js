@@ -1,7 +1,9 @@
+import { clearShare } from './asking.js';
 import { icon } from './look.js';
 import { money } from './making.js';
 import { createDrawn } from './makes-draw.js';
 import { createResize } from './makes-resize.js';
+import { createWords } from './makes-words.js';
 import { changedIn } from './mend.js';
 
 /**
@@ -25,7 +27,7 @@ const SENT = 3072;
 const PATCH_MOST = 0.45;
 
 export function createCreate(board) {
-  const { state, el, $, api, note, making, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup, cornersOf, flatten, drawLayers, shownLayers, setEach, asOne, addLayers, setTool, slider, button } = board;
+  const { state, el, $, G, api, note, making, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup, cornersOf, flatten, drawLayers, shownLayers, setEach, asOne, addLayers, setTool, slider, button } = board;
   const body = $('createBody');
   const foot = $('createFoot');
   const pane = body.closest('.pane');
@@ -71,11 +73,29 @@ export function createCreate(board) {
     const l = layerById(state.chosen);
     return l && isLayer(l) && !isMask(l) && cornersOf(l) ? l : null;
   }
+  /**
+   * The pictures that lie exactly where one does, bottom first (a picture and
+   * what was changed of it): they are one picture here. Null when it is alone.
+   */
+  function stackOf(l) {
+    if (l.kind !== 'image') return null;
+    const round = cornersOf(l);
+    const same = state.layers.filter((x) => x.kind === 'image' && (x.parent ?? null) === (l.parent ?? null) && x.visible
+      && cornersOf(x).every((p, i) => Math.hypot(p[0] - round[i][0], p[1] - round[i][1]) < 1));
+    return same.length > 1 && same.includes(l) ? same : null;
+  }
   /** What something is made of: a layer, or all that is seen. `{ layer, name, canvas, at }`; null for nothing. */
-  function subject(l = chosen()) {
+  function subject(l = chosen(), { alone = false } = {}) {
     if (!l) return shownLayers().length ? { layer: null, name: 'The board', canvas: flatten(shownLayers()), at: whole() } : null;
     const name = l.name || `#${l.id}`;
-    if (l.kind === 'image' || l.kind === 'paint') return { layer: l, name, canvas: l.canvas, at: { x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, w: l.w, h: l.h } };
+    const stack = alone ? null : stackOf(l);
+    if (stack) {
+      const [base] = stack;
+      const c = makeCanvas(base.w, base.h);
+      drawLayers(c.getContext('2d'), stack, G.invert(G.matrixOf(base)));
+      return { layer: stack.at(-1), stack, name, canvas: c, at: { x: base.x, y: base.y, scale: base.scale, rotation: base.rotation, w: base.w, h: base.h } };
+    }
+    if (l.kind === 'image' || l.kind === 'paint') return { layer: l, name, canvas: l.canvas, opacity: l.opacity, at: { x: l.x, y: l.y, scale: l.scale, rotation: l.rotation, w: l.w, h: l.h } };
     const pts = cornersOf(l);
     const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
     const [x, y] = [Math.floor(Math.min(...xs)), Math.floor(Math.min(...ys))];
@@ -145,8 +165,8 @@ export function createCreate(board) {
   }
   /** It on the board over what it was made from, which is hidden unless the new one is only a part of it. One step. */
   function keep(canvas, of, name, { patch = false, fields = {} } = {}) {
-    const l = layerAt(canvas, of.at, name, fields);
-    const hide = patch ? [] : of.layer ? [of.layer] : shownLayers();
+    const l = layerAt(canvas, of.at, name, { opacity: of.opacity ?? 1, ...fields });
+    const hide = patch ? [] : of.layer ? (of.stack ?? [of.layer]) : shownLayers();
     asOne(name, () => {
       if (hide.length) setEach(hide.map((x) => [x, { visible: false }]), name);
       // Over the one it was made from, in its group too; over a group, or all of the board.
@@ -180,8 +200,18 @@ export function createCreate(board) {
     to.drawImage(canvasOf({ data, width: w, height: h }), 0, 0, c.width, c.height);
     return { canvas: c, patch: true };
   }
+  /** Something with a clear ground that came back on a solid one: cut to its own shape again. */
+  function ownShape(of, made) {
+    const clear = (canvas) => clearShare(pixels(sized(canvas, Math.min(400, canvas.width), Math.min(400, canvas.height))));
+    if (clear(of.canvas) < 0.03 || clear(made) > 0.005) return;
+    const ctx = made.getContext('2d');
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.drawImage(of.canvas, 0, 0, made.width, made.height);
+    ctx.globalCompositeOperation = 'source-over';
+  }
   /** Shown over what it was made from, to be kept: whole, or as only what changed. */
-  function offer(title, of, got, { patch = false, name = null, labels = false, keeps = [], said = '' } = {}) {
+  function offer(title, of, got, { patch = false, recut = false, name = null, labels = false, keeps = [], said = '' } = {}) {
+    if (recut) for (const m of got.made) ownShape(of, m.canvas);
     const nameOf = (i) => `${name ?? title}${labels ? ` · ${got.made[i].label}` : ''}`;
     const put = (i) => {
       const { canvas, patch: part } = patch ? onlyChanged(of.canvas, got.made[i].canvas) : { canvas: got.made[i].canvas, patch: false };
@@ -189,7 +219,7 @@ export function createCreate(board) {
     };
     shown.show({
       title, at: of.at, said: [got.said, said].filter(Boolean).join(' · '),
-      pictures: got.made.map(({ canvas, label }) => ({ canvas, label: labels ? label : undefined })),
+      pictures: got.made.map((m) => ({ canvas: m.canvas, said: m.said, label: labels ? m.label : undefined })),
       keeps: [...(typeof keeps === 'function' ? keeps(put) : keeps), { label: 'Keep', main: true, act: put }],
     });
   }
@@ -249,7 +279,7 @@ export function createCreate(board) {
     get active() { return active(); },
   };
   const resize = createResize(kit);
-  const FEATURES = { ...createDrawn(kit).features, ...resize.features };
+  const FEATURES = { ...createDrawn(kit).features, ...createWords(kit).features, ...resize.features };
 
   /* ---------- the tab ---------- */
 

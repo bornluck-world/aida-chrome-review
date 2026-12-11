@@ -2369,6 +2369,10 @@ is [D628](SUMMARIZE.md#d628)'s.
   - **Sketch:** a rough drawing made into a finished picture, in a style.
   - **Map to 3D:** a scene painted in flat colours, each named (grass, water,
     houses), made into a real place, which can open in 3D.
+  - **Edit words:** the words in a picture, found and typed over. **Add
+    words:** drawn in as typed, then checked. **Translate:** up to six
+    languages at once. Only what changed is kept, as a layer over your
+    picture.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { away, changedIn, coloursIn, emptyIn, fillOver, guessName } from '../../extension/drawboard/mend.js';
+import { misspelled } from '../../extension/drawboard/makes-words.js';
 
 /**
  * Create on the drawboard (D628): what its pictures are worked with in the
@@ -82,4 +83,12 @@ test('what a colour most likely is', () => {
   assert.equal(at('#2f6b35', 0.5), 'trees');
   assert.equal(at('#e2cb8c', 0.8), 'sand');
   assert.equal(at('#000000', 0.5), 'dark shadow');
+});
+
+test('words read back: spelled right, whatever their case and however they are broken up', () => {
+  const read = ['WINTER', 'MARKET', 'Café – every day'];
+  assert.deepEqual(misspelled(['Winter Market'], read), []);
+  assert.deepEqual(misspelled(['café every day!', ''], read), []);
+  assert.deepEqual(misspelled(['Winter Markets', 'every day'], read), ['Winter Markets']);
+  assert.deepEqual(misspelled(['夏祭り'], ['夏祭り 土曜']), []);
 });

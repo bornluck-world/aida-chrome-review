@@ -32998,3 +32998,12 @@ the board as it was. It never replaces anything.
   listed, each with a name to change (guessed from the colour and where it
   is). Kept as a picture, or kept and its depth and normals drawn, then
   opened in 3D ($0.10 more).
+- **Edit words:** the words in a picture are read ($0.002, shown as $0.01) and
+  typed over. **Add words:** exactly as typed, in five letterings. Both are
+  read back after, and the bar says they are spelled right, or which may not
+  be. **Translate:** up to six languages at once, a picture each.
+- **Only what changed is kept** of a picture whose words changed: it is
+  compared with the one sent, and the rest of it is clear, so your own pixels
+  stay. Where more than 45% of it changed, it is kept whole. Pictures that
+  lie exactly on one another count as one, so a second change builds on the
+  first.
