@@ -7,7 +7,8 @@
  * balloon.css would: the side's panes scroll and clip, and balloon.css makes
  * its host `position: relative`, which would move what is placed absolutely.
  * One span, fixed over the control, carries balloon.css's attributes, so it
- * is balloon.css's balloon, and nothing clips it.
+ * is balloon.css's balloon, and nothing clips it. Over a control in a modal
+ * dialog, the span is in the dialog, which is above everything else.
  *
  * Shown on hover, and to the keyboard on focus. A finger has no hover: held
  * half a second, a control shows its label, and a tap still does what it
@@ -90,6 +91,9 @@ export function startTips(root = document.body) {
     if (!rect.width && !rect.height) return hide();
     host = h;
     const rail = h.closest('.rail');
+    // A modal dialog is in the top layer, over everything: the balloon goes in it.
+    const layer = h.closest('dialog[open]') ?? document.body;
+    if (tip.parentNode !== layer) layer.append(tip);
     Object.assign(tip.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
     tip.setAttribute('aria-label', text);
     tip.setAttribute('data-balloon-pos', placeFor({

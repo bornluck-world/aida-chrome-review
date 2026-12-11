@@ -62,6 +62,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try Split's Find them for real on this chat's model (a subscription: Claude or Codex), on a street scene and on a part cut out of one, and see the names are ones Split finds — D630
 - **easy** · Try D628 on the iPad and the Samsung tablet, upright and on its side: the tools along the bottom, the side drawer, the before/after line and a wrapped graphic dragged by finger, and how fast 3D is with Shadows on (Light → Shadows) — D628
 - **easy** · Try Reflect's Mirror, Water and Metal for real ($0.05 each); only Glass has been — D628
 - **easy** · Try D622 on the iPad and the Samsung tablet: moving a group by finger, an imported SVG, and 3D (turning, a lamp's handles, how fast) — D622

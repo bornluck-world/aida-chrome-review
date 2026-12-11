@@ -2386,6 +2386,10 @@ is [D628](SUMMARIZE.md#d628)'s.
     blended in.
   - **Relight:** another time of day and weather; in 3D, the picture finished
     in the lights you set there.
+  - **Split → Find them** ([D630](SUMMARIZE.md#d630)): beside "Objects, if
+    you want to name them", the chat's own model looks at the picture and
+    fills in what is in it, to change before splitting. Nothing is added to
+    the chat. Not offered for a model that takes no pictures.
   - **Shadows** and **Reflect**, for a thing that is cut out or drawn round
     with the lasso: the shadow it would have where you put it, or the thing
     made of glass, a mirror, water or metal.

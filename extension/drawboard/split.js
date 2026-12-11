@@ -81,12 +81,14 @@ export function createSplit(board) {
       go.disabled = Boolean(by.none);
     }
     words.addEventListener('input', say);
+    const finding = findButton(layer, part, words, say);
     box = making.dialog(`Split "${layer.name}"`, [
       making.choices('split-way', [
         { key: 'keep', label: 'Keep my pixels', words: [`Cuts the ${part ? 'parts' : 'objects'} out of your picture.`, 'As many as it finds. Hard edges.', keepPrice] },
         { key: 'fill', label: 'Fill in what is hidden', words: ['Nano Banana 3 draws the layers again, 3 to 6 of them.', 'Soft edges; one may come back wrong. Shown first.', fillPrice] },
       ], way, (k) => { way = k; say(); }),
-      el('label', { className: 'ask-label' }, [`${part ? 'Parts' : 'Objects'}, if you want to name them`, words]),
+      el('label', { className: 'ask-label' }, [`${part ? 'Parts' : 'Objects'}, if you want to name them`, el('span', { className: 'ask-row' }, [words, finding.button])]),
+      finding.said,
       ...by.parts,
     ], [
       { label: 'Cancel' },
@@ -102,6 +104,41 @@ export function createSplit(board) {
       },
     ]);
     say();
+  }
+
+  /* ---------- Find them (D630): the chat's own model names what is in it ---------- */
+
+  /** The button beside the names, and the line under them saying who is asked. */
+  function findButton(layer, part, words, said) {
+    const button = el('button', { type: 'button', className: 'small find-them', textContent: 'Find them', disabled: true, title: 'This chat’s model looks at the picture and names what is in it. Nothing is added to the chat.' });
+    const line = el('div', { className: 'note find-said', textContent: 'Asking which model…' });
+    let who = null;
+    api.objectsWho(state.id).then((w) => {
+      who = w;
+      button.disabled = Boolean(w.why);
+      line.textContent = w.why ?? `Asked of ${w.model} (this chat’s model). Nothing is added to the chat.`;
+      if (w.why) button.title = w.why;
+    }).catch((err) => { line.textContent = `Not offered: ${err.message}`; });
+    button.addEventListener('click', async () => {
+      if (!who || who.why || button.disabled) return;
+      button.disabled = true;
+      button.textContent = 'Looking…';
+      line.textContent = `${who.model} is looking at "${layer.name}"…`;
+      try {
+        await making.saveNow();
+        const got = await api.findObjects(state.id, { layer: layer.id, part, of: layer.name });
+        if (!button.isConnected) return;
+        words.value = got.names.join(', ');
+        line.textContent = `${got.names.length} named by ${got.model}. Change them as you like.`;
+        said();
+      } catch (err) {
+        if (button.isConnected) line.textContent = err.message;
+      } finally {
+        button.textContent = 'Find them';
+        button.disabled = false;
+      }
+    });
+    return { button, said: line };
   }
 
   /* ---------- keep my pixels ---------- */

@@ -33097,3 +33097,26 @@ to the next, on keyboard focus, and for a finger by a hold of half a second,
 staying 1.5 s after it lifts; a tap still acts. In the board's colours,
 dark on light and light on dark. The chat's frame keeps its title, which
 names it.
+
+**Step 4, Find them.** In Split's dialog, beside "Objects (Parts), if you
+want to name them". `GET /boards/:id/objects` says which model would be
+asked, the conversation's, or why not: no conversation, a model that cannot
+be reached, or one that takes no pictures (`canSee`, as `show_files`'s `see`
+asks), when the button is greyed and the line under it says so. `POST` with
+the layer asks (`chat/board-objects.js`): the layer's saved pixels at 1024
+px at most (768, then 512, if the model's picture limit needs it), clear
+parts on white, with "Name the separate objects in this picture that could
+each be cut out as a layer of their own: at most 12, the largest or most
+important first ... the names alone, separated by commas"; for a part, its
+parts, with the name of what it was cut from. **Not written into the chat**
+(decided: a): one request of its own, no tools, the least reasoning the
+model offers, at most 2,048 tokens, so the conversation's history and the
+prompt its provider has cached are untouched; `agy` answers it as a one-off
+in the chat's folder. It is not counted in the chat's "spent", which is the
+chat's own turns. The answer is read as a list: a "Objects:" or any words
+before a colon, numbering, bullets, quotes and full stops left out, each
+name at most five words, each once, at most 12; an answer more sentence than
+list names nothing and says so. The names fill the box, and the line says
+how many and who named them, to change before Split. In a modal dialog the
+label of step 3 goes in the dialog, as a dialog is above everything else.
+Needs an agent restart.

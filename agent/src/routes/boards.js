@@ -12,6 +12,7 @@ import { log } from '../logger.js';
 import { downloadsDir } from '../downloads.js';
 import { generatorRows } from '../chat/board-tools.js';
 import { createBoardJobs } from '../board-jobs.js';
+import { cannotAsk, findObjects } from '../chat/board-objects.js';
 
 /**
  * A drawboard's own calls (D440), behind the token or the web session like
@@ -340,6 +341,36 @@ export function boardRoutes(ctx) {
   router.delete('/boards/:id/jobs/:job', (req, res) => {
     try {
       res.json({ job: ctx.boardJobs.stop(req.params.id, req.params.job) });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  /* ---------- Find them (D630): the objects in a picture, named by the chat's own model ---------- */
+
+  /** Who would be asked, and why not. */
+  router.get('/boards/:id/objects', (req, res) => {
+    try {
+      checkBoardId(req.params.id);
+      const session = ctx.sessions?.get?.(req.params.id) ?? null;
+      let provider = null;
+      try {
+        provider = session ? ctx.providers.resolve(session.provider) : null;
+      } catch { /* gone: said below */ }
+      const model = session ? (session.model ?? provider?.model ?? null) : null;
+      const why = !session ? cannotAsk(null) : !provider ? 'This chat’s model cannot be reached.' : cannotAsk(provider);
+      res.json({ model, why });
+    } catch (err) {
+      fail(res, err);
+    }
+  });
+
+  router.post('/boards/:id/objects', async (req, res) => {
+    const stop = new AbortController();
+    res.on('close', () => { if (!res.writableEnded) stop.abort(); });
+    try {
+      const body = req.body ?? {};
+      res.json(await findObjects(ctx, req.params.id, { layer: body.layer, part: body.part === true, of: typeof body.of === 'string' ? body.of : null, signal: stop.signal }));
     } catch (err) {
       fail(res, err);
     }

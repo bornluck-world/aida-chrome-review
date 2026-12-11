@@ -19,7 +19,7 @@ AI assistant that lives in Chrome and can reach the local machine.
 ### The drawboard: the view, the side, labels, objects, dragging — D630, 2026-12-12
 
 [D630](SUMMARIZE.md#d630), [docs/drawboard-handling.md](docs/drawboard-handling.md):
-five steps; built so far: 1 (Create by the view), 2 (the side's width), 3 (labels).
+five steps; built so far: 1 (Create by the view), 2 (the side's width), 3 (labels), 4 (Find them: needs an agent restart).
 
 ### The drawboard's chat: generator chips readable — D629, 2026-12-12
 

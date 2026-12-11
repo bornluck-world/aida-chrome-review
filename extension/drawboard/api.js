@@ -92,6 +92,9 @@ export const api = {
   saveMap: (id, layer, map, png) => json(`/boards/${enc(id)}/maps/${enc(layer)}/${enc(map)}`, { method: 'PUT', raw: png, type: 'image/png' }),
   media: (id) => json(`/sessions/${enc(id)}/media`),
   params: (provider, model) => json(`/boards/params?provider=${enc(provider)}&model=${enc(model)}`),
+  // Find them (D630): who would be asked, and the objects the chat's model names.
+  objectsWho: (id) => json(`/boards/${enc(id)}/objects`),
+  findObjects: (id, body) => json(`/boards/${enc(id)}/objects`, { method: 'POST', json: body }),
   fonts: () => json('/boards/fonts'),
   uploadFont: (name, file) => json(`/boards/fonts?name=${enc(name)}`, { method: 'POST', raw: file, type: 'application/octet-stream' }),
   fontUrl: (file) => `/boards/fonts/${enc(file)}`,
