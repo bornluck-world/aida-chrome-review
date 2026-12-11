@@ -6,7 +6,7 @@ import { icon } from './look.js';
  * under the canvas. It is in Made whichever.
  */
 
-export function createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note }) {
+export function createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note, flat }) {
   let now = null;
 
   /**
@@ -16,6 +16,8 @@ export function createShown({ el, G, boardEl, renderOptions, button, barMain, sl
    */
   function show({ title, pictures, at, keeps, plain = false, said = '' }) {
     close();
+    // It is shown on the flat board.
+    flat();
     const box = el('div', { className: 'shown' });
     Object.assign(box.style, { width: `${at.w}px`, height: `${at.h}px`, transform: G.cssMatrix(G.matrixOf(at)) });
     const line = el('div', { className: 'shown-line stage-bar' }, plain ? [] : [icon('grip')]);

@@ -148,3 +148,60 @@ export function changedIn(before, made, { cut = 26, grow = 0.012, soft = 0.012 }
   for (let i = 0; i < d.length; i += 1) alpha[i] = Math.round(255 * (1 - ease((d[i] - g) / s)));
   return { alpha, width: w, height: h, share: n / (w * h) };
 }
+
+/* ---------- the colours of a painted map ---------- */
+
+const hexOf = (c) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+
+/**
+ * The flat colours a picture is painted in, the largest first: `[{ hex,
+ * share, x, y }]`, `x` and `y` its middle, 0 to 1. Colours that are nearly
+ * the same are one, and those only at an edge between two are left out.
+ */
+export function coloursIn({ data, width, height }, { most = 10, least = 0.008, near = 42 } = {}) {
+  const held = new Map();
+  let solid = 0;
+  for (let i = 0; i < width * height; i += 1) {
+    const [r, g, b, a] = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]];
+    if (a < 200) continue;
+    solid += 1;
+    const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+    const at = held.get(key) ?? { n: 0, c: [0, 0, 0], x: 0, y: 0, exact: new Map() };
+    at.n += 1;
+    at.x += i % width;
+    at.y += Math.floor(i / width);
+    const word = (r << 16) | (g << 8) | b;
+    at.exact.set(word, (at.exact.get(word) ?? 0) + 1);
+    held.set(key, at);
+  }
+  const found = [];
+  for (const at of [...held.values()].sort((p, q) => q.n - p.n)) {
+    // The very colour most of it is, not a mean of those round it.
+    const [word] = [...at.exact].sort((p, q) => q[1] - p[1])[0];
+    const c = [word >> 16, (word >> 8) & 255, word & 255];
+    const same = found.find((f) => Math.hypot(...f.c.map((v, i) => v - c[i])) < near);
+    if (same) {
+      same.n += at.n;
+      same.x += at.x;
+      same.y += at.y;
+    } else found.push({ n: at.n, c, x: at.x, y: at.y });
+  }
+  return found.filter((f) => f.n / solid >= least).sort((p, q) => q.n - p.n).slice(0, most)
+    .map((f) => ({ hex: hexOf(f.c), share: f.n / solid, x: f.x / f.n / width, y: f.y / f.n / height }));
+}
+
+/** What a colour at a height most likely is. */
+export function guessName({ hex, y }) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const [hi, lo] = [Math.max(r, g, b), Math.min(r, g, b)];
+  const d = hi - lo;
+  if (hi < 0.14) return 'dark shadow';
+  if (d / hi < 0.14) return hi > 0.86 ? (y < 0.4 ? 'clouds' : 'snow') : (y > 0.65 ? 'road' : 'rock');
+  const h = 60 * (hi === r ? ((g - b) / d + 6) % 6 : hi === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  if (h < 14 || h >= 345) return 'houses';
+  if (h < 38) return 'earth';
+  if (h < 68) return d / hi < 0.62 ? 'sand' : 'field';
+  if (h < 168) return hi < 0.5 ? 'trees' : 'grass';
+  if (h < 258) return y < 0.45 ? 'sky' : 'water';
+  return 'flowers';
+}

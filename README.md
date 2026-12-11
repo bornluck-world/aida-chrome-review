@@ -2366,6 +2366,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   **Discard** leaves the board as it was, and either way it stays in Made.
   - **Resize:** the board made another shape, and its empty part drawn to
     match. Your picture is not touched.
+  - **Sketch:** a rough drawing made into a finished picture, in a style.
+  - **Map to 3D:** a scene painted in flat colours, each named (grass, water,
+    houses), made into a real place, which can open in 3D.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another

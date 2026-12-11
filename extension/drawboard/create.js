@@ -1,5 +1,6 @@
 import { icon } from './look.js';
 import { money } from './making.js';
+import { createDrawn } from './makes-draw.js';
 import { createResize } from './makes-resize.js';
 import { changedIn } from './mend.js';
 
@@ -189,7 +190,7 @@ export function createCreate(board) {
     shown.show({
       title, at: of.at, said: [got.said, said].filter(Boolean).join(' · '),
       pictures: got.made.map(({ canvas, label }) => ({ canvas, label: labels ? label : undefined })),
-      keeps: [...keeps, { label: 'Keep', main: true, act: put }],
+      keeps: [...(typeof keeps === 'function' ? keeps(put) : keeps), { label: 'Keep', main: true, act: put }],
     });
   }
 
@@ -231,12 +232,15 @@ export function createCreate(board) {
     return box;
   }
 
+  /** A row of a list: what it is of, a box or words, and a little more at the right. */
+  const named = (mark, middle, more = '') => el('div', { className: 'make-row' }, [mark, middle, typeof more === 'string' ? el('span', { className: 'mono', textContent: more }) : more]);
+
   /* ---------- the eleven ---------- */
 
   /** What the eleven are made with. */
   const kit = {
     ...board, words, price, settings, set, asPng, pixels, sized, canvasOf, whole, chosen, subject, whiteOf, ask, read, fileOf, layerAt, keep, offer, onlyChanged,
-    line, pills, pick, slide, acts, hint, typed, money,
+    line, pills, pick, slide, acts, hint, typed, named, money,
     render: () => render(),
     renderGo: () => renderGo(),
     open: (key) => open(key),
@@ -245,7 +249,7 @@ export function createCreate(board) {
     get active() { return active(); },
   };
   const resize = createResize(kit);
-  const FEATURES = { ...resize.features };
+  const FEATURES = { ...createDrawn(kit).features, ...resize.features };
 
   /* ---------- the tab ---------- */
 

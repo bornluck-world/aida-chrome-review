@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { away, changedIn, emptyIn, fillOver } from '../../extension/drawboard/mend.js';
+import { away, changedIn, coloursIn, emptyIn, fillOver, guessName } from '../../extension/drawboard/mend.js';
 
 /**
  * Create on the drawboard (D628): what its pictures are worked with in the
@@ -59,4 +59,27 @@ test('what changed in a picture drawn again', () => {
   assert.equal(got.alpha[55 * 200 + 80], 255);
   assert.equal(got.alpha[100 * 200 + 20], 0, 'a little lighter all over, and noise, are not a change');
   assert.equal(changedIn(before, before).share, 0);
+});
+
+test('a painted map’s colours: the largest first, near ones as one, edges left out', () => {
+  const got = coloursIn(paint(100, 100, (x, y) => {
+    if (x === 50 && y === 50) return [10, 200, 90, 255];
+    if (y < 40) return x % 9 ? [142, 197, 242, 255] : [146, 200, 240, 255];
+    if (x < 30) return [47, 107, 53, 255];
+    return y > 90 ? [0, 0, 0, 0] : [121, 176, 79, 255];
+  }));
+  assert.deepEqual(got.map((c) => c.hex), ['#8ec5f2', '#79b04f', '#2f6b35']);
+  assert.ok(Math.abs(got.reduce((t, c) => t + c.share, 0) - 1) < 0.001);
+  assert.ok(got[0].y < 0.25 && got[2].x < 0.2);
+  assert.deepEqual(coloursIn(paint(10, 10, () => [0, 0, 0, 0])), []);
+});
+
+test('what a colour most likely is', () => {
+  const at = (hex, y) => guessName({ hex, y });
+  assert.equal(at('#8ec5f2', 0.2), 'sky');
+  assert.equal(at('#2f6fb5', 0.7), 'water');
+  assert.equal(at('#79b04f', 0.8), 'grass');
+  assert.equal(at('#2f6b35', 0.5), 'trees');
+  assert.equal(at('#e2cb8c', 0.8), 'sand');
+  assert.equal(at('#000000', 0.5), 'dark shadow');
 });

@@ -21,9 +21,9 @@ on the Google key.
 
 | | Feature | Today | To build | About |
 |---|---|---|---|---|
-| [x] | **Painted maps to 3D scenes** | Nano Banana 3 paints a picture's maps and it opens in 3D (D622) | start from a map you paint yourself: blocks of colour, each named | $0.15 |
+| [x] | **Painted maps to 3D scenes** | paint blocks of colour, each named; made into a real place, and opened in 3D (step 3) | – | $0.15 |
 | [~] | **Custom stickers** | cut-outs, and pictures with a clear background | one press: white edge, sticker sheet, PNG or SVG | free cut out; $0.05 drawn |
-| [~] | **Sketch to render** | tick the drawing, then ask in Chat | one press, with styles, and a before/after slider | $0.05 |
+| [x] | **Sketch to render** | one press, six styles, a before/after slider (step 3) | – | $0.05 |
 | [~] | **Live text editing** | text layers, and the text of an SVG | words inside a picture, found and typed over | $0.05 to $0.28 |
 | [~] | **Adaptive lighting** | lamps and a sun in 3D, live and free | the picture itself drawn again in that light: time, weather, your lamps | $0.05 |
 | [ ] | **Reflection and refraction** | – | mark a thing as glass, mirror, water or metal | $0.05 |
@@ -76,7 +76,9 @@ Each one built, tested, shown with a sample, then the next.
 1. **The look.** No cost. **Done 2026-12-11.**
 2. **Resize and fill.** **Done 2026-12-11**, with the Create tab and the
    before/after preview. A real one: 10 s, $0.044, no seam to be seen.
-3. **Sketch to render, and your own painted map.**
+3. **Sketch to render, and your own painted map.** **Done 2026-12-11.** Real
+   ones: a sketched cabin ($0.045, 10 s), and five painted blocks made a
+   house by the water, then 3D ($0.16).
 4. **Words:** edit, write, translate.
 5. **Stickers and wrapping.**
 6. **Light, shadows, reflections.** The hardest, and the least sure: glass

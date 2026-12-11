@@ -32991,3 +32991,10 @@ the board as it was. It never replaces anything.
   that part alone, running out a little over the edge and brought to the
   colours there; the picture itself is not touched. Keep makes the board that
   size, with the new part as a layer, "Filled".
+- **Sketch to picture:** a drawn layer, or the board, finished as a photo,
+  watercolour, clay, 3D, blueprint or anime; a slider says how closely its
+  lines are followed.
+- **Painted map to 3D:** eight paints to start with. The colours found are
+  listed, each with a name to change (guessed from the colour and where it
+  is). Kept as a picture, or kept and its depth and normals drawn, then
+  opened in 3D ($0.10 more).

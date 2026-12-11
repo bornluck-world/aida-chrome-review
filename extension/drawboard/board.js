@@ -3534,11 +3534,11 @@ const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer
 
 const three = createThreeD({ state, el, $, api, note, making, history, changed, choose, setTab, saved, layerById, drawLayers, makeCanvas, placeBitmap, renderList, setEach, asOne, moveLayer, newLayer, addLayers, renderOptions, button, orb, barMain });
 
-const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note });
+const shown = createShown({ el, G, boardEl, renderOptions, button, barMain, slider, download, note, flat: () => three.close() });
 /** Create (D628): the eleven things made of what is on the board. */
 const create = createCreate({
   state, el, $, G, T, api, note, making, three, shown, saved, makeCanvas, newLayer, layerById, isLayer, isMask, isGroup: T.isGroup, cornersOf, flatten, drawLayers, shownLayers,
-  setEach, poseOf, asOne, addLayers, resizeBoard, fitTo, choose, setTab, setTool, slider, button, seg, boardEl, stage, downloadBlob, safeName, placeSvg, asking,
+  setEach, poseOf, asOne, addLayers, addPaintLayer, setColour, resizeBoard, fitTo, choose, setTab, setTool, slider, button, seg, boardEl, stage, downloadBlob, safeName, placeSvg, asking,
 });
 
 /* ---------- start ---------- */
