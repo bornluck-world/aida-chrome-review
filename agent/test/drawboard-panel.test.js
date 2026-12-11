@@ -62,9 +62,12 @@ test('in the side panel, a conversation with a board says what goes with each me
 test('on the board, a chip a generator: a tap turns it off for the next message, holding it opens it in Generator', () => {
   const info = { exists: true, ticked: 1, sections: [{ id: 's1', name: 'Anime', model: { model: 'gpt-image-2' }, count: 2 }] };
   const { line, told } = lift({ embed: true, info });
-  const [chip, ticked] = line.children;
-  assert.equal(chip.textContent, '#s1 Anime · gpt-image-2 · ×2');
-  assert.equal(ticked.textContent, '1 ticked');
+  const [ticked, chip] = line.children;
+  assert.equal(ticked.textContent, 'Goes with your message · 1 layer ticked');
+  // Short, the model in the tooltip (D629).
+  assert.equal(chip.textContent, '#s1 Anime ×2');
+  assert.match(chip.title, /^#s1 Anime · gpt-image-2 · ×2\n/);
+  assert.equal(lift({ embed: true, info: { ...info, ticked: 0 } }).line.children[0].textContent, 'Goes with your message · 0 layers ticked');
   chip.handlers.click();
   assert.deepEqual(told.at(-1), { type: 'aida-section-off', id: 's1' });
   // Held (the timer fires): opened, and the click that follows does not also turn it off.
@@ -83,6 +86,8 @@ test('the chat alone: flagged by the shim, opening the board’s conversation, t
   assert.match(panelJs, /if \(event\.origin !== location\.origin \|\| event\.source !== window\.parent\) return;/);
   assert.match(source('openSessionNow'), /tellBoard\(\{ type: 'aida-session', id: session\.id/);
   assert.match(panelHtml, /<div class="board-line" id="boardLine" hidden><\/div>/);
+  // The chip's words in the page's colour, not the plain button's white (D629).
+  assert.match(panelCss, /\.board-chip \{[^}]*color: var\(--fg\)/);
   // Everything but the chat hidden: the bars, the other tabs, New and Delete, page, tabs, selector, screenshots.
   for (const sel of ['header.bar', '.workspace-tabs', '.chat-tabs', '#chatSessionRow .btn-pair', '#page', '#multiTabBtn', '#pickElement', '#attachShotRect', '#attachShotDesktop']) {
     assert.ok(panelCss.includes(`:root[data-embed="board"] ${sel}`), sel);

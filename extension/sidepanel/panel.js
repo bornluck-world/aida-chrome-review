@@ -21852,9 +21852,10 @@ function renderBoardLine() {
     return;
   }
   line.hidden = false;
+  // White words on a white chip before (D629): the chips now carry their own colours.
   const ticked = document.createElement('span');
   ticked.className = 'board-ticked';
-  ticked.textContent = `${info.ticked} ticked`;
+  ticked.textContent = `Goes with your message · ${info.ticked} layer${info.ticked === 1 ? '' : 's'} ticked`;
   if (!EMBED_BOARD) {
     const open = document.createElement('button');
     open.type = 'button';
@@ -21869,8 +21870,17 @@ function renderBoardLine() {
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'board-chip';
-    chip.textContent = `#${s.id} ${s.name} · ${s.model?.model ?? '?'} · ×${s.count}`;
-    chip.title = 'Tap: off for the next message. Hold: open it in Generator.';
+    // Short, so several share a line: the model is in the tooltip.
+    const dot = document.createElement('span');
+    dot.className = 'board-chip-dot';
+    const name = document.createElement('span');
+    name.className = 'board-chip-name';
+    name.textContent = `#${s.id} ${s.name}`;
+    const count = document.createElement('span');
+    count.className = 'board-chip-count';
+    count.textContent = ` ×${s.count}`;
+    chip.append(dot, name, count);
+    chip.title = `#${s.id} ${s.name} · ${s.model?.model ?? '?'} · ×${s.count}\nTap: off for the next message. Hold: open it in Generator.`;
     let held = null;
     let long = false;
     chip.addEventListener('pointerdown', () => {
@@ -21883,7 +21893,7 @@ function renderBoardLine() {
     chip.addEventListener('click', () => { if (!long) tellBoard({ type: 'aida-section-off', id: s.id }); });
     return chip;
   });
-  line.replaceChildren(...chips, ticked);
+  line.replaceChildren(ticked, ...chips);
 }
 
 async function loadBoardInfo() {

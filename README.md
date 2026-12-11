@@ -2342,8 +2342,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   on. The agent adds them to every turn of that conversation, so a message
   from the side panel takes the board too; there, a line under the text box
   says "Drawboard: 2 generators · 2 ticked" and opens the board. On the board,
-  the line is a chip a generator: tap it to turn the generator off, hold it to
-  open it.
+  the line says "Goes with your message · 2 layers ticked" over a chip a
+  generator, `#1 Portrait ×3` (its model in the tooltip): tap it to turn the
+  generator off, hold it to open it.
 - **Generator:** **+ Add generator**; each has an id (`#g1`, `#g2`…), a name, an image model (any
   picture model ticked on a key), its own prompt (the model reads it and
   writes the prompt it sends), that model's parameters (ratio, resolution,

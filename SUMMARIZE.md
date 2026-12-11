@@ -33029,3 +33029,21 @@ point the way to the sun and to each lamp is walked through it. So they
 follow what is dragged, but only what the picture shows can cast one, and the
 shadows painted in it stay. Three.js was bundled again for it
 (`HalfFloatType`, `WebGLRenderTarget`), the same version.
+
+## D629
+
+**The drawboard's generator chips, readable.** 2026-12-12.
+
+Asked: "those yellow highlight cannot see; show me text ui and solution", with
+a screenshot of the chat inside the board, its five generator chips under the
+text box blank; then "2", the whole version over the colour alone.
+
+- **Why they were blank:** a plain button's words are white, for the dark
+  Send button. The chip set its own background, the field's white, and not
+  its colour, so its words were white on white. It now takes the page's text
+  colour, light or dark.
+- **Short, so several share a line:** a green dot, `#1 Portrait`, then `×3`
+  in grey. The model moved to the tooltip, with what a tap and a hold do. A
+  long name ends in "…" and a chip is never wider than the side.
+- **Said what they are:** "Goes with your message · 0 layers ticked" heads the
+  line, where "0 ticked" followed the chips before.
