@@ -2445,7 +2445,10 @@ is [D628](SUMMARIZE.md#d628)'s.
   a smoothing slider), **eraser**, **lasso** (its area becomes a new mask),
   **object placement**, **fill** (the chosen layer's own area), **shapes**
   (line, rectangle, ellipse, arrow; outline or filled), **text**, the
-  **eyedropper**, **zoom**, undo and redo. Size goes from 1 px to the chosen
+  **eyedropper**, **zoom**, undo and redo, and two switches
+  ([D632](SUMMARIZE.md#d632)): **grid** (G) and **rulers** (R), in board
+  pixels, seen over the board and never part of it; the rulers mark the
+  chosen layer's span and where the pointer is. Size goes from 1 px to the chosen
   layer's width. The colour: a palette, recent colours, a full picker with a
   hex box, the eyedropper.
 - **Pens and fingers:** once a pen has touched the board on a device, a

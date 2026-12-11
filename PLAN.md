@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard: a grid and rulers — D632, 2026-12-12
+
+[D632](SUMMARIZE.md#d632): two switches in the tools, G and R; drawn over
+the board, never part of it. A reload of the board is enough.
+
 ### The drawboard's Made: a Layers filter — D631, 2026-12-12
 
 [D631](SUMMARIZE.md#d631): Split's parts are kept in Made too, each named

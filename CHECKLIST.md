@@ -62,6 +62,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try the grid and rulers on the iPad and the Samsung tablet: the two switches along the bottom, the lines over a light and a dark picture, and the rulers as you pinch and pan — D632
 - **easy** · Split a picture for real (about $0.22 at 1K) and see each part in Made → Layers, named as Split named it, the cost on the first alone; put one back on the board, and drag one into the chat — D631
 - **easy** · Try D630 on the iPad and the Samsung tablet: the side's edge dragged, a label shown by a hold, a Made picture pulled up onto the board, a Layers picture held over the Chat tab and let go in the chat, and a picture dragged from the desktop or Files onto the board — D630
 - **easy** · Try Split's Find them for real on this chat's model (a subscription: Claude or Codex), on a street scene and on a part cut out of one, and see the names are ones Split finds — D630

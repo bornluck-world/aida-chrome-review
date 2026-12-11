@@ -32,6 +32,11 @@
           <button class="tool" type="button" id="undo" title="Undo (Ctrl+Z, two-finger tap)" aria-label="Undo" disabled><span class="ic" data-i="undo"></span></button>
           <button class="tool" type="button" id="redo" title="Redo (Ctrl+Shift+Z, three-finger tap)" aria-label="Redo" disabled><span class="ic" data-i="redo"></span></button>
         </div>
+        <!-- Seen over the board, never part of it (D632). -->
+        <div class="pill" id="guidePill">
+          <button class="tool" type="button" id="gridToggle" title="Show the grid (G)" aria-label="Grid" aria-pressed="false"><span class="ic" data-i="grid"></span></button>
+          <button class="tool" type="button" id="rulersToggle" title="Show the rulers (R)" aria-label="Rulers" aria-pressed="false"><span class="ic" data-i="ruler"></span></button>
+        </div>
         <span class="rail-gap"></span>
         <div class="pill">
           <button class="tool" type="button" id="setOpen" title="The board: its size and levels" aria-label="The board: its size and levels"><span class="ic" data-i="gear"></span></button>
@@ -56,6 +61,7 @@
             <div class="layers" id="layers"></div>
             <svg class="placement" id="placement" aria-hidden="true"></svg>
           </div>
+          <canvas class="grid-canvas" id="gridCanvas" aria-hidden="true"></canvas>
           <svg class="frame" id="frame" aria-hidden="true"></svg>
           <div class="tags" id="tags"></div>
           <div class="edge edge-r" id="edgeR" title="Drag to make the board wider"></div>
@@ -72,6 +78,9 @@
           <div class="solid stage-bar" id="solid" hidden></div>
           <div class="jobs stage-bar" id="jobs"></div>
           <div class="stage-note" id="stageNote" hidden></div>
+          <canvas class="ruler ruler-top" id="rulerTop" aria-hidden="true"></canvas>
+          <canvas class="ruler ruler-left" id="rulerLeft" aria-hidden="true"></canvas>
+          <span class="ruler-corner" aria-hidden="true"></span>
         </div>
         <div class="options" id="options"></div>
         <section class="film" id="film">

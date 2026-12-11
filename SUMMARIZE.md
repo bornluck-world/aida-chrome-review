@@ -33177,3 +33177,32 @@ layers shown again).
   gives a part's `part`.
 - Needs an agent restart; the page needs a reload.
 
+## D632
+
+**The drawboard: a grid and rulers.** 2026-12-12.
+
+Asked: "add some button at tools, show grid; show rulers". Shown the plan,
+the answers were: the grid only to look at, nothing snaps to it; rulers
+that measure, no guide lines dragged out of them.
+
+- **Two switches** in a pill of their own under Undo and Redo: **Grid** (G)
+  and **Rulers** (R), dark while on, each kept on the device
+  (`aida.board.grid`, `aida.board.rulers`). Put away in 3D, with the
+  drawing tools.
+- **Drawn over the board, never part of it** (`drawboard/rulers.js`): two
+  canvases of their own over the stage, so no layer, export, Create or
+  model ever sees them. Drawn again whenever the frame is (a pan, a zoom, a
+  layer moved or chosen), and when the stage changes size.
+- **The grid** is in board pixels and only over the board: finer lines at
+  least 10 px apart on screen, stronger ones at least 60, from 1, 2, 5, 10,
+  20, 25, 50, 100… (at 100% every 10 and 100; at 60% every 20 and 100).
+  White lines, the canvas set to `mix-blend-mode: difference`, so they are
+  the opposite of what is under them, seen on a light picture and a dark
+  one.
+- **The rulers**, 20 px along the top and the left of the stage, in board
+  pixels, as the board is panned and zoomed: numbers at least 64 px apart,
+  ticks on whole pixels between, the board's own length a shade apart from
+  beyond it. On them, the chosen layer's span (in the colour of the chosen
+  frame) and a line where the pointer is. The zoom buttons, the crumbs and
+  the size move in out of their way.
+

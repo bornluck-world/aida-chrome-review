@@ -13,6 +13,7 @@ import { createSplit } from './split.js';
 import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
 import { createThreeD } from './three-d.js';
+import { createGuides } from './rulers.js';
 import { startTips } from './tips.js';
 import { createDrops } from './drag.js';
 import * as T from './tree.js';
@@ -262,6 +263,9 @@ function ensurePlacement(added) {
 
 /* ---------- the view ---------- */
 
+/** The grid and the rulers (D632). */
+let guides = null;
+
 function applyView() {
   const { zoom, x, y } = state.view;
   boardEl.style.width = `${state.width}px`;
@@ -282,6 +286,18 @@ function applyView() {
 
 // Fitted until the view is zoomed or panned by hand: kept fitted when the window changes.
 let fitted = true;
+
+guides = createGuides({
+  stage, state, saved,
+  chosenSpan() {
+    const layer = chosenLayer();
+    const round = isLayer(layer) && layer.visible ? cornersOf(layer) : null;
+    if (!round) return null;
+    const xs = round.map((p) => p[0]);
+    const ys = round.map((p) => p[1]);
+    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  },
+});
 
 function fit() {
   const r = stage.getBoundingClientRect();
@@ -335,6 +351,7 @@ function renderFrame() {
     pts.forEach((p, i) => parts.push(`<circle data-handle="corner" data-corner="${i}" cx="${p[0]}" cy="${p[1]}" r="13"></circle>`));
   }
   frameEl.innerHTML = parts.join('');
+  guides?.render();
 }
 
 /** With object placement, each layer's number at its corner; a tap chooses it. */
@@ -2741,6 +2758,10 @@ document.addEventListener('keydown', (e) => {
   }
   if (TOOL_KEYS[key]) {
     setTool(TOOL_KEYS[key]);
+    return;
+  }
+  if (key === 'g' || key === 'r') {
+    guides.toggle(key === 'g' ? 'grid' : 'rulers');
     return;
   }
   if (key === '[' || key === ']') {

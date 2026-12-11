@@ -47,6 +47,8 @@ const PATHS = {
   grip: '<path d="M5 9h14M5 15h14"/>',
   chat: '<path d="M4 6a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-5l-5 4v-4a3 3 0 0 1-3-3z"/>',
   layers: '<path d="M12 4l9 5-9 5-9-5zM3 14l9 5 9-5"/>',
+  grid: '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>',
+  ruler: '<path d="M3 16.5L16.5 3 21 7.5 7.5 21z"/><path d="M7 12.5l2 2M10 9.5l1.5 1.5M13 6.5l2 2M8.5 11l1 1M11.5 8l1 1"/>',
   split: '<path d="M4 4h7v7H4zM13 13h7v7h-7zM13 7h4v3M11 17H7v-3"/>',
 };
 
