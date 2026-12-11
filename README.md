@@ -2367,7 +2367,8 @@ is [D628](SUMMARIZE.md#d628)'s.
   **Discard** leaves the board as it was, and either way it stays in Made.
   The side is made wider or narrower by dragging its left edge, 280 px to
   half the window, and kept on the device; a double-click puts it back
-  ([D630](SUMMARIZE.md#d630)). Create lists what fits the view: in 3D, Relight
+  ([D630](SUMMARIZE.md#d630)). Every control says what it is in a balloon
+  on hover; on a tablet, hold it half a second. Create lists what fits the view: in 3D, Relight
   and Shadows alone, in the lights set there; in Flat, the rest too. Each
   view opens on the card last open in it.
   - **Resize:** the board made another shape, and its empty part drawn to

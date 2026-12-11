@@ -33079,3 +33079,21 @@ smaller; a double-click forgets it, and the arrow keys move it 16 px. While
 it is dragged the chat's frame takes no pointer, or the drag would end as it
 passed over. Not on a phone, where the side is a sheet from the bottom, nor
 in 3D on a tablet, where it is the bottom half.
+
+**Step 3, labels.** Every `title` on the board's page becomes `data-tip`
+the moment it is set, in the markup or by a script (a MutationObserver on
+the page), so the browser's tooltip never shows; what it said stays for a
+screen reader, as the control's name when it had none, else as its
+description. The label is balloon.css's (now loaded by the board), but not
+drawn on the control: balloon.css makes its host `position: relative`, which
+would move what is placed absolutely, and the side's panes clip what
+overflows them. One span, fixed over the control, carries `aria-label`,
+`data-balloon-pos` and `data-balloon-visible`, and so a select, a text box and
+a disabled button have one as well. It opens right of the tools down the
+left, up from them along the bottom, down from the head, up elsewhere, to
+the left of a small thing in the side, and along an edge near one; past 34
+characters it wraps. Shown after 0.3 s on hover and at once moving from one
+to the next, on keyboard focus, and for a finger by a hold of half a second,
+staying 1.5 s after it lifts; a tap still acts. In the board's colours,
+dark on light and light on dark. The chat's frame keeps its title, which
+names it.

@@ -13,6 +13,7 @@ import { createSplit } from './split.js';
 import * as S from './svg.js';
 import { SvgError, readSvg, svgImage, svgWords, vectorNode } from './svgin.js';
 import { createThreeD } from './three-d.js';
+import { startTips } from './tips.js';
 import * as T from './tree.js';
 
 /**
@@ -3605,6 +3606,9 @@ const create = createCreate({
 });
 
 /* ---------- start ---------- */
+
+// Every control's label, in a balloon (D630).
+startTips();
 
 async function start() {
   // A phone opens with the side folded away: the board keeps the screen (D439).
