@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.js';
-import { LAMPS_MOST } from './scene.js';
+import { LAMPS_MOST, alongDepth } from './scene.js';
 
 /**
  * The drawboard's 3D canvas (D622): parts, each a surface with a picture on
@@ -432,9 +432,12 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   });
   gizmo.addEventListener('objectChange', () => onHandle('move', grip.position.toArray()));
   canvas.addEventListener('pointercancel', () => gizmo.pointerUp({ button: 0 }));
+  /** Whether the handles are a lamp's, which has no Distance, and so keeps its handle along depth. */
+  let lampHandle = false;
   /** The handles, at a place; null for none. Left alone while they are dragged. */
-  function setHandle(at) {
+  function setHandle(at, { lamp = false } = {}) {
     if (gizmo.dragging) return;
+    lampHandle = lamp;
     if (at) {
       grip.position.fromArray(at);
       gizmo.attach(grip);
@@ -559,6 +562,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     const high = Math.tan((camera.fov * Math.PI) / 360) * 2 / (canvas.clientHeight || 1);
     for (const mark of marks.values()) mark.scale.setScalar(mark.position.distanceTo(camera.position) * high * mark.userData.size);
     for (const act of before) act(camera);
+    // No handle along depth while it points almost at the eye (D637): there it throws what is moved far; Distance does depth.
+    if (!gizmo.dragging) gizmo.showZ = lampHandle || !alongDepth(camera.position.toArray(), grip.position.toArray());
     cast();
     renderer.render(scene, camera);
     if (sways) {

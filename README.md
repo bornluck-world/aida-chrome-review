@@ -2494,8 +2494,12 @@ is [D628](SUMMARIZE.md#d628)'s.
   and Shadows has things cast them, live as you move anything.
   **Finish the light** has Nano Banana 3 draw the picture in that light.
   Tap a lamp or an object for its handles; what is moved in 3D is moved in
-  Flat. The bar above the canvas has its **Distance**, and **Back to its
-  place**. Flat shows no light until **Keep as layers** (a nested group of
+  Flat. A move that would throw it far off the board, or make it over 10
+  times bigger, stops where it was fine and says why; an object's arrow
+  along depth is not shown while it points almost at you (turn the camera,
+  or use Distance) ([D637](SUMMARIZE.md#d637)). The bar above the canvas
+  has its **Distance**, and **Back to its place**, which also brings a
+  whole picture that is off the board back on it. Flat shows no light until **Keep as layers** (a nested group of
   pictures) or **Keep as a picture**; what it was made from is hidden.
   **Samples** in the 3D tab has six scenes with their maps ready.
 - **With Nano Banana 3** ([D622](SUMMARIZE.md#d622)), from a layer's ⋯ menu:

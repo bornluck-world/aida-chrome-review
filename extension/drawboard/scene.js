@@ -98,6 +98,62 @@ export function inFlat(board, fov, from, by) {
   return { middle, by: { k: 1 / far, dx: x - middle[0], dy: y - middle[1] }, far };
 }
 
+/** How many times bigger one move in 3D may make something in Flat (D637). */
+export const GROWS_MOST = 10;
+
+/**
+ * Why a move in 3D, as `inFlat` has it, is not to be kept (D637), or null when
+ * it is fine. Near the camera the board's is, a little way in the scene is a
+ * long way on the board: a move there would throw what is moved far off it.
+ * Farther back is fine: that only makes it smaller, towards the middle.
+ */
+export function refusal(board, flat) {
+  if (!flat) return 'That is behind the camera.';
+  const [x, y] = [flat.middle[0] + flat.by.dx, flat.middle[1] + flat.by.dy];
+  if (flat.by.k > GROWS_MOST) return `It would come out more than ${GROWS_MOST} times bigger.`;
+  const far = x < -board.width || x > 2 * board.width || y < -board.height || y > 2 * board.height;
+  // What is off already may still be brought nearer.
+  const off = ([a, b]) => Math.hypot(a - board.width / 2, b - board.height / 2);
+  if (far && off([x, y]) > off(flat.middle)) return 'It would land far off the board.';
+  return null;
+}
+
+/**
+ * Whether the line from the eye to a place is within `deg` degrees of the
+ * scene's depth (D637): a handle along depth, pointing almost at the eye,
+ * moves a long way for a little of the mouse.
+ */
+export function alongDepth(eye, at, deg = 30) {
+  const d = at.map((v, i) => v - eye[i]);
+  const length = Math.hypot(...d);
+  return length > 0 && Math.abs(d[2]) / length > Math.cos((deg * Math.PI) / 180);
+}
+
+/**
+ * Where a whole picture belongs on the board when its middle is off it
+ * (D637): where its pieces have it, the Background's first; never split,
+ * fitted on the board. `pieces`, the layers cut out of it. Null to stay.
+ */
+export function rootHome(board, root, pieces) {
+  const r0 = ((root.rotation ?? 0) * Math.PI) / 180;
+  const s0 = root.scale ?? 1;
+  const [mx, my] = [root.w / 2, root.h / 2];
+  const middle = [root.x + s0 * (Math.cos(r0) * mx - Math.sin(r0) * my), root.y + s0 * (Math.sin(r0) * mx + Math.cos(r0) * my)];
+  if (middle[0] >= 0 && middle[0] <= board.width && middle[1] >= 0 && middle[1] <= board.height) return null;
+  const p = pieces.find((l) => l.cut?.back) ?? pieces[0];
+  let home;
+  if (p) {
+    const scale = p.scale / p.cut.k;
+    const r = ((p.rotation ?? 0) * Math.PI) / 180;
+    const [cx, cy] = [p.cut.x * scale, p.cut.y * scale];
+    home = { x: p.x - (Math.cos(r) * cx - Math.sin(r) * cy), y: p.y - (Math.sin(r) * cx + Math.cos(r) * cy), scale, rotation: p.rotation ?? 0 };
+  } else {
+    const scale = Math.min(1, board.width / root.w, board.height / root.h);
+    home = { x: (board.width - root.w * scale) / 2, y: (board.height - root.h * scale) / 2, scale, rotation: 0 };
+  }
+  return Object.entries(home).some(([k, v]) => Math.abs(v - (root[k] ?? 0)) > 1e-3) ? home : null;
+}
+
 /**
  * The same move, as the scene shows it: the matrix (sixteen numbers, columns
  * first) that takes each place in it to where `inFlat` will have it. What is

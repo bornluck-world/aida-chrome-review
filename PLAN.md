@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### A move in 3D kept on the board — D637, 2026-12-13
+
+[D637](SUMMARIZE.md#d637): a move in 3D that would throw something far
+off the board, or make it over 10 times bigger, stops where it was fine;
+no arrow along depth while it points almost at the eye; Back to its place
+brings a lost picture back. A reload of the board is enough.
+
 ### Old ticks no longer block Models → API — D636, 2026-12-13
 
 [D636](SUMMARIZE.md#d636): a tick for a model a provider's list dropped is
@@ -25,8 +32,8 @@ panel reload.
 ### The drawboard's Fit — D635, 2026-12-13
 
 [D635](SUMMARIZE.md#d635): a Fit button and the 0 key, in Flat and in 3D.
-A reload of the board is enough. Open: a move in 3D threw a picture about
-a million pixels off the board; not yet found why, nor guarded.
+A reload of the board is enough. A move in 3D that threw a picture about a
+million pixels off the board is found and guarded: D637.
 
 ### OpenRouter's cost on replies and compactions — D634, 2026-12-12
 

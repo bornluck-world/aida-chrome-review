@@ -739,7 +739,7 @@ export function createThreeD(board) {
     if (pulled) return;
     const layer = picked ? layerById(picked) : null;
     const stand = lamp ? null : standOf(layer);
-    view.setHandle(lamp ? lampOf(lamp).at : stand?.at ?? null);
+    view.setHandle(lamp ? lampOf(lamp).at : stand?.at ?? null, { lamp: Boolean(lamp) });
     renderBar(stand ? layer : null, stand);
   }
 
@@ -767,8 +767,16 @@ export function createThreeD(board) {
       it.moved = true;
       if (it.lamp) apply({ lamps: lampsWith(it.lamp, { at }) });
       else {
-        it.by = at.map((v, i) => v - it.stand.at[i]);
-        pushParts(it.ids, S.inFlat(state, state.scene.fov, it.stand.at, it.by) ? it.by : null, it.stand.depth);
+        // Held at the last place that is fine (D637): Flat gets what 3D shows.
+        const by = at.map((v, i) => v - it.stand.at[i]);
+        const why = S.refusal(state, S.inFlat(state, state.scene.fov, it.stand.at, by));
+        if (why) {
+          if (!it.warned) note(`${why} It stops where it was fine.`);
+          it.warned = true;
+          return;
+        }
+        it.by = by;
+        pushParts(it.ids, by, it.stand.depth);
       }
       return;
     }
@@ -778,12 +786,9 @@ export function createThreeD(board) {
       set({ lamps: state.scene.lamps }, 'Move light', it.was);
       return;
     }
-    const flat = S.inFlat(state, state.scene.fov, it.stand.at, it.by);
+    const flat = it.by && S.inFlat(state, state.scene.fov, it.stand.at, it.by);
     if (flat) moveNode(it.layer, it.stand, flat);
-    else {
-      pushParts(it.ids);
-      note('That is behind the camera.');
-    }
+    else pushParts(it.ids);
     grip();
   }
 
@@ -817,16 +822,28 @@ export function createThreeD(board) {
     });
   }
 
-  /** What puts a layer back: no farther off than it starts; and what was cut out, where it was cut. */
+  /**
+   * What puts a layer back: no farther off than it starts; what was cut out,
+   * where it was cut; and a whole picture whose middle is off the board, where
+   * its pieces are, or fitted on the board (D637).
+   */
   function homeward(layer) {
     const leaves = T.leavesOf(state.layers, layer);
     const out = [];
+    const homes = new Map();
+    const homeOf = (root) => {
+      if (!homes.has(root.id)) homes.set(root.id, S.rootHome(state, root, state.layers.filter((l) => l !== root && l.cut?.of === root.id)));
+      return homes.get(root.id);
+    };
     for (const l of leaves) {
       const props = l.distance > 0 ? { distance: undefined } : {};
       const root = l.cut && rootOf(l) !== l ? rootOf(l) : null;
+      if (l.kind === 'image' && !l.cut) Object.assign(props, homeOf(l) ?? {});
       if (root) {
-        const [x, y] = G.apply(G.matrixOf(root), [l.cut.x, l.cut.y]);
-        const home = { x, y, scale: root.scale * l.cut.k, rotation: root.rotation };
+        // Where the picture it was cut from is, or will be.
+        const at = { ...root, ...homeOf(root) };
+        const [x, y] = G.apply(G.matrixOf(at), [l.cut.x, l.cut.y]);
+        const home = { x, y, scale: at.scale * l.cut.k, rotation: at.rotation };
         if (Object.entries(home).some(([k, v]) => Math.abs(v - l[k]) > 1e-3)) Object.assign(props, home);
       }
       if (Object.keys(props).length) out.push([l, props]);
@@ -864,7 +881,7 @@ export function createThreeD(board) {
       setEach(farther(layer, k).filter(([, d]) => d).map(([l, d]) => [l, { distance: kept(d) }]), 'Distance in 3D');
     });
     const home = homeward(layer);
-    const back = el('button', { type: 'button', className: 'small', textContent: 'Back to its place', disabled: !home.length, title: 'As far off as it started; something cut out, where it was cut' });
+    const back = el('button', { type: 'button', className: 'small', textContent: 'Back to its place', disabled: !home.length, title: 'As far off as it started; something cut out, where it was cut; a whole picture off the board, back on it' });
     back.addEventListener('click', () => setEach(homeward(layer), 'Back to its place'));
     const held = bar.contains(document.activeElement) && document.activeElement.type === 'range';
     bar.replaceChildren(el('span', { className: 'solid-crumbs' }, crumbs), el('label', { className: 'solid-far' }, ['Distance', input]), back);

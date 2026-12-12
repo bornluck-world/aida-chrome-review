@@ -626,6 +626,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D634](#d634) | A reply and a compaction through OpenRouter say what they cost: OpenRouter's own `usage.cost` on every request (BYOK's upstream added), summed over a turn's requests and a compaction's parts, shown and summed as a key's cost is; "~" where it said fewer calls' cost than were made | 2026-12-12 |
 | [D635](#d635) | The drawboard's Fit: a button at the end of the zoom bar, and the 0 key; in Flat the whole board to the screen, in 3D the camera back in front of it (the bar shows only Fit there, over the scene) | 2026-12-13 |
 | [D636](#d636) | A provider's tick for a model its list has since dropped is left out: not sent to the panel, and dropped from a save rather than refusing it; a failed save draws the boxes again. Models → API → OpenRouter could not be ticked at all after D608 | 2026-12-13 |
+| [D637](#d637) | A move in 3D kept on the board: refused past 10 times bigger or far off it, the drag held where it was fine; no arrow along depth within 30° of the eye (lamps keep theirs); Back to its place brings a whole picture off the board back, where its pieces are or fitted | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33312,3 +33313,43 @@ ticked on screen, saved nowhere.
 - The user's two old OpenRouter ticks were taken out of `.aida/models.json`
   by hand as well, so ticking worked before the restart. Needs an agent
   restart and a panel reload.
+
+## D637
+
+**A move in 3D kept on the board.** 2026-12-13.
+
+Asked: "find why the 3D move threw Original off the board", then to build
+the fix. A move in 3D is kept in Flat as the board camera sees it: that
+camera is at the scene's middle looking into it, and what is close in front
+of it is a long way across the board for a little way in the scene
+(`boardOf`: x / −z). The board that asked had its saved camera behind that
+camera's plane, with a field of view of 100°, so that plane was open space
+in front of it; the arrow along depth was about 21° off the line of sight
+(three.js hides an arrow only within about 8°), and a few pixels of the
+mouse took the handle from z −14.6 to −0.06. Replayed with the page's own
+`scene.js` and `geometry.js`: 2 times bigger at z −7, 29 at −0.5, 244 at
+−0.06, the middle about 80,000 pixels off; the only guard was z < −0.05.
+
+- **Refused** (`refusal` in `scene.js`): a move over 10 times bigger in one
+  drag (`GROWS_MOST`), or one leaving its middle more than a board's width
+  or height past an edge, unless that brings it nearer the middle than it
+  was. Farther back is fine; behind the camera is refused as before.
+- **The drag stops where it was fine** (`onHandle` in `three-d.js`): each
+  move is checked; one that is fine is shown and remembered, one that is
+  not leaves the parts where they were, with a note saying why, once. On
+  release the last move that was fine is kept, so Flat gets what 3D showed.
+- **No arrow along depth within 30° of the eye** (`alongDepth`; `showZ` in
+  `view3d.js`, set before each frame while nothing is dragged): with it go
+  the squares and the centre that move along depth; Distance does depth.
+  A lamp keeps it, having no Distance.
+- **Back to its place brings a whole picture back** (`rootHome`): a picture
+  not cut from another, whose middle is off the board, goes where its
+  pieces have it (its Background's first), or, never split, fitted on the
+  board as a placed picture is; its pieces go back where they were cut from
+  that place, not from where it was lost.
+- Tests: the replay (z −7 kept, −0.5 and −0.06 refused), a fling sideways,
+  farther back, `alongDepth` from the board's camera, and `rootHome`
+  turned and sized. Tried in headless Chrome on a throwaway agent with a
+  sample: no arrow along depth from the front or 20° off, one at 60°; a
+  drag to z −0.06 stopped at −0.3 (7.3 times bigger, its middle on the
+  board) and said why. A reload of the board is enough.
