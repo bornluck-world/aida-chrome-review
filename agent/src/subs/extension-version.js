@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 // is also the `client_version` the models list is asked with, and the backend
 // picks its catalog by it: an old floor here is an old catalog on every
 // machine without the extension installed (D316).
-const FALLBACK = { codex: '0.171.0-alpha.13.2', claude: '2.1.332' };
+const FALLBACK = { codex: '0.177.3', claude: '2.1.346' };
 const IDS = { codex: 'openai.chatgpt', claude: 'anthropic.claude-code' };
 const cache = new Map();
 const validVersion = (v) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v);
@@ -158,7 +158,7 @@ export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
     const stated = config.subs?.claude?.[field];
     if (typeof stated === 'string' && /^[\x20-\x7E]+$/.test(stated.trim())) return stated.trim();
     return auth ? 'axios/1.15.2'
-      : 'claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)';
+      : 'claude-cli/2.1.346 (external, claude-vscode, agent-sdk/0.3.346)';
   }
   const version = installs[0].version;
   // The profile request goes out through the bundle's axios, whose own default
@@ -174,6 +174,8 @@ export function claudeUserAgent({ auth = false, config = {}, ...scan } = {}) {
         const escaped = name?.replace(/\$/g, '\\$');
         const axios = name && source.match(new RegExp(`[^\\w$]${escaped}="(\\d+\\.\\d+\\.\\d+)"`))?.[1];
         if (axios) return `axios/${axios}`;
+        const literal = source.match(/["']axios\/(\d+\.\d+\.\d+)["']/)?.[1];
+        if (literal) return `axios/${literal}`;
       } catch { /* Unreadable bundle: the captured version below. */ }
     }
     return 'axios/1.15.2';

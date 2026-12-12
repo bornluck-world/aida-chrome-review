@@ -35,8 +35,14 @@ test('Codex on a Mac names the macOS version, not the Darwin kernel', () => {
   assert.equal(osVersion({ platform: 'win32', read: () => { throw new Error('read'); } }).length > 0, true);
 });
 
-test('Claude Code 2.1.332 with no extension installed falls back to the captured header', () => {
-  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.332 (external, claude-vscode, agent-sdk/0.3.332)');
+test('Claude Code 2.1.346 with no extension installed falls back to the captured header', () => {
+  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.346 (external, claude-vscode, agent-sdk/0.3.346)');
+});
+
+test('Codex 0.177.3 / VS Code 26.1209.32027 matches the 2026-12-12 Windows capture', () => {
+  const opts = { platform: 'win32', arch: 'x64', osRelease: '10.0.19045', extensionPackageVersion: '26.1209.32027' };
+  assert.equal(codexUserAgent('0.177.3', opts),
+    'codex_vscode/0.177.3 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1209.32027)');
 });
 
 /* ---------- D275: the 2026-10-06 captures ---------- */
@@ -67,6 +73,9 @@ test("Claude's profile call is axios's, at the version the bundle carries", (t) 
   // The minified name changes with each build; it is followed, not assumed.
   const renamed = 'let a$9="1.16.0",gY="9.9.9";P.set("User-Agent","axios/"+a$9,!1)';
   assert.equal(claudeUserAgent({ auth: true, roots: [claudeInstall(t, renamed)] }), 'axios/1.16.0');
+  // Newer bundles inline the literal string.
+  const inlined = 'var yge="axios/1.16.0";';
+  assert.equal(claudeUserAgent({ auth: true, roots: [claudeInstall(t, inlined)] }), 'axios/1.16.0');
   // A bundle that no longer says leaves the captured one.
   assert.equal(claudeUserAgent({ auth: true, roots: [claudeInstall(t, 'nothing here')] }), 'axios/1.15.2');
 });
