@@ -1249,6 +1249,7 @@ export function createThreeD(board) {
     const [lo, hi] = S.SLIDERS[key];
     const [to, from] = log ? [Math.log, Math.exp] : [(v) => v, (v) => v];
     const input = el('input', { type: 'range', min: to(lo), max: to(hi), step: (to(hi) - to(lo)) / 200, disabled: off });
+    input.dataset.scene = key;
     input.value = to(state.scene[key]);
     fill(input);
     const out = el('span', { className: 'three-value', textContent: show(state.scene[key]) });
@@ -1258,10 +1259,21 @@ export function createThreeD(board) {
       was ??= { [key]: state.scene[key] };
       out.textContent = show(now());
       apply({ [key]: now() });
+      // The same setting elsewhere, the bar under the canvas or the 3D tab, follows (D639).
+      for (const other of document.querySelectorAll(`input[data-scene="${key}"]`)) {
+        if (other === input) continue;
+        other.value = input.value;
+        fill(other);
+        const shown = other.parentElement.querySelector('.three-value');
+        if (shown) shown.textContent = out.textContent;
+      }
     });
     input.addEventListener('change', () => {
+      const lit = isLit();
       if (was) set({ [key]: now() }, label, was);
       was = null;
+      // What depends on it: Softness, with no Shadows; Finish the light, with no light.
+      if (key === 'shade' || lit !== isLit()) renderSoon();
     });
     return el('label', { className: 'three-line' }, [el('span', { textContent: label }), input, out]);
   }

@@ -628,6 +628,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D636](#d636) | A provider's tick for a model its list has since dropped is left out: not sent to the panel, and dropped from a save rather than refusing it; a failed save draws the boxes again. Models → API → OpenRouter could not be ticked at all after D608 | 2026-12-13 |
 | [D637](#d637) | A move in 3D kept on the board: refused past 10 times bigger or far off it, the drag held where it was fine; no arrow along depth within 30° of the eye (lamps keep theirs); Back to its place brings a whole picture off the board back, where its pieces are or fitted | 2026-12-13 |
 | [D638](#d638) | A lamp's light goes as far as the scene is deep: its distance measured against the scene's middle (`reach`, 1 where that is 2 off), so lamps light a scene pushed back with Distance as they did in front | 2026-12-13 |
+| [D639](#d639) | 3D's Relight, Sun and Shadows, in the bar under the canvas and in the 3D tab, follow each other as either is moved; let go, Softness and Finish the light are drawn again where they depend on it | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33379,3 +33380,23 @@ times.
   showed little on that board because Sun at 100% takes a pale picture to
   white either way; Sun at 30–40% shows it.
 - A reload of the board is enough.
+
+## D639
+
+**3D's sliders in sync.** 2026-12-13.
+
+Reported: "the value is not sync". Relight, Sun and Shadows are in two
+places, the bar under the canvas (`#options`) and the 3D tab's Light, both
+built by `slide` on the same setting. Moving one changed the scene but
+neither drew the other again (`set` draws nothing; only undo and redo do),
+so the other kept showing the old value until something else redrew it.
+
+- **Each slider is marked with its setting** (`data-scene`), and as one
+  moves, the others for it are set to the same place and number, live.
+- **Let go, what depends on it is drawn again**: the tab's Softness, which
+  is off with no Shadows, and the bar's Finish the light, shown only when
+  there is light to finish.
+- Tried in headless Chrome on a sample: the bar's Relight dragged, the tab
+  followed while dragging and after; the tab's Sun, the bar followed; the
+  bar's Shadows opened and closed Softness. A reload of the board is
+  enough.

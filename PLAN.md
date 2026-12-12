@@ -16,6 +16,13 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### 3D's sliders in sync — D639, 2026-12-13
+
+[D639](SUMMARIZE.md#d639): Relight, Sun and Shadows in the bar under the
+canvas and in the 3D tab follow each other. A reload of the board is
+enough. Proposed next (D640, not built): Brightness, Reach and Shadows
+for each light, in its row.
+
 ### Lamps light a scene pushed back — D638, 2026-12-13
 
 [D638](SUMMARIZE.md#d638): a lamp's light goes as far as the scene is
