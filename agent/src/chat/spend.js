@@ -89,6 +89,21 @@ export function addUsage(spend, usage) {
   if (Number.isFinite(prompt)) { spend.in += prompt; spend.reported = true; }
   if (Number.isFinite(completion)) { spend.out += completion; spend.reported = true; }
   if (Number.isFinite(usage.turnTokens)) { spend.moved += usage.turnTokens; spend.reported = true; }
+  // What the provider itself billed (D634), where it says: OpenRouter.
+  if (Number.isFinite(usage.turnBilledUsd) && usage.turnBilledUsd >= 0) {
+    spend.billed = (spend.billed ?? 0) + usage.turnBilledUsd;
+    spend.billedCalls = (spend.billedCalls ?? 0) + (Number.isFinite(usage.turnBilledCalls) ? usage.turnBilledCalls : 1);
+  }
+}
+
+/**
+ * What the provider billed for a count's calls (D634), or null when it said
+ * nothing: `partial` when it said it for fewer calls than were made, so the
+ * amount is a floor.
+ */
+export function billedOf(spend) {
+  if (!Number.isFinite(spend?.billed)) return null;
+  return { usd: Math.round(spend.billed * 1e6) / 1e6, partial: (spend.billedCalls ?? 0) < (spend.rounds ?? 0) };
 }
 
 /** What is kept of a count: null when no provider reported anything. */

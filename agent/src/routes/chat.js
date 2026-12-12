@@ -34,8 +34,8 @@ import { tellParentTool } from '../chat/tell-parent.js';
 import { runToolRound } from '../chat/tool-round.js';
 import { wireMessages, liveTail, madeUpRecord, insertUpdate, sentOf, coversUpTo, partlyAfter, arrivalsText, clipArrival } from '../chat/wire.js';
 import { headKey, newHead, resetReasons, updateFor } from '../chat/head.js';
-import { addCounted, addUsage, countedOf, newSpend, windowOfCall } from '../chat/spend.js';
-import { keyVendorOf, turnCost } from '../chat/cost.js';
+import { addCounted, addUsage, billedOf, countedOf, newSpend, windowOfCall } from '../chat/spend.js';
+import { billedCost, keyVendorOf, turnCost } from '../chat/cost.js';
 import { readKey } from '../providers/api-keys.js';
 import { accountSwitchedOff, switchedOffText } from '../subs/index.js';
 import {
@@ -865,9 +865,11 @@ function outputCeilingFor(provider, model) {
 /**
  * What a count of calls cost through an API key (D540), at the key's tier
  * (Fast or standard); null for a subscription, a local model, or a model
- * with no price. A turn's and a compaction's (D620).
+ * with no price. A turn's and a compaction's (D620). Where the provider said
+ * what it billed (`billed`, OpenRouter, D634), that amount, unpriced.
  */
-function keyCostOf(ctx, provider, model, counted, where = {}) {
+function keyCostOf(ctx, provider, model, counted, where = {}, billed = null) {
+  if (billed) return billedCost(billed, { model: model ?? provider.model });
   const vendor = keyVendorOf(provider);
   if (!vendor || !counted) return null;
   try {
@@ -1817,7 +1819,7 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
             if (spend.reported) {
               const counted = countedOf(spend);
               // What it cost, for a turn through an API key (D540).
-              const cost = keyCostOf(ctx, provider, model, counted, { turn: turn.id });
+              const cost = keyCostOf(ctx, provider, model, counted, { turn: turn.id }, billedOf(spend));
               turn.emit({ ...finished, spend: { ...counted, ...(cost ? { cost } : {}) } });
             } else {
               turn.emit(finished);
@@ -2240,7 +2242,7 @@ async function compactTranscript(ctx, body, { onPart = null } = {}) {
   const spent = () => {
     const counted = countedOf(spend);
     if (!counted) return null;
-    const cost = keyCostOf(ctx, provider, model, counted, { compact: sessionId });
+    const cost = keyCostOf(ctx, provider, model, counted, { compact: sessionId }, billedOf(spend));
     return { ...counted, ...(cost ? { cost } : {}) };
   };
   try {

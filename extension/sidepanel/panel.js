@@ -257,8 +257,9 @@ function turnTook(list, index) {
  *   finished; nobody was counting.
  */
 /**
- * What a key's turn cost (D540), as the agent priced it: `$0.0123`, `~` in
- * front when some calls were counted together. Empty for a turn nobody priced.
+ * What a key's turn cost (D540), as the agent priced it or OpenRouter billed
+ * it (D634): `$0.0123`, `~` in front when some calls were counted together or
+ * not all were billed. Empty for a turn nobody priced.
  */
 function costLabel(cost) {
   if (!cost || !Number.isFinite(cost.usd)) return '';
@@ -270,6 +271,12 @@ function costLabel(cost) {
 /** The hover over a turn's cost (D540): what it was priced at, and from when. */
 function costTitle(cost, what = 'This turn') {
   if (!cost || !Number.isFinite(cost.usd)) return '';
+  // OpenRouter says what each request cost (D634): its amount, not a price.
+  if (cost.vendor === 'openrouter') {
+    const lines = [`${what} cost $${cost.usd.toFixed(6)}, as OpenRouter billed it${cost.model ? ` for ${cost.model}` : ''}.`];
+    if (cost.approx) lines.push('At least: OpenRouter did not say the cost of every call, so only the ones it did are counted.');
+    return lines.join('\n');
+  }
   const who = cost.vendor === 'google' ? 'Google' : cost.vendor === 'openai' ? 'OpenAI' : cost.vendor;
   const lines = [`${what} cost $${cost.usd.toFixed(6)} at ${who}’s ${cost.tier === 'fast' ? 'Fast' : 'standard'} price for ${cost.model}${cost.read ? `, as read on ${cost.read}` : ''}.`];
   if (cost.long) lines.push('Its prompt passed the long-prompt line, so it is priced at the long rates.');

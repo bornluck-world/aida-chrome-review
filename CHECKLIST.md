@@ -109,6 +109,7 @@ Difficulty, on each point:
 
 ## feat(keys)
 
+- **easy** · Send a reply with a tool round, and press Compact, on an OpenRouter chat model: the cost after "Took …" and in the summary's footer should match those requests on OpenRouter's activity page (in your browser) — D634
 - **easy** · Models → API → OpenRouter: the picker lists seven models, DeepSeek V4.1 Flash 1017 chosen. Send one message on it at effort none, one on DeepSeek V4 Pro 0813, one each on Amazon Ergo and Ergo (TEE) (Effort greyed out), and one each on Qwen4 35B A3B, its TEE twin and Qwen4 Max with a picture attached: all answer — D607, D608, D609
 - **easy** · Check D416's costs on the cards against OpenRouter's activity page (in your browser). The rest passed (2026-12-07): 689 models listed, a text model's second turn read 15,585 of 15,609 tokens from cache, a picture at 3:2 high with a transparent background (native on gpt-image-2.5-flare) and one with a reference and a transparent background where the model has none (emulated, cut out on flux-3-image) — D416
 - **easy** · Show an OpenRouter key's credit on its card: `/api/v1/key` already returns `limit`, `limit_remaining` and `usage` at every check — D416

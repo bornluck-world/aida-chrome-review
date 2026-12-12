@@ -623,6 +623,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D626](#d626) | In `/electron/<port>`'s viewer, two fingers dragged on the picture scroll the app, up, down and sideways, as far as they move | 2026-12-11 |
 | [D627](#d627) | Up and Down in an empty message box bring back what you sent in that conversation | 2026-12-11 |
 | [D628](#d628) | The drawboard's new look (cards, a black tool bar, a bar under the canvas, Made in place of the Tray), and eleven things to make with Nano Banana 3 | 2026-12-11 |
+| [D634](#d634) | A reply and a compaction through OpenRouter say what they cost: OpenRouter's own `usage.cost` on every request (BYOK's upstream added), summed over a turn's requests and a compaction's parts, shown and summed as a key's cost is; "~" where it said fewer calls' cost than were made | 2026-12-12 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33230,3 +33231,33 @@ splits from now on are kept.
 - Also when the chat's `board_split` cuts with Keep my pixels. Needs an
   agent restart.
 
+
+## D634
+
+**OpenRouter's cost on replies and compactions.** 2026-12-12.
+
+Asked: "did openrouter show the cost count in every message and compact?"
+It did not. A reply and a compaction through an OpenAI or Google key were
+priced from the vendors' tables (D540, D620); OpenRouter had no table, so
+its chat counted tokens and no dollars, though every answer it sends
+carries `usage.cost`, which its pictures already read.
+
+- **Its amount, not a price**: OpenRouter says what each request cost,
+  cache discounts and its routing included, so nothing is priced here.
+  The OpenAI-compatible adapter reads `usage.cost` on every request for
+  OpenRouter only (another gateway's `cost` may mean anything); on a
+  request through the user's own provider key (`is_byok`) that is only
+  OpenRouter's fee, so `cost_details.upstream_inference_cost` is added.
+- **Every request of a turn**: the adapter runs its own tool loop and
+  continuations, so it sums them and hands the total on `done` as
+  `turnBilledUsd`, with `turnBilledCalls` for how many said it. The route's
+  count (`addUsage`) adds those up, over a turn's rounds and a compaction's
+  parts, a failed part too (`billedOf`).
+- **Kept as a key's cost is**: `spend.cost` is `{ usd, vendor:
+  'openrouter', model }`, so the reply's "Took … · $0.0042", the summary's
+  footer, the composer line and Manage's total show and add it with no
+  change. "~" (`approx`) when OpenRouter said the cost of fewer calls than
+  were made: the amount is then a floor. The hover says "as OpenRouter
+  billed it", and "At least: …" for a floor.
+- Only replies from now on: earlier ones kept no amount. Needs an agent
+  restart and a panel reload.

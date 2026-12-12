@@ -6,8 +6,8 @@ import { modelPrice, PRICES_READ } from '../providers/key-prices.js';
  * the day, at the tier that was asked for.
  *
  * A key's own turns only: a subscription is paid for by the month, and a
- * local model by nobody. OpenRouter states its own prices per model and is
- * not priced here yet.
+ * local model by nobody. OpenRouter is not priced here: it says what each
+ * request cost, and that amount is the cost (`billedCost`, D634).
  *
  * Per call, the uncached part of the prompt at the input price, the part read
  * from the cache at the cached price, the part written to it at the 30-minute
@@ -41,6 +41,21 @@ function callCost(call, rate) {
     + write * (Number.isFinite(r.write30) ? r.write30 : r.in)
     + (Number.isFinite(call.out) ? call.out : 0) * (Number.isFinite(r.out) ? r.out : 0);
   return { usd: usd / PER, long, n, several: n > 1 };
+}
+
+/**
+ * What OpenRouter billed for a turn or a compaction (D634), from `billedOf`,
+ * as a cost: no price table, so no tier and no day it was read. `approx` when
+ * it said the cost of fewer calls than were made.
+ */
+export function billedCost(billed, { model } = {}) {
+  if (!billed || !Number.isFinite(billed.usd) || billed.usd < 0) return null;
+  return {
+    usd: billed.usd,
+    vendor: 'openrouter',
+    ...(typeof model === 'string' && model ? { model } : {}),
+    ...(billed.partial ? { approx: true } : {}),
+  };
 }
 
 /**

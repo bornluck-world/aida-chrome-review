@@ -656,7 +656,8 @@ compaction's calls are counted as a reply's are, as the provider reported
 them, over every part: one divided and asked again and one that failed
 included ([D620](SUMMARIZE.md#d620)). The summary's footer says it
 ("gpt-6.1-sol · in 3 parts · 48,210 tokens · $0.31"), priced through a key
-with the model that wrote it (hover for how), and the chat's "· … spent" and
+with the model that wrote it, or as OpenRouter billed it
+([D634](SUMMARIZE.md#d634); hover for how), and the chat's "· … spent" and
 Manage's total add it. A compaction that failed before saving anything still
 counts what was reported. A call cut off before its provider said what it
 used (a Stop, a dropped connection) counts nothing: nothing is estimated.
@@ -2681,8 +2682,12 @@ subscription, and it doesn't use up Codex limits.
   when that applied; the hover says how. The line above the composer adds
   the conversation's total, its compactions' cost included
   ([D620](SUMMARIZE.md#d620)). "~" marks one that is about, where calls were
-  counted together. A subscription, a local model and OpenRouter show none
+  counted together. A subscription and a local model show none
   ([D540](SUMMARIZE.md#d540)).
+- **Through an OpenRouter key**, a reply and a compaction say what
+  OpenRouter billed for every request they made, tool rounds included (on
+  your own provider key, that provider's bill added); "~" when OpenRouter
+  did not say it for every call ([D634](SUMMARIZE.md#d634)).
 - **How much a turn may hold**: a conversation through an OpenAI key budgets
   by its model's page, the most a request may be, but no more than 272,000
   tokens where the price doubles above that, so compaction (at 70%) keeps it

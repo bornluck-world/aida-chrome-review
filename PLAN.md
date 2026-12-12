@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### OpenRouter's cost on replies and compactions — D634, 2026-12-12
+
+[D634](SUMMARIZE.md#d634): what OpenRouter billed, after a reply's time and
+in a summary's footer, summed above the composer. Needs an agent restart
+and a panel reload.
+
 ### The drawboard's Made: Keep my pixels' parts too — D633, 2026-12-12
 
 [D633](SUMMARIZE.md#d633): parts cut on the page go under Layers as

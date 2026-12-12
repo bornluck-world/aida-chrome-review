@@ -88,6 +88,25 @@ function cacheCounts(usage) {
   };
 }
 
+/**
+ * What OpenRouter says one request cost, in dollars (D634), or null when it
+ * says nothing.
+ *
+ * `usage.cost` is what it took from the account's credits. On a request
+ * through the user's own provider key (`is_byok`) that is only OpenRouter's
+ * fee, and `cost_details.upstream_inference_cost` is what the provider bills
+ * the key, so the two are added: what the request cost, whoever sent the bill.
+ * Read for OpenRouter only - on another gateway a `cost` field may mean
+ * anything, and a wrong amount is worse than none.
+ */
+function billedOf(usage) {
+  if (!usage || usage.cost === undefined || usage.cost === null) return null;
+  const cost = Number(usage.cost);
+  if (!Number.isFinite(cost) || cost < 0) return null;
+  const upstream = usage.is_byok === true ? Number(usage.cost_details?.upstream_inference_cost) : NaN;
+  return cost + (Number.isFinite(upstream) && upstream > 0 ? upstream : 0);
+}
+
 /** A usage block with its cache counts also under the Anthropic names, or null. */
 function withCacheCounts(usage) {
   if (!usage) return null;
@@ -739,7 +758,12 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
       const { cached, cacheWrite } = cacheCounts(usage);
       if (Number.isFinite(cached)) spent.cached = (spent.cached ?? 0) + cached;
       if (Number.isFinite(cacheWrite)) spent.cacheWrite = (spent.cacheWrite ?? 0) + cacheWrite;
+      // What OpenRouter billed (D634), every request of the turn.
+      const usd = isOpenRouter ? billedOf(usage) : null;
+      if (usd !== null) { spent.usd = (spent.usd ?? 0) + usd; spent.usdCalls = (spent.usdCalls ?? 0) + 1; }
     };
+    /** The turn's billed amount so far (D634), for a `done` usage, or nothing. */
+    const billing = () => (spent.usd !== undefined ? { turnBilledUsd: spent.usd, turnBilledCalls: spent.usdCalls } : {});
     for (;;) {
       const collected = { text: '', calls: [], finishReason: null, usage: null };
       yield* round(
@@ -795,7 +819,8 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
           try { input = call.function?.arguments ? JSON.parse(call.function.arguments) : {}; } catch { input = {}; }
           yield { type: 'tool_use', id: call.id, callId: call.id, name: call.function?.name, input, arguments: call.function?.arguments };
         }
-        yield doneEvent('tool_use', withCacheCounts(collected.usage));
+        const handed = withCacheCounts(collected.usage);
+        yield doneEvent('tool_use', handed || spent.usd !== undefined ? { ...handed, ...billing() } : handed);
         return;
       }
 
@@ -854,6 +879,7 @@ export function createOpenAICompatProvider({ name, config, apiKey }) {
               turnCalls: spent.calls,
               ...(spent.cached !== undefined ? { turnCached: spent.cached } : {}),
               ...(spent.cacheWrite !== undefined ? { turnCacheWrite: spent.cacheWrite } : {}),
+              ...billing(),
             }
             : finalUsage,
         ), roundsFromChat(conversation.slice(start), { pictures, skip }), collected.text);
