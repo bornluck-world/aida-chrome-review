@@ -1,7 +1,7 @@
 import { fillBehind, findObjects } from './cut.js';
 import * as D from './depth.js';
 import * as G from './geometry.js';
-import { fill } from './look.js';
+import { fill, icon } from './look.js';
 import { money } from './making.js';
 import { SAMPLES, sampleUrl } from './samples.js';
 import * as S from './scene.js';
@@ -739,7 +739,8 @@ export function createThreeD(board) {
     if (pulled) return;
     const layer = picked ? layerById(picked) : null;
     const stand = lamp ? null : standOf(layer);
-    view.setHandle(lamp ? lampOf(lamp).at : stand?.at ?? null, { lamp: Boolean(lamp) });
+    // A hidden lamp may be chosen, to change or take away, but has no handles (D640).
+    view.setHandle(lamp ? (lampOf(lamp).shown === false ? null : lampOf(lamp).at) : stand?.at ?? null, { lamp: Boolean(lamp) });
     renderBar(stand ? layer : null, stand);
   }
 
@@ -912,42 +913,90 @@ export function createThreeD(board) {
     const at = S.placeAt(state, state.scene.fov, point, placed * 0.7);
     const color = LAMP_COLOURS.find((c) => !lamps.some((l) => l.color === c)) ?? LAMP_COLOURS[0];
     const { relight } = state.scene;
-    set({ lamps: [...lamps, { id, color, power: 1, at }], ...(relight > 0 ? {} : { relight: 0.6 }) }, 'Add light');
+    const own = Object.fromEntries(Object.entries(S.LAMP_SLIDERS).map(([key, [, , start]]) => [key, start]));
+    set({ lamps: [...lamps, { id, color, ...own, shown: true, at }], ...(relight > 0 ? {} : { relight: 0.6 }) }, 'Add light');
     chooseLamp(id);
   }
 
-  function lampRow(l) {
-    const row = el('div', { className: `lamp-row${l.id === lamp ? ' chosen' : ''}` });
-    const colour = el('input', { type: 'color', value: l.color, title: 'Colour' });
-    const power = el('input', { type: 'range', min: 0, max: 3, step: 0.02, title: 'Brightness' });
-    power.value = l.power;
-    fill(power);
-    const now = { color: () => colour.value, power: () => Number(power.value) };
-    for (const [key, input] of [['color', colour], ['power', power]]) {
-      let was = null;
-      input.addEventListener('input', () => {
-        was ??= { lamps: structuredClone(state.scene.lamps) };
-        apply({ lamps: lampsWith(l.id, { [key]: now[key]() }) });
-      });
-      input.addEventListener('change', () => {
-        set({ lamps: lampsWith(l.id, { [key]: now[key]() }) }, key === 'color' ? 'Colour of light' : 'Brightness of light', was);
-        was = null;
-      });
-    }
-    const x = el('button', { type: 'button', className: 'lamp-x', textContent: '✕', title: 'Remove this light' });
-    x.addEventListener('click', (e) => {
-      e.stopPropagation();
-      set({ lamps: state.scene.lamps.filter((o) => o.id !== l.id) }, 'Remove light');
-      renderSoon();
+  const PERCENT = (v) => `${Math.round(v * 100)}%`;
+
+  /** One of a lamp's own sliders (D640): one step when let go. */
+  function lampSlide(l, label, key, { off = false } = {}) {
+    const [lo, hi] = S.LAMP_SLIDERS[key];
+    const input = el('input', { type: 'range', min: lo, max: hi, step: (hi - lo) / 200, disabled: off });
+    input.value = l[key];
+    fill(input);
+    const out = el('span', { className: 'three-value', textContent: PERCENT(l[key]) });
+    let was = null;
+    const now = () => Math.min(hi, Math.max(lo, Number(input.value)));
+    input.addEventListener('input', () => {
+      was ??= { lamps: structuredClone(state.scene.lamps) };
+      out.textContent = PERCENT(now());
+      apply({ lamps: lampsWith(l.id, { [key]: now() }) });
     });
+    input.addEventListener('change', () => {
+      if (was) set({ lamps: lampsWith(l.id, { [key]: now() }) }, `${label} of light`, was);
+      was = null;
+    });
+    return el('label', { className: 'three-line' }, [el('span', { textContent: label }), input, out]);
+  }
+
+  /** A lamp hidden or shown (D640): hidden, it gives no light, and has no ball nor handles. */
+  function showLamp(id, shown) {
+    set({ lamps: lampsWith(id, { shown }) }, shown ? 'Show light' : 'Hide light');
+    grip();
+    renderSoon();
+  }
+  /** A lamp taken away: by Remove light, in its row while it is chosen, or the Delete key (D640). */
+  function removeLamp(id) {
+    if (!lampOf(id)) return false;
+    set({ lamps: state.scene.lamps.filter((o) => o.id !== id) }, 'Remove light');
+    if (lamp === id) lamp = null;
+    grip();
+    renderSoon();
+    return true;
+  }
+
+  function lampRow(l, i) {
+    const hidden = l.shown === false;
+    const row = el('div', { className: `lamp-row${l.id === lamp ? ' chosen' : ''}${hidden ? ' off' : ''}` });
+    const colour = el('input', { type: 'color', value: l.color, title: 'Colour' });
+    let was = null;
+    colour.addEventListener('input', () => {
+      was ??= { lamps: structuredClone(state.scene.lamps) };
+      apply({ lamps: lampsWith(l.id, { color: colour.value }) });
+    });
+    colour.addEventListener('change', () => {
+      set({ lamps: lampsWith(l.id, { color: colour.value }) }, 'Colour of light', was);
+      was = null;
+    });
+    const eye = el('button', { type: 'button', className: 'lamp-eye', title: hidden ? 'Show' : 'Hide' }, [icon(hidden ? 'eyeoff' : 'eye')]);
+    eye.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showLamp(l.id, hidden);
+    });
+    const head = el('div', { className: 'lamp-head' }, [colour, el('strong', { textContent: `Light ${i + 1}` }), ...(hidden ? [el('span', { className: 'note', textContent: 'hidden' })] : []), eye]);
+    row.append(
+      head,
+      lampSlide(l, 'Brightness', 'power'),
+      lampSlide(l, 'Reach', 'reach'),
+      lampSlide(l, 'Shadows', 'shade', { off: !state.scene.shade }),
+    );
+    if (l.id === lamp) {
+      const remove = el('button', { type: 'button', className: 'small lamp-remove', textContent: 'Remove light', title: 'Take this light away (Delete)' });
+      remove.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeLamp(l.id);
+      });
+      row.append(el('div', { className: 'three-row lamp-foot' }, [remove]));
+    }
     row.addEventListener('pointerdown', (e) => {
-      if (e.target === x || l.id === lamp) return;
+      if (e.target.closest('button') || l.id === lamp) return;
       lamp = l.id;
       picked = null;
       grip();
-      for (const r of pane.querySelectorAll('.lamp-row')) r.classList.toggle('chosen', r === row);
+      renderSoon();
     });
-    row.append(colour, power, x);
     return row;
   }
 
@@ -959,8 +1008,14 @@ export function createThreeD(board) {
       slide('Relight', 'relight'), slide('Sun strength', 'sun'), slide('Sun angle', 'angle', DEGREES), slide('Shadows', 'shade'), slide('Softness', 'soft', undefined, { off: !state.scene.shade }),
       ...lamps.map(lampRow),
       el('div', { className: 'three-row' }, [add]),
-      ...(lamps.length ? [el('p', { className: 'note', textContent: 'Tap a light to choose it, then drag its arrows, its small squares, or its centre.' })] : []),
-    ], lamps.length ? `${lamps.length} light${lamps.length === 1 ? '' : 's'}` : '');
+      ...(lamps.length ? [el('p', { className: 'note', textContent: 'Tap a light to choose it, then drag its arrows, its small squares, or its centre. The eye hides it; Delete takes the chosen one away.' })] : []),
+    ], lampsSaid());
+  }
+  /** How many lamps, and how many of them hidden. */
+  function lampsSaid() {
+    const n = state.scene.lamps.length;
+    const hidden = n - S.litLamps(state.scene.lamps).length;
+    return [n ? `${n} light${n === 1 ? '' : 's'}` : '', hidden ? `${hidden} hidden` : ''].filter(Boolean).join(' · ');
   }
 
   /* ---------- kept, in Flat ---------- */
@@ -1445,13 +1500,12 @@ export function createThreeD(board) {
     return out;
   }
   /** Whether there is any light in it but the picture's own. */
-  const isLit = () => state.scene.relight + state.scene.sun + state.scene.shade > 0 || state.scene.lamps.length > 0;
+  const isLit = () => state.scene.relight + state.scene.sun + state.scene.shade > 0 || S.litLamps(state.scene.lamps).length > 0;
 
   /** The bar under the canvas, while 3D is open. */
   function bar3d() {
     const short = (label, key) => Object.assign(slide(label, key), { className: 'sl' });
-    const n = state.scene.lamps.length;
-    const words = ['3D', n ? `${n} light${n === 1 ? '' : 's'}` : null, said ? `${Math.round(said.points).toLocaleString('en-US')} points` : null].filter(Boolean).join(' · ');
+    const words = ['3D', lampsSaid() || null, said ? `${Math.round(said.points).toLocaleString('en-US')} points` : null].filter(Boolean).join(' · ');
     return [
       orb('cube', 'The camera back in front; lamps and objects stay', resetView), barMain(words, [short('Relight', 'relight'), short('Sun', 'sun'), short('Shadows', 'shade')]),
       ...(isLit() && drawers.drawers.length ? [button(`Finish the light · about ${money((drawers.prices['1K'] ?? { edit: 0 }).edit)}`, () => finishLight(), { name: 'spark', title: 'Nano Banana 3 draws the picture again in this light, from the front', cls: 'stay' })] : []),
@@ -1537,5 +1591,7 @@ export function createThreeD(board) {
     open, close, toggle, soon, touched, chose, askMaps, showDistance, renderSoon: () => { if (on) renderSoon(); }, resetView,
     get view() { return view; },
     stands, bar: bar3d, shot, isLit, set,
+    /** The chosen lamp taken away, for the Delete key; false with none chosen (D640). */
+    removeChosenLamp: () => (on && lamp ? removeLamp(lamp) : false),
   };
 }

@@ -629,6 +629,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D637](#d637) | A move in 3D kept on the board: refused past 10 times bigger or far off it, the drag held where it was fine; no arrow along depth within 30° of the eye (lamps keep theirs); Back to its place brings a whole picture off the board back, where its pieces are or fitted | 2026-12-13 |
 | [D638](#d638) | A lamp's light goes as far as the scene is deep: its distance measured against the scene's middle (`reach`, 1 where that is 2 off), so lamps light a scene pushed back with Distance as they did in front | 2026-12-13 |
 | [D639](#d639) | 3D's Relight, Sun and Shadows, in the bar under the canvas and in the 3D tab, follow each other as either is moved; let go, Softness and Finish the light are drawn again where they depend on it | 2026-12-13 |
+| [D640](#d640) | Each 3D light's own Brightness, Reach and Shadows, labelled with their numbers in its row; an eye hides a light (no light, no ball, no handles) in place of ✕; Remove light in the chosen light's row, or the Delete key | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33399,4 +33400,35 @@ so the other kept showing the old value until something else redrew it.
 - Tried in headless Chrome on a sample: the bar's Relight dragged, the tab
   followed while dragging and after; the tab's Sun, the bar followed; the
   bar's Shadows opened and closed Softness. A reload of the board is
+  enough.
+
+## D640
+
+**Each light's own values, and an eye.** 2026-12-13.
+
+Asked: each light in the 3D tab's Light to have values of its own, and "a
+eye for show and not show instead of remove". A light's row had a colour,
+one unlabelled brightness slider and ✕; how far its light went and how much
+it cast shadows were the scene's, for all of them.
+
+- **Its own sliders, labelled, with their numbers** (`LAMP_SLIDERS` in
+  `scene.js`; `lampSlide` in `three-d.js`): **Brightness** (`power`, 0 to
+  300%, as before), **Reach** (`reach`, 25% to 400% of the scene's, D638)
+  and **Shadows** (`shade`, 0 to 100% of the scene's Shadows; off while
+  that is 0). Each is one step, "Brightness of light" and so on. In the
+  shader, `lampReach[i]` and `lampShade[i]`.
+- **An eye in place of ✕**, as the Layers list has: a hidden light
+  (`shown: false`) gives no light and no shadows, has no ball (so it cannot
+  be tapped in the scene) and no handles; its row is dimmed, its values
+  still change. Only shown lights count as light for Finish the light. The
+  part's heading and the bar under the canvas say "2 lights · 1 hidden".
+- **Taking a light away**: Remove light, in the chosen light's row, or
+  Delete (or Backspace) in 3D while a light is chosen. Each can be undone.
+- **Its name**, Light 1, Light 2, … in their order.
+- A light kept before has Reach 100%, Shadows 100% and is shown, so a board
+  looks as it did.
+- Tried in headless Chrome on a sample: Reach 25%, 100% and 400% gave the
+  view 129, 138 and 150 (127 with no light); hidden, the same as no light;
+  shown again, as before; its Shadows at 0, a little brighter where it had
+  cast them; Delete and undo, and Remove light. A reload of the board is
   enough.

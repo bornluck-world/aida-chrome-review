@@ -2761,6 +2761,11 @@ document.addEventListener('keydown', (e) => {
     else if (!split.cancel() && (three.on || state.tool === 'object')) choose(null);
     return;
   }
+  // In 3D, Delete takes the chosen light away (D640).
+  if (three.on && (key === 'delete' || key === 'backspace')) {
+    if (three.removeChosenLamp()) e.preventDefault();
+    return;
+  }
   // In 3D the letters fly (D622).
   if (three.on) return;
   if (key === ' ') {

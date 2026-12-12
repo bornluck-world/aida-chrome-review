@@ -56,9 +56,29 @@ export function cleanScene(scene) {
     if (!l || typeof l !== 'object' || !LAMP_ID.test(l.id ?? '') || seen.has(l.id) || !vector(l.at)) return false;
     seen.add(l.id);
     return true;
-  }).slice(0, LAMPS_MOST).map((l) => ({ id: l.id, color: /^#[0-9a-f]{6}$/i.test(l.color ?? '') ? l.color : '#ffb070', power: num(l.power, 0, 3, 1), at: vector(l.at) }));
+  }).slice(0, LAMPS_MOST).map((l) => ({
+    id: l.id,
+    color: /^#[0-9a-f]{6}$/i.test(l.color ?? '') ? l.color : '#ffb070',
+    ...Object.fromEntries(Object.entries(LAMP_SLIDERS).map(([key, [lo, hi, start]]) => [key, num(l[key], lo, hi, start)])),
+    shown: l.shown !== false,
+    at: vector(l.at),
+  }));
   return out;
 }
+
+/**
+ * Each lamp's own sliders (D640): least, most, and what it starts at.
+ * `power`, how bright; `reach`, how far its light goes, as many times as the
+ * scene's own; `shade`, how much of the scene's Shadows it casts.
+ */
+export const LAMP_SLIDERS = {
+  power: [0, 3, 1],
+  reach: [0.25, 4, 1],
+  shade: [0, 1, 1],
+};
+
+/** The lamps that light the scene: those not hidden (D640). */
+export const litLamps = (lamps) => (lamps ?? []).filter((l) => l.shown !== false);
 
 /* ---------- the board and the scene ---------- */
 

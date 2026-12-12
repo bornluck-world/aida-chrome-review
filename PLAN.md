@@ -16,12 +16,17 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Each light's own values, and an eye — D640, 2026-12-13
+
+[D640](SUMMARIZE.md#d640): Brightness, Reach and Shadows in each light's
+row; an eye hides a light in place of ✕; Remove light in the chosen row,
+or Delete. A reload of the board is enough.
+
 ### 3D's sliders in sync — D639, 2026-12-13
 
 [D639](SUMMARIZE.md#d639): Relight, Sun and Shadows in the bar under the
 canvas and in the 3D tab follow each other. A reload of the board is
-enough. Proposed next (D640, not built): Brightness, Reach and Shadows
-for each light, in its row.
+enough.
 
 ### Lamps light a scene pushed back — D638, 2026-12-13
 

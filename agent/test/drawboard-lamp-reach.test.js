@@ -26,7 +26,9 @@ test('a lamp lights a scene pushed back as it lit it in front', () => {
 
 test('the shader divides a lamp’s distance by the scene’s reach, set from its middle', () => {
   assert.match(view, /uniform float reach;/);
-  assert.match(view, /\* 3\.2 \/ \(1\.0 \+ 1\.2 \* d2 \/ \(reach \* reach\)\);/);
+  // Each lamp's own Reach on top of the scene's (D640).
+  assert.match(view, /float r = reach \* lampReach\[i\];/);
+  assert.match(view, /\* 3\.2 \/ \(1\.0 \+ 1\.2 \* d2 \/ \(r \* r\)\);/);
   // Its direction is still from the true distance.
   assert.match(view, /max\(dot\(face, way \/ sqrt\(d2 \+ 1e-6\)\), 0\.0\)/);
   assert.match(view, /reach: \{ value: 1 \}/);

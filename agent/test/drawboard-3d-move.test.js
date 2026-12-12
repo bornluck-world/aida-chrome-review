@@ -88,7 +88,7 @@ test('the drag stops where it was fine, and that is what is kept; lamps keep the
   // Only a move that is fine is shown, and remembered.
   assert.ok(handled.indexOf('if (why)') < handled.indexOf('it.by = by;'));
   assert.match(handled, /const flat = it\.by && S\.inFlat\(/);
-  assert.match(threeD, /view\.setHandle\(lamp \? lampOf\(lamp\)\.at : stand\?\.at \?\? null, \{ lamp: Boolean\(lamp\) \}\)/);
+  assert.match(threeD, /view\.setHandle\(lamp \? \(lampOf\(lamp\)\.shown === false \? null : lampOf\(lamp\)\.at\) : stand\?\.at \?\? null, \{ lamp: Boolean\(lamp\) \}\)/);
   assert.match(view, /gizmo\.showZ = lampHandle \|\| !alongDepth\(camera\.position\.toArray\(\), grip\.position\.toArray\(\)\)/);
   // Back to its place: a whole picture through rootHome, and its pieces after where it will be.
   const home = threeD.slice(threeD.indexOf('function homeward('), threeD.indexOf('/* ---------- the bar'));

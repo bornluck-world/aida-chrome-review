@@ -287,7 +287,7 @@ test('a scene is kept with its board, what is wrong in it put right', () => {
   });
   assert.deepEqual([s.show, s.detail, s.fov, s.sun, s.shade, s.soft, s.sway, s.only], ['colour', 'low', 100, 0, 0.7, 1, true, true]);
   assert.deepEqual(s.view, { from: [1, 2, 3], to: [0, 0, -2] });
-  assert.deepEqual(s.lamps, [{ id: 'a1', color: '#ff0000', power: 3, at: [1, 2, -3] }, { id: 'a3', color: '#ffb070', power: 1, at: [0, 0, -1] }]);
+  assert.deepEqual(s.lamps, [{ id: 'a1', color: '#ff0000', power: 3, reach: 1, shade: 1, shown: true, at: [1, 2, -3] }, { id: 'a3', color: '#ffb070', power: 1, reach: 1, shade: 1, shown: true, at: [0, 0, -1] }]);
   assert.equal(S.cleanScene({ lamps: Array.from({ length: 20 }, (_, i) => ({ id: `a${i + 1}`, at: [0, 0, 0] })) }).lamps.length, S.LAMPS_MOST);
   const board = { width: 10, height: 10, layers: [{ id: 'l001', kind: 'image', w: 1, h: 1, distance: 0.5 }, { id: 'l002', kind: 'image', w: 1, h: 1, distance: -4 }], scene: { fov: 30 } };
   assert.equal(cleanBoard(board).scene.fov, 30);

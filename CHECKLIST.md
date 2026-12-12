@@ -63,6 +63,7 @@ Difficulty, on each point:
 ## feat(drawboard)
 
 - **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
+- **easy** · On the tablet, in the 3D tab's Light, with two lights: each one's Brightness, Reach and Shadows change only it; its eye hides it and its ball; tap a row, then Remove light — D640
 - **easy** · On the tablet, in 3D, drag Relight in the bar under the canvas with the 3D tab open beside it: its Relight moves too — D639
 - **easy** · On the board whose Original is pushed back 9 times, in 3D with Relight up and Sun low: do its two lamps show now, and does + Add light light it as near a lamp should? — D638
 - **easy** · On the tablet, in 3D, drag an object's handles with the camera turned a little (about 20°) and then well aside (about 60°): no arrow along depth at first, then it shows; drag it hard towards you and it stops, saying why — D637

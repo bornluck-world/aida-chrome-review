@@ -1,5 +1,5 @@
 import * as THREE from '../vendor/three/three.js';
-import { LAMPS_MOST, alongDepth } from './scene.js';
+import { LAMPS_MOST, alongDepth, litLamps } from './scene.js';
 
 /**
  * The drawboard's 3D canvas (D622): parts, each a surface with a picture on
@@ -45,6 +45,9 @@ const FRAGMENT = `
   uniform int lamps;
   uniform vec3 lampAt[${LAMPS_MOST}];
   uniform vec3 lampColour[${LAMPS_MOST}];
+  // Each lamp's own (D640): how far its light goes, as many times as the scene's; how much of the Shadows it casts.
+  uniform float lampReach[${LAMPS_MOST}];
+  uniform float lampShade[${LAMPS_MOST}];
   // Shadows (D628): how far off everything is from the front, and what takes a place there.
   uniform bool casting;
   uniform sampler2D front;
@@ -124,8 +127,9 @@ const FRAGMENT = `
         if (i >= lamps) break;
         vec3 way = lampAt[i] - vAt;
         float d2 = dot(way, way);
-        float there = dark > 0.0 ? mix(1.0, reached(vAt, way), dark) : 1.0;
-        light += there * lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2 / (reach * reach));
+        float r = reach * lampReach[i];
+        float there = dark * lampShade[i] > 0.0 ? mix(1.0, reached(vAt, way), dark * lampShade[i]) : 1.0;
+        light += there * lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2 / (r * r));
       }
       c = toScreen(soft(toLight(c) * light));
     }
@@ -168,6 +172,8 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     lamps: { value: 0 },
     lampAt: { value: Array.from({ length: LAMPS_MOST }, () => new THREE.Vector3()) },
     lampColour: { value: Array.from({ length: LAMPS_MOST }, () => new THREE.Vector3()) },
+    lampReach: { value: Array.from({ length: LAMPS_MOST }, () => 1) },
+    lampShade: { value: Array.from({ length: LAMPS_MOST }, () => 1) },
     casting: { value: false },
     front: { value: null },
     frontBy: { value: new THREE.Vector2(1, 1) },
@@ -375,11 +381,15 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     shared.softly.value = soft;
     const r = (angle * Math.PI) / 180;
     shared.sunAt.value.set(Math.sin(r) * 0.95, 0.5, Math.cos(r) * 0.8 + 0.15).normalize();
-    shared.lamps.value = Math.min(LAMPS_MOST, lamps.length);
-    lamps.slice(0, LAMPS_MOST).forEach((l, i) => {
+    // A hidden lamp gives no light (D640).
+    const lit = litLamps(lamps).slice(0, LAMPS_MOST);
+    shared.lamps.value = lit.length;
+    lit.forEach((l, i) => {
       shared.lampAt.value[i].fromArray(l.at);
       const c = new THREE.Color(l.color).multiplyScalar(l.power);
       shared.lampColour.value[i].set(c.r, c.g, c.b);
+      shared.lampReach.value[i] = l.reach ?? 1;
+      shared.lampShade.value[i] = l.shade ?? 1;
     });
     swaying = sway;
     redraw();
@@ -390,8 +400,9 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   const ball = new THREE.SphereGeometry(1, 24, 16);
   const marks = new Map();
-  /** The lamps, each a ball of one size on the screen, seen faintly through what is in front of it. */
-  function setLamps(lamps, chosen = null) {
+  /** The lamps, each a ball of one size on the screen, seen faintly through what is in front of it; a hidden one, none. */
+  function setLamps(all, chosen = null) {
+    const lamps = litLamps(all);
     for (const [id, mark] of marks) {
       if (lamps.some((l) => l.id === id)) continue;
       scene.remove(mark);
