@@ -321,7 +321,10 @@ h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
 .solid { position: absolute; inset: 0; z-index: 3; border-radius: inherit; overflow: hidden; background: radial-gradient(90% 90% at 50% 40%, var(--canvas), var(--canvas2)); touch-action: none; }
 .solid.drop, .slot.drop { outline: 3px solid var(--pick); outline-offset: -3px; }
 .solid-canvas { display: block; width: 100%; height: 100%; touch-action: none; }
-.app.three .edge, .app.three .zooms, .app.three .size-said, .app.three .crumbs { display: none; }
+.app.three .edge, .app.three .size-said, .app.three .crumbs { display: none; }
+/* In 3D only Fit is left of the zoom bar (D635), over the scene. */
+.app.three .zooms { z-index: 4; }
+.app.three .zooms > :not(#zoomReset) { display: none; }
 .solid-bar { position: absolute; left: 12px; top: 12px; max-width: calc(100% - 24px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 8px 4px 12px; border-radius: 16px; background: color-mix(in srgb, var(--raise) 90%, transparent); backdrop-filter: blur(10px); box-shadow: var(--sh1); font-size: 12px; }
 .solid-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; color: var(--faint); }
 .solid-crumbs button { padding: 4px; min-height: 28px; color: var(--muted); }

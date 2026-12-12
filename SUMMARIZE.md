@@ -624,6 +624,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D627](#d627) | Up and Down in an empty message box bring back what you sent in that conversation | 2026-12-11 |
 | [D628](#d628) | The drawboard's new look (cards, a black tool bar, a bar under the canvas, Made in place of the Tray), and eleven things to make with Nano Banana 3 | 2026-12-11 |
 | [D634](#d634) | A reply and a compaction through OpenRouter say what they cost: OpenRouter's own `usage.cost` on every request (BYOK's upstream added), summed over a turn's requests and a compaction's parts, shown and summed as a key's cost is; "~" where it said fewer calls' cost than were made | 2026-12-12 |
+| [D635](#d635) | The drawboard's Fit: a button at the end of the zoom bar, and the 0 key; in Flat the whole board to the screen, in 3D the camera back in front of it (the bar shows only Fit there, over the scene) | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33261,3 +33262,27 @@ carries `usage.cost`, which its pictures already read.
   billed it", and "At least: …" for a floor.
 - Only replies from now on: earlier ones kept no amount. Needs an agent
   restart and a panel reload.
+
+## D635
+
+**The drawboard's Fit, in Flat and in 3D.** 2026-12-13.
+
+Asked, after a board looked empty: "need a button to reset the camera and
+drawboard position to fit the drawboard". Both existed but were hard to
+find: Flat fitted when its "17%" label was clicked, which looks like a
+label, and 3D's Reset view was in the 3D tab, with the zoom bar hidden
+over the scene.
+
+- **A Fit button** (`#zoomReset`, the `expand` icon) at the end of the zoom
+  bar, and **the 0 key**, read before 3D's flying keys so it works in both
+  (`fitBoard` in `board.js`). In Flat it fits the whole board, as the
+  label still does; in 3D it is `resetView`: the camera back in front, the
+  view it was left at forgotten, lights and objects where they are.
+- **In 3D the zoom bar stays, with only Fit**, raised over the scene
+  (`z-index: 4`); its hover says what it does in each view.
+- It fits the board, not what is on it: a layer moved far off the board is
+  still there. The board that asked had its Original at about x 1,350,000,
+  y 3,444,000 after a move in 3D; it was put back where it was split
+  (x 0, y 0, scale 1) through `changeBoard`, which an open page applies.
+  How a move in 3D threw it so far is not yet known.
+- A reload of the board is enough.

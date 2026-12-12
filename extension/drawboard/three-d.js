@@ -544,6 +544,9 @@ export function createThreeD(board) {
   function buttons() {
     el$('viewFlat').classList.toggle('on', !on);
     el$('viewThree').classList.toggle('on', on);
+    // Fit, as it is in this view (D635).
+    const fitButton = el$('zoomReset');
+    if (fitButton) fitButton.title = on ? 'Camera back in front of the board (0); lights and objects stay' : 'Fit the board to the screen (0)';
     for (const b of document.querySelectorAll('.rail .tool[data-tool], #colourChip')) b.disabled = on;
     // Create shows what fits the view (D630).
     viewChanged?.();

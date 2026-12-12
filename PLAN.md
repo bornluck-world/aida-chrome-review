@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The drawboard's Fit — D635, 2026-12-13
+
+[D635](SUMMARIZE.md#d635): a Fit button and the 0 key, in Flat and in 3D.
+A reload of the board is enough. Open: a move in 3D threw a picture about
+a million pixels off the board; not yet found why, nor guarded.
+
 ### OpenRouter's cost on replies and compactions — D634, 2026-12-12
 
 [D634](SUMMARIZE.md#d634): what OpenRouter billed, after a reply's time and

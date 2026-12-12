@@ -62,6 +62,8 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
+- **medium** · Find how a move in 3D put a picture about a million pixels off the board (a board's Original, 2026-12-12; it had been pushed back to 9 times as far in 3D), and refuse such a move — D635
 - **easy** · Try the grid and rulers on the iPad and the Samsung tablet: the two switches along the bottom, the lines over a light and a dark picture, and the rulers as you pinch and pan — D632
 - **easy** · Split a picture for real both ways and see each part in Made → Layers, named as Split named it: Keep my pixels (about $0.05 at 1K, the maps) and Fill in what is hidden (about $0.22, the cost on the first part alone); put one back on the board, and drag one into the chat — D631, D633
 - **easy** · Try D630 on the iPad and the Samsung tablet: the side's edge dragged, a label shown by a hold, a Made picture pulled up onto the board, a Layers picture held over the Chat tab and let go in the chat, and a picture dragged from the desktop or Files onto the board — D630

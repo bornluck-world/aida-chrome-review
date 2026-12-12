@@ -2451,7 +2451,10 @@ is [D628](SUMMARIZE.md#d628)'s.
   **eyedropper**, **zoom**, undo and redo, and two switches
   ([D632](SUMMARIZE.md#d632)): **grid** (G) and **rulers** (R), in board
   pixels, seen over the board and never part of it; the rulers mark the
-  chosen layer's span and where the pointer is. Size goes from 1 px to the chosen
+  chosen layer's span and where the pointer is. **Fit** (0), the last
+  button in the zoom bar, fits the whole board to the screen; in 3D, where it
+  is the bar's only button, it puts the camera back in front of the board
+  ([D635](SUMMARIZE.md#d635)). Size goes from 1 px to the chosen
   layer's width. The colour: a palette, recent colours, a full picker with a
   hex box, the eyedropper.
 - **Pens and fingers:** once a pen has touched the board on a device, a

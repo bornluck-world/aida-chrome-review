@@ -319,6 +319,15 @@ function fitTo(x, y, w, h) {
   applyView();
 }
 
+/**
+ * Fit (D635): in Flat, the whole board to the screen; in 3D, the camera back
+ * in front of it, the view it was left at forgotten. The button and the 0 key.
+ */
+function fitBoard() {
+  if (three.on) three.resetView();
+  else fit();
+}
+
 function zoomBy(factor, at) {
   fitted = false;
   const r = stage.getBoundingClientRect();
@@ -2743,6 +2752,10 @@ document.addEventListener('keydown', (e) => {
     three.toggle();
     return;
   }
+  if (key === '0') {
+    fitBoard();
+    return;
+  }
   if (key === 'escape') {
     if (document.querySelector('.menu-pop') || popped) closePops();
     else if (!split.cancel() && (three.on || state.tool === 'object')) choose(null);
@@ -2880,6 +2893,7 @@ $('exportSvg').addEventListener('click', () => exportSvg());
 $('zoomIn').addEventListener('click', () => zoomBy(1.25));
 $('zoomOut').addEventListener('click', () => zoomBy(0.8));
 $('zoomFit').addEventListener('click', fit);
+$('zoomReset').addEventListener('click', fitBoard);
 $('zoomOne').addEventListener('click', () => {
   const r = stage.getBoundingClientRect();
   state.view = G.zoomAbout(state.view, 1 / state.view.zoom, [r.width / 2, r.height / 2]);
