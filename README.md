@@ -2542,6 +2542,8 @@ A3B and its TEE twin, and Qwen4 Max, with their prices as read on 2026-12-10
 ([D608](SUMMARIZE.md#d608), [D609](SUMMARIZE.md#d609)); write `model` yourself to reach any of the other
 470-odd. Switching model in Models → API takes effect on the next
 message — no restart, because nothing is resident for a hosted provider.
+A tick for a model the list has since dropped is left out, so the rest still
+save ([D636](SUMMARIZE.md#d636)).
 
 ### Endpoints you add
 

@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Old ticks no longer block Models → API — D636, 2026-12-13
+
+[D636](SUMMARIZE.md#d636): a tick for a model a provider's list dropped is
+left out, so OpenRouter's card ticks again. Needs an agent restart and a
+panel reload.
+
 ### The drawboard's Fit — D635, 2026-12-13
 
 [D635](SUMMARIZE.md#d635): a Fit button and the 0 key, in Flat and in 3D.

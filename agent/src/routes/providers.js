@@ -38,6 +38,28 @@ let lastFailure = null; // { name, code, message } — cleared when a new one st
 /** The ids keys on Model → Keys hold, which an endpoint may not take (D381). */
 const keyIds = (ctx) => listKeys({ home: ctx.config.home ?? aidaHome() }).map((r) => r.id);
 
+/** The model ids a provider offers: its shortlist, else the one model it serves. */
+function offeredOf(provider) {
+  return provider?.models?.length
+    ? provider.models.map((m) => m.id ?? m)
+    : (provider?.model ? [provider.model] : []);
+}
+
+/**
+ * Saved ticks a provider no longer offers (D636), as `{ kept, dropped }`.
+ *
+ * A shortlist changes (D608 replaced OpenRouter's), and a tick for a model it
+ * dropped stayed in `.aida/models.json`, unseen: no row showed it, and every
+ * save sent it back and was refused whole. What it no longer offers is not a
+ * choice anyone can make, so it is left out. A provider that cannot be built
+ * now offers nothing anyone can see, and its ticks are kept as they are.
+ */
+export function liveTicks(provider, ticks) {
+  const offered = offeredOf(provider);
+  if (!provider || !offered.length) return { kept: ticks, dropped: [] };
+  return { kept: ticks.filter((m) => offered.includes(m)), dropped: ticks.filter((m) => !offered.includes(m)) };
+}
+
 export function providerRoutes(ctx) {
   const router = Router();
 
@@ -60,9 +82,14 @@ export function providerRoutes(ctx) {
      * credential in `.aida/subs/`, and its provider already filters on it — a
      * second `selected` here would be a second answer to one question.
      */
-    const ticks = (entry) => (SUB_NAMES.has(entry.type)
-      ? {}
-      : { selected: selectedModels(entry.name, home ? { home } : {}) });
+    const ticks = (entry) => {
+      if (SUB_NAMES.has(entry.type)) return {};
+      // Only what it still offers (D636): a tick for a model its list dropped
+      // would go back with every save and have it refused.
+      let provider = null;
+      try { provider = ctx.providers.resolve(entry.name); } catch { /* broken: kept as saved */ }
+      return { selected: liveTicks(provider, selectedModels(entry.name, home ? { home } : {})).kept };
+    };
     const providers = await Promise.all(
       ctx.providers.list().map(async (entry) => {
         if (entry.type !== 'local') return { ...entry, ...ticks(entry) };
@@ -453,18 +480,22 @@ export function providerRoutes(ctx) {
     if (!Array.isArray(models) || models.some((m) => typeof m !== 'string')) {
       return res.status(400).json({ error: 'invalid_request', detail: 'models must be an array of strings' });
     }
-    const offered = provider.models?.length
-      ? provider.models.map((m) => m.id ?? m)
-      : (provider.model ? [provider.model] : []);
-    const unknown = models.filter((m) => !offered.includes(m));
+    const homeOpt = ctx.config.home ? { home: ctx.config.home } : {};
+    const offered = offeredOf(provider);
+    // A tick already saved for a model the list has since dropped is left out
+    // (D636), not a reason to refuse the rest; a new one it does not offer is.
+    const before = new Set(selectedModels(provider.name, homeOpt));
+    const unknown = models.filter((m) => !offered.includes(m) && !before.has(m));
     if (unknown.length) {
       return res.status(400).json({
         error: 'unknown_model',
         detail: `${provider.name} does not offer: ${unknown.join(', ')}`,
       });
     }
-    const saved = setSelectedModels(provider.name, models, ctx.config.home ? { home: ctx.config.home } : {});
-    res.json({ name: provider.name, models: saved });
+    const { kept, dropped } = liveTicks(provider, models);
+    const saved = setSelectedModels(provider.name, kept, homeOpt);
+    if (dropped.length) log.info('provider_ticks_dropped', { name: provider.name, dropped });
+    res.json({ name: provider.name, models: saved, ...(dropped.length ? { dropped } : {}) });
   });
 
   router.post('/providers/:name/model', (req, res) => {

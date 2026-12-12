@@ -625,6 +625,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D628](#d628) | The drawboard's new look (cards, a black tool bar, a bar under the canvas, Made in place of the Tray), and eleven things to make with Nano Banana 3 | 2026-12-11 |
 | [D634](#d634) | A reply and a compaction through OpenRouter say what they cost: OpenRouter's own `usage.cost` on every request (BYOK's upstream added), summed over a turn's requests and a compaction's parts, shown and summed as a key's cost is; "~" where it said fewer calls' cost than were made | 2026-12-12 |
 | [D635](#d635) | The drawboard's Fit: a button at the end of the zoom bar, and the 0 key; in Flat the whole board to the screen, in 3D the camera back in front of it (the bar shows only Fit there, over the scene) | 2026-12-13 |
+| [D636](#d636) | A provider's tick for a model its list has since dropped is left out: not sent to the panel, and dropped from a save rather than refusing it; a failed save draws the boxes again. Models → API → OpenRouter could not be ticked at all after D608 | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33286,3 +33287,28 @@ over the scene.
   (x 0, y 0, scale 1) through `changeBoard`, which an open page applies.
   How a move in 3D threw it so far is not yet known.
 - A reload of the board is enough.
+
+## D636
+
+**Old ticks no longer block ticking a provider's models.** 2026-12-13.
+
+Asked: "why i failed to tick models api opentouter?" Models → API →
+OpenRouter refused every tick and every untick. Its saved ticks were
+`deepseek/deepseek-v4.1-flash` and `openai/gpt-5.6-luna`, from before D608
+replaced the shortlist; neither is offered now, so no row showed them, but
+the panel sent them back with every change and `PUT /providers/:name/models`
+refused the whole list ("openrouter does not offer: …"). The box stayed
+ticked on screen, saved nowhere.
+
+- **Left out, on read and on save** (`liveTicks` in `routes/providers.js`):
+  `GET /providers` reports only the ticks a provider still offers, and a
+  save drops an old tick rather than refusing the list, saying which in
+  `dropped` (and the log, `provider_ticks_dropped`). A model never offered
+  and not already ticked is still refused. A provider that cannot be built
+  keeps its ticks as saved.
+- **The panel keeps what was saved**: the list the agent answers with; and
+  a failed save draws the boxes again from what is saved, so none looks
+  saved that is not.
+- The user's two old OpenRouter ticks were taken out of `.aida/models.json`
+  by hand as well, so ticking worked before the restart. Needs an agent
+  restart and a panel reload.

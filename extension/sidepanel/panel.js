@@ -8368,12 +8368,17 @@ async function flushProviderModels(provider) {
   const res = await send(MSG.SET_PROVIDER_MODELS, { name: provider, models });
   if (!res.ok) {
     notice(`Could not save which models to offer: ${explainReply(res)}`);
+    // The boxes drawn again from what is saved (D636): one left ticked looked
+    // saved, and was not.
+    loadProviders();
     return;
   }
+  // What the agent kept (D636): a tick for a model the list no longer offers is left out.
+  const kept = Array.isArray(res.data?.models) ? res.data.models : models;
   // Only the Chat picker is rebuilt. Repainting the list would throw away the
   // boxes underneath the cursor mid-run, which is exactly when this fires — so
   // the cache is corrected by hand rather than re-fetched.
-  providerCache = providerCache.map((p) => (p.name === provider ? { ...p, selected: models } : p));
+  providerCache = providerCache.map((p) => (p.name === provider ? { ...p, selected: kept } : p));
   renderChatModels(providerCache);
 }
 

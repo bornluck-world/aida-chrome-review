@@ -164,6 +164,41 @@ test('a tick cannot name a model the provider does not offer', async (t) => {
   assert.deepEqual(selectedModels('shop', { home: agent.ctx.config.home }), []);
 });
 
+test('D636: a tick for a model the list has since dropped is left out, not a reason to refuse the rest', async (t) => {
+  process.env.AIDA_PROVIDER_SHOP_KEY = 'k';
+  t.after(() => { delete process.env.AIDA_PROVIDER_SHOP_KEY; });
+  const agent = await agentWithProviders(t, {
+    shop: { type: 'openai-compat', baseUrl: 'http://127.0.0.1:1/v1', model: 'one', models: [{ id: 'one' }, { id: 'two' }] },
+  });
+  const home = { home: agent.ctx.config.home };
+  // Ticked when the shortlist still had them.
+  setSelectedModels('shop', ['retired-a', 'retired-b'], home);
+
+  // The panel is not sent them.
+  const listed = await (await agent.fetch('/providers', { headers: auth(agent) })).json();
+  assert.deepEqual(listed.providers.find((p) => p.name === 'shop').selected, []);
+
+  // A panel that still sends them is not refused: they are left out, the new tick saved.
+  const res = await agent.fetch('/providers/shop/models', json(agent, { models: ['retired-a', 'retired-b', 'two'] }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { name: 'shop', models: ['two'], dropped: ['retired-a', 'retired-b'] });
+  assert.deepEqual(selectedModels('shop', home), ['two']);
+
+  // A model it never offered, and nobody ticked, is still refused.
+  const invented = await agent.fetch('/providers/shop/models', json(agent, { models: ['two', 'invented'] }));
+  assert.equal(invented.status, 400);
+  assert.equal((await invented.json()).error, 'unknown_model');
+  assert.deepEqual(selectedModels('shop', home), ['two']);
+});
+
+test('D636: the panel keeps what the agent saved, and draws the boxes again when a save fails', () => {
+  const at = panelJs.indexOf('async function flushProviderModels(');
+  const body = panelJs.slice(at, panelJs.indexOf('\n}\n', at));
+  assert.match(body, /if \(!res\.ok\) \{[\s\S]*?loadProviders\(\);\n\s*return;/);
+  assert.match(body, /const kept = Array\.isArray\(res\.data\?\.models\) \? res\.data\.models : models;/);
+  assert.match(body, /selected: kept/);
+});
+
 test('a provider that serves one model offers exactly that one', async (t) => {
   process.env.AIDA_PROVIDER_SHOP_KEY = 'k';
   t.after(() => { delete process.env.AIDA_PROVIDER_SHOP_KEY; });
