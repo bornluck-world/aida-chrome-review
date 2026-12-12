@@ -627,6 +627,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D635](#d635) | The drawboard's Fit: a button at the end of the zoom bar, and the 0 key; in Flat the whole board to the screen, in 3D the camera back in front of it (the bar shows only Fit there, over the scene) | 2026-12-13 |
 | [D636](#d636) | A provider's tick for a model its list has since dropped is left out: not sent to the panel, and dropped from a save rather than refusing it; a failed save draws the boxes again. Models → API → OpenRouter could not be ticked at all after D608 | 2026-12-13 |
 | [D637](#d637) | A move in 3D kept on the board: refused past 10 times bigger or far off it, the drag held where it was fine; no arrow along depth within 30° of the eye (lamps keep theirs); Back to its place brings a whole picture off the board back, where its pieces are or fitted | 2026-12-13 |
+| [D638](#d638) | A lamp's light goes as far as the scene is deep: its distance measured against the scene's middle (`reach`, 1 where that is 2 off), so lamps light a scene pushed back with Distance as they did in front | 2026-12-13 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33353,3 +33354,28 @@ mouse took the handle from z −14.6 to −0.06. Replayed with the page's own
   sample: no arrow along depth from the front or 20° off, one at 60°; a
   drag to z −0.06 stopped at −0.3 (7.3 times bigger, its middle on the
   board) and said why. A reload of the board is enough.
+
+## D638
+
+**Lamps light a scene pushed back.** 2026-12-13.
+
+Reported: "the light now does not showing in 3d canvas". The board's
+Original had been pushed back to 9.1 times as far, and its two lamps did
+nothing. A lamp's light fell off as 1 / (1 + 1.2 d²) with d in the scene's
+own units, which suits a scene whose middle is about 2 off, as pictures are
+when placed; pushed back, everything is that many times farther from a
+lamp, and its light about the square of that weaker. Measured on a sample
+in headless Chrome (Relight 100%, Sun and Shadows off): a new lamp brought
+the view from 51 to 68 in front, but only from 46 to 50 pushed back 9
+times.
+
+- **The distance is measured against the scene** (`reach` in `view3d.js`,
+  the scene's middle over 2, set with the frame): a scene whose middle is 2
+  off is lit as before; one pushed back, as it was in front. The light's
+  direction is still from the true distance; shadows are as they were.
+- After: 50 to 68 in front, 45 to 67 pushed back 9 times.
+- Asked on the way, and not done: Relight scaling the Sun and lamps too
+  (Relight 0 would be the picture as painted, whatever the Sun). Relight
+  showed little on that board because Sun at 100% takes a pale picture to
+  white either way; Sun at 30–40% shows it.
+- A reload of the board is enough.

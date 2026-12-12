@@ -63,6 +63,7 @@ Difficulty, on each point:
 ## feat(drawboard)
 
 - **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
+- **easy** · On the board whose Original is pushed back 9 times, in 3D with Relight up and Sun low: do its two lamps show now, and does + Add light light it as near a lamp should? — D638
 - **easy** · On the tablet, in 3D, drag an object's handles with the camera turned a little (about 20°) and then well aside (about 60°): no arrow along depth at first, then it shows; drag it hard towards you and it stops, saying why — D637
 - **easy** · Try the grid and rulers on the iPad and the Samsung tablet: the two switches along the bottom, the lines over a light and a dark picture, and the rulers as you pinch and pan — D632
 - **easy** · Split a picture for real both ways and see each part in Made → Layers, named as Split named it: Keep my pixels (about $0.05 at 1K, the maps) and Fill in what is hidden (about $0.22, the cost on the first part alone); put one back on the board, and drag one into the chat — D631, D633

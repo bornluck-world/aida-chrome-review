@@ -2491,7 +2491,9 @@ is [D628](SUMMARIZE.md#d628)'s.
   or pinch to zoom, W A S D Q E to fly. The **3D** tab has the maps, what is
   shown, and how the shape is made. Text and drawings stand as flat cards.
   Under **Light**: Relight darkens it all, Sun and up to eight lamps light it,
-  and Shadows has things cast them, live as you move anything.
+  and Shadows has things cast them, live as you move anything. A lamp's
+  light reaches as far as the scene is deep, so a scene pushed back with
+  Distance is lit as it was in front ([D638](SUMMARIZE.md#d638)).
   **Finish the light** has Nano Banana 3 draw the picture in that light.
   Tap a lamp or an object for its handles; what is moved in 3D is moved in
   Flat. A move that would throw it far off the board, or make it over 10

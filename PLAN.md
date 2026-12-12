@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Lamps light a scene pushed back — D638, 2026-12-13
+
+[D638](SUMMARIZE.md#d638): a lamp's light goes as far as the scene is
+deep, so lamps light a picture pushed back with Distance. A reload of the
+board is enough.
+
 ### A move in 3D kept on the board — D637, 2026-12-13
 
 [D637](SUMMARIZE.md#d637): a move in 3D that would throw something far

@@ -52,6 +52,8 @@ const FRAGMENT = `
   uniform float shade;
   uniform float softly;
   uniform float far;
+  // How far a lamp's light goes, as the scene is deep (D638): 1 where its middle is 2 off.
+  uniform float reach;
   varying vec2 vUv;
   varying vec2 vPlace;
   varying vec3 vFace;
@@ -123,7 +125,7 @@ const FRAGMENT = `
         vec3 way = lampAt[i] - vAt;
         float d2 = dot(way, way);
         float there = dark > 0.0 ? mix(1.0, reached(vAt, way), dark) : 1.0;
-        light += there * lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2);
+        light += there * lampColour[i] * (0.08 + 0.92 * max(dot(face, way / sqrt(d2 + 1e-6)), 0.0)) * 3.2 / (1.0 + 1.2 * d2 / (reach * reach));
       }
       c = toScreen(soft(toLight(c) * light));
     }
@@ -172,6 +174,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
     shade: { value: 0 },
     softly: { value: 0.4 },
     far: { value: 4 },
+    reach: { value: 1 },
   };
   const blank = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1);
   blank.needsUpdate = true;
@@ -326,6 +329,7 @@ export function createView(host, { onTap, onView, onHandle, onSlow }) {
   function setFrame(next) {
     frame = { ...frame, ...next };
     shared.far.value = frame.far;
+    shared.reach.value = Math.max(0.05, (frame.middle ?? 2) / 2);
     moved = true;
     fit();
   }
