@@ -635,6 +635,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D644](#d644) | `generate_image` makes an SVG beside the PNG on Nano Banana 3 through a Google key (`output_format: "svg"`, the drawboard's `SVG_LAYERING`); the card's SVG button downloads it. OpenRouter offers no SVG for the model and takes no Google option, so it is refused there in words; the live test was stopped by the key's limit | 2026-12-15 |
 | [D645](#d645) | Settings → Image's Gemini Format row follows D644: png or svg (default png) on Nano Banana 3 through a Google key, png alone on a sign-in, and elsewhere says where svg is | 2026-12-15 |
 | [D643](#d643) | An OpenAI key's rungs per model, from each model's page: max on GPT-6.3 Astra, GPT-6 Astra, GPT-6.1 Sol/Terra, GPT-6 Sol/Luna and GPT-5.6 (sent, not lowered to xhigh); GPT-6.2 low to xhigh; `none` sent where listed instead of left to the default | 2026-12-15 |
+| [D646](#d646) | PNG or JPEG on every Gemini picture model and route: asked of Google through a key (`responseFormat.image.mimeType`), converted by the agent where it is not followed (2.5 Flash Image, a sign-in, OpenRouter); JPEG with a transparent background refused; Settings → Image's Format row corrected (JPEG, not PNG, is what most send) | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33614,3 +33615,65 @@ supported GPT-5.6 and GPT-6 models (not GPT-6.3 Astra); AIDA sends no mode.
 Checked: three tests in `key-effort.test.js` (the rungs by page and the
 fallback, max sent or fitted, none said, raised or left out); with the
 provider, key, cost and effort tests: 262 passing.
+
+## D646
+
+**PNG or JPEG on every Gemini picture model.** 2026-12-15.
+
+Asked: "nano banana 3 support jpg?", then "not only nano-banana, need the
+family", then "go ahead, test allowed". `generate_image` took no format on
+Gemini but `svg` on Nano Banana 3 (D644), and Settings → Image said the
+default was `png`.
+
+Google's image page documents `response_format.mime_type` (`image/png`,
+`image/jpeg`) for the Interactions API only, and the default (JPEG when
+opaque, PNG when transparent) for Nano Banana 3 only. So it was measured on
+`generateContent` with a Google key: one 1K picture per model with no
+format, then one asking the other (`generationConfig.responseFormat.image.mimeType`,
+`IMAGE_PNG` or `IMAGE_JPEG`), 20 requests in all:
+
+| Model | Sends unasked | Follows the field |
+|---|---|---|
+| Nano Banana 3, 2.1, 2 (3.1 Flash Image, and its preview), 2 Lite (3.1 Flash Lite Image), Pro (3 Pro Image, its preview, `nano-banana-pro-preview`) | JPEG | yes |
+| Gemini 2.5 Flash Image | PNG | no: 200, still PNG; Vertex's `imageConfig.imageOutputOptions` is "Unknown name" |
+
+Nano Banana 3 asked for JPEG with a transparent background: 400,
+"Transparent image generation requires output MIME type 'image/png'".
+OpenRouter's Images API lists no `output_format` for any of its eight Gemini
+models; Antigravity sends JPEG (D411).
+
+- **The tool:** `output_format` is `png` or `jpeg` on every Gemini model and
+  route, and `svg` too on Nano Banana 3 through a Google key, as before.
+  Left out, the picture is kept as sent. `jpeg` with
+  `transparent_background` is refused in words; there is no
+  `output_compression` on Gemini.
+- **Through a Google key** the format is sent as
+  `responseFormat.image.mimeType` (not with an SVG, whose answer is left as
+  Google sends it).
+- **Whatever comes back** is checked by its bytes and, where it is not what
+  was asked, converted (`agent/src/chat/convert.js`): JPEG to PNG from the
+  decoded pixels, PNG to JPEG at quality 92, transparency laid on white. The
+  model is told ("The image model sent a PNG; the agent saved it as a
+  JPEG."). About 0.3 s at 1K, 3 s at 4K; past 40 MP (an 8K picture) it is not
+  decoded and the picture is kept as sent, the model told.
+- **OpenRouter:** a Gemini model (`google/gemini-…`) is offered `png` or
+  `jpeg` though its listing names none; the format is not sent, and the
+  picture is converted. Any other model that lists none takes none, as
+  before.
+- **Encoder:** jpeg-js 0.4.4's `lib/encoder.js` (Adobe's, BSD-3-Clause),
+  vendored unchanged as `agent/src/vendor/jpeg-js/encoder.cjs` beside the
+  decoder already there (D411), not written anew: the plan said a small one
+  of our own, but the package already in the tree has one.
+- **Settings → Image's Format row:** default `jpeg` on the measured models,
+  `png` on 2.5 Flash Image (whose `jpeg` is converted), `as returned` on a
+  sign-in or when nothing draws; values `png · jpeg`, `· svg` where D644
+  offers it. D645 said `png`, which was not what Google sends. OpenRouter's
+  column for a Gemini model: `png · jpeg`, converted.
+
+Checked: `image-formats.test.js`, 6 tests (conversion both ways and on
+white, the tool and its refusals, the request body, saving as asked and
+saying so, OpenRouter, the Settings cells); with the image, SVG, Gemini
+model, drawboard, key, OpenRouter, count and Settings tests: 205 passing.
+Live through `makeImage` on a Google key: 2.5 Flash Image asked for JPEG
+came back PNG and was saved as a 1024×1024 JPEG; Nano Banana 3 asked for
+PNG sent one.

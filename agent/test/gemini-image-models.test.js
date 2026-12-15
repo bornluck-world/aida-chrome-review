@@ -172,17 +172,26 @@ test('Settings → Image: the Gemini column is the drawing model\'s, named; with
   assert.match(panel, /info\.family === 'gemini' && info\.model \? `Google key · \$\{info\.model\}`/);
 });
 
-test('Settings → Image: Format on Nano Banana 3 is png or svg through a Google key, png alone on a sign-in (D644)', () => {
+test('Settings → Image: Format is png or jpeg on every Gemini model, svg too on Nano Banana 3 through a Google key (D644, D646)', () => {
   const format = (table) => table.find((r) => r.name === 'output_format').gemini;
   const key = pictureParams({ offered: true, model: null, imageProvider: keyDrawing('gemini-nano-banana-3') });
-  assert.deepEqual(format(key.params).values, ['png', 'svg']);
-  assert.equal(format(key.params).default, 'png');
-  assert.match(format(key.params).note, /^svg on gemini-nano-banana-3: an SVG beside the PNG, nested groups, words kept as text; one picture a call, no mask, no transparent background; through a Google key only$/);
+  assert.deepEqual(format(key.params).values, ['png', 'jpeg', 'svg']);
+  assert.equal(format(key.params).default, 'jpeg', 'what it sends when none is asked, measured');
+  assert.equal(format(key.params).note, 'asked of Google; PNG when transparent, as JPEG has none; svg on gemini-nano-banana-3: an SVG beside the PNG, nested groups,'
+    + ' words kept as text; one picture a call, no mask, no transparent background; through a Google key only');
   const signIn = imageParamsTable(undefined, { geminiModel: 'gemini-nano-banana-3', svg: false });
-  assert.deepEqual(format(signIn), { default: 'png', values: ['png'], note: 'svg on gemini-nano-banana-3 through a Google key only, not a sign-in' });
+  assert.deepEqual(format(signIn), {
+    default: 'as returned', values: ['png', 'jpeg'],
+    note: 'converted by the agent: a sign-in takes no format; PNG when transparent, as JPEG has none; JPEG from Antigravity; svg on gemini-nano-banana-3 through a Google key only, not a sign-in',
+  });
   const other = pictureParams({ offered: true, model: null, imageProvider: keyDrawing('gemini-nano-banana-2.1') });
-  assert.deepEqual(format(other.params).values, [], 'as returned, as before');
-  assert.match(format(imageParamsTable()).note, /svg on Nano Banana 3 through a Google key only$/);
+  assert.deepEqual(format(other.params), { default: 'jpeg', values: ['png', 'jpeg'], note: 'asked of Google; PNG when transparent, as JPEG has none' });
+  const flash25 = pictureParams({ offered: true, model: null, imageProvider: keyDrawing('gemini-2.5-flash-image') });
+  assert.equal(format(flash25.params).default, 'png');
+  assert.match(format(flash25.params).note, /^jpeg on gemini-2\.5-flash-image converted by the agent: it sends PNG whatever is asked/);
+  const any = format(imageParamsTable());
+  assert.deepEqual([any.default, any.values], ['as returned', ['png', 'jpeg']]);
+  assert.match(any.note, /JPEG from Antigravity; svg on Nano Banana 3 through a Google key only$/);
 });
 
 test('Nano Banana 3 is priced from the pricing page, 8K its own', () => {

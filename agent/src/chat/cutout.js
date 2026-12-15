@@ -7,8 +7,9 @@ import decodeJpeg from '../vendor/jpeg-js/decoder.cjs';
  *
  * Gemini has no transparency switch. So it is asked for the subject on flat
  * pure green (`CUTOUT_PROMPT`), and the green is cut out here: a chroma key.
- * The picture comes back as JPEG from Antigravity and usually PNG from a
- * Google key; both are decoded to RGBA, keyed, and written as an RGBA PNG.
+ * The picture comes back as JPEG from Antigravity and from a Google key (PNG
+ * from Gemini 2.5 Flash Image, D646); both are decoded to RGBA, keyed, and
+ * written as an RGBA PNG.
  *
  * A key, not a matte: fine edges (hair, glass, smoke) keep a faint fringe,
  * and a subject that is itself bright green loses those parts.

@@ -62,15 +62,16 @@ const props = (provider, model = null) => imageTool(provider, { model }).input_s
 
 test('the tool offers an SVG on Nano Banana 3 through a Google key, and nowhere else', () => {
   const nb3 = props(keyDrawing('gemini-nano-banana-3'));
-  assert.deepEqual(nb3.output_format.enum, ['png', 'svg']);
+  assert.deepEqual(nb3.output_format.enum, ['png', 'jpeg', 'svg']);
   assert.match(nb3.output_format.description, /nested groups with short readable ids, words kept as text/);
   assert.match(nb3.output_format.description, /One picture a call, no mask and no transparent background/);
   assert.equal(svgOffered(keyDrawing('gemini-nano-banana-3')), true);
 
-  assert.equal(props(keyDrawing('gemini-nano-banana-2.1')).output_format, undefined, 'another Gemini model');
-  assert.equal(props(keyDrawing('gemini-nano-banana-3'), 'gemini-3-pro-image').output_format, undefined, 'the chat chose another');
-  assert.equal(props(keyDrawing('gemini-nano-banana-3', { type: 'antigravity' })).output_format, undefined, 'a sign-in');
-  assert.equal(props(openrouterDrawing()).output_format, undefined, 'OpenRouter lists no format for it');
+  // png or jpeg elsewhere (D646), no svg.
+  assert.deepEqual(props(keyDrawing('gemini-nano-banana-2.1')).output_format.enum, ['png', 'jpeg'], 'another Gemini model');
+  assert.deepEqual(props(keyDrawing('gemini-nano-banana-3'), 'gemini-3-pro-image').output_format.enum, ['png', 'jpeg'], 'the chat chose another');
+  assert.deepEqual(props(keyDrawing('gemini-nano-banana-3', { type: 'antigravity' })).output_format.enum, ['png', 'jpeg'], 'a sign-in');
+  assert.deepEqual(props(openrouterDrawing()).output_format.enum, ['png', 'jpeg'], 'OpenRouter lists no format for it: converted');
   assert.equal(svgOffered(openrouterDrawing()), false);
 });
 
@@ -82,14 +83,14 @@ test('svg is checked: on Nano Banana 3 it is the SVG flag, with no transparency;
   const png = checkParams(nb3, { prompt: 'x', output_format: 'png' });
   assert.equal(png.svg, undefined);
   assert.equal(png.refused, undefined);
-  assert.match(checkParams(nb3, { prompt: 'x', output_format: 'webp' }).refused, /output_format is png or svg/);
+  assert.match(checkParams(nb3, { prompt: 'x', output_format: 'webp' }).refused, /output_format is png, jpeg or svg/);
   assert.match(checkParams(nb3, { prompt: 'x', output_format: 'svg', transparent_background: true }).refused, /without a transparent background/);
 
   assert.equal(checkParams(keyDrawing('gemini-nano-banana-2.1'), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
   assert.equal(checkParams(keyDrawing('gemini-nano-banana-3', { type: 'antigravity' }), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
   assert.equal(checkParams(openrouterDrawing(), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
   assert.match(SVG_REFUSED, /Nano Banana 3 makes one through a Google key; through OpenRouter only its vector models \(Recraft's\) do/);
-  assert.match(checkParams(keyDrawing('gemini-nano-banana-2.1'), { prompt: 'x', output_format: 'png' }).refused, /takes no output_format/, 'as before');
+  assert.equal(checkParams(keyDrawing('gemini-nano-banana-2.1'), { prompt: 'x', output_format: 'png' }).convertTo, 'png', 'png on any Gemini model (D646)');
 });
 
 test('asked for, Google is asked for the SVG with the drawboard\'s words; both files are kept and said', async (t) => {

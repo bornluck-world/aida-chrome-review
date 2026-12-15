@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### PNG or JPEG on every Gemini picture model — D646, 2026-12-15
+
+[D646](SUMMARIZE.md#d646): `output_format` png · jpeg on the Gemini family,
+asked of Google through a key, converted where not followed. Restart the
+agent.
+
 ### An OpenAI key's rungs per model — D643, 2026-12-15
 
 [D643](SUMMARIZE.md#d643): Max on GPT-6.3 Astra and eight more, sent as

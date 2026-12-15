@@ -581,7 +581,8 @@ test('D411: the families, and every ratio and resolution each takes', () => {
   const gemini = imageTool({ type: 'antigravity' }).input_schema.properties;
   assert.deepEqual(gemini.aspect_ratio.enum, GEMINI_RATIOS);
   assert.deepEqual(gemini.resolution.enum, GEMINI_RESOLUTIONS);
-  for (const name of ['quality', 'output_format', 'output_compression']) assert.equal(gemini[name], undefined, name);
+  for (const name of ['quality', 'output_compression']) assert.equal(gemini[name], undefined, name);
+  assert.deepEqual(gemini.output_format.enum, ['png', 'jpeg'], 'png or jpeg on every Gemini model (D646)');
   assert.ok(gemini.mask_image, 'a mask, as a guide (D421)');
   const openai = imageTool({ type: 'codex-key' }).input_schema.properties;
   assert.deepEqual(openai.resolution.enum, OPENAI_RESOLUTIONS);
@@ -621,7 +622,7 @@ test('D411: a value the drawing backend doesn\'t take is refused in words', () =
   assert.match(checkParams(openai, { aspect_ratio: '8:1' }).refused, /aspect_ratio is one of 1:1, .*21:9\./);
   assert.match(checkParams(openai, { resolution: '512' }).refused, /resolution is one of 1K, 2K, 4K/);
   assert.match(checkParams(gemini, { resolution: '1k' }).refused, /resolution is one of 512, 1K, 2K, 4K/, 'Gemini wants the K upper-case');
-  for (const [name, value] of [['quality', 'high'], ['output_format', 'png'], ['output_compression', 50]]) {
+  for (const [name, value] of [['quality', 'high'], ['output_compression', 50]]) {
     assert.match(checkParams(gemini, { [name]: value }).refused, new RegExp(`takes no ${name}; it is OpenAI's`), name);
   }
   assert.match(checkParams(openai, { quality: 'max' }).refused, /quality is one of low, medium, high, auto/);

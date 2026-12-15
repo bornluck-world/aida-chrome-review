@@ -1189,7 +1189,7 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
    */
   async function generateKeyImage({
     prompt, aspectRatio = null, resolution = null, transparent = false, references = [], signal, model: asked = null, count = 1,
-    svg = false, all = false, thinking = null, words = false,
+    svg = false, all = false, thinking = null, words = false, outputFormat = null,
   } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
@@ -1211,6 +1211,11 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
         // The shape and the size (D411), by model (D606): `imageSize` is 512,
         // 1K, 2K, 4K or 8K; and a transparent background where drawn natively.
         ...(words ? {} : imageConfigOf(aspectRatio, resolution, transparent, svg ? 'SVG_LAYERING' : null)),
+        // PNG or JPEG where asked (D646), which every Gemini picture model but
+        // 2.5 Flash Image follows; the agent converts what does not.
+        ...(!words && !svg && (outputFormat === 'png' || outputFormat === 'jpeg')
+          ? { responseFormat: { image: { mimeType: outputFormat === 'jpeg' ? 'IMAGE_JPEG' : 'IMAGE_PNG' } } }
+          : {}),
         ...(thinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
       },
       // Out of the AI Studio logs, as a turn is, unless the card says otherwise (D383).

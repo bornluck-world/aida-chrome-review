@@ -45,8 +45,23 @@ const GEMINI_MODELS = [
   { match: /^gemini-nano-banana-2\.1/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K'] },
   { match: /^gemini-3\.1-flash-image/, ratios: GEMINI_RATIOS, resolutions: ['512', '1K', '2K', '4K'] },
   { match: /^(gemini-3-pro-image|nano-banana-pro)/, ratios: GEMINI_RATIOS_10, resolutions: ['1K', '2K', '4K'] },
-  { match: /^gemini-2\.5-flash-image/, ratios: GEMINI_RATIOS_10, resolutions: [] },
+  // A PNG whatever is asked (D646, measured): JPEG is converted by the agent.
+  { match: /^gemini-2\.5-flash-image/, ratios: GEMINI_RATIOS_10, resolutions: [], sends: 'png' },
 ];
+
+/**
+ * The file types `generate_image` takes on every Gemini picture model (D646):
+ * asked of Google through a key (`responseFormat.image.mimeType`), converted
+ * by the agent where it is not followed (Gemini 2.5 Flash Image, a sign-in,
+ * OpenRouter). Each model measured sends JPEG when none is asked, 2.5 Flash
+ * Image PNG.
+ */
+export const GEMINI_FORMATS = ['png', 'jpeg'];
+
+/** A Gemini picture model on OpenRouter (D646), whose listing names no format: png or jpeg, converted by the agent. */
+export function openrouterGemini(model) {
+  return typeof model === 'string' && /^google\/gemini-/.test(model);
+}
 
 /** One Gemini picture model's ratios, sizes and transparency (D606); everything, emulated, for one not known. */
 export function geminiSpec(model = null) {
@@ -61,6 +76,8 @@ export function geminiSpec(model = null) {
     // Depth, normals and segments drawn to the pixel, and a picture as an SVG (D622).
     maps: known?.maps === true,
     svg: known?.svg === true,
+    // What it sends when no format is asked (D646): JPEG, PNG on 2.5 Flash Image; null where not known.
+    sends: known ? (known.sends ?? 'jpeg') : null,
     maxReferences: GEMINI_MAX_REFERENCES,
   };
 }
@@ -207,7 +224,10 @@ function openrouterColumn(spec) {
         : (spec.transparent === 'native' ? 'native; PNG or WebP only' : 'emulated: drawn on green, cut out by the agent, saved as PNG'),
     },
     quality: cell(spec?.qualities ?? [], OPENROUTER_QUALITIES, some),
-    output_format: cell(spec?.formats ?? [], OPENROUTER_FORMATS, some),
+    output_format: spec?.convertFormats && !spec.formats.length
+      // A Gemini model, which lists none (D646): what came back converted by the agent.
+      ? { default: 'model’s choice', values: GEMINI_FORMATS, note: 'converted by the agent: OpenRouter lists no format for this model' }
+      : cell(spec?.formats ?? [], OPENROUTER_FORMATS, some),
     output_compression: any || spec.compression
       ? { default: 'model’s choice', values: [any ? '0–100' : `${spec.compression.min}–${spec.compression.max}`], note: 'JPEG and WebP only' }
       : null,
@@ -227,11 +247,38 @@ function openrouterColumn(spec) {
  * `openrouter` given (a model's spec, or null for none drawing), each row has
  * an OpenRouter column too (D416); left out, it has none.
  */
-export function imageParamsTable(openrouter = undefined, { geminiModel = null, svg = null } = {}) {
-  const rows = imageParamsRows(geminiModel, svg);
+export function imageParamsTable(openrouter = undefined, { geminiModel = null, svg = null, via = null } = {}) {
+  const rows = imageParamsRows(geminiModel, svg, via);
   if (openrouter === undefined) return rows;
   const column = openrouterColumn(openrouter);
   return rows.map((row) => ({ ...row, openrouter: column[row.name] ?? null }));
+}
+
+/**
+ * The Gemini Format cell (D646): png or jpeg on every model and route, asked
+ * of Google through a key (`via` 'key') and converted by the agent where it is
+ * not followed; and an SVG beside the PNG on Nano Banana 3 through a Google key
+ * (D644), `svg` false where the route is known to be another, null where not
+ * known.
+ */
+function geminiFormatCell(g, on, svg, via) {
+  const signIn = via === 'sign-in' || (g.svg && svg === false);
+  const values = [...GEMINI_FORMATS, ...(g.svg && !signIn ? ['svg'] : [])];
+  const asked = signIn
+    ? 'converted by the agent: a sign-in takes no format'
+    : (g.sends === 'png'
+      ? `jpeg${on} converted by the agent: it sends PNG whatever is asked`
+      : (g.known ? 'asked of Google' : 'asked of Google through a key, converted by the agent where it is not followed'));
+  const svgNote = g.svg
+    ? (signIn
+      ? `svg${on} through a Google key only, not a sign-in`
+      : `svg${on}: an SVG beside the PNG, nested groups, words kept as text; one picture a call, no mask, no transparent background; through a Google key only`)
+    : (g.known ? null : 'svg on Nano Banana 3 through a Google key only');
+  return {
+    default: signIn || !g.sends ? 'as returned' : g.sends,
+    values,
+    note: [asked, 'PNG when transparent, as JPEG has none', signIn || !g.known ? 'JPEG from Antigravity' : null, svgNote].filter(Boolean).join('; '),
+  };
 }
 
 /**
@@ -239,7 +286,7 @@ export function imageParamsTable(openrouter = undefined, { geminiModel = null, s
  * its sizes, and whether it draws transparency itself. Without one (none
  * drawing, or a model not known), every value Gemini takes, as before.
  */
-function imageParamsRows(geminiModel = null, svg = null) {
+function imageParamsRows(geminiModel = null, svg = null, via = null) {
   const g = geminiSpec(geminiModel);
   const on = g.known ? ` on ${g.model}` : '';
   return [
@@ -284,13 +331,7 @@ function imageParamsRows(geminiModel = null, svg = null) {
     {
       name: 'output_format',
       label: 'Format',
-      // An SVG beside the PNG on Nano Banana 3 through a Google key (D644); `svg` false where the route is
-      // known to be another (a sign-in), null where it is not known.
-      gemini: g.svg
-        ? (svg === false
-          ? { default: 'png', values: ['png'], note: `svg${on} through a Google key only, not a sign-in` }
-          : { default: 'png', values: ['png', 'svg'], note: `svg${on}: an SVG beside the PNG, nested groups, words kept as text; one picture a call, no mask, no transparent background; through a Google key only` })
-        : { default: 'as returned', values: [], note: 'JPEG from Antigravity today; PNG when transparent; svg on Nano Banana 3 through a Google key only' },
+      gemini: geminiFormatCell(g, on, svg, via),
       openai: { default: 'png', values: OPENAI_FORMATS },
     },
     {

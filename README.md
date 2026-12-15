@@ -1399,8 +1399,14 @@ drawn ([D417](SUMMARIZE.md#d417)).
       alpha itself (a PNG); elsewhere emulated, drawn on flat green, the green
       cut out here, saved as PNG. Fine edges may keep a faint fringe;
     - `reference_images`: up to 14, a mask counting as one;
-    - `output_format`: `png` or `svg`, on Nano Banana 3 through a Google key
-      only ([D644](SUMMARIZE.md#d644)). `svg` makes the picture as an SVG as
+    - `output_format`: `png` or `jpeg` on every model and route
+      ([D646](SUMMARIZE.md#d646)). Through a Google key it's asked of Google;
+      what comes back otherwise (Gemini 2.5 Flash Image sends PNG whatever is
+      asked, a sign-in and OpenRouter take no format) is converted here, and
+      the model is told. Left out, the picture is kept as sent: JPEG from
+      every model but 2.5 Flash Image, PNG when transparent. A JPEG can't be
+      transparent, so the two together are refused. Also `svg`, on Nano
+      Banana 3 through a Google key only ([D644](SUMMARIZE.md#d644)). `svg` makes the picture as an SVG as
       well, nested groups with short ids and words kept as text, the drawboard's
       request ([D622](SUMMARIZE.md#d622)): one picture a call, no mask, no
       transparent background. Both files go to Downloads; the picture's card
@@ -1408,8 +1414,10 @@ drawn ([D417](SUMMARIZE.md#d417)).
       it runs). Asked of another model, or through OpenRouter, where Nano
       Banana 3 lists no SVG and takes no Google option, the model is told
       where one can be had. A chat's Settings → Image says it in the Gemini column's
-      **Format** row: `png · svg` on Nano Banana 3 through a Google key,
-      `png` alone on a sign-in ([D645](SUMMARIZE.md#d645)).
+      **Format** row: `png · jpeg`, and `· svg` on Nano Banana 3 through a
+      Google key ([D645](SUMMARIZE.md#d645), [D646](SUMMARIZE.md#d646)).
+      Through OpenRouter, a Gemini model is offered `png` or `jpeg` too,
+      converted here, as its listing names no format.
     A model the table doesn't know yet (3.1 Flash Lite Image, which Google
     gives no table for) and an Antigravity sign-in, whose server names its
     own model, are offered every value, as before.
