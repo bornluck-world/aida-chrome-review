@@ -55,9 +55,9 @@
     "openrouter": {
       "type": "openai-compat",
       "catalog": "openrouter",
-      "model": "deepseek/deepseek-v4.1-flash-1017",
+      "model": "deepseek/deepseek-v4.1-flash-1214",
       "efforts": {
-        "deepseek/deepseek-v4.1-flash-1017": "max"
+        "deepseek/deepseek-v4.1-flash-1214": "max"
       }
     },
     "agnes": {

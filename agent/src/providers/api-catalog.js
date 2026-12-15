@@ -23,7 +23,7 @@ import { keyEnvVar } from './base.js';
  * the tests all mean the same thing by "the API default".
  */
 export const DEFAULT_API_ID = 'openrouter';
-export const DEFAULT_API_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const DEFAULT_API_MODEL = 'deepseek/deepseek-v4.1-flash-1214';
 
 /**
  * Reasoning rungs, cheapest first.
@@ -47,8 +47,8 @@ export const API_CATALOG = {
     type: 'openai-compat',
     baseUrl: 'https://openrouter.ai/api/v1',
     vendor: 'openrouter',
-    // A shortlist, not the catalogue. OpenRouter offers 475 text models; seven
-    // are chosen here (D608, D609), so the picker is a choice rather than a search
+    // A shortlist, not the catalogue. OpenRouter offers 450 text models; eight
+    // are chosen here (D608, D609, D641), so the picker is a choice rather than a search
     // box. Anything else is still reachable by writing `model` in config.json.
     //
     // Context windows, output caps, picture input, effort rungs and prices
@@ -57,11 +57,32 @@ export const API_CATALOG = {
     // shelf life, unlike a context window.
     models: [
       {
+        // The default (D641): released 14 Dec, half 1017's input price and
+        // well under its output price, and it sees as 1017 does.
+        id: 'deepseek/deepseek-v4.1-flash-1214',
+        // The **output** cap, which is not the context window and is nowhere
+        // near it. Refreshed from OpenRouter at startup; this is the value
+        // read on `pricedAt`, kept as the answer when the network is not there.
+        maxOutputTokens: 943_718,
+        label: 'DeepSeek V4.1 Flash 1214',
+        vendor: 'deepseek',
+        contextTokens: 1_048_576,
+        // `input_modalities` is `['text', 'image']`: it sees.
+        images: true,
+        // `tools` is in `supported_parameters`.
+        tools: true,
+        // `reasoning.supported_efforts`: four rungs, `none` among them.
+        efforts: ['none', 'low', 'high', 'max'],
+        defaultEffort: 'max',
+        pricePerM: { in: 0.018, out: 0.2 },
+        pricedAt: '2026-12-15',
+      },
+      {
         id: 'deepseek/deepseek-v4.1-flash-1017',
         // The **output** cap, which is not the context window and is nowhere
         // near it. Refreshed from OpenRouter at startup; this is the value
         // read on `pricedAt`, kept as the answer when the network is not there.
-        maxOutputTokens: 384_000,
+        maxOutputTokens: 943_718,
         label: 'DeepSeek V4.1 Flash 1017',
         vendor: 'deepseek',
         contextTokens: 1_048_576,
@@ -72,8 +93,8 @@ export const API_CATALOG = {
         // `reasoning.supported_efforts`: four rungs, `none` among them.
         efforts: ['none', 'low', 'high', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.02, out: 0.2 },
-        pricedAt: '2026-12-10',
+        pricePerM: { in: 0.036, out: 0.5 },
+        pricedAt: '2026-12-15',
       },
       {
         id: 'deepseek/deepseek-v4-pro-0813',
@@ -93,8 +114,8 @@ export const API_CATALOG = {
         // `reasoning.supported_efforts`: four rungs, `none` among them.
         efforts: ['none', 'low', 'high', 'max'],
         defaultEffort: 'max',
-        pricePerM: { in: 0.1294, out: 4.4 },
-        pricedAt: '2026-12-10',
+        pricePerM: { in: 0.55, out: 2 },
+        pricedAt: '2026-12-15',
       },
       {
         id: 'amazon/ergo-1.0',
@@ -112,7 +133,7 @@ export const API_CATALOG = {
         // Reasoning is mandatory and the listing names no rungs, so no
         // `efforts`: nothing is sent for it, and the Effort box is greyed out.
         pricePerM: { in: 1, out: 3 },
-        pricedAt: '2026-12-10',
+        pricedAt: '2026-12-15',
       },
       {
         id: 'amazon/ergo-1.0:tee',
@@ -129,8 +150,8 @@ export const API_CATALOG = {
         tools: true,
         // Reasoning is mandatory and the listing names no rungs, so no
         // `efforts`: nothing is sent for it, and the Effort box is greyed out.
-        pricePerM: { in: 0.765, out: 2.385 },
-        pricedAt: '2026-12-10',
+        pricePerM: { in: 0.6375, out: 1.9875 },
+        pricedAt: '2026-12-15',
       },
       {
         id: 'qwen/qwen4-35b-a3b',
@@ -149,7 +170,7 @@ export const API_CATALOG = {
         efforts: ['none', 'low', 'high', 'xhigh'],
         defaultEffort: 'xhigh',
         pricePerM: { in: 0.024, out: 0.144 },
-        pricedAt: '2026-12-10',
+        pricedAt: '2026-12-15',
       },
       {
         id: 'qwen/qwen4-35b-a3b:tee',
@@ -168,8 +189,8 @@ export const API_CATALOG = {
         // `reasoning.supported_efforts`: four rungs, `xhigh` the top, no `max`.
         efforts: ['none', 'low', 'high', 'xhigh'],
         defaultEffort: 'xhigh',
-        pricePerM: { in: 0.039, out: 0.29 },
-        pricedAt: '2026-12-10',
+        pricePerM: { in: 0.029, out: 0.175 },
+        pricedAt: '2026-12-15',
       },
       {
         id: 'qwen/qwen4-max',
@@ -188,7 +209,7 @@ export const API_CATALOG = {
         efforts: ['none', 'low', 'high', 'xhigh'],
         defaultEffort: 'xhigh',
         pricePerM: { in: 1.425, out: 4.275 },
-        pricedAt: '2026-12-10',
+        pricedAt: '2026-12-15',
       },
     ],
     model: DEFAULT_API_MODEL,

@@ -416,15 +416,15 @@ test('each model opens its own window, measured against its own cache cost', () 
   }
 });
 
-test('the fallbacks are the small local model and DeepSeek V4.1 Flash 1017 (D608)', async () => {
+test('the fallbacks are the small local model and DeepSeek V4.1 Flash 1214 (D641)', async () => {
   // Two defaults, stated once each. Chat falls back to the local model because
   // it costs nothing and needs no key; the hosted fallback is OpenRouter's
-  // DeepSeek V4.1 Flash 1017 (D608).
+  // DeepSeek V4.1 Flash 1214 (D641), which took over from 1017 (D608).
   const { DEFAULT_MODEL_ID } = await import('../src/providers/model-store.js');
   const { DEFAULT_API_ID, DEFAULT_API_MODEL } = await import('../src/providers/api-catalog.js');
   assert.equal(DEFAULT_MODEL_ID, 'lfm2.5-230m');
   assert.equal(DEFAULT_API_ID, 'openrouter');
-  assert.equal(DEFAULT_API_MODEL, 'deepseek/deepseek-v4.1-flash-1017');
+  assert.equal(DEFAULT_API_MODEL, 'deepseek/deepseek-v4.1-flash-1214');
   assert.equal(API_CATALOG[DEFAULT_API_ID].model, DEFAULT_API_MODEL, 'the preset uses it too');
   assert.equal(API_CATALOG.agnes.model, 'agnes-2.5-flash');
 });
@@ -442,7 +442,7 @@ test('switching model takes effect without a restart', () => {
       providers: { openrouter: { type: 'openai-compat', catalog: 'openrouter' } },
     });
     const provider = registry.resolve('openrouter');
-    assert.equal(provider.model, 'deepseek/deepseek-v4.1-flash-1017');
+    assert.equal(provider.model, 'deepseek/deepseek-v4.1-flash-1214');
 
     const result = provider.setModel('amazon/ergo-1.0');
     assert.deepEqual(result, { name: 'openrouter', model: 'amazon/ergo-1.0', changed: true });
@@ -476,6 +476,7 @@ test('only a model the provider offers can be chosen', () => {
   // panel would be a request the panel had no business making.
   const offered = API_CATALOG.openrouter.models.map((m) => m.id);
   assert.deepEqual(offered, [
+    'deepseek/deepseek-v4.1-flash-1214',
     'deepseek/deepseek-v4.1-flash-1017',
     'deepseek/deepseek-v4-pro-0813',
     'amazon/ergo-1.0',

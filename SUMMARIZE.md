@@ -630,6 +630,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D638](#d638) | A lamp's light goes as far as the scene is deep: its distance measured against the scene's middle (`reach`, 1 where that is 2 off), so lamps light a scene pushed back with Distance as they did in front | 2026-12-13 |
 | [D639](#d639) | 3D's Relight, Sun and Shadows, in the bar under the canvas and in the 3D tab, follow each other as either is moved; let go, Softness and Finish the light are drawn again where they depend on it | 2026-12-13 |
 | [D640](#d640) | Each 3D light's own Brightness, Reach and Shadows, labelled with their numbers in its row; an eye hides a light (no light, no ball, no handles) in place of ✕; Remove light in the chosen light's row, or the Delete key | 2026-12-13 |
+| [D641](#d641) | Models → API → OpenRouter adds DeepSeek V4.1 Flash 1214 as the default (eight models); the other seven read again: 1017, V4 Pro 0813 and the two TEE models change price | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33432,3 +33433,40 @@ it cast shadows were the scene's, for all of them.
   shown again, as before; its Shadows at 0, a little brighter where it had
   cast them; Delete and undo, and Remove light. A reload of the board is
   enough.
+
+## D641
+
+**DeepSeek V4.1 Flash 1214 on OpenRouter's shortlist, as the default.** 2026-12-15.
+
+Asked: "api -> add deepseek/deepseek-v4.1-flash-1214, and set default". Added
+first in Models → API → OpenRouter, read from OpenRouter's `GET /models` that
+day (released 2026-12-14):
+
+| Model | In / out per 1M | Cache read | Window · output cap |
+|---|---|---|---|
+| DeepSeek V4.1 Flash 1214 | $0.018 / $0.20 | $0.003 | 1,048,576 · 943,718 |
+
+It sees pictures and takes tools; its rungs are `none`, `low`, `high`, `max`,
+defaulting to `max` as 1017 does. `DEFAULT_API_MODEL` and `config.json`'s
+`openrouter` entry (model and its effort) name it now. 1017 stays on the
+list: eight models.
+
+**The other seven read again** the same day, since a price on the list is what
+a turn's cost is worked out from. Changed:
+
+| Model | Was (2026-12-10) | Now |
+|---|---|---|
+| DeepSeek V4.1 Flash 1017 | $0.02 / $0.20, output 384,000 | $0.036 / $0.50, output 943,718 |
+| DeepSeek V4 Pro 0813 | $0.1294 / $4.40 | $0.55 / $2.00 |
+| Amazon Ergo (TEE) | $0.765 / $2.385 | $0.6375 / $1.9875 |
+| Qwen4 35B A3B (TEE) | $0.039 / $0.29 | $0.029 / $0.175 |
+
+Amazon Ergo, Qwen4 35B A3B and Qwen4 Max are as they were. Every row's
+`pricedAt` is 2026-12-15.
+
+No tick is added for anyone: a model is offered in Chat only once ticked, as
+before.
+
+Checked: `local-provider.test.js` pins the eight ids and the default,
+`api-catalog.test.js` the default; with the endpoint, tool and subscription
+tests: 179 passing.

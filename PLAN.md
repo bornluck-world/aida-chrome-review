@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### DeepSeek V4.1 Flash 1214 is OpenRouter's default — D641, 2026-12-15
+
+[D641](SUMMARIZE.md#d641): added first on the shortlist (eight models) and made
+the default; the other seven's prices read again. Restart the agent.
+
 ### Each light's own values, and an eye — D640, 2026-12-13
 
 [D640](SUMMARIZE.md#d640): Brightness, Reach and Shadows in each light's
