@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings → Image's Format row — D645, 2026-12-15
+
+[D645](SUMMARIZE.md#d645): png · svg on Nano Banana 3 through a Google key.
+Restart the agent.
+
 ### SVG from generate_image on Nano Banana 3 — D644, 2026-12-15
 
 [D644](SUMMARIZE.md#d644): `output_format: "svg"` on a Google key, an SVG

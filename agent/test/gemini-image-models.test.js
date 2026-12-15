@@ -172,6 +172,19 @@ test('Settings → Image: the Gemini column is the drawing model\'s, named; with
   assert.match(panel, /info\.family === 'gemini' && info\.model \? `Google key · \$\{info\.model\}`/);
 });
 
+test('Settings → Image: Format on Nano Banana 3 is png or svg through a Google key, png alone on a sign-in (D644)', () => {
+  const format = (table) => table.find((r) => r.name === 'output_format').gemini;
+  const key = pictureParams({ offered: true, model: null, imageProvider: keyDrawing('gemini-nano-banana-3') });
+  assert.deepEqual(format(key.params).values, ['png', 'svg']);
+  assert.equal(format(key.params).default, 'png');
+  assert.match(format(key.params).note, /^svg on gemini-nano-banana-3: an SVG beside the PNG, nested groups, words kept as text; one picture a call, no mask, no transparent background; through a Google key only$/);
+  const signIn = imageParamsTable(undefined, { geminiModel: 'gemini-nano-banana-3', svg: false });
+  assert.deepEqual(format(signIn), { default: 'png', values: ['png'], note: 'svg on gemini-nano-banana-3 through a Google key only, not a sign-in' });
+  const other = pictureParams({ offered: true, model: null, imageProvider: keyDrawing('gemini-nano-banana-2.1') });
+  assert.deepEqual(format(other.params).values, [], 'as returned, as before');
+  assert.match(format(imageParamsTable()).note, /svg on Nano Banana 3 through a Google key only$/);
+});
+
 test('Nano Banana 3 is priced from the pricing page, 8K its own', () => {
   assert.deepEqual(GOOGLE['gemini-nano-banana-3'].perImage, { '1K': 0.0336, '2K': 0.0504, '4K': 0.113, '8K': 0.3402 });
   assert.deepEqual([GOOGLE['gemini-nano-banana-3'].in, GOOGLE['gemini-nano-banana-3'].textOut, GOOGLE['gemini-nano-banana-3'].out], [1.5, 7.5, 30]);

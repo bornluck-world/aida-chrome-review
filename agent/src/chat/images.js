@@ -121,7 +121,9 @@ export function pictureParams(route, { openrouterKeys = false } = {}) {
   }
   // On Gemini, the drawing model's own values (D606).
   const geminiModel = family === 'gemini' ? drawingModel(route.imageProvider, route.model) : null;
-  return { family, ...(geminiModel ? { model: geminiModel } : {}), params: imageParamsTable(openrouterKeys ? null : undefined, { geminiModel }) };
+  // Whether this route can make an SVG (D644): known only when one draws.
+  const svg = family === 'gemini' ? svgOffered(route.imageProvider, route.model) : null;
+  return { family, ...(geminiModel ? { model: geminiModel } : {}), params: imageParamsTable(openrouterKeys ? null : undefined, { geminiModel, svg }) };
 }
 
 /**

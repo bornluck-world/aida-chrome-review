@@ -633,6 +633,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D641](#d641) | Models → API → OpenRouter adds DeepSeek V4.1 Flash 1214 as the default (eight models); the other seven read again: 1017, V4 Pro 0813 and the two TEE models change price | 2026-12-15 |
 | [D642](#d642) | Model → Keys' prices and windows read again from OpenAI's and Google's pages: GPT-6.3 Astra added; GPT-5, its Pro, Mini, Nano, o3 and o3 Pro (shut down 11 Dec) and Gemini 2.5 Flash-Lite off; Gemini 4 Argon billed as Carbon from 15 Dec | 2026-12-15 |
 | [D644](#d644) | `generate_image` makes an SVG beside the PNG on Nano Banana 3 through a Google key (`output_format: "svg"`, the drawboard's `SVG_LAYERING`); the card's SVG button downloads it. OpenRouter offers no SVG for the model and takes no Google option, so it is refused there in words; the live test was stopped by the key's limit | 2026-12-15 |
+| [D645](#d645) | Settings → Image's Gemini Format row follows D644: png or svg (default png) on Nano Banana 3 through a Google key, png alone on a sign-in, and elsewhere says where svg is | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33548,3 +33549,28 @@ checks, the request and both files, the refusals, the drawboard's call
 unwrapped) and the card's button in `made-image-ui.test.js`; with the image,
 OpenRouter key and drawboard tests: 193 passing. Two `chat-settings` tests
 fail with or without this change.
+
+## D645
+
+**Settings → Image's Format row on Nano Banana 3.** 2026-12-15.
+
+Asked: "update settings -> nano banana -> format". The Gemini column's
+Format row said "as returned · JPEG from Antigravity today; PNG when
+transparent" whatever drew, so after D644 it left out the SVG.
+
+- **Nano Banana 3 through a Google key** (`svgOffered`, D644): default
+  `png`, values `png · svg`, and the note says what an SVG is and what it
+  cannot be asked with (one picture a call, no mask, no transparent
+  background).
+- **Nano Banana 3 on a sign-in:** `png` alone, the note saying svg is
+  through a Google key only.
+- **Any other model, or none drawing:** as before, the note adding where
+  svg is.
+
+`pictureParams` says whether the route can make an SVG (`svg`: true, false,
+or null when nothing draws) and `imageParamsTable` takes it. The panel draws
+the row as every other.
+
+Checked: a test in `gemini-image-models.test.js` (the key, a sign-in,
+another model, none); with the image, Settings, drawboard and OpenRouter
+tests: 127 passing.

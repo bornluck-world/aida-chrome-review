@@ -1407,7 +1407,9 @@ drawn ([D417](SUMMARIZE.md#d417)).
       gets an **SVG** button that downloads it (never opens it, so nothing in
       it runs). Asked of another model, or through OpenRouter, where Nano
       Banana 3 lists no SVG and takes no Google option, the model is told
-      where one can be had.
+      where one can be had. A chat's Settings → Image says it in the Gemini column's
+      **Format** row: `png · svg` on Nano Banana 3 through a Google key,
+      `png` alone on a sign-in ([D645](SUMMARIZE.md#d645)).
     A model the table doesn't know yet (3.1 Flash Lite Image, which Google
     gives no table for) and an Antigravity sign-in, whose server names its
     own model, are offered every value, as before.

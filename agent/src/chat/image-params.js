@@ -227,8 +227,8 @@ function openrouterColumn(spec) {
  * `openrouter` given (a model's spec, or null for none drawing), each row has
  * an OpenRouter column too (D416); left out, it has none.
  */
-export function imageParamsTable(openrouter = undefined, { geminiModel = null } = {}) {
-  const rows = imageParamsRows(geminiModel);
+export function imageParamsTable(openrouter = undefined, { geminiModel = null, svg = null } = {}) {
+  const rows = imageParamsRows(geminiModel, svg);
   if (openrouter === undefined) return rows;
   const column = openrouterColumn(openrouter);
   return rows.map((row) => ({ ...row, openrouter: column[row.name] ?? null }));
@@ -239,7 +239,7 @@ export function imageParamsTable(openrouter = undefined, { geminiModel = null } 
  * its sizes, and whether it draws transparency itself. Without one (none
  * drawing, or a model not known), every value Gemini takes, as before.
  */
-function imageParamsRows(geminiModel = null) {
+function imageParamsRows(geminiModel = null, svg = null) {
   const g = geminiSpec(geminiModel);
   const on = g.known ? ` on ${g.model}` : '';
   return [
@@ -284,7 +284,13 @@ function imageParamsRows(geminiModel = null) {
     {
       name: 'output_format',
       label: 'Format',
-      gemini: { default: 'as returned', values: [], note: 'JPEG from Antigravity today; PNG when transparent' },
+      // An SVG beside the PNG on Nano Banana 3 through a Google key (D644); `svg` false where the route is
+      // known to be another (a sign-in), null where it is not known.
+      gemini: g.svg
+        ? (svg === false
+          ? { default: 'png', values: ['png'], note: `svg${on} through a Google key only, not a sign-in` }
+          : { default: 'png', values: ['png', 'svg'], note: `svg${on}: an SVG beside the PNG, nested groups, words kept as text; one picture a call, no mask, no transparent background; through a Google key only` })
+        : { default: 'as returned', values: [], note: 'JPEG from Antigravity today; PNG when transparent; svg on Nano Banana 3 through a Google key only' },
       openai: { default: 'png', values: OPENAI_FORMATS },
     },
     {
