@@ -18,7 +18,7 @@ test('a call is priced part by part: fresh input, cache read, cache write, outpu
   // gpt-6.1-sol: $2 in, $0.10 cached, $10 out, $2.50 for a 30-minute write.
   const cost = turnCost({ rounds: 1, calls: [{ in: 100_000, read: 60_000, write: 10_000, out: 2_000 }] }, { vendor: 'openai', model: 'gpt-6.1-sol', ...DAY });
   near(cost.usd, (30_000 * 2 + 60_000 * 0.1 + 10_000 * 2.5 + 2_000 * 10) / 1e6);
-  assert.deepEqual({ ...cost, usd: 0 }, { usd: 0, vendor: 'openai', model: 'gpt-6.1-sol', tier: 'standard', read: '2026-12-02' });
+  assert.deepEqual({ ...cost, usd: 0 }, { usd: 0, vendor: 'openai', model: 'gpt-6.1-sol', tier: 'standard', read: '2026-12-15' });
   // Calls add up; a Google model has no write price, so a write is input.
   const two = turnCost({ rounds: 2, calls: [{ in: 1_000, out: 100 }, { in: 2_000, read: 1_000, write: 500, out: 50 }] }, { vendor: 'google', model: 'gemini-4-hydrogen', ...DAY });
   near(two.usd, (1_000 * 1.5 + 100 * 7.5 + 500 * 1.5 + 1_000 * 0.075 + 500 * 1.5 + 50 * 7.5) / 1e6);

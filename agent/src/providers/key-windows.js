@@ -19,15 +19,20 @@
  *   input     the most a request may be, where the page states one below the window
  */
 
-/** Read again on 2 Dec 2026 (D534): each page states a 922K input limit on GPT-5.6 and GPT-6. */
+/**
+ * Read again on 2 Dec 2026 (D534): each page states a 922K input limit on
+ * GPT-5.6 and GPT-6. And on 15 Dec (D642): GPT-6.3 Astra added; the models
+ * shut down on 11 Dec taken out.
+ */
 import { modelPrice, LONG_ABOVE } from './key-prices.js';
 
-export const WINDOWS_READ = '2026-12-02';
+export const WINDOWS_READ = '2026-12-15';
 export const WINDOWS_PAGE = 'https://developers.openai.com/api/docs/models';
 
 const w = (context, output, input = null) => ({ context, output, ...(input ? { input } : {}) });
 
 const OPENAI_WINDOWS = {
+  'gpt-6.3-astra': w(1_050_000, 128_000, 922_000),
   'gpt-6.2-astra': w(1_050_000, 128_000, 922_000),
   'gpt-6.2-sol': w(1_050_000, 128_000, 922_000),
   'gpt-6-astra': w(1_050_000, 128_000, 922_000),
@@ -49,15 +54,10 @@ const OPENAI_WINDOWS = {
   'gpt-5.2': w(400_000, 128_000),
   'gpt-5.2-pro': w(400_000, 128_000),
   'gpt-5.1': w(400_000, 128_000),
-  'gpt-5': w(400_000, 128_000, 272_000),
-  'gpt-5-pro': w(400_000, 272_000),
-  'gpt-5-mini': w(400_000, 128_000, 272_000),
-  'gpt-5-nano': w(400_000, 128_000, 272_000),
   'gpt-4.1': w(1_047_576, 32_768),
   'gpt-4.1-mini': w(1_047_576, 32_768),
   'gpt-4o': w(128_000, 16_384),
   'gpt-4o-mini': w(128_000, 16_384),
-  'o3': w(200_000, 100_000),
   'gpt-realtime-2': w(128_000, 32_000),
   'gpt-realtime-2.1': w(128_000, 32_000),
   'gpt-realtime-2.1-mini': w(128_000, 32_000),

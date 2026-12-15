@@ -24,10 +24,10 @@
  */
 
 /**
- * The day each page was read: Google's again for Gemini 4 Neon and Hydrogen
- * (D532), OpenAI's for GPT-6.2 and the end of GPT-5.6 Sol's promotion (D534).
+ * The day each page was read: both again on 15 Dec (D642), for GPT-6.3 Astra,
+ * the models OpenAI shut down on 11 Dec, and Gemini 4 Argon sent to Carbon.
  */
-export const PRICES_READ = { openai: '2026-12-02', google: '2026-12-02' };
+export const PRICES_READ = { openai: '2026-12-15', google: '2026-12-15' };
 
 export const PRICE_PAGES = {
   openai: 'https://developers.openai.com/api/docs/pricing',
@@ -51,13 +51,16 @@ const GPT_IMAGE_2 = {
 };
 
 // What the page says of a model OpenAI has deprecated, as its deprecations page dates it (D534).
+// GPT-5, GPT-5 Pro, Mini and Nano, o3 and o3 Pro shut down on 11 Dec and are
+// off the page since (D642), so they show no price rather than an old one.
 const SHUTS = {
-  dec11: 'Deprecated: shuts down December 11, 2026.',
   jan14: 'Deprecated: shuts down January 14, 2027.',
   apr1: 'Deprecated: shuts down April 1, 2027.',
 };
 
 const OPENAI = {
+  // New on the page on 15 Dec (D642), at GPT-6.2 Astra's prices.
+  'gpt-6.3-astra': { ...r(8, 0.4, 40, 10, 20), long: r(16, 0.8, 60, 20, 40), fast: { ...r(16, 0.8, 80, 20, 40), long: r(32, 1.6, 120, 40, 80) } },
   'gpt-6.2-astra': { ...r(8, 0.4, 40, 10, 20), long: r(16, 0.8, 60, 20, 40), fast: { ...r(16, 0.8, 80, 20, 40), long: r(32, 1.6, 120, 40, 80) } },
   'gpt-6.2-sol': { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10), fast: { ...r(4, 0.2, 20, 5, 10), long: r(8, 0.4, 30, 10, 20) } },
   'gpt-6-astra': { ...r(10, 1, 50, 12.5, 25), long: r(20, 2, 75, 25, 50), fast: { ...r(20, 2, 100, 25, 50), long: r(40, 4, 150, 50, 100) } },
@@ -80,17 +83,11 @@ const OPENAI = {
   'gpt-5.2': { ...r(1.75, 0.175, 14), fast: r(3.5, 0.35, 28) },
   'gpt-5.2-pro': r(21, null, 168),
   'gpt-5.1': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20), note: SHUTS.apr1 },
-  'gpt-5': { ...r(1.25, 0.125, 10), fast: r(2.5, 0.25, 20), note: SHUTS.dec11 },
-  'gpt-5-pro': { ...r(15, null, 120), note: SHUTS.dec11 },
-  'gpt-5-mini': { ...r(0.25, 0.025, 2), fast: r(0.45, 0.045, 3.6), note: SHUTS.dec11 },
-  'gpt-5-nano': { ...r(0.05, 0.005, 0.4), note: SHUTS.dec11 },
   'gpt-5-search-api': r(1.25, 0.125, 10),
   'gpt-4.1': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14), note: SHUTS.jan14 },
   'gpt-4.1-mini': { ...r(0.4, 0.1, 1.6), fast: r(0.7, 0.175, 2.8), note: SHUTS.jan14 },
   'gpt-4o': { ...r(2.5, 1.25, 10), fast: r(4.25, 2.125, 17), note: SHUTS.jan14 },
   'gpt-4o-mini': { ...r(0.15, 0.075, 0.6), fast: r(0.25, 0.125, 1), note: SHUTS.jan14 },
-  'o3': { ...r(2, 0.5, 8), fast: r(3.5, 0.875, 14), note: SHUTS.dec11 },
-  'o3-pro': { ...r(20, null, 80), note: SHUTS.dec11 },
   'gpt-image-2.6-sunburst': GPT_IMAGE_2,
   'gpt-image-2.6-flare': GPT_IMAGE_2,
   'gpt-image-2.5-sunburst': GPT_IMAGE_2,
@@ -106,6 +103,8 @@ const GEMINI_4 = {
   ...r(4, 0.2, 20), fast: r(7.2, 0.36, 36), free: false,
   note: 'Implicit caching only.',
 };
+// Argon is deprecated: from 15 Dec its requests go to Carbon, billed as Carbon (D642).
+const GEMINI_4_ARGON = { ...GEMINI_4, reroute: { from: '2026-12-15', to: 'gemini-4-carbon' } };
 const GEMINI_4_NEON = {
   ...r(3, 0.15, 15), fast: r(5.4, 0.27, 27), free: false,
   note: 'Implicit caching only.',
@@ -124,7 +123,7 @@ const GEMINI_31_PRO = {
 };
 
 const GOOGLE = {
-  'gemini-4-argon': GEMINI_4,
+  'gemini-4-argon': GEMINI_4_ARGON,
   'gemini-4-carbon': GEMINI_4,
   'gemini-4-neon': GEMINI_4_NEON,
   'gemini-4-hydrogen': GEMINI_4_HYDROGEN,
@@ -140,11 +139,11 @@ const GOOGLE = {
     fast: { ...r(2.25, 0.225, 18), long: r(4.5, 0.45, 27) }, free: true,
     reroute: { from: '2026-12-01', to: 'gemini-3.8-flash' },
   },
+  // Gemini 2.5 Flash-Lite is off the page since 15 Dec (D642): no price.
   'gemini-2.5-flash': {
     ...r(0.3, 0.03, 2.5), audioIn: 1, audioCached: 0.1, storage: 1, fast: { ...r(0.54, 0.054, 4.5), audioIn: 1.8 }, free: true,
     reroute: { from: '2026-12-01', to: 'gemini-3.5-flash-lite' },
   },
-  'gemini-2.5-flash-lite': { ...r(0.1, 0.01, 0.4), audioIn: 0.3, audioCached: 0.03, storage: 1, fast: { ...r(0.18, 0.018, 0.72), audioIn: 0.54 }, free: true },
   'gemini-robotics-er-2-preview': {
     ...r(1, 0.1, 5), storage: 0.5, free: true,
     changes: [{ from: '2027-01-01', ...r(2, 0.2, 10), storage: 1 }],

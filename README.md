@@ -2643,10 +2643,13 @@ Gemini 4, 3.8 Flash or 3.1 Pro, and low and high alone on 3 Pro. A rung a
 model doesn't take, kept by a conversation from another model, sends none
 ([D532](SUMMARIZE.md#d532)).
 
-Prices are Google's, read on 2 Dec 2026: Gemini 4 Hydrogen $1.50 in, $0.075
+Prices are Google's, read on 15 Dec 2026: Gemini 4 Hydrogen $1.50 in, $0.075
 cached, $7.50 out per 1M tokens (on the free tier too), Neon $3 / $0.15 /
-$15, Carbon and Argon $4 / $0.20 / $20. A key whose list predates Hydrogen
-or Neon shows them after **Refetch models** ([D532](SUMMARIZE.md#d532)). A model Google calls legacy,
+$15, Carbon $4 / $0.20 / $20. Argon is deprecated: from 15 Dec Google sends
+it to Carbon and bills it as Carbon, which its price says. Gemini 2.5
+Flash-Lite is off the page and shows no price. A key whose list predates
+Hydrogen or Neon shows them after **Refetch models**
+([D532](SUMMARIZE.md#d532), [D642](SUMMARIZE.md#d642)). A model Google calls legacy,
 retired or no longer available to the key is marked so on its row, with
 Google's message on hover ([D382](SUMMARIZE.md#d382)).
 
@@ -2689,11 +2692,12 @@ subscription, and it doesn't use up Codex limits.
 - **Hover anything on a card** — a button, the dot, a line, a switch, the
   filters — and a balloon says what it does ([D391](SUMMARIZE.md#d391)). A
   model row's price and window say theirs in its own hover.
-- **Prices and windows** are OpenAI's pages, read on 2 Dec 2026: GPT-6.2
-  Astra $8 in, $0.40 cached, $40 out per 1M tokens, GPT-6.2 Sol $2 / $0.10 /
-  $10, GPT-5.6 Sol $5 / $0.50 / $30 now its promotion has ended. A model
-  OpenAI has deprecated says when it shuts down in its price's hover
-  ([D534](SUMMARIZE.md#d534)).
+- **Prices and windows** are OpenAI's pages, read on 15 Dec 2026: GPT-6.3
+  and GPT-6.2 Astra $8 in, $0.40 cached, $40 out per 1M tokens, GPT-6.2 Sol
+  $2 / $0.10 / $10, GPT-5.6 Sol $5 / $0.50 / $30. A model OpenAI has
+  deprecated says when it shuts down in its price's hover; GPT-5, its Pro,
+  Mini and Nano, o3 and o3 Pro shut down on 11 Dec and show no price
+  ([D534](SUMMARIZE.md#d534), [D642](SUMMARIZE.md#d642)).
 - **What a turn cost**: a reply through an OpenAI or Google key says it after
   its time ("Took 12s · $0.014"), priced call by call from the prompt, the
   part read from the cache and the reply, at the long-prompt or Fast price

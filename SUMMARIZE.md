@@ -631,6 +631,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D639](#d639) | 3D's Relight, Sun and Shadows, in the bar under the canvas and in the 3D tab, follow each other as either is moved; let go, Softness and Finish the light are drawn again where they depend on it | 2026-12-13 |
 | [D640](#d640) | Each 3D light's own Brightness, Reach and Shadows, labelled with their numbers in its row; an eye hides a light (no light, no ball, no handles) in place of ✕; Remove light in the chosen light's row, or the Delete key | 2026-12-13 |
 | [D641](#d641) | Models → API → OpenRouter adds DeepSeek V4.1 Flash 1214 as the default (eight models); the other seven read again: 1017, V4 Pro 0813 and the two TEE models change price | 2026-12-15 |
+| [D642](#d642) | Model → Keys' prices and windows read again from OpenAI's and Google's pages: GPT-6.3 Astra added; GPT-5, its Pro, Mini, Nano, o3 and o3 Pro (shut down 11 Dec) and Gemini 2.5 Flash-Lite off; Gemini 4 Argon billed as Carbon from 15 Dec | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33470,3 +33471,42 @@ before.
 Checked: `local-provider.test.js` pins the eight ids and the default,
 `api-catalog.test.js` the default; with the endpoint, tool and subscription
 tests: 179 passing.
+
+## D642
+
+**Keys' prices and windows read again.** 2026-12-15.
+
+Asked: "Keys -> refresh model list and pricing". Neither vendor's API says a
+price, and OpenAI's says no window, so `key-prices.js` and `key-windows.js`
+are transcriptions of their pages (D384, D387). Both read again, 13 days
+after D532 and D534:
+
+- **OpenAI.** GPT-6.3 Astra is new: $8 / $0.40 cached / $40, cache writes
+  $10 and $20, long prompts $16 / $0.80 / $60, Fast $16 / $0.80 / $80, the
+  same as GPT-6.2 Astra; its window is 1,050,000 with 922,000 in and 128,000
+  out. GPT-5, GPT-5 Pro, Mini and Nano, o3 and o3 Pro shut down on 11 Dec
+  and are off the page: their price rows and windows are taken out, so they
+  show no price (a key's list keeps whatever OpenAI still lists). Every other
+  row is as it was.
+- **Google.** Gemini 4 Argon is deprecated, and from 15 Dec its requests go
+  to Carbon at Carbon's price: a `reroute`, as Gemini 2.5 Pro's (D532), so
+  the price says "billed as gemini-4-carbon". Gemini 2.5 Flash-Lite is off
+  the page and shows no price. The rest, Gemini 3.8 Flash's 1 Jan change
+  included, is as it was.
+- `PRICES_READ` and `WINDOWS_READ` are 2026-12-15, which the price hover
+  says.
+
+**Not added:** OpenAI's access-gated models (Cyber, Healthcare, Law,
+Rosalind), audio, realtime and transcription; Google's Live, TTS,
+transcription, Genie, Omni and Lyria, which are priced by the minute or by
+modality (the CHECKLIST's open item). **Not modelled:** Google's notice that
+from 12 Jan 2027 cache writes on Gemini 4 cost 1.25× input; a CHECKLIST item.
+
+**Each key's own list** is the vendor's, read when the key is added and at
+**Refetch**; an OpenRouter key's prices come with that list. Nothing was
+refetched here: that sends the key.
+
+Checked: `key-prices.test.js` (a D642 test: GPT-6.3 Astra, the six gone,
+Argon before and from 15 Dec, Flash-Lite gone), `key-windows.test.js`,
+and the read date in `api-keys-ui.test.js` and `turn-cost.test.js`; with the
+key, OpenRouter key and compaction tests: 141 passing.

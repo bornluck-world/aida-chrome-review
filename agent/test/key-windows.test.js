@@ -20,13 +20,13 @@ test('an OpenAI model\'s window is its page\'s, by the id it prints or a dated s
   assert.deepEqual(openaiWindow('gpt-5.5'), { context: 1_050_000, output: 128_000 });
   assert.deepEqual(openaiWindow('gpt-6-astra'), { context: 1_050_000, output: 128_000, input: 922_000 });
   // Read again on 2 Dec 2026 (D534): GPT-6.2 added, a 922K input limit on every GPT-6 and GPT-5.6.
-  for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
+  for (const id of ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) {
     assert.deepEqual(openaiWindow(id), { context: 1_050_000, output: 128_000, input: 922_000 }, id);
   }
   assert.deepEqual(openaiWindow('gpt-audio-1.5'), { context: 128_000, output: 16_384 });
-  assert.equal(WINDOWS_READ, '2026-12-02');
+  assert.equal(WINDOWS_READ, '2026-12-15', 'read again on 15 Dec (D642): GPT-6.3 Astra added');
   assert.deepEqual(openaiWindow('gpt-5.4-mini-2026-03-17'), { context: 400_000, output: 128_000, input: 272_000 });
-  assert.deepEqual(openaiWindow('gpt-5-pro'), { context: 400_000, output: 272_000 });
+  assert.equal(openaiWindow('gpt-5-pro'), null, 'shut down on 11 Dec, taken out (D642)');
   assert.equal(openaiWindow('gpt-5.4-2026-03-05').context, 1_050_000, 'gpt-5.4, not gpt-5.4-mini');
   for (const id of ['gpt-5-search-api', 'gpt-5.4-minix', 'gpt-5.4-mini-2026-03', 'gpt-4o-2024', 'gpt-image-2', 'text-embedding-3-small', 'constructor', undefined]) {
     assert.equal(openaiWindow(id), null, String(id));
@@ -74,7 +74,7 @@ test('a turn through an OpenAI key budgets by its model\'s page, no more than th
   assert.equal(keyBudget('gpt-5.2'), 400_000);
   assert.equal(keyBudget('gpt-5.4-mini'), 272_000, 'its input limit');
   assert.equal(keyBudget('gpt-4o'), 128_000);
-  assert.equal(keyBudget('o3'), 200_000);
+  assert.equal(keyBudget('o3'), null, 'shut down on 11 Dec (D642)');
   assert.equal(keyBudget('gpt-made-up'), null);
   assert.equal(KEY_BUDGET_FALLBACK, 128_000);
 

@@ -123,6 +123,9 @@ Difficulty, on each point:
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
 - **medium** · Reading replies aloud with a chat's Settings → TTS model: a 🔊 button on a reply, the voice to use, and the calls (`/v1/audio/speech` on an OpenAI key; `generateContent` with audio output on Google, raw PCM wrapped as WAV). The model is chosen and kept on the conversation, nothing speaks yet — D385
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
+- **easy** · From 12 Jan 2027 Google charges cache writes on every Gemini 4 model at 1.25× its input price (the page's notice, read 2026-12-15); the Gemini 4 rows say "Implicit caching only" and price no write, so a turn's cost will read low after that day. Add the write rate as a dated change — D642
+- **easy** · OpenAI's GPT-6.2 Sol page says the API refuses effort none; check whether an OpenAI key's Effort box offers none on it, and take it off if so — D642
+- **easy** · OpenAI's access-gated models (GPT-6 and 5.6 Cyber, the Healthcare and Law configurations, GPT-6 Rosalind, Rosalind Research and Discovery) are on the pricing page but not in the table; add them if a key ever lists one — D642
 
 ## feat(subs)
 

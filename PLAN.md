@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Keys' prices read again — D642, 2026-12-15
+
+[D642](SUMMARIZE.md#d642): GPT-6.3 Astra added; the models OpenAI shut down
+on 11 Dec and Gemini 2.5 Flash-Lite off; Gemini 4 Argon billed as Carbon.
+Restart the agent, then Refetch each key in Models → Keys.
+
 ### DeepSeek V4.1 Flash 1214 is OpenRouter's default — D641, 2026-12-15
 
 [D641](SUMMARIZE.md#d641): added first on the shortlist (eight models) and made
