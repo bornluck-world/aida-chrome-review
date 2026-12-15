@@ -255,32 +255,79 @@ export function imageParamsTable(openrouter = undefined, { geminiModel = null, s
 }
 
 /**
- * The OpenAI models that make an SVG and an animated GIF (D647): "Both models
- * support … SVG output, and animated GIF output through the Image API", the
- * image-generation guide says of gpt-image-2.6 Sunburst and Flare, each
- * behind OpenAI's preview access. Not offered by the tool yet.
+ * The OpenAI models that make an SVG and an animated GIF (D647, D648): "Both
+ * models support … SVG output, and animated GIF output through the Image API",
+ * the image-generation guide says of gpt-image-2.6 Sunburst and Flare, each
+ * behind OpenAI's preview access, which an OpenAI key was measured to have.
+ * Offered through a key only: a Codex sign-in's client sends no such format.
  */
 const OPENAI_SVG_GIF = /^gpt-image-2\.6-/;
 
+/** `gif` and `svg` (D648). */
+export const OPENAI_MOTION_FORMATS = ['gif', 'svg'];
+
+/** The text model that writes an OpenAI SVG (`svg.model`, required, D648): small, and measured. */
+export const OPENAI_SVG_AUTHOR = 'gpt-5.6-luna';
+
+/** A GIF's frames: 2–16, 9 unasked; each shown for 200 ms unasked, at least 20 (OpenAI's reference). */
+export const GIF_FRAMES = { min: 2, max: 16, default: 9 };
+export const GIF_FRAME_MS = { min: 20, default: 200 };
+
+/** Whether `model` through `via` takes gif and svg (D648). */
+export function openaiMotion(model, via) {
+  return via === 'key' && typeof model === 'string' && OPENAI_SVG_GIF.test(model);
+}
+
+/** The formats an OpenAI model takes through `via` (D648): png, jpeg, webp, and gif and svg on gpt-image-2.6. */
+export function openaiFormats(model = null, via = null) {
+  return openaiMotion(model, via) ? [...OPENAI_FORMATS, ...OPENAI_MOTION_FORMATS] : OPENAI_FORMATS;
+}
+
 /**
- * The OpenAI Format cell (D647): png, jpeg or webp, png the default, as
+ * One GIF frame's size (D648). OpenAI draws the frames on one sheet, which
+ * must keep within 3840 a side and gpt-image's pixel budget: measured, 2
+ * frames at 1024 square are refused (a 4×2 sheet, 4096 wide), 2 at 960
+ * square and 9 at 960×544 drawn, 16 at 960 square refused (3840×3840, over
+ * the budget). So each frame's long edge is at most 960, and its pixels at
+ * most the budget over the sheet's cells: 8 for up to 8 frames, 9 for 9, 16
+ * past that (16 at 720 square). The shape kept, sides multiples of 16.
+ */
+export function gifFrameSize(aspectRatio = null, frames = GIF_FRAMES.default) {
+  const cells = frames <= 8 ? 8 : frames <= 9 ? 9 : 16;
+  const budget = OPENAI_MAX_PIXELS / cells;
+  const [a, b] = String(aspectRatio ?? '1:1').split(':').map(Number);
+  const major = Math.max(a, b) || 1;
+  const minor = Math.min(a, b) || 1;
+  let long = 960;
+  const shortOf = (l) => round16((l * minor) / major);
+  while (long > 16 && long * shortOf(long) > budget) long -= 16;
+  const short = shortOf(long);
+  return a >= b ? `${long}x${short}` : `${short}x${long}`;
+}
+
+/**
+ * The OpenAI Format cell (D647, D648): png, jpeg or webp, png the default, as
  * OpenAI's reference has them; transparency in png or webp alone; a masked
  * edit saved as PNG (D423), on a key only, as a mask is; untried on a Codex
- * sign-in, whose own client sends no format; and where svg and gif are.
- * `openai` is `{ model, via }` when an OpenAI model draws, `via` 'key' or
- * 'sign-in'; null when none does.
+ * sign-in, whose own client sends no format; and gif and svg on
+ * gpt-image-2.6 through a key. `openai` is `{ model, via }` when an OpenAI
+ * model draws, `via` 'key' or 'sign-in'; null when none does.
  */
 function openaiFormatCell(openai = null) {
   const model = openai?.model ?? null;
   const signIn = openai?.via === 'sign-in';
+  const motion = openaiMotion(model, openai?.via ?? null);
+  const how = `gif: frame_count ${GIF_FRAMES.min}–${GIF_FRAMES.max} (${GIF_FRAMES.default}), frame_duration_ms (${GIF_FRAME_MS.default}),`
+    + ` frames up to 960 px; svg: the SVG alone, written by ${OPENAI_SVG_AUTHOR}, from the prompt alone; each one picture, no mask,`
+    + ' no transparency, no compression';
   const svgGif = signIn
     ? null
-    : (model
-      ? (OPENAI_SVG_GIF.test(model) ? `gif and svg on ${model} through OpenAI's preview access: not offered yet` : null)
-      : 'gif and svg on gpt-image-2.6 Sunburst and Flare through OpenAI\'s preview access: not offered yet');
+    : (motion
+      ? `${how}`
+      : (model ? null : `gif and svg on gpt-image-2.6 Sunburst and Flare through an OpenAI key (${how})`));
   return {
     default: 'png',
-    values: OPENAI_FORMATS,
+    values: motion ? openaiFormats(model, 'key') : OPENAI_FORMATS,
     note: [
       'transparent needs png or webp',
       signIn ? 'sent to a Codex sign-in, untried there' : 'a masked edit is saved as PNG',

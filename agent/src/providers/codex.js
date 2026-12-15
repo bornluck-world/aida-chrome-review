@@ -19,7 +19,7 @@ import { aidaHome } from '../config.js';
 import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
 import { keyBudget, KEY_BUDGET_FALLBACK } from './key-windows.js';
 import { selectedModels } from './selection.js';
-import { openaiImageSize } from '../chat/image-params.js';
+import { openaiImageSize, gifFrameSize, OPENAI_SVG_AUTHOR, GIF_FRAMES } from '../chat/image-params.js';
 import { seenPicturesText } from './content.js';
 import {
   isRoundLine, chatMessagesOf, responsesItemsOf, roundsFromChat, roundsFromResponses, withRounds, assistantText as assistantWords,
@@ -1138,7 +1138,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * to the key's organization, so one try and no more, except a dropped
    * connection or a 5xx before anything was made.
    */
-  async function generatePlatformImage({ prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal, model = null, count = 1 } = {}) {
+  async function generatePlatformImage({
+    prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal,
+    model = null, count = 1, frames = null, frameMs = null,
+  } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
     const edit = references.length > 0;
@@ -1147,13 +1150,19 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
     // The model a chat's Settings chose, else the first picture model ticked
     // on the key (D385).
     const imageModel = pictureModel(record, model);
+    const gif = outputFormat === 'gif';
     const fields = {
       model: imageModel,
       prompt,
-      size: codexImageSize(aspectRatio, resolution),
+      // A GIF's frames sized to fit OpenAI's frame sheet (D648).
+      size: gif ? gifFrameSize(aspectRatio, frames ?? GIF_FRAMES.default) : codexImageSize(aspectRatio, resolution),
       ...imageExtras({ quality, outputFormat, compression }),
       background: transparent ? 'transparent' : 'opaque',
+      ...(gif && frames ? { frame_count: frames } : {}),
+      ...(gif && frameMs ? { frame_duration_ms: frameMs } : {}),
     };
+    // An SVG needs the text model that writes it (D648); from the prompt alone, so never a form.
+    if (outputFormat === 'svg') fields.svg = { model: OPENAI_SVG_AUTHOR };
     const request = () => {
       if (!edit) {
         // Several in one request (D437): the Images API's `n`, 1–10.
@@ -1204,7 +1213,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const all = (Array.isArray(data?.data) ? data.data : []).map((d) => d?.b64_json).filter((b) => typeof b === 'string' && b);
       if (!all.length) throw new ProviderError('image_failed', 'OpenAI answered with no picture.');
       const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
-      const mediaType = `image/${format}`;
+      const mediaType = format === 'svg' ? 'image/svg+xml' : `image/${format}`;
       return {
         data: Buffer.from(all[0], 'base64'), mediaType, model: imageModel, size: data.size ?? null,
         ...(all.length > 1 ? { extra: all.slice(1).map((b) => ({ data: Buffer.from(b, 'base64'), mediaType })) } : {}),

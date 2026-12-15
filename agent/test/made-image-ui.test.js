@@ -72,6 +72,8 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   const sent = [];
   const notices = [];
   const saved = [];
+  const objects = [];
+  const opened = [];
   const scope = {
     document,
     input,
@@ -79,8 +81,8 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
     MSG: { UPLOAD_PREVIEW: 'preview', DOWNLOAD_PREVIEW: 'downloadPreview' },
     explainReply: (res) => res.error ?? 'failed',
     blobFromBase64: (data, type) => ({ blob: true, data, type }),
-    URL: { createObjectURL: () => 'blob:made' },
-    openBlob: () => {},
+    URL: { createObjectURL: (blob) => { objects.push(blob); return 'blob:made'; } },
+    openBlob: (blob) => opened.push(blob),
     downloadManageFile: (file) => saved.push(['upload', file]),
     downloadPack: (file) => saved.push(['download', file]),
     formatBytes: (n) => `${n} B`,
@@ -110,7 +112,7 @@ function lift({ preview = { ok: true, data: { data: 'iVBORw0KGgo=', mediaType: '
   wrap.append(group, bubble);
   body.append(wrap);
   // Assigned, not spread: a spread would read the `attached` getter once.
-  return Object.assign(api, { wrap, input, sent, notices, saved });
+  return Object.assign(api, { wrap, input, sent, notices, saved, objects, opened });
 }
 
 const tickOf = (fig) => fig.querySelector('.made-image-tick input');
@@ -297,4 +299,29 @@ test('a picture with an SVG has an SVG button that downloads it, never opens it 
   button.handlers.click();
   assert.deepEqual(h.saved, [['download', { stored: '20261215-c.svg', name: 'an-apple.svg' }]]);
   assert.equal(svgButton(without), undefined);
+});
+
+test('an SVG alone is drawn in the card typed as an SVG, saved on a click, never opened, never sent to a model; a GIF says GIF (D648)', async () => {
+  const h = lift({ preview: { ok: true, data: { data: 'PHN2Zy8+', mediaType: 'text/plain; charset=utf-8' } } });
+  const svg = {
+    ...IMAGE, stored: '20261215-d.svg', folder: 'downloads', path: '/home/.aida/downloads/20261215-d.svg', name: 'an-apple.svg',
+    mediaType: 'image/svg+xml', model: 'gpt-image-2.6-sunburst', bytes: 3911,
+  };
+  h.addMadeImage(h.wrap, svg);
+  await settle();
+  const [fig] = h.wrap.querySelectorAll('.made-image');
+  assert.equal(h.objects[0].type, 'image/svg+xml', 'the agent sends it as text; the <img> needs it typed');
+  assert.equal(tickOf(fig), null, 'no Let model see: models read no SVG');
+  assert.equal(factsOf(fig), 'gpt-image-2.6-sunburst · SVG · 3911 B');
+  const frame = [...fig.walk()].find((n) => n.className === 'made-image-frame');
+  assert.equal(frame.title, 'Save the SVG');
+  await frame.handlers.click();
+  assert.deepEqual(h.opened, [], 'never opened as a page');
+  assert.deepEqual(h.saved, [['download', { stored: '20261215-d.svg', name: 'an-apple.svg' }]]);
+
+  const g = lift();
+  g.addMadeImage(g.wrap, { ...IMAGE, mediaType: 'image/gif', width: 960, height: 960, model: 'gpt-image-2.6-flare' });
+  const [gif] = g.wrap.querySelectorAll('.made-image');
+  assert.equal(factsOf(gif), 'gpt-image-2.6-flare · GIF · 960×960 · 1:1 · 2048 B');
+  assert.ok(tickOf(gif), 'a GIF can be seen by a model');
 });

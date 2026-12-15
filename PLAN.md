@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### GIF and SVG from gpt-image-2.6 — D648, 2026-12-15
+
+[D648](SUMMARIZE.md#d648): `output_format` gif or svg on gpt-image-2.6
+Sunburst and Flare through an OpenAI key; the card draws an SVG and saves
+it. Restart the agent and reload the extension.
+
 ### Settings → Image's OpenAI Format row — D647, 2026-12-15
 
 [D647](SUMMARIZE.md#d647): the row by route and model; gif and svg on

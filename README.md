@@ -1427,12 +1427,19 @@ drawn ([D417](SUMMARIZE.md#d417)).
     - `aspect_ratio`: the ten up to 3:1;
     - `transparent_background`, native (PNG or WebP);
     - `quality`: `low` `medium` `high` `auto`;
-    - `output_format`: `png` `jpeg` `webp`. Settings → Image's **Format**
-      row says what goes with it for the drawing model and route
+    - `output_format`: `png` `jpeg` `webp`, and `gif` and `svg` on
+      gpt-image-2.6 Sunburst and Flare through an OpenAI key
+      ([D648](SUMMARIZE.md#d648)). `gif` is an animated GIF: `frame_count`
+      2–16 (9 if left out) and `frame_duration_ms` (200), its frames up to
+      960 px a side so OpenAI's frame sheet fits. `svg` is an SVG alone, no
+      PNG beside it, written by gpt-5.6-luna from the prompt alone. Each is
+      one picture a call, with no mask, transparency or compression. The card
+      plays a GIF; it draws an SVG in its picture, saves it on a click and
+      never opens it (a page would run what's in it), and it's kept in
+      Downloads rather than Manage → Image. Settings → Image's **Format** row
+      says what goes with each format for the drawing model and route
       ([D647](SUMMARIZE.md#d647)): transparency in PNG or WebP, a masked edit
-      saved as PNG, untried on a Codex sign-in, and `gif` and `svg` on
-      gpt-image-2.6 Sunburst and Flare, which OpenAI offers behind preview
-      access and the tool doesn't offer yet;
+      saved as PNG, untried on a Codex sign-in;
     - `output_compression`: 0–100, for JPEG and WebP.
   - Antigravity's `imageSize`, and the Codex sign-in's format and compression,
     aren't sent by their own clients, so they're untried there. The full table

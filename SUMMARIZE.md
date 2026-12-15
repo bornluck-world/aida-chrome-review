@@ -637,6 +637,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D643](#d643) | An OpenAI key's rungs per model, from each model's page: max on GPT-6.3 Astra, GPT-6 Astra, GPT-6.1 Sol/Terra, GPT-6 Sol/Luna and GPT-5.6 (sent, not lowered to xhigh); GPT-6.2 low to xhigh; `none` sent where listed instead of left to the default | 2026-12-15 |
 | [D646](#d646) | PNG or JPEG on every Gemini picture model and route: asked of Google through a key (`responseFormat.image.mimeType`), converted by the agent where it is not followed (2.5 Flash Image, a sign-in, OpenRouter); JPEG with a transparent background refused; Settings → Image's Format row corrected (JPEG, not PNG, is what most send) | 2026-12-15 |
 | [D647](#d647) | Settings → Image's OpenAI Format row by route and model: transparency in png or webp, a masked edit saved as PNG on a key, untried on a Codex sign-in, and gif and svg on gpt-image-2.6 Sunburst and Flare behind OpenAI's preview access, not offered yet | 2026-12-15 |
+| [D648](#d648) | An animated GIF and an SVG from gpt-image-2.6 Sunburst and Flare through an OpenAI key: `output_format` gif (`frame_count`, `frame_duration_ms`, frames sized to OpenAI's frame sheet) or svg (written by gpt-5.6-luna, the SVG alone); one picture, no mask, transparency or compression; the card draws an SVG in its `<img>` and saves it on a click, never opening it; an SVG alone is an `svg` download | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33711,3 +33712,67 @@ The tool is unchanged: png, jpeg or webp.
 Checked: a test in `image-formats.test.js` (a 2.5 model, both 2.6 models, a
 sign-in, nothing drawing, and the tool's three); with the image, Gemini,
 SVG, Settings, drawboard, key and count tests: 146 passing.
+
+## D648
+
+**An animated GIF and an SVG from gpt-image-2.6 through an OpenAI key.**
+2026-12-15.
+
+Asked: "go ahead, test allowed" to two probes after D647, then "go ahead,
+test allowed; no need delete tested images, just leave it in aida" to the
+plan. OpenAI's guide says gpt-image-2.6 Sunburst and Flare make "SVG
+output, and animated GIF output through the Image API", each behind preview
+access; the key has it.
+
+Measured on `POST /v1/images/generations`, gpt-image-2.6-sunburst, quality
+low:
+
+| Asked | Answer |
+|---|---|
+| gif, 4 then 2 frames, 1024×1024 | 400 before drawing: "No supported sheet fits … Invalid size '4096x2048' … longest edge … 3840" |
+| gif, 2 frames, 960×960 | a GIF89a, 2 frames of 200 ms, looping, 62 KB, 18 s |
+| gif, 9 frames, 960×544 | drawn, 129 KB, 16 s |
+| gif, 16 frames, 960×960 | 400 before drawing: 3840×3840 "exceeds the current pixel budget" |
+| svg | 400: "SVG generation requires 'svg.model'" |
+| svg, `svg: { model: "gpt-5.6-luna" }` | 30 s; `b64_json` is the SVG alone (4 KB, shapes and gradients, no raster beside it); `svg_usage` 3,538 tokens of gpt-5.6-luna beside 824 image tokens |
+
+So the frames are drawn on one sheet of cells (8 up to 8 frames, 9 for 9,
+16 past that) that must keep within 3840 a side and gpt-image's 8,294,400
+pixels.
+
+- **The tool** (`openaiMotion`, `openaiFormats`): on gpt-image-2.6 through
+  an OpenAI key, `output_format` adds `gif` and `svg`, and `frame_count`
+  (2–16, 9 unasked) and `frame_duration_ms` (at least 20, 200 unasked) are
+  offered. Not on a Codex sign-in, untried there, nor on older models.
+- **Refused in words:** either with `count` over 1, a mask, a transparent
+  background or `output_compression`; a GIF with `resolution`; an SVG with
+  reference pictures (from the prompt alone: an edit's form has no shape
+  for `svg.model`, untried); the frames without `gif`; an SVG asked of a
+  model with none (`SVG_REFUSED` now names gpt-image-2.6).
+- **The request:** a GIF's `size` from `gifFrameSize`: the long edge at most
+  960, the pixels at most the budget over the sheet's cells, the shape kept,
+  sides multiples of 16 (720 square at 16 frames). An SVG sends
+  `svg: { model: "gpt-5.6-luna" }` (`OPENAI_SVG_AUTHOR`) and comes back as
+  `image/svg+xml` (it was `image/svg`). Its authoring tokens are not costed:
+  no OpenAI picture is yet.
+- **Saved:** a GIF as `.gif`, a picture like any other, the model told its
+  frames and that to change it is a new prompt. An SVG alone (this, or
+  OpenRouter's vector models) as `.svg`, an `svg` download, not an `image`:
+  Manage → Image shows pictures and could not draw it; it stays in Manage →
+  Files → Downloads, and the model is told it cannot be a reference picture.
+- **The card:** a GIF plays and says GIF. An SVG, sent by the agent as text,
+  is typed `image/svg+xml` for the card's `<img>`, where it runs nothing and
+  reaches nothing; a click on it saves it rather than opening it, since
+  opened as a page it would run what is in it; no **Let model see**, as no
+  model reads an SVG; its facts say SVG.
+- **Settings → Image's Format row:** on gpt-image-2.6 through a key,
+  `png · jpeg · webp · gif · svg` and what each takes, in place of D647's
+  "not offered yet".
+
+Checked: `image-gif-svg.test.js`, 6 tests (the frame sizes, the tool by
+model and route, the refusals, saving and saying, the request body, the
+Settings cell), and a card test in `made-image-ui.test.js`; with the image,
+Gemini, SVG, Settings, drawboard, key, count and OpenRouter tests: 235
+passing. Live through `makeImage` on the key, left in Downloads: a square
+GIF of 9 frames (960×960, 263 KB, 20 s), a 16:9 GIF of 16 frames at 120 ms
+(944×528, 687 KB, 24 s), and an SVG (3 KB, 27 s, an `svg` download).

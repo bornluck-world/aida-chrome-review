@@ -6689,7 +6689,9 @@ function madeImageBlob(image) {
     madeImageReads.set(key, send(downloads ? MSG.DOWNLOAD_PREVIEW : MSG.UPLOAD_PREVIEW, { stored: image.stored }).then(async (res) => {
       try {
         if (!previewCarries(res)) throw new Error(explainReply(res));
-        return { blob: await previewBlob(res.data, res.data.mediaType || image.mediaType || 'image/png') };
+        // An SVG comes as text (D648): typed as an SVG so the card's <img> draws it, where it runs nothing.
+        const type = image.mediaType === 'image/svg+xml' ? 'image/svg+xml' : (res.data.mediaType || image.mediaType || 'image/png');
+        return { blob: await previewBlob(res.data, type) };
       } catch (err) {
         madeImageReads.delete(key);
         return { error: err.message };
@@ -6872,12 +6874,14 @@ function madeImageFigure(image) {
   const fig = document.createElement('figure');
   fig.className = 'made-image';
   fig.dataset.stored = image.stored;
+  // An SVG alone (D648): drawn in the card's <img>, saved, never opened as a page nor sent to a model.
+  const vectorOnly = image.mediaType === 'image/svg+xml';
 
   const frame = document.createElement('button');
   frame.type = 'button';
   frame.className = 'made-image-frame';
-  frame.title = 'Open the picture';
-  frame.setAttribute('aria-label', `Open ${image.name ?? 'the picture'}`);
+  frame.title = vectorOnly ? 'Save the SVG' : 'Open the picture';
+  frame.setAttribute('aria-label', `${vectorOnly ? 'Save' : 'Open'} ${image.name ?? 'the picture'}`);
   const img = document.createElement('img');
   img.alt = image.name ?? 'A picture the model made';
   frame.append(img);
@@ -6893,17 +6897,20 @@ function madeImageFigure(image) {
   const facts = document.createElement('span');
   facts.className = 'made-image-facts';
   // What made it, its size and shape, and its bytes (D417).
-  const madeFacts = (width, height) => [image.edited ? 'Changed' : null, image.model, pictureShape(width, height), formatBytes(image.bytes)]
+  // An SVG or an animated GIF says so (D648).
+  const kindWord = vectorOnly ? 'SVG' : (image.mediaType === 'image/gif' ? 'GIF' : null);
+  const madeFacts = (width, height) => [image.edited ? 'Changed' : null, image.model, kindWord, pictureShape(width, height), formatBytes(image.bytes)]
     .filter(Boolean).join(' · ');
   facts.textContent = madeFacts(image.width, image.height);
   // A picture made before its size was kept is measured once drawn.
   if (!(image.width > 0)) img.addEventListener('load', () => { facts.textContent = madeFacts(img.naturalWidth, img.naturalHeight); });
+  const saveIt = () => (madeImageInDownloads(image) ? downloadPack : downloadManageFile)({ stored: image.stored, name: image.name });
   const save = document.createElement('button');
   save.type = 'button';
   save.className = 'linky';
   save.textContent = 'Save';
   save.title = `Save ${image.name ?? 'the picture'}`;
-  caption.append(tick, facts, save);
+  caption.append(...(vectorOnly ? [] : [tick]), facts, save);
   // Its SVG (D644), downloaded rather than opened: a file the model wrote is never run as a page.
   if (image.svgStored) {
     const vector = document.createElement('button');
@@ -6950,10 +6957,12 @@ function madeImageFigure(image) {
     img.replaceWith(why);
   });
   frame.addEventListener('click', async () => {
+    // An SVG opened as a page would run what is in it: saved instead.
+    if (vectorOnly) return saveIt();
     const { blob } = await madeImageBlob(image);
     if (blob) openBlob(blob);
   });
-  save.addEventListener('click', () => (madeImageInDownloads(image) ? downloadPack : downloadManageFile)({ stored: image.stored, name: image.name }));
+  save.addEventListener('click', saveIt);
   box.addEventListener('change', async () => {
     const ok = await setImageForNext(image, box.checked);
     if (!ok) box.checked = false;

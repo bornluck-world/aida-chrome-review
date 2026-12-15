@@ -89,7 +89,7 @@ test('svg is checked: on Nano Banana 3 it is the SVG flag, with no transparency;
   assert.equal(checkParams(keyDrawing('gemini-nano-banana-2.1'), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
   assert.equal(checkParams(keyDrawing('gemini-nano-banana-3', { type: 'antigravity' }), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
   assert.equal(checkParams(openrouterDrawing(), { prompt: 'x', output_format: 'svg' }).refused, SVG_REFUSED);
-  assert.match(SVG_REFUSED, /Nano Banana 3 makes one through a Google key; through OpenRouter only its vector models \(Recraft's\) do/);
+  assert.match(SVG_REFUSED, /Nano Banana 3 makes one through a Google key, gpt-image-2\.6 Sunburst and Flare through an OpenAI key; through OpenRouter only its vector models \(Recraft's\) do/);
   assert.equal(checkParams(keyDrawing('gemini-nano-banana-2.1'), { prompt: 'x', output_format: 'png' }).convertTo, 'png', 'png on any Gemini model (D646)');
 });
 

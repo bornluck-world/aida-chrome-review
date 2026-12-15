@@ -6,8 +6,8 @@ import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES, readKey, keyEnabled } from '../providers/api-keys.js';
 import { aidaHome } from '../config.js';
 import {
-  BASIC_RATIOS, CUTOUT_PROMPT, GEMINI_FORMATS, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, geminiSpec, imageFamily, imageParamsTable, openrouterGemini,
-  openrouterSpec, ratiosFor, resolutionsFor,
+  BASIC_RATIOS, CUTOUT_PROMPT, GEMINI_FORMATS, GIF_FRAMES, GIF_FRAME_MS, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, OPENAI_SVG_AUTHOR,
+  geminiSpec, imageFamily, imageParamsTable, openaiFormats, openaiMotion, openrouterGemini, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { convertPicture } from './convert.js';
 import { cutOut, decodePng, encodePng } from './cutout.js';
@@ -162,8 +162,13 @@ export function svgOffered(provider, model = null) {
 }
 
 /** What the model is told when it asks an image model with no SVG for one (D644). */
-export const SVG_REFUSED = 'This image model makes no SVG. Nano Banana 3 makes one through a Google key;'
-  + ' through OpenRouter only its vector models (Recraft\'s) do. Leave output_format out for a PNG.';
+export const SVG_REFUSED = 'This image model makes no SVG. Nano Banana 3 makes one through a Google key, gpt-image-2.6 Sunburst'
+  + ' and Flare through an OpenAI key; through OpenRouter only its vector models (Recraft\'s) do. Leave output_format out for a PNG.';
+
+/** Whether an OpenAI model draws gif and svg here (D648): gpt-image-2.6 through a key. */
+function openaiMotionOf(provider, model = null) {
+  return imageFamily(provider) === 'openai' && openaiMotion(drawingModel(provider, model), provider?.type === 'codex-key' ? 'key' : 'sign-in');
+}
 
 /** How many reference pictures a family's backend takes: 14 on Gemini (D606), else the tool's own cap. */
 function maxReferencesFor(family) {
@@ -249,6 +254,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
   const resolutions = resolutionsFor(family, drawing);
   const maxRefs = maxReferencesFor(family);
   const svg = svgOffered(provider, model);
+  const motion = openaiMotionOf(provider, model);
   return {
     name: IMAGE_TOOL,
     description: imageToolDescription(pictures, { count: takesCount(provider) }),
@@ -295,10 +301,31 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
         ...(openai
           ? {
             quality: { type: 'string', enum: OPENAI_QUALITIES, description: 'Leave it out for auto. Higher takes longer.' },
-            output_format: { type: 'string', enum: OPENAI_FORMATS, description: 'The file type. Leave it out for PNG.' },
+            output_format: motion
+              ? {
+                type: 'string',
+                enum: openaiFormats(drawingModel(provider, model), 'key'),
+                description: 'The file type. Leave it out for PNG. gif: an animated GIF, its frames up to 960 px a side, set with'
+                  + ' frame_count and frame_duration_ms. svg: an SVG alone (no PNG beside it), drawn and then written as vector'
+                  + ` shapes by ${OPENAI_SVG_AUTHOR}, from the prompt alone, no reference pictures. Each is one picture a call,`
+                  + ' no mask, no transparent background, no compression.',
+              }
+              : { type: 'string', enum: OPENAI_FORMATS, description: 'The file type. Leave it out for PNG.' },
             output_compression: {
               type: 'integer', minimum: 0, maximum: 100, description: 'For jpeg or webp only: 0–100, 100 the least compressed (the default).',
             },
+            // An animated GIF's frames (D648).
+            ...(motion
+              ? {
+                frame_count: {
+                  type: 'integer', minimum: GIF_FRAMES.min, maximum: GIF_FRAMES.max,
+                  description: `For gif only: how many frames, ${GIF_FRAMES.default} when left out. More frames, smaller ones (720 px square at 16).`,
+                },
+                frame_duration_ms: {
+                  type: 'integer', minimum: GIF_FRAME_MS.min, description: `For gif only: how long each frame shows, in ms; ${GIF_FRAME_MS.default} when left out.`,
+                },
+              }
+              : {}),
           }
           : {}),
         // PNG or JPEG on every Gemini model (D646), and an SVG beside the PNG
@@ -631,7 +658,7 @@ export function imageTypeOf(head) {
   return null;
 }
 
-const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+const EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg' };
 
 /**
  * Where a call's pictures may come from, and where each one did (D429, out of
@@ -792,7 +819,28 @@ export function checkParams(provider, input, model = null) {
     if (outputFormat === 'jpeg' && transparent) return no('JPEG has no transparency: use png, or leave output_format out, for a transparent background.');
   } else if (outputFormat !== null) {
     if (!openai) return outputFormat === 'svg' ? no(SVG_REFUSED) : onlyOpenai('output_format');
-    if (!OPENAI_FORMATS.includes(outputFormat)) return no(`output_format is one of ${OPENAI_FORMATS.join(', ')}.`);
+    const formats = openaiMotionOf(provider, model) ? openaiFormats(drawingModel(provider, model), 'key') : OPENAI_FORMATS;
+    if (outputFormat === 'svg' && !formats.includes('svg')) return no(SVG_REFUSED);
+    if (!formats.includes(outputFormat)) return no(`output_format is one of ${formats.join(', ')}.`);
+  }
+  // An animated GIF or an SVG (D648): one picture, set apart from what it cannot be asked with.
+  const motion = openai && (outputFormat === 'gif' || outputFormat === 'svg') ? outputFormat : null;
+  const frames = input?.frame_count ?? null;
+  const frameMs = input?.frame_duration_ms ?? null;
+  if ((frames !== null || frameMs !== null) && motion !== 'gif') {
+    return no(`${frames !== null ? 'frame_count' : 'frame_duration_ms'} is for an animated GIF: set output_format to gif${openaiMotionOf(provider, model) ? '' : ' on gpt-image-2.6 through an OpenAI key'}.`);
+  }
+  if (frames !== null && (!Number.isInteger(frames) || frames < GIF_FRAMES.min || frames > GIF_FRAMES.max)) {
+    return no(`frame_count is a whole number from ${GIF_FRAMES.min} to ${GIF_FRAMES.max}.`);
+  }
+  if (frameMs !== null && (!Number.isInteger(frameMs) || frameMs < GIF_FRAME_MS.min)) return no(`frame_duration_ms is a whole number, at least ${GIF_FRAME_MS.min}.`);
+  if (motion) {
+    const what = motion === 'gif' ? 'An animated GIF' : 'An SVG';
+    if (transparent) return no(`${what} is drawn without a transparent background: leave transparent_background out.`);
+    if ((input?.output_compression ?? null) !== null) return no(`${what} takes no output_compression.`);
+    if (motion === 'gif' && resolution !== null) return no('A GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px: leave resolution out.');
+    const refs = Array.isArray(input?.reference_images) ? input.reference_images.length : 0;
+    if (motion === 'svg' && refs) return no('An SVG is drawn from the prompt alone here: leave reference_images out, and say in the prompt what to draw.');
   }
   const compression = input?.output_compression ?? null;
   if (compression !== null) {
@@ -805,6 +853,7 @@ export function checkParams(provider, input, model = null) {
   const cutting = Boolean(gemini) && transparent && gemini.transparent !== 'native';
   return {
     family, aspectRatio, resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}), ...(svg ? { svg } : {}),
+    ...(motion ? { motion, ...(frames !== null ? { frames } : {}), ...(frameMs !== null ? { frameMs } : {}) } : {}),
     // Saved as asked whatever comes back (D646): converted by the agent where Google did not follow it.
     ...(gemini && outputFormat ? { convertTo: outputFormat } : {}),
   };
@@ -907,7 +956,12 @@ async function keepPicture(made, { prompt, cutting, kept, references, sessionId,
     name: imageFileName(prompt, mediaType),
     data: made.data,
     // Its size too (D420), so Manage → Image can say it without reading the file.
-    record: { kind: 'image', sessionId, mediaType, model: made.model ?? null, ...(dims ? { width: dims.width, height: dims.height } : {}) },
+    // An SVG alone (OpenAI's, D648; OpenRouter's vector models) is an `svg`
+    // download: Manage → Image shows pictures, and it is not one to draw there.
+    record: {
+      kind: mediaType === 'image/svg+xml' ? 'svg' : 'image', sessionId, mediaType, model: made.model ?? null,
+      ...(dims ? { width: dims.width, height: dims.height } : {}),
+    },
   });
   // Its SVG (D622), a download beside it.
   const vector = made.svg ? await saveDownload({
@@ -970,6 +1024,13 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const convertTo = asked.convertTo ?? null;
   // Asked by the model (D644), or by the drawboard, whose prompt already says how (D622).
   const svgAsked = asked.svg === true;
+  // An animated GIF or an SVG from OpenAI (D648): one picture a call, no mask.
+  if (asked.motion && count > 1) {
+    return { payload: { status: 'refused', detail: `An ${asked.motion === 'gif' ? 'animated GIF' : 'SVG'} is one picture a call: leave count out, or call again for another.` }, note: 'No picture' };
+  }
+  if (asked.motion && (input?.mask_image ?? null) !== null) {
+    return { payload: { status: 'refused', detail: `An ${asked.motion === 'gif' ? 'animated GIF' : 'SVG'} takes no mask: say in the prompt what to change and what to keep.` }, note: 'No picture' };
+  }
   if (svgAsked && count > 1) {
     return { payload: { status: 'refused', detail: 'An SVG is one picture a call: leave count out, or call again for another.' }, note: 'No picture' };
   }
@@ -1041,6 +1102,9 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     ...(quality ? { quality } : {}),
     ...(outputFormat ? { outputFormat } : {}),
     ...(compression !== null ? { compression } : {}),
+    // A GIF's frames (D648).
+    ...(asked.frames ? { frames: asked.frames } : {}),
+    ...(asked.frameMs ? { frameMs: asked.frameMs } : {}),
     references: shown,
     ...(mask && maskKind(provider, model) === 'native' ? { mask } : {}),
     signal,
@@ -1104,7 +1168,14 @@ export async function makeImage({ provider, input, signal, home, model = null, s
           first.keptNote,
           first.convertNote,
           first.pasted ? `Outside the mask it is ${references[0].path}, pixel for pixel, at that picture's size.` : null,
-          'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+          first.image.mediaType === 'image/svg+xml'
+            // An SVG alone (D648): not a picture to edit from.
+            ? 'The user can see the SVG in the chat and save it there, and finds it later in Manage → Files → Downloads. It cannot be a reference picture: to change it, call generate_image again with a new prompt.'
+            : first.image.mediaType === 'image/gif'
+              // An animated GIF (D648): OpenAI edits from PNG, JPEG or WebP.
+              ? 'The user can see it play in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with a new prompt.'
+              : 'The user can see the picture in the chat, and finds it later in Manage → Image and Manage → Files → Downloads. To change it, call generate_image again with this path in reference_images.',
+          asked.frames || asked.motion === 'gif' ? `It is an animated GIF of ${asked.frames ?? GIF_FRAMES.default} frames, ${asked.frameMs ?? GIF_FRAME_MS.default} ms each.` : null,
         ].filter(Boolean).join(' '),
       },
       image: first.image,

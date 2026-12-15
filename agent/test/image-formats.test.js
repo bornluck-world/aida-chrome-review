@@ -217,17 +217,3 @@ test('Settings → Image: OpenRouter\'s Format cell for a Gemini model says png 
   assert.equal(format(imageParamsTable({ ...openrouterSpec({}), convertFormats: false })), null, 'another model listing none: none');
 });
 
-test('Settings → Image: OpenAI\'s Format cell by route and model — masks on a key, untried on a sign-in, gif and svg on 2.6 (D647)', () => {
-  const format = (route) => pictureParams({ offered: true, ...route }).params.find((r) => r.name === 'output_format').openai;
-  const key = (model) => ({ imageProvider: { type: 'codex-key', pictureModels: () => [model] } });
-  assert.deepEqual(format(key('gpt-image-2.5-flare')), {
-    default: 'png', values: ['png', 'jpeg', 'webp'], note: 'transparent needs png or webp; a masked edit is saved as PNG',
-  });
-  assert.equal(format(key('gpt-image-2.6-sunburst')).note,
-    'transparent needs png or webp; a masked edit is saved as PNG; gif and svg on gpt-image-2.6-sunburst through OpenAI\'s preview access: not offered yet');
-  assert.match(format(key('gpt-image-2.6-flare')).note, /gif and svg on gpt-image-2\.6-flare/);
-  assert.equal(format({ type: 'codex' }).note, 'transparent needs png or webp; sent to a Codex sign-in, untried there');
-  assert.match(imageParamsTable().find((r) => r.name === 'output_format').openai.note, /gif and svg on gpt-image-2\.6 Sunburst and Flare/);
-  // The tool still offers the three: gif and svg are not offered yet.
-  assert.deepEqual(imageTool({ type: 'codex-key', pictureModels: () => ['gpt-image-2.6-sunburst'] }).input_schema.properties.output_format.enum, ['png', 'jpeg', 'webp']);
-});
