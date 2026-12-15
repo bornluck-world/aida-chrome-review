@@ -122,6 +122,38 @@ function toResponsesToolChoice(choice) {
 export const PLATFORM_EFFORTS = ['none', 'low', 'medium', 'high', 'xhigh'];
 export const PLATFORM_DEFAULT_EFFORT = 'medium';
 
+/**
+ * Each model's rungs as its own page lists them (D643), read 2026-12-15 at
+ * developers.openai.com/api/docs/models/<id>: `max` on GPT-6.3 Astra, GPT-6
+ * Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol and Luna and GPT-5.6, which
+ * D599's `gpt-5.4-mini` refusal had kept from every key. `none` only where the
+ * page lists it: GPT-6.2 Astra and Sol's pages say the API rejects it and
+ * list no rungs, so theirs stop at xhigh, as before. A model not here keeps
+ * `PLATFORM_EFFORTS`; a refusal still narrows any model (D599).
+ */
+const TO_MAX = ['low', 'medium', 'high', 'xhigh', 'max'];
+const NONE_TO_MAX = ['none', ...TO_MAX];
+export const PAGE_EFFORTS = {
+  'gpt-6.3-astra': TO_MAX,
+  'gpt-6-astra': TO_MAX,
+  'gpt-6.1-sol': TO_MAX,
+  'gpt-6.1-terra': NONE_TO_MAX,
+  'gpt-6-sol': NONE_TO_MAX,
+  'gpt-6-luna': NONE_TO_MAX,
+  'gpt-5.6-sol': NONE_TO_MAX,
+  'gpt-5.6-terra': NONE_TO_MAX,
+  'gpt-5.6-luna': NONE_TO_MAX,
+  'gpt-6.2-astra': ['low', 'medium', 'high', 'xhigh'],
+  'gpt-6.2-sol': ['low', 'medium', 'high', 'xhigh'],
+};
+
+/** A model's rungs from its page (D643), a dated snapshot as the model it pins; null for one not listed. */
+export function pageEfforts(model) {
+  if (typeof model !== 'string') return null;
+  const id = Object.hasOwn(PAGE_EFFORTS, model) ? model : model.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+  return Object.hasOwn(PAGE_EFFORTS, id) ? PAGE_EFFORTS[id] : null;
+}
+
 /** The rung to send for `asked` among `offered`: itself, else the nearest at or below it, else the least. */
 export function fitRung(asked, offered) {
   if (!asked || !Array.isArray(offered) || offered.length === 0 || offered.includes(asked)) return asked;
@@ -196,7 +228,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    * what the platform said the model takes once it refused one (D599).
    */
   const learnedEfforts = new Map();
-  const effortsFor = (model = null) => (platform ? (learnedEfforts.get(model) ?? PLATFORM_EFFORTS) : EFFORTS);
+  const effortsFor = (model = null) => (platform ? (learnedEfforts.get(model) ?? pageEfforts(model) ?? PLATFORM_EFFORTS) : EFFORTS);
   const modelEffort = (model) => (!platform && model && Object.hasOwn(MODEL_EFFORTS, model) ? MODEL_EFFORTS[model] : null);
 
   const limitsNow = () => (platform ? {} : subLimits(account, currentModel(), storeOpts) ?? {});
@@ -245,6 +277,10 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       maxOutputTokens: null,
       stream: true,
       effort: rung,
+      // `none` said, not left out (D643), where the model's page lists it:
+      // left out, the model thinks at its own default, medium. Elsewhere still
+      // left out, as a model with no reasoning may refuse the field.
+      sendsNone: platform && effort === 'none' && Boolean(effortsFor(model).includes('none') && pageEfforts(model)),
       // What the Responses body asks for beside the rung. The Chat Completions
       // branch sends `reasoning_effort` alone.
       thinking: rung && !viaKey ? (summaryRefused ? 'no summary (organization not verified)' : 'summary auto') : null,
@@ -471,6 +507,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         };
         if (effort && effort !== 'none') {
           reqBody.reasoning = summaryRefused ? { effort } : { effort, summary: 'auto' };
+        } else if (params.sendsNone) {
+          reqBody.reasoning = { effort: 'none' };
         }
 
         /*

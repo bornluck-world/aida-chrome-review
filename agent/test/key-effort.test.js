@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { writeKey } from '../src/providers/api-keys.js';
-import { createCodexProvider, fitRung, effortRefusal, PLATFORM_EFFORTS, PLATFORM_DEFAULT_EFFORT } from '../src/providers/codex.js';
+import { createCodexProvider, fitRung, effortRefusal, pageEfforts, PAGE_EFFORTS, PLATFORM_EFFORTS, PLATFORM_DEFAULT_EFFORT } from '../src/providers/codex.js';
 import { EFFORTS, DEFAULT_EFFORT } from '../src/subs/codex/constants.js';
 import { setSelectedModels } from '../src/providers/selection.js';
 
@@ -164,4 +164,53 @@ test('a save keeps the line on a reply and refuses one that is not rungs (D599)'
   const bad = await save(reply({ from: 'max', to: '<b>', top: 'xhigh' }));
   assert.equal(bad.status, 400);
   assert.match((await bad.json()).detail, /effortLowered must be/);
+});
+
+/** A key listing the models whose pages say their rungs (D643), and one that is not among them. */
+function keyedPages(dir) {
+  const ids = ['gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra-2026-11-20', 'gpt-5.4-mini', 'gpt-4o'];
+  writeKey({ id: 'openai-personal', label: 'Personal', vendor: 'openai', key: SECRET, addedAt: 1, checkedAt: 1, status: 'ok', models: ids.map((id, i) => ({ id, created: 100 - i })) }, { home: dir });
+  setSelectedModels('openai-personal', ids, { home: dir });
+  return createCodexProvider({ name: 'openai-personal', config: { home: dir, platform: true } });
+}
+
+test('each model offers the rungs its page lists: max on GPT-6.3 Astra and the rest, none only where listed (D643)', (t) => {
+  const TO_MAX = ['low', 'medium', 'high', 'xhigh', 'max'];
+  for (const id of ['gpt-6.3-astra', 'gpt-6-astra', 'gpt-6.1-sol']) assert.deepEqual(pageEfforts(id), TO_MAX, id);
+  for (const id of ['gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna']) assert.deepEqual(pageEfforts(id), ['none', ...TO_MAX], id);
+  for (const id of ['gpt-6.2-astra', 'gpt-6.2-sol']) assert.deepEqual(pageEfforts(id), ['low', 'medium', 'high', 'xhigh'], `${id}: none refused, no max listed`);
+  assert.deepEqual(pageEfforts('gpt-6.2-astra-2026-11-20'), ['low', 'medium', 'high', 'xhigh'], 'a snapshot as its model');
+  assert.equal(pageEfforts('gpt-5.4-mini'), null);
+  assert.equal(Object.keys(PAGE_EFFORTS).length, 11);
+
+  const by = keyedPages(home(t)).options.byModel;
+  assert.deepEqual(by['gpt-6.3-astra'], { efforts: TO_MAX, effort: 'medium' });
+  assert.deepEqual(by['gpt-6.1-terra'].efforts, ['none', ...TO_MAX]);
+  assert.deepEqual(by['gpt-6.2-sol'].efforts, ['low', 'medium', 'high', 'xhigh']);
+  assert.deepEqual(by['gpt-5.4-mini'].efforts, PLATFORM_EFFORTS, 'a model with no page row keeps the platform\'s');
+});
+
+test('max is sent as max where the page lists it, with no line; elsewhere at xhigh, as before (D643)', async (t) => {
+  const bodies = stub(t, () => sse(REPLY));
+  const provider = keyedPages(home(t));
+  const events = await ask(provider, 'max', 'gpt-6.3-astra');
+  assert.equal(bodies[0].reasoning.effort, 'max');
+  assert.equal(events.some((e) => e.type === 'effort_lowered'), false);
+  await ask(provider, 'max', 'gpt-6.2-astra-2026-11-20');
+  assert.equal(bodies[1].reasoning.effort, 'xhigh');
+  await ask(provider, 'max', 'gpt-5.4-mini');
+  assert.equal(bodies[2].reasoning.effort, 'xhigh');
+});
+
+test('none is said where the page lists it, raised to low where it is refused, left out on any other model (D643)', async (t) => {
+  const bodies = stub(t, () => sse(REPLY));
+  const provider = keyedPages(home(t));
+  await ask(provider, 'none', 'gpt-6.1-terra');
+  assert.deepEqual(bodies[0].reasoning, { effort: 'none' }, 'not left to the model\'s default, medium');
+  await ask(provider, 'none', 'gpt-6.3-astra');
+  assert.equal(bodies[1].reasoning.effort, 'low', 'its page lists no none');
+  await ask(provider, 'none', 'gpt-6.2-sol');
+  assert.equal(bodies[2].reasoning.effort, 'low', 'its page says none is rejected');
+  await ask(provider, 'none', 'gpt-4o');
+  assert.equal(bodies[3].reasoning, undefined, 'a model with no page row: left out, as before');
 });

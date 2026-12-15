@@ -117,6 +117,9 @@ Difficulty, on each point:
 
 ## feat(keys)
 
+- **easy** · Send one turn at Max on GPT-6.3 Astra through an OpenAI key, and one at none on GPT-5.6 Luna: both answer with no "sent at" line; the first's reasoning tokens well above an xhigh turn's — D643
+- **medium** · Persistent mode on GPT-6.3 Astra (left for later, 2026-12-15): `reasoning.experimental.persistent.deadline: "24h"` with no effort, the hosted `clock` tool and `background: true`, followed by its resumable stream; a live card with its deadline, Stop as a cancel, "Keep going" by `configuration_update`. Needs `store: true` for that turn — D643
+- **medium** · Pro mode (`reasoning.mode: "pro"`) on supported GPT-5.6 and GPT-6 models (not GPT-6.3 Astra): "aggregates the model work", more tokens; offer it beside Effort — D643
 - **easy** · Send a reply with a tool round, and press Compact, on an OpenRouter chat model: the cost after "Took …" and in the summary's footer should match those requests on OpenRouter's activity page (in your browser) — D634
 - **easy** · Models → API → OpenRouter: the picker lists eight models, DeepSeek V4.1 Flash 1214 chosen. Send one message on it at effort none, one on DeepSeek V4.1 Flash 1017, one on DeepSeek V4 Pro 0813, one each on Amazon Ergo and Ergo (TEE) (Effort greyed out), and one each on Qwen4 35B A3B, its TEE twin and Qwen4 Max with a picture attached: all answer — D607, D608, D609, D641
 - **easy** · Check D416's costs on the cards against OpenRouter's activity page (in your browser). The rest passed (2026-12-07): 689 models listed, a text model's second turn read 15,585 of 15,609 tokens from cache, a picture at 3:2 high with a transparent background (native on gpt-image-2.5-flare) and one with a reference and a transparent background where the model has none (emulated, cut out on flux-3-image) — D416

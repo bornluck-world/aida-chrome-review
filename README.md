@@ -2684,10 +2684,15 @@ subscription, and it doesn't use up Codex limits.
   the row, at the right, clear of the list ([D531](SUMMARIZE.md#d531)). Nothing is
   offered in Chat until you tick it. The tag is a hint only: a model that
   can't chat answers with OpenAI's own error.
-- **Effort:** every ticked model has the Chat effort control (none, low,
-  medium, high, xhigh, max), sent as `reasoning.effort`; with none chosen a
-  key runs at max. Until [D587](SUMMARIZE.md#d587) only the key's first
-  ticked model had it; the others showed it greyed out and sent none.
+- **Effort:** every ticked model has the Chat effort control, sent as
+  `reasoning.effort`, with the rungs its own page lists
+  ([D643](SUMMARIZE.md#d643)): **max** on GPT-6.3 Astra, GPT-6 Astra, GPT-6.1
+  Sol and Terra, GPT-6 Sol and Luna and GPT-5.6; low to xhigh on GPT-6.2 Astra
+  and Sol; none only where the page lists it, and then sent as `none` rather
+  than left to the model's default. Any other model offers none to xhigh
+  ([D599](SUMMARIZE.md#d599)); a rung a model refuses is asked once more at
+  the nearest it lists. With none chosen a key runs at medium. Until
+  [D587](SUMMARIZE.md#d587) only the key's first ticked model had it.
 - **Enabled:** the box in front of the key's name
   ([D589](SUMMARIZE.md#d589)), ticked for a new key and for every key added
   before. Untick it and the key's models are not offered in Chat, Agents,

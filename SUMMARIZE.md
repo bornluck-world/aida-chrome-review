@@ -634,6 +634,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D642](#d642) | Model → Keys' prices and windows read again from OpenAI's and Google's pages: GPT-6.3 Astra added; GPT-5, its Pro, Mini, Nano, o3 and o3 Pro (shut down 11 Dec) and Gemini 2.5 Flash-Lite off; Gemini 4 Argon billed as Carbon from 15 Dec | 2026-12-15 |
 | [D644](#d644) | `generate_image` makes an SVG beside the PNG on Nano Banana 3 through a Google key (`output_format: "svg"`, the drawboard's `SVG_LAYERING`); the card's SVG button downloads it. OpenRouter offers no SVG for the model and takes no Google option, so it is refused there in words; the live test was stopped by the key's limit | 2026-12-15 |
 | [D645](#d645) | Settings → Image's Gemini Format row follows D644: png or svg (default png) on Nano Banana 3 through a Google key, png alone on a sign-in, and elsewhere says where svg is | 2026-12-15 |
+| [D643](#d643) | An OpenAI key's rungs per model, from each model's page: max on GPT-6.3 Astra, GPT-6 Astra, GPT-6.1 Sol/Terra, GPT-6 Sol/Luna and GPT-5.6 (sent, not lowered to xhigh); GPT-6.2 low to xhigh; `none` sent where listed instead of left to the default | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33574,3 +33575,42 @@ the row as every other.
 Checked: a test in `gemini-image-models.test.js` (the key, a sign-in,
 another model, none); with the image, Settings, drawboard and OpenRouter
 tests: 127 passing.
+
+## D643
+
+**An OpenAI key's rungs, each model's own.** 2026-12-15.
+
+Asked: "Max? but now not sending max?", then "go ahead with D643". It was
+not: D599 measured `max` refused on `gpt-5.4-mini` and gave every key model
+none to xhigh, so a turn on Max went as xhigh with a line saying so, while
+the Codex subscription sent `max`.
+
+Each model's page, read 2026-12-15 (`PAGE_EFFORTS` in `codex.js`):
+
+| Models | Rungs on the page |
+|---|---|
+| GPT-6.3 Astra, GPT-6 Astra, GPT-6.1 Sol | low, medium, high, xhigh, max |
+| GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, GPT-5.6 Sol, Terra, Luna | none to max |
+| GPT-6.2 Astra, GPT-6.2 Sol | none listed; "rejects … none" |
+
+- **Offered and sent.** A key's model offers its page's rungs (a dated
+  snapshot its model's), so Max is in the box on nine models and is sent as
+  `max`. GPT-6.2 offers low to xhigh: no `max` listed, `none` refused. A
+  model with no row keeps `PLATFORM_EFFORTS`, and D599's ask-again on a
+  refusal still narrows any model, so a page that is wrong costs one
+  refused request.
+- **`none` said.** Left out, as it was on every key model, the model thinks
+  at its own default, medium. It is now sent as `reasoning: { effort:
+  "none" }` where the page lists it; a model whose page does not (GPT-6.3
+  Astra, GPT-6.2) goes at low; a model with no row is left out as before,
+  since one with no reasoning (gpt-4o, gpt-4.1) may refuse the field.
+
+What Max is (asked the same day): OpenAI's reasoning guide describes it only
+as the most reasoning, "Maximum reasoning for your most complex tasks",
+billed as output tokens, with nothing of parallel samples. The mode that
+"aggregates the model work" is separate, `reasoning.mode: "pro"`, on
+supported GPT-5.6 and GPT-6 models (not GPT-6.3 Astra); AIDA sends no mode.
+
+Checked: three tests in `key-effort.test.js` (the rungs by page and the
+fallback, max sent or fitted, none said, raised or left out); with the
+provider, key, cost and effort tests: 262 passing.
