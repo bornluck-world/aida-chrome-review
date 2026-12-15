@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### SVG from generate_image on Nano Banana 3 — D644, 2026-12-15
+
+[D644](SUMMARIZE.md#d644): `output_format: "svg"` on a Google key, an SVG
+button on the card; refused through OpenRouter. Restart the agent and
+reload the extension.
+
 ### Keys' prices read again — D642, 2026-12-15
 
 [D642](SUMMARIZE.md#d642): GPT-6.3 Astra added; the models OpenAI shut down

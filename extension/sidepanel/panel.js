@@ -6904,6 +6904,16 @@ function madeImageFigure(image) {
   save.textContent = 'Save';
   save.title = `Save ${image.name ?? 'the picture'}`;
   caption.append(tick, facts, save);
+  // Its SVG (D644), downloaded rather than opened: a file the model wrote is never run as a page.
+  if (image.svgStored) {
+    const vector = document.createElement('button');
+    vector.type = 'button';
+    vector.className = 'linky made-image-svg';
+    vector.textContent = 'SVG';
+    vector.title = `Download ${image.svgName ?? 'the SVG'}: the picture as nested groups, words kept as text`;
+    vector.addEventListener('click', () => downloadPack({ stored: image.svgStored, name: image.svgName ?? 'picture.svg' }));
+    caption.append(vector);
+  }
   fig.append(frame, caption);
   // Inside the drawboard (D630): dragged onto the board by mouse, or put there by a tap.
   if (EMBED_BOARD) {

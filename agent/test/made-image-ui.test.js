@@ -279,3 +279,22 @@ test('a picture made before its size was kept is measured once it is drawn (D417
   img.handlers.load();
   assert.equal(factsOf(fig), 'gpt-image-2 · 1248×528 · ≈21:9 · 2048 B');
 });
+
+test('a picture with an SVG has an SVG button that downloads it, never opens it (D644); one without has none', async () => {
+  const h = lift();
+  const made = {
+    ...IMAGE, stored: '20261215-c.png', folder: 'downloads', path: '/home/.aida/downloads/20261215-c.png',
+    svg: '/home/.aida/downloads/20261215-c.svg', svgStored: '20261215-c.svg', svgName: 'an-apple.svg',
+  };
+  h.addMadeImage(h.wrap, made);
+  h.addMadeImage(h.wrap, { ...IMAGE, folder: 'downloads' });
+  await settle();
+  const [withSvg, without] = h.wrap.children[1].children;
+  const svgButton = (fig) => fig.children[1].children.find((c) => c.textContent === 'SVG');
+  const button = svgButton(withSvg);
+  assert.ok(button);
+  assert.match(button.title, /^Download an-apple\.svg: the picture as nested groups, words kept as text$/);
+  button.handlers.click();
+  assert.deepEqual(h.saved, [['download', { stored: '20261215-c.svg', name: 'an-apple.svg' }]]);
+  assert.equal(svgButton(without), undefined);
+});

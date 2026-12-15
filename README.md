@@ -1398,7 +1398,16 @@ drawn ([D417](SUMMARIZE.md#d417)).
     - `transparent_background`: native on Nano Banana 3, which draws the
       alpha itself (a PNG); elsewhere emulated, drawn on flat green, the green
       cut out here, saved as PNG. Fine edges may keep a faint fringe;
-    - `reference_images`: up to 14, a mask counting as one.
+    - `reference_images`: up to 14, a mask counting as one;
+    - `output_format`: `png` or `svg`, on Nano Banana 3 through a Google key
+      only ([D644](SUMMARIZE.md#d644)). `svg` makes the picture as an SVG as
+      well, nested groups with short ids and words kept as text, the drawboard's
+      request ([D622](SUMMARIZE.md#d622)): one picture a call, no mask, no
+      transparent background. Both files go to Downloads; the picture's card
+      gets an **SVG** button that downloads it (never opens it, so nothing in
+      it runs). Asked of another model, or through OpenRouter, where Nano
+      Banana 3 lists no SVG and takes no Google option, the model is told
+      where one can be had.
     A model the table doesn't know yet (3.1 Flash Lite Image, which Google
     gives no table for) and an Antigravity sign-in, whose server names its
     own model, are offered every value, as before.

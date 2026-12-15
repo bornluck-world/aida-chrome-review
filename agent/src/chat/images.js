@@ -12,6 +12,7 @@ import { cutOut, decodePng, encodePng } from './cutout.js';
 import { imageDimensions } from './image-dims.js';
 import { decodePicture, keepOutsideMask } from './mask-paste.js';
 import { originOf, recordUsedImages } from '../images-used.js';
+import { svgPrompt } from './board-maps.js';
 
 /**
  * `generate_image`: a picture made by the conversation's own subscription (D378).
@@ -134,6 +135,20 @@ export function drawingModel(provider, model = null) {
   try { return provider?.pictureModels?.()[0] ?? null; } catch { return null; }
 }
 
+/**
+ * Whether `generate_image` may ask for an SVG (D644): Nano Banana 3 through a
+ * Google key, the one way Google's `SVG_LAYERING` is sent (D622). Not a
+ * sign-in, whose backend is not known to take it, and not OpenRouter, whose
+ * listing offers no SVG for the model and passes no Google option on.
+ */
+export function svgOffered(provider, model = null) {
+  return imageFamily(provider) === 'gemini' && KEY_TYPES.has(provider?.type) && geminiSpec(drawingModel(provider, model)).svg;
+}
+
+/** What the model is told when it asks an image model with no SVG for one (D644). */
+export const SVG_REFUSED = 'This image model makes no SVG. Nano Banana 3 makes one through a Google key;'
+  + ' through OpenRouter only its vector models (Recraft\'s) do. Leave output_format out for a PNG.';
+
 /** How many reference pictures a family's backend takes: 14 on Gemini (D606), else the tool's own cap. */
 function maxReferencesFor(family) {
   return family === 'gemini' ? geminiSpec().maxReferences : MAX_REFERENCES;
@@ -217,6 +232,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
   const gemini = family === 'gemini' ? geminiSpec(drawing) : null;
   const resolutions = resolutionsFor(family, drawing);
   const maxRefs = maxReferencesFor(family);
+  const svg = svgOffered(provider, model);
   return {
     name: IMAGE_TOOL,
     description: imageToolDescription(pictures, { count: takesCount(provider) }),
@@ -269,12 +285,23 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
             },
           }
           : {}),
+        // An SVG beside the PNG (D644), on Nano Banana 3 through a Google key.
+        ...(svg ? { output_format: SVG_PROPERTY } : {}),
         ...(takesMask(provider) ? { mask_image: maskProperty(maskKind(provider)) } : {}),
       },
       required: ['prompt'],
     },
   };
 }
+
+/** `output_format` where an SVG can be made (D644). */
+const SVG_PROPERTY = {
+  type: 'string',
+  enum: ['png', 'svg'],
+  description: 'svg: the picture as an SVG as well, beside its PNG: nested groups with short readable ids, words kept as text,'
+    + ' for a logo, an icon, a diagram or anything to edit or scale. It takes up to about two and a half minutes and costs'
+    + ' about twice a PNG. One picture a call, no mask and no transparent background. Leave it out for a PNG alone.',
+};
 
 /** `count` as the model is told it (D436), the same for every image model. */
 const COUNT_PROPERTY = {
@@ -397,6 +424,8 @@ function checkOpenRouterParams(provider, input, model) {
   const outputFormat = input?.output_format ?? null;
   const compression = input?.output_compression ?? null;
   const transparent = input?.transparent_background === true;
+  // Asked of a model that lists no SVG, Nano Banana 3 among them (D644): where one can be had, said.
+  if (outputFormat === 'svg' && !spec.formats.includes('svg')) return no(SVG_REFUSED);
   const refused = oneOf('aspect_ratio', aspectRatio, spec.ratios)
     ?? oneOf('resolution', resolution, spec.resolutions)
     ?? oneOf('quality', quality, spec.qualities)
@@ -713,9 +742,17 @@ export function checkParams(provider, input, model = null) {
     if (!openai) return onlyOpenai('quality');
     if (!OPENAI_QUALITIES.includes(quality)) return no(`quality is one of ${OPENAI_QUALITIES.join(', ')}.`);
   }
-  const outputFormat = input?.output_format ?? null;
-  if (outputFormat !== null) {
-    if (!openai) return onlyOpenai('output_format');
+  let outputFormat = input?.output_format ?? null;
+  // An SVG beside the PNG (D644): Nano Banana 3 through a Google key, nothing else on Gemini.
+  let svg = false;
+  if (outputFormat !== null && family === 'gemini') {
+    if (!svgOffered(provider, model)) return outputFormat === 'svg' ? no(SVG_REFUSED) : onlyOpenai('output_format');
+    if (outputFormat !== 'png' && outputFormat !== 'svg') return no('output_format is png or svg.');
+    if (outputFormat === 'svg' && transparent) return no('An SVG is drawn without a transparent background: leave transparent_background out.');
+    svg = outputFormat === 'svg';
+    outputFormat = null;
+  } else if (outputFormat !== null) {
+    if (!openai) return outputFormat === 'svg' ? no(SVG_REFUSED) : onlyOpenai('output_format');
     if (!OPENAI_FORMATS.includes(outputFormat)) return no(`output_format is one of ${OPENAI_FORMATS.join(', ')}.`);
   }
   const compression = input?.output_compression ?? null;
@@ -727,7 +764,7 @@ export function checkParams(provider, input, model = null) {
   if (transparent && openai && outputFormat === 'jpeg') return no('JPEG has no transparency: use png or webp for a transparent background.');
   // Gemini draws on green to be cut out, but for a model that draws transparency itself (D606).
   const cutting = Boolean(gemini) && transparent && gemini.transparent !== 'native';
-  return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}) };
+  return { family, aspectRatio, resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}), ...(svg ? { svg } : {}) };
 }
 
 /** Whether pictures are drawn through an API key, the only route that takes a count (D437). */
@@ -823,7 +860,8 @@ async function keepPicture(made, { prompt, cutting, kept, references, sessionId,
   }) : null;
   const image = {
     stored: saved.stored,
-    ...(vector ? { svg: vector.path } : {}),
+    // Its SVG's path, and its name in Downloads for the card's SVG button (D644).
+    ...(vector ? { svg: vector.path, svgStored: vector.stored, svgName: vector.name } : {}),
     // Which folder `stored` names (D396). Absent on a picture made before,
     // which is in `uploads/` and is read from there.
     folder: 'downloads',
@@ -867,6 +905,15 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
   const { aspectRatio, resolution, quality, outputFormat, compression, transparent, family } = asked;
+  // Asked by the model (D644), or by the drawboard, whose prompt already says how (D622).
+  const svgAsked = asked.svg === true;
+  if (svgAsked && count > 1) {
+    return { payload: { status: 'refused', detail: 'An SVG is one picture a call: leave count out, or call again for another.' }, note: 'No picture' };
+  }
+  if (svgAsked && (input?.mask_image ?? null) !== null) {
+    return { payload: { status: 'refused', detail: 'An SVG takes no mask: say in the prompt what to change and what to keep.' }, note: 'No picture' };
+  }
+  svg = svg || svgAsked;
   const { references, refused } = await readReferences(input?.reference_images, home, { workdir, attached, board });
   if (refused) return { payload: { status: 'refused', detail: refused }, note: 'No picture' };
   // A mask only where the backend takes one (D410), said rather than dropped.
@@ -924,7 +971,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   }), { sessionId });
   const started = Date.now();
   const request = async (n = 1) => provider.generateImage({
-    prompt: [prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
+    prompt: [svgAsked ? svgPrompt(prompt) : prompt, maskWords, cutting ? CUTOUT_PROMPT : null].filter(Boolean).join('\n\n'),
     aspectRatio,
     transparent: transparent && !cutting,
     ...(resolution ? { resolution } : {}),
@@ -964,7 +1011,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
   const cutDone = cutting && pictures.every((p) => !p.cutoutNote);
   const changed = references.length ? 'Changed' : 'Made';
-  const note = (made) => `${made} · ${madeBy ?? 'image model'}${cutDone ? ' · cut out' : ''}`
+  const note = (made) => `${made} · ${madeBy ?? 'image model'}${cutDone ? ' · cut out' : ''}${first.image.svg ? ' · SVG' : ''}`
     + `${cost !== null ? ` · $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''} · ${seconds} s`;
   const transparentOf = (p) => (cutting ? (p.cutoutNote ? 'not done' : 'emulated') : 'native');
   const facts = (p) => ({
@@ -983,11 +1030,13 @@ export async function makeImage({ provider, input, signal, home, model = null, s
         ...facts(first),
         model: madeBy,
         ...(mask ? { masked: true } : {}),
+        ...(first.image.svg ? { svg: first.image.svg } : {}),
         ...(resolution ? { resolution } : {}),
         ...(transparent ? { transparent: transparentOf(first) } : {}),
         ...(cost !== null ? { cost } : {}),
         seconds,
         detail: [
+          first.image.svg ? `Its SVG is ${first.image.svg}, beside the PNG; the user can download it from the picture's card.` : null,
           first.cutoutNote,
           first.keptNote,
           first.pasted ? `Outside the mask it is ${references[0].path}, pixel for pixel, at that picture's size.` : null,

@@ -632,6 +632,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D640](#d640) | Each 3D light's own Brightness, Reach and Shadows, labelled with their numbers in its row; an eye hides a light (no light, no ball, no handles) in place of ✕; Remove light in the chosen light's row, or the Delete key | 2026-12-13 |
 | [D641](#d641) | Models → API → OpenRouter adds DeepSeek V4.1 Flash 1214 as the default (eight models); the other seven read again: 1017, V4 Pro 0813 and the two TEE models change price | 2026-12-15 |
 | [D642](#d642) | Model → Keys' prices and windows read again from OpenAI's and Google's pages: GPT-6.3 Astra added; GPT-5, its Pro, Mini, Nano, o3 and o3 Pro (shut down 11 Dec) and Gemini 2.5 Flash-Lite off; Gemini 4 Argon billed as Carbon from 15 Dec | 2026-12-15 |
+| [D644](#d644) | `generate_image` makes an SVG beside the PNG on Nano Banana 3 through a Google key (`output_format: "svg"`, the drawboard's `SVG_LAYERING`); the card's SVG button downloads it. OpenRouter offers no SVG for the model and takes no Google option, so it is refused there in words; the live test was stopped by the key's limit | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33510,3 +33511,40 @@ Checked: `key-prices.test.js` (a D642 test: GPT-6.3 Astra, the six gone,
 Argon before and from 15 Dec, Flash-Lite gone), `key-windows.test.js`,
 and the read date in `api-keys-ui.test.js` and `turn-cost.test.js`; with the
 key, OpenRouter key and compaction tests: 141 passing.
+
+## D644
+
+**An SVG from `generate_image` on Nano Banana 3.** 2026-12-15.
+
+Asked: "now generate_image need to do extra handle for nano banana 3;
+openrouter and gemini -> need to support svg on this". The drawboard already
+had Google draw an SVG (D622: `imageConfig.task: "SVG_LAYERING"`, the picture
+and its SVG in one answer); the chat's tool could not ask for one.
+
+- **Google key.** On Nano Banana 3 alone (`svgOffered`: the Gemini family,
+  a key, the spec's `svg`), the tool has `output_format: "png" | "svg"`.
+  `svg` sends the drawboard's request with its words (`svgPrompt`), once;
+  `outputFormat` itself is not sent. Refused in words before anything is
+  sent: `count` above 1, a mask, a transparent background (untried with an
+  SVG). The SVG is saved beside the PNG in Downloads; the payload names its
+  path, the card's line says "· SVG".
+- **The card.** An **SVG** button beside Save downloads it through the
+  one-use link, as Save does. Not opened: an SVG is a page that can carry
+  script, and this one was written by a model.
+- **OpenRouter.** Its listing for `google/gemini-nano-banana-3` offers 1K
+  to 8K, native transparency and 14 references, and no `svg` format; only
+  Recraft's vector models list one. Both upstreams (Google AI Studio, Vertex)
+  pass no Google option (`allowed_passthrough_parameters`: `cachedContent`
+  and nothing). One test through chat completions with
+  `image_config.task: "SVG_LAYERING"` was allowed; OpenRouter answered 402
+  at once, the key's limit under the $1.00 balance it requires for any
+  picture, nothing charged. So `svg` on a model that lists none is refused
+  with where one can be had (`SVG_REFUSED`); the test waits for the limit.
+- **A sign-in** (Antigravity) is not offered it: its backend is not known to
+  take the option.
+
+Checked: `image-svg.test.js` (5: the schema where and only where, the
+checks, the request and both files, the refusals, the drawboard's call
+unwrapped) and the card's button in `made-image-ui.test.js`; with the image,
+OpenRouter key and drawboard tests: 193 passing. Two `chat-settings` tests
+fail with or without this change.

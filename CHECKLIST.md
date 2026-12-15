@@ -78,6 +78,9 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · Ask for an SVG in chat with Nano Banana 3 on a Google key ("an apple icon as an SVG"): the PNG shows, the card has SVG, the file downloads and opens in an editor with nested groups — D644
+- **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
+- **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
 - **easy** · A Google key asks one picture a request from the start (`picturesPerRequest` 1, no `candidateCount`): every picture model tried refuses it — gemini-3.1-flash-image (D437), and gemini-2.5-flash-image, gemini-3.1-flash-lite-image and gemini-3-pro-image-preview (HTTP 400 *Multiple candidates is not enabled for this model*, 2026-12-07) — so each count above 1 now spends one refused request first. Say so in Settings → Image's Pictures row — D438
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
 - **easy** · Try D418 live on Antigravity, Codex and Claude, with the shell on: `show_files` is offered only where the chat can run commands. On the OpenAI, Google and OpenRouter keys with the shell off (2026-12-07) the models looked with `ready_images` instead and read the picture; Claude Haiku said it was "shown above" when nothing was shown — D418
