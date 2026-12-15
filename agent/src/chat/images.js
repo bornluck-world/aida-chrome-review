@@ -129,7 +129,15 @@ export function pictureParams(route, { openrouterKeys = false } = {}) {
   const svg = family === 'gemini' ? svgOffered(route.imageProvider, route.model) : null;
   // Whether Google is asked for the format or the agent converts it (D646): known only when one draws.
   const via = family === 'gemini' && route.imageProvider ? (KEY_TYPES.has(route.imageProvider.type) ? 'key' : 'sign-in') : null;
-  return { family, ...(geminiModel ? { model: geminiModel } : {}), params: imageParamsTable(openrouterKeys ? null : undefined, { geminiModel, svg, via }) };
+  // On OpenAI, the drawing model and the route, for the Format row (D647).
+  const openaiType = family === 'openai' ? (route.imageProvider?.type ?? route.type) : null;
+  const openai = openaiType
+    ? { model: drawingModel(route.imageProvider, route.model), via: openaiType === 'codex-key' ? 'key' : 'sign-in' }
+    : null;
+  return {
+    family, ...(geminiModel ? { model: geminiModel } : {}),
+    params: imageParamsTable(openrouterKeys ? null : undefined, { geminiModel, svg, via, openai }),
+  };
 }
 
 /**

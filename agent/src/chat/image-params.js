@@ -247,11 +247,46 @@ function openrouterColumn(spec) {
  * `openrouter` given (a model's spec, or null for none drawing), each row has
  * an OpenRouter column too (D416); left out, it has none.
  */
-export function imageParamsTable(openrouter = undefined, { geminiModel = null, svg = null, via = null } = {}) {
-  const rows = imageParamsRows(geminiModel, svg, via);
+export function imageParamsTable(openrouter = undefined, { geminiModel = null, svg = null, via = null, openai = null } = {}) {
+  const rows = imageParamsRows(geminiModel, svg, via, openai);
   if (openrouter === undefined) return rows;
   const column = openrouterColumn(openrouter);
   return rows.map((row) => ({ ...row, openrouter: column[row.name] ?? null }));
+}
+
+/**
+ * The OpenAI models that make an SVG and an animated GIF (D647): "Both models
+ * support … SVG output, and animated GIF output through the Image API", the
+ * image-generation guide says of gpt-image-2.6 Sunburst and Flare, each
+ * behind OpenAI's preview access. Not offered by the tool yet.
+ */
+const OPENAI_SVG_GIF = /^gpt-image-2\.6-/;
+
+/**
+ * The OpenAI Format cell (D647): png, jpeg or webp, png the default, as
+ * OpenAI's reference has them; transparency in png or webp alone; a masked
+ * edit saved as PNG (D423), on a key only, as a mask is; untried on a Codex
+ * sign-in, whose own client sends no format; and where svg and gif are.
+ * `openai` is `{ model, via }` when an OpenAI model draws, `via` 'key' or
+ * 'sign-in'; null when none does.
+ */
+function openaiFormatCell(openai = null) {
+  const model = openai?.model ?? null;
+  const signIn = openai?.via === 'sign-in';
+  const svgGif = signIn
+    ? null
+    : (model
+      ? (OPENAI_SVG_GIF.test(model) ? `gif and svg on ${model} through OpenAI's preview access: not offered yet` : null)
+      : 'gif and svg on gpt-image-2.6 Sunburst and Flare through OpenAI\'s preview access: not offered yet');
+  return {
+    default: 'png',
+    values: OPENAI_FORMATS,
+    note: [
+      'transparent needs png or webp',
+      signIn ? 'sent to a Codex sign-in, untried there' : 'a masked edit is saved as PNG',
+      svgGif,
+    ].filter(Boolean).join('; '),
+  };
 }
 
 /**
@@ -286,7 +321,7 @@ function geminiFormatCell(g, on, svg, via) {
  * its sizes, and whether it draws transparency itself. Without one (none
  * drawing, or a model not known), every value Gemini takes, as before.
  */
-function imageParamsRows(geminiModel = null, svg = null, via = null) {
+function imageParamsRows(geminiModel = null, svg = null, via = null, openai = null) {
   const g = geminiSpec(geminiModel);
   const on = g.known ? ` on ${g.model}` : '';
   return [
@@ -332,7 +367,7 @@ function imageParamsRows(geminiModel = null, svg = null, via = null) {
       name: 'output_format',
       label: 'Format',
       gemini: geminiFormatCell(g, on, svg, via),
-      openai: { default: 'png', values: OPENAI_FORMATS },
+      openai: openaiFormatCell(openai),
     },
     {
       name: 'output_compression',

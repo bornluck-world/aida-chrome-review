@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Settings → Image's OpenAI Format row — D647, 2026-12-15
+
+[D647](SUMMARIZE.md#d647): the row by route and model; gif and svg on
+gpt-image-2.6 named, not offered. Restart the agent.
+
 ### PNG or JPEG on every Gemini picture model — D646, 2026-12-15
 
 [D646](SUMMARIZE.md#d646): `output_format` png · jpeg on the Gemini family,

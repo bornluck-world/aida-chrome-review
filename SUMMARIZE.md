@@ -636,6 +636,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D645](#d645) | Settings → Image's Gemini Format row follows D644: png or svg (default png) on Nano Banana 3 through a Google key, png alone on a sign-in, and elsewhere says where svg is | 2026-12-15 |
 | [D643](#d643) | An OpenAI key's rungs per model, from each model's page: max on GPT-6.3 Astra, GPT-6 Astra, GPT-6.1 Sol/Terra, GPT-6 Sol/Luna and GPT-5.6 (sent, not lowered to xhigh); GPT-6.2 low to xhigh; `none` sent where listed instead of left to the default | 2026-12-15 |
 | [D646](#d646) | PNG or JPEG on every Gemini picture model and route: asked of Google through a key (`responseFormat.image.mimeType`), converted by the agent where it is not followed (2.5 Flash Image, a sign-in, OpenRouter); JPEG with a transparent background refused; Settings → Image's Format row corrected (JPEG, not PNG, is what most send) | 2026-12-15 |
+| [D647](#d647) | Settings → Image's OpenAI Format row by route and model: transparency in png or webp, a masked edit saved as PNG on a key, untried on a Codex sign-in, and gif and svg on gpt-image-2.6 Sunburst and Flare behind OpenAI's preview access, not offered yet | 2026-12-15 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33677,3 +33678,36 @@ model, drawboard, key, OpenRouter, count and Settings tests: 205 passing.
 Live through `makeImage` on a Google key: 2.5 Flash Image asked for JPEG
 came back PNG and was saved as a 1024×1024 JPEG; Nano Banana 3 asked for
 PNG sent one.
+
+## D647
+
+**Settings → Image's OpenAI Format row.** 2026-12-15.
+
+Asked: "update settings -> openai -> format too", after D646. The OpenAI
+column's Format row said `png · png jpeg webp` with no note, whatever drew.
+
+OpenAI's Images reference, read the same day: `output_format` is `png`,
+`webp`, `jpeg`, `gif` or `svg` (default `png`); transparency needs `png` or
+`webp`; `output_compression` is for `jpeg` and `webp`. The image-generation
+guide says of gpt-image-2.6 Sunburst and Flare: "Both models support …
+SVG output, and animated GIF output through the Image API", and the
+reference puts each behind access ("Requires access to the GIF preview",
+"SVG output requires a supported image model and project access"). No page
+names another model for either.
+
+The row now says, by the drawing model and route (`pictureParams` passes
+`{ model, via }` for OpenAI as D646 does `via` for Gemini):
+
+- **Always:** default `png`, values `png · jpeg · webp`, "transparent needs
+  png or webp".
+- **OpenAI key, or nothing drawing:** "a masked edit is saved as PNG"
+  (D423), a mask being a key's only.
+- **gpt-image-2.6 Sunburst or Flare drawing, or nothing drawing:** "gif and
+  svg … through OpenAI's preview access: not offered yet".
+- **Codex sign-in:** "sent to a Codex sign-in, untried there" (D411).
+
+The tool is unchanged: png, jpeg or webp.
+
+Checked: a test in `image-formats.test.js` (a 2.5 model, both 2.6 models, a
+sign-in, nothing drawing, and the tool's three); with the image, Gemini,
+SVG, Settings, drawboard, key and count tests: 146 passing.

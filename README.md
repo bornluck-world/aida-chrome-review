@@ -1427,7 +1427,12 @@ drawn ([D417](SUMMARIZE.md#d417)).
     - `aspect_ratio`: the ten up to 3:1;
     - `transparent_background`, native (PNG or WebP);
     - `quality`: `low` `medium` `high` `auto`;
-    - `output_format`: `png` `jpeg` `webp`;
+    - `output_format`: `png` `jpeg` `webp`. Settings → Image's **Format**
+      row says what goes with it for the drawing model and route
+      ([D647](SUMMARIZE.md#d647)): transparency in PNG or WebP, a masked edit
+      saved as PNG, untried on a Codex sign-in, and `gif` and `svg` on
+      gpt-image-2.6 Sunburst and Flare, which OpenAI offers behind preview
+      access and the tool doesn't offer yet;
     - `output_compression`: 0–100, for JPEG and WebP.
   - Antigravity's `imageSize`, and the Codex sign-in's format and compression,
     aren't sent by their own clients, so they're untried there. The full table
