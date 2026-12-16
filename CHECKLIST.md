@@ -57,6 +57,7 @@ Difficulty, on each point:
 - **easy** · Manage → Tunnel → Quick tunnel → Start, then open the Link on a phone off your Wi-Fi: the login, then the panel; a chat streams; the address without `/open/…` is a 404 in a private window — D649
 - **medium** · Named tunnel, if you have a domain on Cloudflare: a tunnel of its own, public hostname's service `http://127.0.0.1:8790`, token and hostname in the tab, Start: the link stays the same after Stop and Start; New secret cuts off a browser already in; a command's live output streams — D649
 - **easy** · decide: **Start with the agent** for the named tunnel, off by default, so the panel can be reached after a restart while you are away — D649
+- **medium** · decide: refuse `.aida/`'s own files to a web panel. Signed in there, Attach takes any path on this PC and its preview shows the file, so the tunnel's saved settings can still be read that way, as the rest of `.aida/` can; a command under an Automatic shell can too — D650
 
 ## feat(subagents)
 

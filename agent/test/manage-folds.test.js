@@ -281,10 +281,8 @@ test('D649: Manage → Tunnel: its own cards, drawn as MCP\'s are, with its own 
     tunnelView: null,
     tunnelPortDirty: false,
     tunnelNamedDirty: false,
-    globalThis: { location: { hostname: 'aida.example.com' } },
     URL,
   };
-  scope.tunnelHere = (t) => Boolean(t?.url) && new URL(t.url).hostname === 'aida.example.com';
   const view = {
     port: 8790,
     password: { set: true, locked: false },
@@ -301,16 +299,10 @@ test('D649: Manage → Tunnel: its own cards, drawn as MCP\'s are, with its own 
   assert.match(nodes.tunnelShellNote.textContent, /automatic, so they can also run commands/);
   assert.equal(nodes.tunnelQuickState.textContent, 'On · abc.trycloudflare.com', 'the host, not the secret');
   assert.ok(nodes.tunnelQuick.children.some((c) => c.label === 'Link' && c.text.includes('s3cret')));
-  assert.doesNotMatch(nodes.tunnelQuick.children[0].textContent, /on this tunnel now/);
-  assert.match(nodes.tunnelNamed.children[0].textContent, /on this tunnel now: Stop or New secret cuts this page off/, 'opened through it');
   await nodes.tunnelQuickActions.children[0].onClick();
   await nodes.tunnelNamedActions.children[1].onClick();
   assert.deepEqual(sent, [['t-stop', { kind: 'quick' }], ['t-secret', {}]]);
 
-  // Cut off by its own click, through the tunnel it is on; a refusal is still said as it is.
-  scope.send = async () => ({ ok: false, error: 'http_502' });
-  await api.tunnelDo('t-stop', { kind: 'named' }, 'tunnelResult');
-  assert.match(said.at(-1), /came through a tunnel that has now stopped/);
   scope.send = async () => ({ ok: false, error: 'invalid_request', detail: 'why not' });
   await api.tunnelDo('t-stop', { kind: 'named' }, 'tunnelResult');
   assert.equal(said.at(-1), 'why not');

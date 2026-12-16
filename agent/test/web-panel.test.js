@@ -280,6 +280,18 @@ test('the web panel keeps Tabs and drops the two that need the page in front of 
   assert.ok(!block.includes('#chatCompact'), 'Compact is not hidden on the web panel');
 });
 
+test('D650: Manage → Tunnel is the extension\'s alone; Manage → MCP is the web panel\'s too', () => {
+  const css = readFileSync(new URL('../../extension/sidepanel/panel.css', import.meta.url), 'utf8');
+  const hidden = css.slice(css.indexOf('html[data-web] #flowBtn'));
+  const block = hidden.slice(0, hidden.indexOf('}') + 1);
+  for (const id of ['#manageTabTunnel', '#manageTunnelPanel']) assert.ok(block.includes(`html[data-web] ${id},`), id);
+  for (const id of ['#manageTabMcp', '#manageMcpPanel']) assert.ok(!block.includes(id), `${id} stays`);
+  // Not only hidden: the section cannot be opened there, so its settings are never asked for.
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const section = panelJs.slice(panelJs.indexOf('function setManageSection('));
+  assert.match(section.slice(0, 300), /if \(name === 'tunnel' && WEB_PANEL\) return;/);
+});
+
 test('the panel markup refuses to be served without its shim', () => {
   assert.throws(() => panelHtml({ csrf: 'x', source: '<html><head></head><body>changed</body></html>' }), /shim could not be injected/);
 });

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Manage → Tunnel in the extension only — D650, 2026-12-16
+
+[D650](SUMMARIZE.md#d650): the web panel hides it and the agent refuses it
+there; Manage → MCP stays. Restart the agent and reload the extension.
+
 ### The web panel through Cloudflare — D649, 2026-12-16
 
 [D649](SUMMARIZE.md#d649): Manage → Tunnel, a quick and a named tunnel of its

@@ -41,3 +41,13 @@ export function requireAuth(ctx) {
     return res.status(401).json({ error: 'missing_bearer_token' });
   };
 }
+
+/**
+ * Behind `requireAuth`: the paired extension's alone, and refused for a web
+ * panel's session wherever it signed in from. For the locks that session came
+ * through: the web panel's password, and Manage → Tunnel (D650).
+ */
+export function tokenOnly(req, res, next) {
+  if (req.aidaAuthenticated === 'token') return next();
+  return res.status(403).json({ error: 'token_required' });
+}

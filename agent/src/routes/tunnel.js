@@ -1,12 +1,16 @@
 import { Router } from 'express';
 
+import { tokenOnly } from '../middleware/auth.js';
+
 /**
  * Manage → Tunnel (D649): the web panel through Cloudflare. Read and changed
- * from any signed-in panel, as Manage → MCP is (D621), one that came in
- * through the tunnel included.
+ * from the extension alone (D650): no web panel, through the tunnel, on the
+ * LAN or on this PC, sees the link that lets browsers in. Manage → MCP stays
+ * any signed-in panel's (D621).
  */
 export function tunnelRoutes(ctx) {
   const router = Router();
+  router.use('/tunnel', tokenOnly);
   const answer = (res, done) => {
     if (done.error) return res.status(400).json({ error: 'invalid_request', detail: done.error });
     res.json({ ...(done.warning ? { warning: done.warning } : {}), ...ctx.tunnel.view() });

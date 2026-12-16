@@ -2329,6 +2329,11 @@ through Cloudflare. It is apart from MCP's tunnels above: its own listener on
 `127.0.0.1:8790` (the **Port** box changes it), its own secrets, its own
 `.aida/tunnel.json`, and all four tunnels can run at once.
 
+- **In the extension only** ([D650](SUMMARIZE.md#d650)): the web panel does not
+  show this tab, through a tunnel, on the LAN or on this PC, and the agent
+  refuses it there (`token_required`). MCP's tab stays on the web panel. So
+  copy the link before you leave: away from this PC you can neither read it nor
+  stop the tunnel from the tab.
 - **To use it**: set the web panel's password (the extension's Options → Web
   access), press **Start**, open the **Link** once in each browser, and sign
   in. The browser is remembered for 180 days; the sign-in lasts 12 hours, as
@@ -3061,7 +3066,7 @@ This is a localhost port that will eventually run shell commands, so a few thing
 - **Site access is granted at install** ([D49](SUMMARIZE.md#d49)). Installing AIDA carries consent to read and modify pages on all seven chat origins with your logged-in sessions. This was opt-in until the click-per-site cost outweighed it; it is a deliberate widening, not an oversight.
 - **Shell execution defaults to `off`.** `approve` shows the exact command and runs nothing until you click Run; `allowlist` runs matching patterns unattended; `auto` runs every valid command unattended. There is no blocklist — on a language with `Invoke-Expression`, a blocklist is decoration ([D4](SUMMARIZE.md#d4)).
 - **MCP execution is a separate flag** (`mcpShellMode`, default `off`) and is clamped so it can never be weaker than your local mode. Being comfortable with `allowlist` in your own side panel is not consent for an external model to run commands unattended.
-- **The web panel's tunnel is another machine, not this PC** ([D649](SUMMARIZE.md#d649)). Manage → Tunnel's listener (`127.0.0.1:8790`) marks every request it hands to the agent as remote, after a secret link has let the browser in; without it, a bare 404. A tunnel pointed at 8787 by mistake is remote too: a request carrying Cloudflare's own headers is never taken for this PC.
+- **The web panel's tunnel is another machine, not this PC** ([D649](SUMMARIZE.md#d649)). Manage → Tunnel's listener (`127.0.0.1:8790`) marks every request it hands to the agent as remote, after a secret link has let the browser in; without it, a bare 404. Its settings and its link are read and changed from the extension alone, never from a web panel ([D650](SUMMARIZE.md#d650)). A tunnel pointed at 8787 by mistake is remote too: a request carrying Cloudflare's own headers is never taken for this PC.
 - **A tunnel never reaches the agent's port.** Manage → MCP's Cloudflare tunnels point at an MCP-only listener on `127.0.0.1:8789` that answers `/mcp/<secret>` and nothing else, because cloudflared connects over loopback and would otherwise look like this PC. A tunnel client gets no tools until you turn them on, and its shell is clamped by your own ([D613](SUMMARIZE.md#d613)). Anyone holding a tunnel URL has what you turned on: with Shell on Automatic, that is running commands on this PC.
 - **Web Flow execution is separately capped** by `webShellMode`, also default `off`, and by `shellMode`. The Flow UI can choose a stricter mode for one run but cannot raise either ceiling. ChatGPT cannot select or change the mode.
 - PowerShell jobs run **hidden by default** ([D47](SUMMARIZE.md#d47)); tick **Visible** for a run and each finished console waits at an Enter prompt. Visibility changes presentation only: approval, allowlist, timeout, output cap, process-tree Stop, and audit behavior remain enforced by the agent.

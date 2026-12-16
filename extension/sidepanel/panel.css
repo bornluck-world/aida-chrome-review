@@ -4060,6 +4060,9 @@ html[data-web] #attachMonitors,
 /* Add account in the Subscriptions head (D348): a sign-in, as below. */
 html[data-web] #subsAddAccount,
 html[data-web] #subsAddMenu,
+/* Manage → Tunnel (D650): the extension's alone; the agent refuses it here too. */
+html[data-web] #manageTabTunnel,
+html[data-web] #manageTunnelPanel,
 /*
  * And a subscription's Connect and Sign out, for a different reason than the
  * rest of this list: signing in is the extension's job, and the served panel

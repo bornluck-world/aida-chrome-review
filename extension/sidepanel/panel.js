@@ -21013,6 +21013,8 @@ function clearManageSearch(list) {
 }
 
 function setManageSection(name) {
+  // The extension's alone (D650): hidden on the web panel, and refused there by the agent.
+  if (name === 'tunnel' && WEB_PANEL) return;
   const left = manageSection;
   manageSection = name;
   if (left !== name) clearManageSearch(left);
@@ -22913,7 +22915,7 @@ foldTabs('aida.tab.mcp', { server: ['mcpTabServer', 'mcpServerPane'], client: ['
 // Commands may already be waiting when the panel opens.
 refreshMcp();
 
-/* ---------- Manage → Tunnel (D649) ---------- */
+/* ---------- Manage → Tunnel (D649): in the extension only (D650) ---------- */
 
 /** What `/tunnel` last said. */
 let tunnelView = null;
@@ -22921,17 +22923,11 @@ let tunnelView = null;
 let tunnelPortDirty = false;
 let tunnelNamedDirty = false;
 
-/** Whether this page came in through that tunnel. */
-const tunnelHere = (t) => Boolean(t?.url) && globalThis.location?.hostname === mcpHost(t.url);
-
 /** A tunnel's answer: the view it carries, or why not. */
 async function tunnelDo(message, body, resultId) {
-  const here = tunnelHere(tunnelView?.quick) || tunnelHere(tunnelView?.named);
   const res = await send(message, body);
   if (!res.ok) {
-    // Cut off by its own click, the page gets Cloudflare's error in place of an answer.
-    const cut = here && !res.detail;
-    netSay(resultId, cut ? 'This page came through a tunnel that has now stopped or moved. Open AIDA again by its new link, or on your own network.' : explainReply(res), 'bad');
+    netSay(resultId, explainReply(res), 'bad');
     return null;
   }
   renderTunnel(res.data);
@@ -22962,10 +22958,9 @@ function renderTunnel(view) {
 
   const named = view.named;
   const card = (kind, t, note) => {
-    const here = tunnelHere(t);
     const id = kind === 'named' ? 'tunnelNamed' : 'tunnelQuick';
     renderMcpTunnel(el(id), kind, t, {
-      note: here ? `${note} You are on this tunnel now: Stop${kind === 'named' ? ' or New secret' : ''} cuts this page off.` : note,
+      note,
       actions: `${id}Actions`,
       dot: `${id}Dot`,
       state: `${id}State`,

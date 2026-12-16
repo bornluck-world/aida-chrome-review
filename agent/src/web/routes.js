@@ -12,6 +12,7 @@ import {
 } from './password.js';
 import { sendMaybeGzipped } from './gzip.js';
 import { createFileServer, safeRelative } from './files.js';
+import { tokenOnly } from '../middleware/auth.js';
 import { viaTunnel } from '../middleware/remote.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -353,9 +354,6 @@ export function createWeb(ctx) {
    * the password must not be able to change the lock it came through.
    */
   const tokenRouter = Router();
-  const tokenOnly = (req, res, next) => (req.aidaAuthenticated === 'token'
-    ? next()
-    : res.status(403).json({ error: 'token_required' }));
 
   tokenRouter.get('/web/password', tokenOnly, (req, res) => res.json(passwordStatus(home())));
 

@@ -639,6 +639,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D647](#d647) | Settings → Image's OpenAI Format row by route and model: transparency in png or webp, a masked edit saved as PNG on a key, untried on a Codex sign-in, and gif and svg on gpt-image-2.6 Sunburst and Flare behind OpenAI's preview access, not offered yet | 2026-12-15 |
 | [D648](#d648) | An animated GIF and an SVG from gpt-image-2.6 Sunburst and Flare through an OpenAI key: `output_format` gif (`frame_count`, `frame_duration_ms`, frames sized to OpenAI's frame sheet) or svg (written by gpt-5.6-luna, the SVG alone); one picture, no mask, transparency or compression; the card draws an SVG in its `<img>` and saves it on a click, never opening it; an SVG alone is an `svg` download | 2026-12-15 |
 | [D649](#d649) | Manage → Tunnel: the web panel through Cloudflare, apart from MCP's tunnels: a quick and a named one to a listener of its own (8790), which lets a browser in by a secret link, 404s everyone else, and hands requests to the agent as another machine's | 2026-12-16 |
+| [D650](#d650) | Manage → Tunnel is the extension's alone: hidden on every web panel, and `/tunnel` refused to a web session by the agent; Manage → MCP stays on both | 2026-12-16 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33839,3 +33840,36 @@ panel; `/pair` 403; a request with `cf-ray` on the agent's own port 403; Stop
 from the panel itself. Streaming through it: chat's WebSocket word by word, a
 POST's event stream too, a GET's held until its end, which is what a
 command's `/exec/:id/stream` is. The named tunnel has not been run for real.
+
+## D650
+
+**Manage → Tunnel in the extension only.** 2026-12-16.
+
+Asked: "need to limit from web panel cannot see tunnel, but mcp can". As
+[D649](#d649) had it, any signed-in panel read and changed the tunnel, one that
+had come in through it included.
+
+- **Hidden on every web panel**, through the tunnel, on the LAN and on this
+  PC: `html[data-web]` hides the tab and its section, and
+  `setManageSection('tunnel')` does nothing there.
+- **Refused by the agent.** `/tunnel` and all under it take the bearer token
+  only; a web session gets 403 `token_required`. The guard is the password's
+  own (`tokenOnly`), moved to `middleware/auth.js` and shared: both are the
+  lock a web session came through.
+- **Manage → MCP is unchanged** (D621), its tunnels included.
+- **Taken out:** the tab's words for a page that came through the tunnel it
+  shows ("Stop cuts this page off", and what it said once cut off). The
+  extension's page never does.
+- **What it costs:** away from this PC, no reading the link, no new secret, no
+  Stop.
+- **Not a full lock.** A signed-in web panel can still attach a file by its
+  path and preview it, `.aida/tunnel.json` too, and run commands if the shell
+  allows. Both were so before; whether to close the first is in CHECKLIST.
+
+Checked: `tunnel.test.js` (every call refused to a web session, through the
+tunnel and on this PC, in another case too, with nothing changed; MCP's answered),
+`web-panel.test.js`, `manage-folds.test.js`, and the Manage, MCP, worker,
+auth, origin, image, layout, subscription, Net Proxy and DevTools tests. In
+headless Chrome on a throwaway agent: the tab hidden and the other eight shown,
+MCP opens, the hidden tab clicked by script opens nothing, `/tunnel` 403 from
+the page, no page errors.

@@ -61,6 +61,10 @@ function through(agent, path, { method = 'GET', headers = {}, body = null, host 
   });
 }
 
+/** Everything Manage → Tunnel asks of the agent, and in another case. */
+const TUNNEL_CALLS = [['GET', '/tunnel'], ['GET', '/TUNNEL'], ['PUT', '/tunnel', { port: 9999 }], ['PUT', '/tunnel/named', { hostname: 'x.example.com', token: TOKEN }],
+  ['DELETE', '/tunnel/named'], ['POST', '/tunnel/named/secret'], ['POST', '/tunnel/quick/start'], ['POST', '/tunnel/quick/stop'], ['POST', '/Tunnel/Quick/stop']];
+
 const pathOf = (url) => new URL(url).pathname;
 const cookieFrom = (res) => res.headers['set-cookie'][0].split(';')[0];
 
@@ -163,11 +167,38 @@ test('the link, then the password, then the panel, as another machine has it', a
   }
   const withToken = await through(agent, '/whoami', { headers: { cookie: me.cookie, authorization: `Bearer ${agent.token}` } });
   assert.equal(JSON.parse(withToken.text).error, 'token_not_accepted_remotely');
-  // The tab works from here too, its own tunnel's link included.
-  assert.equal(JSON.parse((await through(agent, '/tunnel', { headers: { cookie: me.cookie } })).text).quick.url, view.quick.url);
+  // Manage → Tunnel is the extension's alone (D650); Manage → MCP is any panel's.
+  for (const [method, path, body] of TUNNEL_CALLS) {
+    const res = await change(path, body, method);
+    assert.equal(res.status, 403, `${method} ${path}`);
+    assert.deepEqual(JSON.parse(res.text), { error: 'token_required' }, `${method} ${path}`);
+  }
+  const mcp = await through(agent, '/mcp-server', { headers: { cookie: me.cookie } });
+  assert.equal(mcp.status, 200);
+  assert.equal(JSON.parse(mcp.text).tunnel.port, 8789);
   // On loopback or the LAN the session cookie is as it was: plain http.
   const local = await agent.fetch('/web/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: PASSWORD }) });
   assert.doesNotMatch(local.headers.get('set-cookie'), /Secure/);
+});
+
+test('D650: a web panel on this PC is refused Manage → Tunnel too, and has Manage → MCP; the extension has both', async (t) => {
+  const { agent, call } = await agentWithTunnel(t);
+  const { port } = (await call('GET', '/tunnel')).body;
+  const json = { 'content-type': 'application/json' };
+  const login = await agent.fetch('/web/login', { method: 'POST', headers: json, body: JSON.stringify({ password: PASSWORD }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const csrf = /name="aida-csrf" content="([^"]+)"/.exec(await (await agent.fetch('/', { headers: { cookie } })).text())[1];
+  const web = (method, path, body) => agent.fetch(path, { method, headers: { ...json, cookie, 'x-aida-csrf': csrf }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  for (const [method, path, body] of TUNNEL_CALLS) {
+    const res = await web(method, path, body);
+    assert.equal(res.status, 403, `${method} ${path}`);
+    assert.deepEqual(await res.json(), { error: 'token_required' });
+  }
+  assert.equal((await web('GET', '/mcp-server')).status, 200);
+  const after = (await call('GET', '/tunnel')).body;
+  assert.equal(after.port, port, 'nothing was changed');
+  assert.equal(after.named, null);
+  assert.equal(after.quick.state, 'off');
 });
 
 test('/api/ takes the agent\'s token through a tunnel, never the password', async (t) => {
