@@ -11990,6 +11990,11 @@ function startLive() {
       refreshMcp();
       return;
     }
+    if (event?.type === 'activity' && event.change === 'tunnel') {
+      // A web panel tunnel moved (D649).
+      if (activeView === 'manage' && manageSection === 'tunnel') refreshTunnel();
+      return;
+    }
     if (event?.type === 'activity' && event.change === 'skills') {
       // A skill made, changed or removed by a conversation, or read again
       // from disk (D618): the tabs that list skills read them again.
@@ -21020,6 +21025,7 @@ function setManageSection(name) {
     ['debug', 'manageTabDebug', 'manageDebugPanel'],
     ['net', 'manageTabNet', 'manageNetPanel'],
     ['mcp', 'manageTabMcp', 'manageMcpPanel'],
+    ['tunnel', 'manageTabTunnel', 'manageTunnelPanel'],
   ]) {
     const selected = id === name;
     if (!el(panel)) continue;
@@ -21034,6 +21040,7 @@ function setManageSection(name) {
   if (name === 'debug') loadManageDebug();
   if (name === 'net') loadManageNet();
   if (name === 'mcp') loadManageMcp();
+  if (name === 'tunnel') loadManageTunnel();
 }
 
 function setManageTaskView(view) {
@@ -22669,9 +22676,18 @@ function mcpHost(url) {
 /**
  * A tunnel's card (D621): its state and Start or Stop (and New secret) in the
  * header, so it starts without opening; what to copy, any error and
- * cloudflared's output in the body.
+ * cloudflared's output in the body. Manage → Tunnel's cards (D649) are the
+ * same, with their own messages, result line and words.
  */
-function renderMcpTunnel(box, kind, t, { note, actions, dot, state }) {
+function renderMcpTunnel(box, kind, t, {
+  note, actions, dot, state,
+  run = mcpDo,
+  result = 'mcpTunnelResult',
+  messages = { start: MSG.MCP_SERVER_START, stop: MSG.MCP_SERVER_STOP, secret: MSG.MCP_SERVER_SECRET },
+  label = 'URL',
+  renewed = 'New secret: the old URL no longer works. Give clients the new one.',
+  renewTitle = 'Every client using the current URL is cut off',
+}) {
   box.replaceChildren();
   const host = t.url ? mcpHost(t.url) : '';
   foldState(dot, state, MCP_STATE_TONES[t.state] ?? 'muted', `${MCP_STATE_WORDS[t.state] ?? t.state}${host ? ` \u00b7 ${host}` : ''}`);
@@ -22679,14 +22695,14 @@ function renderMcpTunnel(box, kind, t, { note, actions, dot, state }) {
   if (head) {
     const running = t.state === 'on' || t.state === 'starting';
     const buttons = [mcpButton(running ? 'Stop' : 'Start', async () => {
-      netSay('mcpTunnelResult', '');
-      await mcpDo(running ? MSG.MCP_SERVER_STOP : MSG.MCP_SERVER_START, { kind }, 'mcpTunnelResult');
+      netSay(result, '');
+      await run(running ? messages.stop : messages.start, { kind }, result);
     })];
     if (kind === 'named') {
       buttons.push(mcpButton('New secret', async () => {
-        const done = await mcpDo(MSG.MCP_SERVER_SECRET, {}, 'mcpTunnelResult');
-        if (done) netSay('mcpTunnelResult', 'New secret: the old URL no longer works. Give clients the new one.', 'ok');
-      }, 'Every client using the current URL is cut off'));
+        const done = await run(messages.secret, {}, result);
+        if (done) netSay(result, renewed, 'ok');
+      }, renewTitle));
     }
     head.replaceChildren(...buttons);
   }
@@ -22697,7 +22713,7 @@ function renderMcpTunnel(box, kind, t, { note, actions, dot, state }) {
     box.append(caption);
   }
   if (t.url) {
-    box.append(mcpCopyLine('URL', t.url));
+    box.append(mcpCopyLine(label, t.url));
     if (t.claudeCode) box.append(mcpCopyLine('Claude Code', t.claudeCode));
   }
   if (t.error) {
@@ -22750,6 +22766,24 @@ function renderMcpWaiting(waiting) {
   }));
 }
 
+/** Where cloudflared is, or the line that installs it. */
+function renderCloudflared(box, cloudflared) {
+  box.replaceChildren();
+  if (cloudflared?.path) {
+    const found = document.createElement('span');
+    found.className = 'models-caption';
+    found.textContent = `cloudflared: ${cloudflared.path}`;
+    box.append(found);
+    return;
+  }
+  const missing = document.createElement('p');
+  missing.className = 'task-error';
+  missing.textContent = 'cloudflared is not installed. Install it, then press Start.';
+  box.append(missing);
+  if (cloudflared?.install?.command) box.append(mcpCopyLine(`In ${cloudflared.install.shell ?? 'a terminal'}:`, cloudflared.install.command));
+  else if (cloudflared?.install?.url) box.append(mcpCopyLine('Download:', cloudflared.install.url));
+}
+
 function renderMcp(view) {
   mcpView = view;
   const t = view.tunnel ?? {};
@@ -22762,21 +22796,7 @@ function renderMcp(view) {
     mcpCopyLine('HTTP', view.local?.http ?? ''),
   );
 
-  const cf = el('mcpCloudflared');
-  cf.replaceChildren();
-  if (t.cloudflared?.path) {
-    const found = document.createElement('span');
-    found.className = 'models-caption';
-    found.textContent = `cloudflared: ${t.cloudflared.path}`;
-    cf.append(found);
-  } else {
-    const missing = document.createElement('p');
-    missing.className = 'task-error';
-    missing.textContent = 'cloudflared is not installed. Install it, then press Start.';
-    cf.append(missing);
-    if (t.cloudflared?.install?.command) cf.append(mcpCopyLine(`In ${t.cloudflared.install.shell ?? 'a terminal'}:`, t.cloudflared.install.command));
-    else if (t.cloudflared?.install?.url) cf.append(mcpCopyLine('Download:', t.cloudflared.install.url));
-  }
+  renderCloudflared(el('mcpCloudflared'), t.cloudflared);
 
   if (!mcpTunnelDirty) {
     el('mcpPort').value = String(t.port ?? 8789);
@@ -22892,6 +22912,131 @@ setupFoldCards(el('manageMcpPanel'));
 foldTabs('aida.tab.mcp', { server: ['mcpTabServer', 'mcpServerPane'], client: ['mcpTabClient', 'mcpClientPane'] }, 'server');
 // Commands may already be waiting when the panel opens.
 refreshMcp();
+
+/* ---------- Manage → Tunnel (D649) ---------- */
+
+/** What `/tunnel` last said. */
+let tunnelView = null;
+/** Edits not yet saved: a refresh from an event leaves them alone. */
+let tunnelPortDirty = false;
+let tunnelNamedDirty = false;
+
+/** Whether this page came in through that tunnel. */
+const tunnelHere = (t) => Boolean(t?.url) && globalThis.location?.hostname === mcpHost(t.url);
+
+/** A tunnel's answer: the view it carries, or why not. */
+async function tunnelDo(message, body, resultId) {
+  const here = tunnelHere(tunnelView?.quick) || tunnelHere(tunnelView?.named);
+  const res = await send(message, body);
+  if (!res.ok) {
+    // Cut off by its own click, the page gets Cloudflare's error in place of an answer.
+    const cut = here && !res.detail;
+    netSay(resultId, cut ? 'This page came through a tunnel that has now stopped or moved. Open AIDA again by its new link, or on your own network.' : explainReply(res), 'bad');
+    return null;
+  }
+  renderTunnel(res.data);
+  if (res.data.warning) netSay(resultId, res.data.warning, 'bad');
+  return res.data;
+}
+
+function renderTunnel(view) {
+  tunnelView = view;
+  renderCloudflared(el('tunnelCloudflared'), view.cloudflared);
+
+  const { set = false, locked = false } = view.password ?? {};
+  const warn = el('tunnelPassword');
+  warn.hidden = set && !locked;
+  warn.textContent = locked
+    ? 'The web panel\u2019s login is locked after five wrong passwords: remove the password in the extension\u2019s Options and set a new one.'
+    : 'No web panel password is set, so a tunnel will not start. Set one in the extension\u2019s Options \u2192 Web access.';
+
+  if (!tunnelPortDirty) el('tunnelPort').value = String(view.port ?? 8790);
+  const own = view.ownShell ?? 'off';
+  el('tunnelShellNote').textContent = own === 'auto' || own === 'allowlist'
+    ? `Whoever has a link and your password has the whole panel. Your shell (Tools) is ${MCP_SHELL_WORDS[own]}, so they can also run commands on this PC without asking you.`
+    : 'Whoever has a link and your password has the whole panel, its settings included.';
+
+  const bad = view.listener?.error
+    ?? (!view.cloudflared?.path ? 'cloudflared is not installed' : !set ? 'No web panel password' : locked ? 'The login is locked' : null);
+  foldState('tunnelSettingsDot', 'tunnelSettingsState', bad ? 'bad' : 'ok', bad ?? `cloudflared found \u00b7 port ${view.port ?? 8790}`);
+
+  const named = view.named;
+  const card = (kind, t, note) => {
+    const here = tunnelHere(t);
+    const id = kind === 'named' ? 'tunnelNamed' : 'tunnelQuick';
+    renderMcpTunnel(el(id), kind, t, {
+      note: here ? `${note} You are on this tunnel now: Stop${kind === 'named' ? ' or New secret' : ''} cuts this page off.` : note,
+      actions: `${id}Actions`,
+      dot: `${id}Dot`,
+      state: `${id}State`,
+      run: tunnelDo,
+      result: 'tunnelResult',
+      messages: { start: MSG.TUNNEL_START, stop: MSG.TUNNEL_STOP, secret: MSG.TUNNEL_SECRET },
+      label: 'Link',
+      renewed: 'New secret: the old link no longer works, nor any browser it let in. Open the new one.',
+      renewTitle: 'Every browser let in by the current link is cut off',
+    });
+  };
+  card('quick', view.quick ?? { state: 'off' }, 'A new trycloudflare.com address and a new secret every time it starts. For testing: no uptime promise, and a command\u2019s live output may wait until it ends.');
+  el('tunnelNamed').hidden = !named;
+  if (named) {
+    card('named', named, `${named.hostname}: the same address every time; the link stays until New secret.`);
+  } else {
+    el('tunnelNamedActions')?.replaceChildren();
+    foldState('tunnelNamedDot', 'tunnelNamedState', 'muted', 'Not set up');
+  }
+  el('tunnelNamedService').textContent = `http://127.0.0.1:${view.port ?? 8790}`;
+  if (!tunnelNamedDirty) {
+    el('tunnelNamedHost').value = named?.hostname ?? '';
+    el('tunnelNamedToken').value = '';
+  }
+  el('tunnelNamedToken').placeholder = named ? `saved (${named.token}): leave empty to keep it` : 'paste the tunnel token';
+  el('tunnelNamedRemove').hidden = !named;
+}
+
+/** The tab read again; what is typed and not saved stays. */
+async function refreshTunnel() {
+  const res = await send(MSG.TUNNEL);
+  if (res.ok) renderTunnel(res.data);
+  else netSay('tunnelResult', `Could not read the tunnel settings: ${explainReply(res)}`, 'bad');
+}
+
+function loadManageTunnel() {
+  tunnelPortDirty = false;
+  tunnelNamedDirty = false;
+  return refreshTunnel();
+}
+
+el('manageTabTunnel')?.addEventListener('click', () => setManageSection('tunnel'));
+el('tunnelPort')?.addEventListener('input', () => {
+  tunnelPortDirty = true;
+  const port = el('tunnelPort').value;
+  if (tunnelView?.named && String(port) !== String(tunnelView.port)) {
+    netSay('tunnelResult', `Also change the hostname's service in Cloudflare to http://127.0.0.1:${port}, or the named tunnel stops reaching AIDA.`, 'bad');
+  }
+});
+for (const id of ['tunnelNamedHost', 'tunnelNamedToken']) el(id)?.addEventListener('input', () => { tunnelNamedDirty = true; });
+el('tunnelSave')?.addEventListener('click', async () => {
+  el('tunnelSave').disabled = true;
+  tunnelPortDirty = false;
+  const done = await tunnelDo(MSG.TUNNEL_PORT, { port: Number(el('tunnelPort').value) }, 'tunnelResult');
+  el('tunnelSave').disabled = false;
+  if (!done) tunnelPortDirty = true;
+  else if (!done.warning) netSay('tunnelResult', 'Saved.', 'ok');
+});
+el('tunnelNamedSave')?.addEventListener('click', async () => {
+  el('tunnelNamedSave').disabled = true;
+  tunnelNamedDirty = false;
+  const done = await tunnelDo(MSG.TUNNEL_NAMED, { hostname: el('tunnelNamedHost').value.trim(), token: el('tunnelNamedToken').value.trim() }, 'tunnelNamedResult');
+  el('tunnelNamedSave').disabled = false;
+  if (!done) tunnelNamedDirty = true;
+  else if (!done.warning) netSay('tunnelNamedResult', 'Saved. Press Start on the named tunnel.', 'ok');
+});
+el('tunnelNamedRemove')?.addEventListener('click', async () => {
+  const done = await tunnelDo(MSG.TUNNEL_NAMED_REMOVE, {}, 'tunnelNamedResult');
+  if (done) netSay('tunnelNamedResult', 'Removed: the named tunnel is stopped and its token forgotten.', 'ok');
+});
+setupFoldCards(el('manageTunnelPanel'));
 
 el('manageTabNet')?.addEventListener('click', () => setManageSection('net'));
 el('netOutSave')?.addEventListener('click', () => saveNetOut());

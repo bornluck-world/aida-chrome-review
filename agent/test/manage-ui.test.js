@@ -600,7 +600,7 @@ const button = (row, label) => {
 
 test('Files is the third Manage tab, before Memory (D399); it is read when opened, and with every Manage read while it shows', async () => {
   const nav = panelHtml.slice(panelHtml.indexOf('aria-label="Manage sections"'), panelHtml.indexOf('</nav>', panelHtml.indexOf('aria-label="Manage sections"')));
-  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageTabMemory', 'manageTabImages', 'manageTabDebug', 'manageTabNet', 'manageTabMcp'], 'Image after Memory (D420), then Debug ports (D503), then Net Proxy (D588), then MCP (D613)');
+  assert.deepEqual([...nav.matchAll(/id="(manageTab\w+)"/g)].map((m) => m[1]), ['manageTabChats', 'manageTabTasks', 'manageTabFiles', 'manageTabMemory', 'manageTabImages', 'manageTabDebug', 'manageTabNet', 'manageTabMcp', 'manageTabTunnel'], 'Image after Memory (D420), then Debug ports (D503), then Net Proxy (D588), then MCP (D613), then Tunnel (D649)');
   assert.match(panelHtml, /id="manageFilesPanel" hidden/);
 
   const t = tab({ uploads: { files: [upload()], totalBytes: 2048 } });

@@ -1,6 +1,6 @@
 import { WebSocket, WebSocketServer } from 'ws';
 
-import { isLoopback } from '../middleware/remote.js';
+import { isRemote } from '../middleware/remote.js';
 import { isSameOrigin } from '../middleware/origin.js';
 import { log } from '../logger.js';
 import { readApps } from './apps.js';
@@ -173,7 +173,7 @@ export function createElectronSockets(ctx, { peerAddress = (req) => req.socket.r
   function upgrade(req, socket, head, path) {
     if (!path.startsWith(`${ELECTRON_PREFIX}/`)) return false;
     const verdict = admit(req, path);
-    const remote = !isLoopback(peerAddress(req));
+    const remote = isRemote(req, peerAddress);
     if (!verdict.ok) {
       log.warn('electron_socket_refused', { why: verdict.error, remote });
       refuse(socket, verdict.status, verdict.error);

@@ -12,6 +12,7 @@ import {
 } from './password.js';
 import { sendMaybeGzipped } from './gzip.js';
 import { createFileServer, safeRelative } from './files.js';
+import { viaTunnel } from '../middleware/remote.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 /** A page of the web panel's own (`login.html`, `unset.html`), for a route elsewhere that answers signed out as the panel does (D503). */
@@ -268,7 +269,9 @@ export function createWeb(ctx) {
   router.post('/web/login', (req, res) => {
     if (!hasPassword(home())) return res.status(503).json({ error: 'password_not_set' });
 
-    const peer = req.socket.remoteAddress ?? null;
+    // Through Manage → Tunnel (D649) the socket is cloudflared's, on this PC.
+    const tunnel = viaTunnel(req);
+    const peer = tunnel ? `tunnel ${tunnel}` : (req.socket.remoteAddress ?? null);
     if (isPasswordLocked(home())) {
       return res.status(403).json({ error: 'login_locked', failures: FAILURES_BEFORE_LOCK });
     }
@@ -291,8 +294,9 @@ export function createWeb(ctx) {
       'set-cookie',
       // No `Secure`: the panel is plain http, on loopback or over Tailscale's
       // own encrypted link. HttpOnly keeps the session out of reach of any
-      // script; SameSite=Strict is the first CSRF layer.
-      `${SESSION_COOKIE}=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
+      // script; SameSite=Strict is the first CSRF layer. A tunnel (D649) is
+      // https, so there it is `Secure` too.
+      `${SESSION_COOKIE}=${id}; HttpOnly;${tunnel ? ' Secure;' : ''} SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`,
     );
     log.info('web_login', { peer });
     res.json({ ok: true });

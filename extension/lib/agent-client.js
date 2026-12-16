@@ -876,6 +876,38 @@ export async function mcpServerStop(kind) {
   return request(`/mcp-server/${tunnelKind(kind)}/stop`, { method: 'POST', body: {} });
 }
 
+/** Manage → Tunnel (D649): the web panel through Cloudflare, apart from the MCP tunnels above. */
+export async function tunnel() {
+  return request('/tunnel');
+}
+
+/** The port its listener is on, 127.0.0.1 only. */
+export async function tunnelPort(port) {
+  return request('/tunnel', { method: 'PUT', body: { port } });
+}
+
+/** The named tunnel's hostname, and its token (empty keeps the saved one). */
+export async function tunnelNamed(body = {}) {
+  return request('/tunnel/named', { method: 'PUT', body: { hostname: body?.hostname, token: body?.token } });
+}
+
+export async function tunnelNamedRemove() {
+  return request('/tunnel/named', { method: 'DELETE' });
+}
+
+/** A new secret for the named tunnel: its old link, and every browser let in by it, stop working. */
+export async function tunnelSecret() {
+  return request('/tunnel/named/secret', { method: 'POST', body: {} });
+}
+
+export async function tunnelStart(kind) {
+  return request(`/tunnel/${tunnelKind(kind)}/start`, { method: 'POST', body: {} });
+}
+
+export async function tunnelStop(kind) {
+  return request(`/tunnel/${tunnelKind(kind)}/stop`, { method: 'POST', body: {} });
+}
+
 /** Renew (D500): a new trajectory id or cache key for this conversation, by its provider's type. */
 export async function renewSessionKey(id, provider) {
   return request(`/sessions/${encodeURIComponent(id)}/renew`, { method: 'POST', body: { provider } });

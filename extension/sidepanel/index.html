@@ -1464,6 +1464,7 @@
         <button class="chat-tab" id="manageTabDebug" type="button" aria-selected="false">Debugging Ports</button>
         <button class="chat-tab" id="manageTabNet" type="button" aria-selected="false">Net Proxy</button>
         <button class="chat-tab" id="manageTabMcp" type="button" aria-selected="false">MCP</button>
+        <button class="chat-tab" id="manageTabTunnel" type="button" aria-selected="false">Tunnel</button>
       </nav>
 
       <section class="chat-section" id="manageChatsPanel">
@@ -1858,6 +1859,72 @@
               <span class="sub-state" data-tone="muted">Not built yet (D614)</span>
             </summary>
             <div class="sub-body models-note">AIDA using another MCP server's tools: a server list, each server's tools on or off, and an approval for each call. Planned as D614, not built yet.</div>
+          </details>
+        </div>
+      </section>
+
+      <!--
+        Manage → Tunnel (D649): this panel from anywhere, through Cloudflare.
+        Apart from MCP's tunnels above: its own listener, secrets and file.
+      -->
+      <section class="chat-section" id="manageTunnelPanel" hidden>
+        <div class="fold-list">
+          <details class="sub-card fold-card" data-fold="tunnel-settings" open>
+            <summary>
+              <span class="sub-title">Web panel <span class="net-sub">from anywhere, through Cloudflare</span></span>
+              <span class="sub-dot" id="tunnelSettingsDot"></span>
+              <span class="sub-state" id="tunnelSettingsState"></span>
+            </summary>
+            <div class="sub-body">
+              <span class="models-caption">Start a tunnel below and open its link once in each browser; then sign in with the web panel's password. Without the link, the address answers 404. MCP clients have their own tunnels, in Manage → MCP.</span>
+              <div class="mcp-lines" id="tunnelCloudflared"></div>
+              <p class="task-error" id="tunnelPassword" hidden></p>
+              <div class="net-grid">
+                <span class="net-label">Port</span>
+                <span class="net-hostport">127.0.0.1 : <input type="number" id="tunnelPort" min="1024" max="65535" aria-label="Web panel tunnel listener port" /></span>
+              </div>
+              <span class="models-caption" id="tunnelShellNote"></span>
+              <div class="net-actions">
+                <button type="button" class="icon-button" id="tunnelSave">Save</button>
+                <span class="net-result" id="tunnelResult"></span>
+              </div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="tunnel-quick" open>
+            <summary>
+              <span class="sub-title">Quick tunnel</span>
+              <span class="sub-dot" id="tunnelQuickDot"></span>
+              <span class="sub-state" id="tunnelQuickState"></span>
+              <span class="fold-actions" id="tunnelQuickActions"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-tunnel" id="tunnelQuick"></div>
+            </div>
+          </details>
+          <details class="sub-card fold-card" data-fold="tunnel-named">
+            <summary>
+              <span class="sub-title">Named tunnel</span>
+              <span class="sub-dot" id="tunnelNamedDot"></span>
+              <span class="sub-state" id="tunnelNamedState"></span>
+              <span class="fold-actions" id="tunnelNamedActions"></span>
+            </summary>
+            <div class="sub-body">
+              <div class="mcp-tunnel" id="tunnelNamed" hidden></div>
+              <div class="mcp-named-setup">
+                <span class="models-caption">A fixed address on your own domain. In Cloudflare: Zero Trust → Networks → Tunnels → create a tunnel, not the one MCP uses; give it a public hostname whose service is <code id="tunnelNamedService">http://127.0.0.1:8790</code>; copy its token here.</span>
+                <div class="net-grid">
+                  <span class="net-label">Hostname</span>
+                  <input type="text" id="tunnelNamedHost" placeholder="aida.yourdomain.com" aria-label="Web panel public hostname" spellcheck="false" autocomplete="off" />
+                  <span class="net-label">Token</span>
+                  <input type="password" id="tunnelNamedToken" aria-label="Web panel tunnel token" spellcheck="false" autocomplete="off" />
+                </div>
+                <div class="net-actions">
+                  <button type="button" class="icon-button" id="tunnelNamedSave">Save</button>
+                  <button type="button" class="icon-button" id="tunnelNamedRemove" hidden>Remove</button>
+                  <span class="net-result" id="tunnelNamedResult"></span>
+                </div>
+              </div>
+            </div>
           </details>
         </div>
       </section>

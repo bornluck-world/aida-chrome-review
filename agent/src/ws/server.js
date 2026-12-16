@@ -5,7 +5,7 @@ import { WebSocketServer } from 'ws';
 import { runChatTurn, followTurn, busyReason, fillTurnPictures } from '../routes/chat.js';
 import { createRooms } from '../chat/rooms.js';
 import { isSameOrigin, isAllowed } from '../middleware/origin.js';
-import { isLoopback } from '../middleware/remote.js';
+import { isRemote } from '../middleware/remote.js';
 import { safeEqual } from '../token.js';
 import { log } from '../logger.js';
 import { wsChannel } from './channel.js';
@@ -103,7 +103,7 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
    * through a socket.
    */
   function admit(req) {
-    const remote = !isLoopback(peerAddress(req));
+    const remote = isRemote(req, peerAddress);
     const origin = req.headers.origin ?? '';
 
     // Stricter than `originGuard` on purpose — see the head of this file.
@@ -341,41 +341,47 @@ export function createWsServer(ctx, { peerAddress = (req) => req.socket.remoteAd
     socket.on('error', (err) => log.warn('ws_socket_error', { message: err?.message }));
   }
 
+  /** An HTTP upgrade: an app's DevTools socket, chat's, or refused. */
+  function upgrade(req, socket, head) {
+    let path;
+    try {
+      path = new URL(req.url, 'http://localhost').pathname;
+    } catch {
+      path = req.url;
+    }
+    // An app's DevTools socket (D503), with checks of its own.
+    if (ctx.electron?.upgrade?.(req, socket, head, path)) return undefined;
+    if (path !== WS_PATH) {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      return socket.destroy();
+    }
+
+    const verdict = admit(req);
+    if (!verdict.ok) {
+      log.warn('ws_refused', { why: verdict.error, origin: req.headers.origin ?? null });
+      // Refused at the handshake, so this is an HTTP response rather than
+      // a close frame: the connection is not a WebSocket yet.
+      const status = verdict.error === 'sign_in_required' ? '401 Unauthorized' : '403 Forbidden';
+      socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nX-Aida-Error: ${verdict.error}\r\n\r\n`);
+      return socket.destroy();
+    }
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      log.info('ws_open', { auth: verdict.auth, sockets: wss.clients.size });
+      serve(ws, verdict);
+    });
+  }
+
   return {
     rooms,
 
     /** Hang the upgrade handler off a listening server. */
     attach(server) {
-      server.on('upgrade', (req, socket, head) => {
-        let path;
-        try {
-          path = new URL(req.url, 'http://localhost').pathname;
-        } catch {
-          path = req.url;
-        }
-        // An app's DevTools socket (D503), with checks of its own.
-        if (ctx.electron?.upgrade?.(req, socket, head, path)) return undefined;
-        if (path !== WS_PATH) {
-          socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
-          return socket.destroy();
-        }
-
-        const verdict = admit(req);
-        if (!verdict.ok) {
-          log.warn('ws_refused', { why: verdict.error, origin: req.headers.origin ?? null });
-          // Refused at the handshake, so this is an HTTP response rather than
-          // a close frame: the connection is not a WebSocket yet.
-          const status = verdict.error === 'sign_in_required' ? '401 Unauthorized' : '403 Forbidden';
-          socket.write(`HTTP/1.1 ${status}\r\nConnection: close\r\nX-Aida-Error: ${verdict.error}\r\n\r\n`);
-          return socket.destroy();
-        }
-
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          log.info('ws_open', { auth: verdict.auth, sockets: wss.clients.size });
-          serve(ws, verdict);
-        });
-      });
+      server.on('upgrade', upgrade);
     },
+
+    /** One handshake, for Manage → Tunnel's listener (D649), which checks it first. */
+    upgrade,
 
     /**
      * Tell everyone with this conversation open that it moved.

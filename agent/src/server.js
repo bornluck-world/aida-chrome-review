@@ -60,6 +60,8 @@ import { netProxyRoutes } from './routes/net-proxy.js';
 import { createNetProxy } from './net/index.js';
 import { mcpServerRoutes } from './routes/mcp-server.js';
 import { createMcpServerManager } from './mcp/tunnels.js';
+import { tunnelRoutes } from './routes/tunnel.js';
+import { createPanelTunnel } from './tunnel/index.js';
 import { log } from './logger.js';
 
 export const VERSION = '0.0.1';
@@ -74,7 +76,7 @@ export const VERSION = '0.0.1';
  *   run on one — a suite that only passes where PowerShell happens to be
  *   installed is a suite that tests the developer's laptop.
  */
-export function createContext(config, { pairing, shells, peerAddress, firewall, mcpServer: mcpServerOptions = {} } = {}) {
+export function createContext(config, { pairing, shells, peerAddress, firewall, mcpServer: mcpServerOptions = {}, tunnel: tunnelOptions = {} } = {}) {
   let paired = readPairedOrigins(config.home);
   // The web panel is served from the agent's own origin, so it is same-origin
   // by construction — and `originGuard` now says so for any address it is
@@ -279,6 +281,19 @@ export function createContext(config, { pairing, shells, peerAddress, firewall, 
     announce: () => ctx.live?.announceActivity?.('mcp-server', 'mcp-server'),
     ...mcpServerOptions,
   });
+  /**
+   * Manage → Tunnel (D649): the web panel through Cloudflare, on a listener
+   * of its own that treats every caller as another machine. Apart from the
+   * MCP tunnels above; the same rule, that nothing starts until Start is
+   * pressed. `createApp` hands it the app it serves.
+   */
+  ctx.tunnel = createPanelTunnel(ctx, {
+    home: config.home,
+    agentPort: config.port,
+    log,
+    announce: () => ctx.live?.announceActivity?.('tunnel', 'tunnel'),
+    ...tunnelOptions,
+  });
   // Tests connect over loopback and describe a network caller through this;
   // production never passes it and the socket decides.
   ctx.peerAddress = peerAddress;
@@ -376,6 +391,7 @@ export function createApp(ctx) {
   app.use(debugPortRoutes(ctx));
   app.use(netProxyRoutes(ctx));
   app.use(mcpServerRoutes(ctx));
+  app.use(tunnelRoutes(ctx));
   app.use(browserRoutes(ctx));
   app.use(fileRoutes(ctx, { issueLink: uploads.issueLink }));
   app.use(boardRoutes(ctx));
@@ -393,5 +409,6 @@ export function createApp(ctx) {
   app.use(notFound);
   app.use(errorHandler());
 
+  ctx.tunnel?.serve(app);
   return app;
 }

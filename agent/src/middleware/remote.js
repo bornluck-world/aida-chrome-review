@@ -18,7 +18,10 @@
  *     ten minutes it is open, and a successful guess is the token.
  *
  * Decided on the socket's address, not on a header: `Host`, `Origin` and
- * `X-Forwarded-For` are all the caller's to write.
+ * `X-Forwarded-For` are all the caller's to write. Two things only ever make
+ * a caller more of a stranger, never less (`isRemote`, D649): having come in
+ * through Manage → Tunnel's listener, and carrying a header Cloudflare puts
+ * on what it forwards.
  */
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -28,6 +31,30 @@ export function isLoopback(address) {
   if (LOOPBACK.has(address)) return true;
   // The whole of 127/8 is loopback, in either notation.
   return /^(::ffff:)?127\./.test(address);
+}
+
+/**
+ * Put by Manage → Tunnel's listener (D649) on each request it hands over:
+ * which tunnel, or `true`. cloudflared connects from this PC, so the socket's
+ * address alone would call everyone on the internet local.
+ */
+const VIA_TUNNEL = Symbol('aida tunnel');
+export const markTunnel = (req, kind) => { req[VIA_TUNNEL] = kind ?? true; };
+export const viaTunnel = (req) => req[VIA_TUNNEL] ?? null;
+
+/**
+ * Cloudflare's edge puts these on every request it forwards and a caller
+ * cannot take them off, so a tunnel pointed at the agent's own port by
+ * mistake is still a caller from elsewhere. A local program that sends one
+ * only locks itself out.
+ */
+const EDGE_HEADERS = ['cf-ray', 'cf-connecting-ip', 'cdn-loop'];
+
+/** Whether a request, or a WebSocket's handshake, comes from another machine. */
+export function isRemote(req, peerAddress = (r) => r.socket.remoteAddress) {
+  if (viaTunnel(req)) return true;
+  if (EDGE_HEADERS.some((name) => req.headers?.[name] !== undefined)) return true;
+  return !isLoopback(peerAddress(req));
 }
 
 /** The chat API, which checks the password or the token itself (`routes/api.js`). */
@@ -51,9 +78,10 @@ function isPublic(req) {
 /**
  * Refused to a network caller even with a session. Pairing and the password
  * are how the lock is made; the bridge and MCP are the extension's and the
- * local tools' channels, and a browser on another machine is neither.
+ * local tools' channels, and a browser on another machine is neither. In any
+ * case: Express matches `/MCP` to `/mcp`.
  */
-const LOCAL_ONLY = [/^\/pair(\/|$)/, /^\/web\/password(\/|$)/, /^\/mcp(\/|$)/, /^\/bridge(\/|$)/, /^\/subs\/[^/]+\/callback(\/|$)/];
+const LOCAL_ONLY = [/^\/pair(\/|$)/i, /^\/web\/password(\/|$)/i, /^\/mcp(\/|$)/i, /^\/bridge(\/|$)/i, /^\/subs\/[^/]+\/callback(\/|$)/i];
 
 /**
  * @param {object} ctx
@@ -62,7 +90,7 @@ const LOCAL_ONLY = [/^\/pair(\/|$)/, /^\/web\/password(\/|$)/, /^\/mcp(\/|$)/, /
  */
 export function remoteGuard(ctx, { peerAddress = (req) => req.socket.remoteAddress } = {}) {
   return function remote(req, res, next) {
-    if (isLoopback(peerAddress(req))) {
+    if (!isRemote(req, peerAddress)) {
       req.aidaRemote = false;
       return next();
     }

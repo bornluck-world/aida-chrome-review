@@ -52,6 +52,12 @@ Difficulty, on each point:
 - **easy** · On a Mac without cloudflared, `./pre-installation/install-mac.sh`: the Cloudflare Tunnel client step says `cloudflared-darwin-<arch>.tgz`, checksum verified, and the version; `cloudflared --version` works in a new terminal, and Manage → MCP no longer shows the install line. Run again: only reported — D616
 - **easy** · On this PC, `pre-installation\install-windows.bat` (not a dry run): it passes the Codex step even when `code.cmd` prints its crashpad warning (D617), the cloudflared step installs it through winget, then lists it in the summary; run again and it is only reported — D616
 
+## feat(tunnel)
+
+- **easy** · Manage → Tunnel → Quick tunnel → Start, then open the Link on a phone off your Wi-Fi: the login, then the panel; a chat streams; the address without `/open/…` is a 404 in a private window — D649
+- **medium** · Named tunnel, if you have a domain on Cloudflare: a tunnel of its own, public hostname's service `http://127.0.0.1:8790`, token and hostname in the tab, Start: the link stays the same after Stop and Start; New secret cuts off a browser already in; a command's live output streams — D649
+- **easy** · decide: **Start with the agent** for the named tunnel, off by default, so the panel can be reached after a restart while you are away — D649
+
 ## feat(subagents)
 
 - **easy** · Try D414 live: a conversation with 6 agents on one Codex account and 2 on #m2, asked in one round: 4 run on #m1, the rest wait for them, #m2's run alongside. The Agents tab at 32 rows passed (2026-12-07: "32 of 32", Add off; 32 agents add about 6,200 characters to a request) — D414

@@ -117,6 +117,8 @@ export async function startTestAgent(overrides = {}, ctxOptions = {}) {
       await ctx.net?.close?.().catch(() => {});
       // Manage → MCP's tunnels and their listener (D613).
       await ctx.mcpServer?.stopAll?.().catch(() => {});
+      // Manage → Tunnel's, likewise (D649).
+      await ctx.tunnel?.stopAll?.().catch(() => {});
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
       // Conversations are written in the background; the home goes next line.

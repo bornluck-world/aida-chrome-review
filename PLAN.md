@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### The web panel through Cloudflare — D649, 2026-12-16
+
+[D649](SUMMARIZE.md#d649): Manage → Tunnel, a quick and a named tunnel of its
+own to a listener on 8790; a secret link, then the password. MCP's tunnels are
+as they were. Restart the agent and reload the extension.
+
 ### GIF and SVG from gpt-image-2.6 — D648, 2026-12-15
 
 [D648](SUMMARIZE.md#d648): `output_format` gif or svg on gpt-image-2.6

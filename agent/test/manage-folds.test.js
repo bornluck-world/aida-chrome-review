@@ -73,7 +73,7 @@ test('D621: the markup: two sub-tabs each, every block a folding card, the ids t
     assert.equal(html.split(`id="${id}"`).length, 2, `${id} once`);
   }
   const net = html.slice(html.indexOf('id="manageNetPanel"'), html.indexOf('id="manageMcpPanel"'));
-  const mcp = html.slice(html.indexOf('id="manageMcpPanel"'), html.indexOf('<script type="module"'));
+  const mcp = html.slice(html.indexOf('id="manageMcpPanel"'), html.indexOf('id="manageTunnelPanel"'));
   assert.equal((net.match(/<details class="sub-card fold-card"[^>]*data-fold="/g) ?? []).length, 8, 'three Outgoing cards and five Incoming');
   assert.equal((mcp.match(/class="sub-card fold-card[^"]*"[^>]*data-fold="/g) ?? []).length, 5, 'Waiting, This PC, settings, Quick, Named');
   assert.match(mcp, /class="models-tab is-placeholder" id="mcpTabClient"[^>]*title="Not built yet \(D614\)"/);
@@ -255,4 +255,74 @@ test('D621: MCP: a tunnel\'s state and Start in its header; a new command waitin
   assert.equal(block.open, false, 'the same one does not open it again');
   waiting.renderMcpWaiting([]);
   assert.equal(block.hidden, true);
+});
+
+test('D649: Manage → Tunnel: its own cards, drawn as MCP\'s are, with its own link, messages and words', async () => {
+  for (const id of ['manageTunnelPanel', 'tunnelCloudflared', 'tunnelPassword', 'tunnelPort', 'tunnelShellNote', 'tunnelSave', 'tunnelResult',
+    'tunnelQuick', 'tunnelQuickActions', 'tunnelNamed', 'tunnelNamedActions', 'tunnelNamedHost', 'tunnelNamedToken', 'tunnelNamedSave', 'tunnelNamedRemove', 'tunnelNamedService', 'tunnelNamedResult']) {
+    assert.equal(html.split(`id="${id}"`).length, 2, `${id} once`);
+  }
+  const nodes = {};
+  const el = (id) => (nodes[id] ??= node(id));
+  const sent = [];
+  const said = [];
+  const scope = {
+    el,
+    document: { createElement: () => node() },
+    MSG: { MCP_SERVER_START: 'mcp', TUNNEL_START: 't-start', TUNNEL_STOP: 't-stop', TUNNEL_SECRET: 't-secret' },
+    MCP_STATE_WORDS: { off: 'Off', starting: 'Starting…', on: 'On', error: 'Stopped' },
+    MCP_SHELL_WORDS: { off: 'off', approve: 'ask me', auto: 'automatic' },
+    mcpButton: (text, onClick) => ({ text, onClick }),
+    mcpCopyLine: (label, text) => ({ label, text }),
+    mcpDo: () => assert.fail('an MCP message from the Tunnel tab'),
+    send: async (type, body) => { sent.push([type, body]); return { ok: true, data: view }; },
+    explainReply: (r) => r.detail ?? r.error,
+    netSay: (_id, text) => said.push(text),
+    tunnelView: null,
+    tunnelPortDirty: false,
+    tunnelNamedDirty: false,
+    globalThis: { location: { hostname: 'aida.example.com' } },
+    URL,
+  };
+  scope.tunnelHere = (t) => Boolean(t?.url) && new URL(t.url).hostname === 'aida.example.com';
+  const view = {
+    port: 8790,
+    password: { set: true, locked: false },
+    ownShell: 'auto',
+    cloudflared: { path: '/usr/local/bin/cloudflared' },
+    listener: {},
+    quick: { state: 'on', url: 'https://abc.trycloudflare.com/open/s3cret' },
+    named: { state: 'on', url: 'https://aida.example.com/open/other', hostname: 'aida.example.com', token: '••••Q==' },
+  };
+  const api = lift(['foldState', 'mcpHost', 'renderMcpTunnel', 'renderCloudflared', 'tunnelDo', 'renderTunnel'], ['MCP_STATE_TONES'], scope);
+  api.renderTunnel(view);
+  assert.equal(nodes.tunnelSettingsState.textContent, 'cloudflared found · port 8790');
+  assert.equal(nodes.tunnelPassword.hidden, true);
+  assert.match(nodes.tunnelShellNote.textContent, /automatic, so they can also run commands/);
+  assert.equal(nodes.tunnelQuickState.textContent, 'On · abc.trycloudflare.com', 'the host, not the secret');
+  assert.ok(nodes.tunnelQuick.children.some((c) => c.label === 'Link' && c.text.includes('s3cret')));
+  assert.doesNotMatch(nodes.tunnelQuick.children[0].textContent, /on this tunnel now/);
+  assert.match(nodes.tunnelNamed.children[0].textContent, /on this tunnel now: Stop or New secret cuts this page off/, 'opened through it');
+  await nodes.tunnelQuickActions.children[0].onClick();
+  await nodes.tunnelNamedActions.children[1].onClick();
+  assert.deepEqual(sent, [['t-stop', { kind: 'quick' }], ['t-secret', {}]]);
+
+  // Cut off by its own click, through the tunnel it is on; a refusal is still said as it is.
+  scope.send = async () => ({ ok: false, error: 'http_502' });
+  await api.tunnelDo('t-stop', { kind: 'named' }, 'tunnelResult');
+  assert.match(said.at(-1), /came through a tunnel that has now stopped/);
+  scope.send = async () => ({ ok: false, error: 'invalid_request', detail: 'why not' });
+  await api.tunnelDo('t-stop', { kind: 'named' }, 'tunnelResult');
+  assert.equal(said.at(-1), 'why not');
+
+  nodes.tunnelNamedHost.value = 'kept';
+  scope.tunnelNamedDirty = true;
+  api.renderTunnel({ ...view, password: { set: false, locked: false }, ownShell: 'off', named: null });
+  assert.equal(nodes.tunnelNamedHost.value, 'kept', 'an edit not saved stays');
+  assert.equal(nodes.tunnelSettingsState.textContent, 'No web panel password');
+  assert.equal(nodes.tunnelPassword.hidden, false);
+  assert.match(nodes.tunnelPassword.textContent, /will not start/);
+  assert.doesNotMatch(nodes.tunnelShellNote.textContent, /run commands/);
+  assert.equal(nodes.tunnelNamedState.textContent, 'Not set up');
+  assert.match(panelJs, /event\.change === 'tunnel'/);
 });
