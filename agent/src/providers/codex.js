@@ -1215,7 +1215,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const format = data.output_format === 'jpg' ? 'jpeg' : (data.output_format || 'png');
       const mediaType = format === 'svg' ? 'image/svg+xml' : `image/${format}`;
       return {
-        data: Buffer.from(all[0], 'base64'), mediaType, model: imageModel, size: data.size ?? null,
+        data: Buffer.from(all[0], 'base64'), mediaType, model: imageModel, size: data.size ?? null, usage: data.usage ?? null,
         ...(all.length > 1 ? { extra: all.slice(1).map((b) => ({ data: Buffer.from(b, 'base64'), mediaType })) } : {}),
       };
     }

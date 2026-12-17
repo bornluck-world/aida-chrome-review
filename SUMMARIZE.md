@@ -642,6 +642,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D650](#d650) | Manage → Tunnel is the extension's alone: hidden on every web panel, and `/tunnel` refused to a web session by the agent; Manage → MCP stays on both | 2026-12-16 |
 | [D651](#d651) | Attach's Browse takes names in any language: the Windows dialog answers in ASCII JSON, so no code page turns a letter into `?`; the macOS one reads its start folder as UTF-8 | 2026-12-17 |
 | [D652](#d652) | A text file in GBK, Big5, Shift_JIS, EUC-JP, EUC-KR or UTF-16 is previewed as its words: the encoding worked out from its bytes, the text shown as UTF-8 | 2026-12-17 |
+| [D653](#d653) | Drawboard: OpenAI's Sunburst and Flare draw edits, Create and SVGs from words, beside Nano Banana 3, chosen from a list where the chip was; a button beside it reads the board and the keys again | 2026-12-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33947,3 +33948,72 @@ Tried apart from the suite: 38 of 39 right, the miss refused, and 2 of 2,000
 short random strings called text. In headless Chrome on a throwaway agent: GBK,
 Big5, UTF-16 and UTF-8 files with Chinese names attached by path from a Chinese
 folder, and a GBK upload in Manage → Files, each opened as its words.
+
+## D653
+
+**Sunburst and Flare on the drawboard, and Refresh.** 2026-12-17.
+
+Asked of the `drawsChip`: "add support for flare and sunburst <- check this 2
+support or not", and "add a icon refresh next to button also refreshing
+drawboard + keys". Checked: they were not. `drawers()` took Google keys alone,
+and every job with it; only the Generators had them. Then "go ahead, test
+allowed" to the plan.
+
+**Who can do what** (`boardModel`, `can`):
+
+| | Nano Banana 3 | Sunburst, Flare 2.6 | 2.5 |
+|---|---|---|---|
+| Edit this layer, Create | yes | yes | yes |
+| SVG from words | yes | yes | no |
+| SVG of a picture, maps, split, reading words | yes | no | no |
+
+Through an OpenAI key only. The four that stay: the maps' prompts and colours
+were tuned to Nano Banana 3, a split is several layers from one request, an
+OpenAI picture model answers with no words, and an OpenAI SVG is from the
+prompt alone (D648).
+
+- **The chip is a list** of what is ticked, kept on the device
+  (`aida.board.drawer`). Each thing is asked of the one chosen where it can do
+  it, else of the first that can (`drawerFor`), and the dialog says so. A
+  dialog's own list is for that once; Create's is the same choice as the
+  head's. With none, the button says what to tick.
+- **The agent decides too:** a job names what it needs, and a model that cannot
+  is refused before anything is sent. A key switched off on its card (D589) is
+  no longer listed; it was.
+- **Its request:** the picture padded to the nearest of OpenAI's ten shapes
+  (a 1:8 layer to 9:16), quality `medium` said outright, since `auto` would make
+  the price on the button a guess.
+- **What it costs** is worked out from the `usage` OpenAI answers with
+  (`openaiPictureCost`), and kept in Made. The buttons say about $0.04 at 1K
+  and $0.06 at 2K. An SVG's share of the text model that writes it, under a
+  cent, is not in it.
+- **An OpenAI SVG has no picture beside it**, so it is on the board and in
+  Manage → Files → Downloads, not in Made.
+- **Refresh** (`refresh` in `board.js`): what was changed is saved, then the
+  board, its layers, Made, the conversations, the ticked models and each
+  generator's parameters are read again. The zoom, tab, 3D, chosen layer and
+  the chat stay; undo does not. While something is being made, shown to be
+  kept, or being picked in Split, the board is left alone and only the keys are
+  read. Vendors are not asked: that is Refetch's.
+
+Measured, quality medium, one 1344×756 picture sent:
+
+| | Size | Time | Cost |
+|---|---|---|---|
+| Edit, Flare and Sunburst 2.6 | 1088×608 | 10 s, 25 s | $0.029 |
+| The same at 2K, Flare | 2048×1152 | 13 s | $0.045 |
+| Quality high, square, Sunburst | 1024×1024 | 51 s | $0.061 |
+| Resize's fill (two pictures), Flare | 1088×608 | 11 s | $0.037 |
+| A sticker, Flare | 1024×1024, half of it clear | 8 s | $0.044 |
+| Edit, Flare 2.5 | 1088×608 | 11 s | $0.015 |
+| SVG from words, Flare | 1:1, then 16:9 | 36 s, 35 s | $0.044, $0.021 |
+
+Everything stayed in its place at medium, so high is not used.
+
+Checked: `drawboard-openai.test.js`, 7 tests; with the drawboard, image, price,
+OpenAI, house tool and web panel tests: 363 passing. Live, in headless Chrome
+on a throwaway agent with a copy of the OpenAI key (since deleted) and a
+stand-in for Google that was never asked: the list, the prices by model, a
+model ticked and a layer added from elsewhere found by Refresh with the zoom
+kept, an SVG placed as 8 layers, a picture relit and kept, a refresh while it
+was being made. Ten pictures, about $0.36.

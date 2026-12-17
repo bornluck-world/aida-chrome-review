@@ -138,6 +138,12 @@ input[type="range"]:disabled { opacity: 0.4; cursor: default; }
 .mark i:nth-child(1) { opacity: 0.45; }
 .mark i:nth-child(2) { opacity: 0.7; }
 h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
+.draws-chip { position: relative; padding: 0 0 0 12px; gap: 0; }
+.draws-chip select { height: 30px; min-height: 0; max-width: 190px; border: 0; border-radius: 15px; padding: 0 30px 0 7px; background: none; font-weight: 500; cursor: pointer; }
+.draws-chip select:disabled { cursor: default; }
+.draws-chip .ic { position: absolute; right: 11px; pointer-events: none; }
+#boardRefresh.busy .ic svg { animation: board-turn 0.9s linear infinite; }
+@keyframes board-turn { to { transform: rotate(360deg); } }
 .chat-chip { position: relative; min-width: 0; padding: 0; }
 .chat-chip select { max-width: 210px; height: 30px; min-height: 0; border-radius: 15px; padding: 0 30px 0 12px; background: none; font-weight: 500; cursor: pointer; }
 .chat-chip .ic { position: absolute; right: 11px; pointer-events: none; }

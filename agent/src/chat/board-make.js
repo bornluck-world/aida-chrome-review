@@ -102,7 +102,7 @@ export async function splitLayer(ctx, sessionId, input = {}, _provider = null, {
   if (level >= board.levels) {
     return refused(`#${layer.id} is already ${level} level${level === 1 ? '' : 's'} down, the most this board allows: the user raises Levels in Layering to split it again.`, 'Not split');
   }
-  if (!drawers(ctx).length) return refused('This needs Nano Banana 3, which is not ticked on a Google key.', 'Not split');
+  if (!drawers(ctx, 'split').length) return refused('This needs Nano Banana 3, which is not ticked on a Google key.', 'Not split');
   if (!pageOpen(sessionId)) {
     return refused('Splitting is done by the open board, and it is not open: ask the user to open it (/drawboard, on this conversation), then try again. Nothing was spent.', 'The board is not open');
   }
@@ -136,7 +136,7 @@ export async function splitLayer(ctx, sessionId, input = {}, _provider = null, {
 
 /** The two, as a turn is offered them: none without the tick, or with nothing to draw them. */
 export function boardMakeTools(ctx, session) {
-  if (!homeOf(ctx) || !ctx.boardJobs || !boardOffered(session) || !drawers(ctx).length) return [];
+  if (!homeOf(ctx) || !ctx.boardJobs || !boardOffered(session) || !drawers(ctx, 'maps').length) return [];
   const price = ctx.boardJobs.prices()['1K'];
   const about = (v) => `about $${v.toFixed(2)}`;
   return [

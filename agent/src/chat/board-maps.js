@@ -186,6 +186,11 @@ export function placeBack(bytes, mediaType, box) {
 
 /* ---------- what it costs, said before it is asked for ---------- */
 
+/** The same of Sunburst and Flare at medium quality (D653), as measured: what they can do on a board. */
+export function openaiPrices(size = '1K') {
+  return size === '2K' ? { edit: 0.06, svg: [0.03, 0.08] } : { edit: 0.04, svg: [0.02, 0.06] };
+}
+
 /** Dollars, as measured at 1K with thinking (docs/drawboard-svg.md); a larger picture's share by Google's own price. */
 export function prices(size = '1K') {
   const more = size === '2K' ? 0.0504 - 0.0336 : 0;

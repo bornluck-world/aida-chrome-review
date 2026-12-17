@@ -2,7 +2,7 @@ import { money } from './making.js';
 import { inkOf } from './svgin.js';
 
 /**
- * Two things asked of Nano Banana 3 about what is on the board (D622): an SVG
+ * Two things asked about what is on the board (D622): an SVG
  * of a layer, a group or the board, which comes back as a group of layers;
  * and one layer drawn again, alone.
  */
@@ -45,10 +45,12 @@ export function createAsking(board) {
     shape.value = nearest(picture?.width ?? state.width, picture?.height ?? state.height);
     const price = el('div', { className: 'note' });
     let box = null;
-    const by = making.drawnBy(() => say());
+    // Of a layer, only a model that can be sent its picture; of the board, one that cannot is asked by the words alone (D653).
+    const by = making.drawnBy(() => say(), layer ? 'svg-picture' : 'svg', { first: picture ? 'svg-picture' : 'svg' });
+    const sends = () => Boolean(picture && by.drawer?.can.includes('svg-picture'));
     function say() {
       const [lo, hi] = by.price.svg;
-      price.textContent = `${picture ? 'Your picture is sent. ' : ''}The SVG comes back as a new group. About ${money(lo)} to ${money(hi)}, and 1 to 3 minutes.`;
+      price.textContent = `${!picture ? '' : sends() ? 'Your picture is sent. ' : `${by.drawer?.name ?? 'It'} is sent your words alone, not the board. `}The SVG comes back as a new group. About ${money(lo)} to ${money(hi)}, and 1 to 3 minutes.`;
       const go = box?.button('go');
       if (go) go.disabled = Boolean(by.none) || !words.value.trim();
     }
@@ -60,7 +62,7 @@ export function createAsking(board) {
       price,
     ], [
       { label: 'Cancel' },
-      { label: 'Make SVG', name: 'go', main: true, act: () => { makeSvg(layer, picture, name, { prompt: words.value.trim(), ratio: shape.value, ...by.from }); } },
+      { label: 'Make SVG', name: 'go', main: true, act: () => { makeSvg(layer, sends() ? picture : null, name, { prompt: words.value.trim(), ratio: shape.value, ...by.from }); } },
     ]);
     say();
     words.focus();
@@ -78,7 +80,7 @@ export function createAsking(board) {
       if (state.id !== id) return;
       if (await placeSvg(words, `${name} SVG`, { label: 'Make SVG' })) setTab('layering');
     } catch (err) {
-      note(`No SVG on the board: ${err.message}. Look in Made.`, 8000);
+      note(`No SVG on the board: ${err.message}. It is in Manage → Files → Downloads.`, 8000);
     }
   }
 
@@ -88,7 +90,7 @@ export function createAsking(board) {
     const words = wordsBox('Paint it red');
     const price = el('div', { className: 'note' });
     let box = null;
-    const by = making.drawnBy(() => say());
+    const by = making.drawnBy(() => say(), 'edit');
     function say() {
       price.textContent = `1 request · about ${money(by.price.edit)}. The one now is kept, hidden.`;
       const go = box?.button('go');

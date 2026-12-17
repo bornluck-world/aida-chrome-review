@@ -66,7 +66,7 @@ export function createWords(kit) {
         el('span', { className: 'mono', textContent: p.from }),
         kit.typed(p.to, (v) => { p.to = v; }, { placeholder: '(taken out)', aria: `Instead of "${p.from}"` }),
       ]));
-      const look = button(reading ? 'Reading…' : list() ? 'Look again' : `Find the words · about ${kit.money(kit.price().read)}`, find, { main: !list(), name: 'zoom', disabled: reading || !kit.subject() });
+      const look = button(reading ? 'Reading…' : list() ? 'Look again' : `Find the words · about ${kit.money(kit.price('read').read)}`, find, { main: !list(), name: 'zoom', disabled: reading || !kit.subject() });
       const real = button('As real text…', () => asking.svg(kit.chosen()), { title: 'An SVG of it, its words as text layers you can type in. It says its price first.' });
       return [...(rows.length ? [el('div', { className: 'make-list' }, rows)] : []), kit.acts(look, real)];
     },

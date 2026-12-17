@@ -221,7 +221,7 @@ const drawn = (args) => ({ data: png(160, 90, () => ({ depth: [255, 0, 0, 255], 
 test('all five maps: each once, in the order each needs, kept on the board and named on their picture', async (t) => {
   const { home, asked, call, job } = await boardWith(t, drawn);
   const offered = (await call('drawers')).body;
-  assert.deepEqual(offered.drawers, [{ provider: 'google-studio', label: 'Studio', model: NB3 }], 'only the model that makes maps');
+  assert.deepEqual(offered.drawers.map(({ provider, label, model }) => ({ provider, label, model })), [{ provider: 'google-studio', label: 'Studio', model: NB3 }], 'only the model that makes maps');
   assert.equal(offered.prices['1K'].map, 0.05);
 
   const { body } = await job({ kind: 'maps', maps: MAPS, objects: 'lantern' });

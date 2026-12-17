@@ -51,7 +51,9 @@
           <span class="save-status" id="saveStatus" role="status"></span>
           <span class="grow"></span>
           <span class="switch" id="viewSeg"><button type="button" id="viewFlat" class="on" title="The drawing board (3)">Flat</button><button type="button" id="viewThree" title="The same layers in 3D (3)">3D</button></span>
-          <span class="chip plain" id="drawsChip" hidden><i class="dot"></i><span id="drawsSaid"></span></span>
+          <!-- Which model the board's jobs are asked of (D653), and everything read again. -->
+          <label class="chip plain draws-chip" id="drawsChip" hidden><i class="dot"></i><select id="drawsWith" aria-label="Drawn by"></select><span class="ic" data-i="down"></span></label>
+          <button type="button" class="icon-btn" id="boardRefresh" title="Read the board and your keys again" aria-label="Read the board and your keys again"><span class="ic" data-i="refresh"></span></button>
           <button type="button" class="icon-btn" id="exportOpen" title="Save or send the board" aria-label="Save or send the board"><span class="ic" data-i="export"></span></button>
           <button type="button" class="icon-btn" id="sideToggle" title="Show or hide the side" aria-label="Show or hide the side"><span class="ic" data-i="panel"></span></button>
         </header>
@@ -126,7 +128,7 @@
           <div class="layer-acts">
             <button type="button" id="addLayer" class="small">+ Layer</button>
             <button type="button" id="addGroup" class="small" title="Put the chosen layer in a new group">+ Group</button>
-            <button type="button" id="makeSvg" class="small" title="Nano Banana 3 makes an SVG of what is seen, or of your words alone: it comes back as a group of layers">Make SVG</button>
+            <button type="button" id="makeSvg" class="small" title="An SVG of what is seen, or of your words alone: it comes back as a group of layers">Make SVG</button>
           </div>
           <ol class="layer-list" id="layerList"></ol>
           <p class="note">A tick sends that layer with your next message. Drag a row by its grip to move it.</p>

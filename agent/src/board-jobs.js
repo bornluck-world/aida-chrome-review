@@ -4,17 +4,19 @@ import { join } from 'node:path';
 
 import { BoardError, addToTray, changeBoard, checkBoardId, checkLayerId, inputPath, layerPath, mapPath, madeDir, readBoard } from './boards.js';
 import {
-  MAPS, MAP_NAMES, MAP_SIZES, OBJECTS_MAX, mapPrompt, namedColours, objectNames, placeBack, preparePicture, prices, splitNames, splitPrompt, svgPrompt,
+  MAPS, MAP_NAMES, MAP_SIZES, OBJECTS_MAX, mapPrompt, namedColours, nearestRatio, objectNames, openaiPrices, placeBack, preparePicture, prices, splitNames, splitPrompt, svgPrompt,
 } from './chat/board-maps.js';
 import { COUNT_MAX, MAKES, READ_PROMPT, languagesOf, makePrompt, makeRefused, wordsRead } from './chat/board-makes.js';
-import { geminiSpec, GEMINI_RATIOS } from './chat/image-params.js';
+import { geminiSpec, GEMINI_RATIOS, OPENAI_RATIOS, openaiMotion } from './chat/image-params.js';
 import { imageDimensions } from './chat/image-dims.js';
-import { imageFileName, imageTypeOf } from './chat/images.js';
+import { imageFileName, imageTypeOf, keySwitchedOff } from './chat/images.js';
 import { saveDownload } from './downloads.js';
 import { log } from './logger.js';
+import { openaiPictureCost } from './providers/key-prices.js';
 
 /**
- * What a drawboard asks of Nano Banana 3 (D622), as jobs the page watches:
+ * What a drawboard asks of Nano Banana 3 (D622), or, what they can do of it,
+ * of OpenAI's Sunburst and Flare (D653), as jobs the page watches:
  * a picture's maps, a picture split into layers, an SVG, a layer edited
  * alone, whatever Create makes (D628), and the words in a picture read. A job runs in the agent whether or not the page stays open; its maps
  * are put on the board as they come, its other files are kept in the board's
@@ -28,6 +30,8 @@ export const JOB_KINDS = ['maps', 'split', 'svg', 'edit', 'make', 'read'];
 /** Those that can be of the whole board, as the page sent it. */
 const OF_BOARD = new Set(['svg', 'make', 'read']);
 const JOBS_KEPT = 30;
+/** Said rather than left to OpenAI's `auto`, so the price on the button is the price (D653). */
+const OPENAI_QUALITY = 'medium';
 const PROMPT_MAX = 4000;
 /** An SVG past this is not kept: the ones measured were 3 to 4 MB, their pictures inside them. */
 export const SVG_MAX_BYTES = 40 * 1024 * 1024;
@@ -35,13 +39,45 @@ export const SVG_MAX_BYTES = 40 * 1024 * 1024;
 const bad = (message, code = 'invalid_request') => { throw new BoardError(400, code, message); };
 const cents = (v) => Math.round(v * 1e4) / 1e4;
 
-/** The keys that draw with Nano Banana 3, as a generator names an image model. */
-export function drawers(ctx) {
-  const keys = (ctx.providers?.all?.() ?? []).filter((p) => typeof p.pictureModels === 'function' && p.type === 'gemini-key');
-  return keys.flatMap((p) => p.pictureModels().filter((m) => geminiSpec(m).maps).map((model) => ({ provider: p.name, label: p.label ?? p.name, model })));
+/** All a board asks for: the kinds of job, and `svg-picture`, an SVG made from a picture rather than from words alone. */
+const ALL = ['edit', 'make', 'svg', 'svg-picture', 'maps', 'split', 'read'];
+/** gpt-image-2.5 and 2.6 Sunburst and Flare, the dated ones too. */
+const OPENAI_DRAWER = /^gpt-image-(\d+\.\d+)-(sunburst|flare)(?:-(\d{4}-\d{2}-\d{2}))?$/;
+
+/**
+ * What a ticked picture model can do on a board: `{ name, can }`, or null for
+ * one that is not offered there. Maps are asked for in words and colours
+ * tuned to Nano Banana 3, a split needs several layers from one request, and
+ * an OpenAI picture model answers with no words (D653).
+ */
+export function boardModel(type, model) {
+  if (type === 'gemini-key' && geminiSpec(model).maps) return { name: 'Nano Banana 3', can: ALL };
+  const m = type === 'codex-key' ? OPENAI_DRAWER.exec(model) : null;
+  if (!m) return null;
+  return {
+    name: `${m[2][0].toUpperCase()}${m[2].slice(1)} ${m[1]}${m[3] ? ` (${m[3]})` : ''}`,
+    can: ['edit', 'make', ...(openaiMotion(model, 'key') ? ['svg'] : [])],
+  };
 }
 
+/**
+ * The keys that draw on a board, Nano Banana 3's first; with `need`, those
+ * that can do that. A key switched off on its card draws nothing (D589).
+ */
+export function drawers(ctx, need = null) {
+  const keys = (ctx.providers?.all?.() ?? []).filter((p) => typeof p.pictureModels === 'function' && !keySwitchedOff(ctx, p));
+  const all = keys.flatMap((p) => p.pictureModels().map((model) => {
+    const is = boardModel(p.type, model);
+    return is && { provider: p.name, label: p.label ?? p.name, model, ...is, prices: pricesOf(p.type) };
+  })).filter((d) => d && (!need || d.can.includes(need)));
+  return all.sort((a, b) => b.can.length - a.can.length);
+}
+const pricesOf = (type) => Object.fromEntries(MAP_SIZES.map((s) => [s, type === 'codex-key' ? openaiPrices(s) : prices(s)]));
+
 export const NO_DRAWER = 'This needs Nano Banana 3: tick it on a Google key in Model → Keys.';
+export const NO_DRAWER_ANY = 'This needs Nano Banana 3 on a Google key, or Sunburst or Flare on an OpenAI key: tick one in Model → Keys.';
+/** What to say when nothing ticked can do it. An SVG is gpt-image-2.6's alone, of the two. */
+export const noDrawer = (need) => ({ edit: NO_DRAWER_ANY, make: NO_DRAWER_ANY, svg: NO_DRAWER_ANY.replace('Flare on', 'Flare 2.6 on') }[need] ?? NO_DRAWER);
 
 function writeSync(path, data) {
   mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
@@ -75,13 +111,15 @@ export function createBoardJobs(ctx) {
     return job;
   }
 
-  function drawerFor(body) {
+  function drawerFor(body, need) {
     const all = drawers(ctx);
-    if (!all.length) throw new BoardError(409, 'no_drawer', NO_DRAWER);
-    if (!body.provider) return all[0];
-    const found = all.find((d) => d.provider === body.provider && (!body.model || d.model === body.model));
-    if (!found) throw new BoardError(409, 'no_drawer', 'That key no longer has Nano Banana 3 ticked: choose another.');
-    return found;
+    const able = all.filter((d) => d.can.includes(need));
+    if (!able.length) throw new BoardError(409, 'no_drawer', noDrawer(need));
+    const named = (d) => d.provider === body.provider && (!body.model || d.model === body.model);
+    const found = body.provider ? able.find(named) : able[0];
+    if (found) return { provider: found.provider, label: found.label, model: found.model, openai: found.name !== 'Nano Banana 3' };
+    const other = all.find(named);
+    throw new BoardError(409, 'no_drawer', other ? `${other.name} cannot do this: choose Nano Banana 3.` : 'That model is no longer ticked on that key: choose another.');
   }
 
   /** The picture a job is of: what the page sent for it, else the layer's own pixels. */
@@ -99,7 +137,10 @@ export function createBoardJobs(ctx) {
     step.state = 'running';
     const at = Date.now();
     try {
-      const made = await provider.generateImage({ model: job.model, resolution: job.size, thinking: 'medium', signal: job.stop.signal, ...args });
+      const made = await provider.generateImage({
+        model: job.model, resolution: job.size, signal: job.stop.signal, ...(job.openai ? { quality: OPENAI_QUALITY } : { thinking: 'medium' }), ...args,
+      });
+      if (job.openai) made.cost = openaiPictureCost(job.model, made.usage);
       if (Number.isFinite(made.cost)) job.cost = cents((job.cost ?? 0) + made.cost);
       step.seconds = Math.round((Date.now() - at) / 100) / 10;
       return made;
@@ -110,6 +151,14 @@ export function createBoardJobs(ctx) {
     }
   }
 
+  /** The shapes the job's model draws: a picture is padded to the nearest. */
+  const ratiosOf = (job) => (job.openai ? OPENAI_RATIOS : GEMINI_RATIOS);
+  /** A shape the page chose, as near as the model has it. */
+  function shapeOf(job) {
+    if (!job.ratio || ratiosOf(job).includes(job.ratio)) return job.ratio;
+    const [w, h] = job.ratio.split(':').map(Number);
+    return nearestRatio(w, h, ratiosOf(job));
+  }
   const reference = (p) => ({ mediaType: p.mediaType, data: Buffer.from(p.data).toString('base64') });
 
   /** A map kept as a file, then named on its layer (and to a page that has the board open). */
@@ -244,9 +293,11 @@ export function createBoardJobs(ctx) {
     const [s] = job.steps;
     const picture = job.picture ? preparePicture(job.picture.bytes, job.picture.mediaType, { size: job.size }) : null;
     const made = await ask(job, s, {
-      prompt: svgPrompt(job.prompt, { picture: Boolean(picture) }), aspectRatio: job.ratio ?? picture?.ratio ?? '1:1',
-      references: picture ? [reference(picture)] : [], svg: true,
+      prompt: svgPrompt(job.prompt, { picture: Boolean(picture) }), aspectRatio: shapeOf(job) ?? picture?.ratio ?? '1:1',
+      references: picture ? [reference(picture)] : [], ...(job.openai ? { outputFormat: 'svg' } : { svg: true }),
     });
+    // OpenAI's is the SVG alone, with no picture beside it (D648).
+    if (job.openai) made.svg = made.data;
     if (made.svg.length > SVG_MAX_BYTES) {
       s.state = 'failed';
       s.why = `The SVG is over ${SVG_MAX_BYTES / 1048576} MB.`;
@@ -258,13 +309,13 @@ export function createBoardJobs(ctx) {
       home: home(), name: imageFileName(job.prompt, 'image/png').replace(/\.png$/, '.svg'), data: made.svg,
       record: { kind: 'svg', sessionId: job.board, mediaType: 'image/svg+xml', model: made.model ?? job.model },
     });
-    await keepPicture(job, made, { svg: svg.path });
+    if (!job.openai) await keepPicture(job, made, { svg: svg.path });
     s.state = 'done';
   }
 
   async function runEdit(job) {
     const [s] = job.steps;
-    const picture = preparePicture(job.picture.bytes, job.picture.mediaType, { size: job.size });
+    const picture = preparePicture(job.picture.bytes, job.picture.mediaType, { size: job.size, ratios: ratiosOf(job) });
     const made = await ask(job, s, {
       prompt: `${job.prompt}\n\nChange only what is asked. Keep everything else, its size and its place in the picture exactly as they are.${picture.clear ? ' The plain white around it is not part of it: leave that transparent.' : ''}`,
       aspectRatio: picture.ratio, references: [reference(picture)], transparent: picture.clear,
@@ -279,12 +330,12 @@ export function createBoardJobs(ctx) {
   /** Something Create makes: a request for each one wanted, all at once; what comes back is cut to the first picture sent. */
   async function runMake(job) {
     const it = MAKES[job.what];
-    const sent = job.pictures.map((p, i) => preparePicture(p.bytes, p.mediaType, { size: job.size, plain: i ? 255 : it.plain ?? 255 }));
+    const sent = job.pictures.map((p, i) => preparePicture(p.bytes, p.mediaType, { size: job.size, plain: i ? 255 : it.plain ?? 255, ratios: ratiosOf(job) }));
     const references = sent.map(reference);
     await Promise.allSettled(job.steps.map(async (s, i) => {
       const prompt = makePrompt(job.what, job.prompt, job.opts, job.each[i]);
       const made = await ask(job, s, {
-        prompt, references, aspectRatio: sent[0]?.ratio ?? job.ratio ?? '1:1', ...(it.transparent ? { transparent: true } : {}),
+        prompt, references, aspectRatio: sent[0]?.ratio ?? shapeOf(job) ?? '1:1', ...(it.transparent ? { transparent: true } : {}),
       });
       try {
         const mediaType = imageTypeOf(made.data.subarray(0, 16)) ?? made.mediaType;
@@ -350,7 +401,7 @@ export function createBoardJobs(ctx) {
     }
     const ratio = body.ratio ?? null;
     if (ratio !== null && !GEMINI_RATIOS.includes(ratio)) bad(`ratio is one of ${GEMINI_RATIOS.join(', ')}.`);
-    const drawer = drawerFor(body);
+    const drawer = drawerFor(body, kind === 'svg' && (layer || body.input === true) ? 'svg-picture' : kind);
     if (of(id).some((j) => j.state === 'running' && j.kind === kind && j.layer === layer && (j.what ?? null) === what)) {
       throw new BoardError(409, 'busy', 'That is being made already.');
     }
@@ -420,7 +471,7 @@ export function createBoardJobs(ctx) {
       if (!file) throw new BoardError(404, 'not_found', 'No such file.');
       return { path: join(madeDir(id, home()), jobId, file.name), mediaType: file.mediaType };
     },
-    drawers: () => drawers(ctx),
+    drawers: (need = null) => drawers(ctx, need),
     prices: () => Object.fromEntries(MAP_SIZES.map((s) => [s, prices(s)])),
   };
 }

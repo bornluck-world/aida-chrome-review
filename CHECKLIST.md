@@ -72,6 +72,8 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · On the tablet: choose Sunburst or Flare in the list at the top, Relight a picture and see it lie over the one it was made from; tick another model in Model → Keys and press ⟳: it is in the list — D653
+- **medium** · Try gpt-image-2.6 at what is Nano Banana 3's alone: a depth map and a segments map in the colours asked for, and an SVG of a picture (an edit's form has no known shape for `svg.model`). Each that holds goes in `can` in `board-jobs.js` — D653
 - **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
 - **easy** · On the tablet, in the 3D tab's Light, with two lights: each one's Brightness, Reach and Shadows change only it; its eye hides it and its ball; tap a row, then Remove light — D640
 - **easy** · On the tablet, in 3D, drag Relight in the bar under the canvas with the 3D tab open beside it: its Relight moves too — D639

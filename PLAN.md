@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Sunburst and Flare on the drawboard, and Refresh — D653, 2026-12-17
+
+[D653](SUMMARIZE.md#d653): the chip at the top is a list of who draws; ⟳ reads
+the board and the keys again. Restart the agent and reload the board.
+
 ### Previews of text in older encodings — D652, 2026-12-17
 
 [D652](SUMMARIZE.md#d652): GBK, Big5, Japanese, Korean and UTF-16 text files

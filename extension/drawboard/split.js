@@ -65,7 +65,7 @@ export function createSplit(board) {
     const part = isPart(layer);
     const words = el('input', { type: 'text', className: 'ask-text', placeholder: part ? 'basket, wheels, frame' : 'lantern, bicycle, plant pots', maxLength: 600 });
     let box = null;
-    const by = making.drawnBy(() => say());
+    const by = making.drawnBy(() => say(), 'split');
     const keepPrice = el('div', { className: 'note' });
     const fillPrice = el('div', { className: 'note' });
     function say() {
@@ -316,7 +316,7 @@ export function createSplit(board) {
     });
     const n = chosen.size;
     said.textContent = `${found.objects.length} ${isPart(layer) ? 'part' : 'object'}${found.objects.length === 1 ? '' : 's'} found · ${n} chosen`;
-    const price = isPart(layer) ? 0 : making.priceOf(picking.from.size).map;
+    const price = isPart(layer) ? 0 : making.priceOf(picking.from.size, 'maps').map;
     go.textContent = `Make ${n} layer${n === 1 ? '' : 's'}${price ? ` · about ${money(price)}` : ''}`;
     go.disabled = busy || !n;
     for (const b of all) b.disabled = busy;
@@ -453,5 +453,5 @@ export function createSplit(board) {
     return { group, missing };
   }
 
-  return { open, whyNot, tap, cancel, objectsOf, cutObjects, now };
+  return { open, whyNot, tap, cancel, objectsOf, cutObjects, now, get picking() { return Boolean(picking); } };
 }

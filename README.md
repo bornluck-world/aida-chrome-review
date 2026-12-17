@@ -2430,7 +2430,19 @@ is [D628](SUMMARIZE.md#d628)'s.
   `#ti2`…), its generator and model, size, time and cost, the prompt used,
   the layers it was made from, **Put on the board** (fitted, centred), **In
   the chat**, and ⋯ (open, download, remove).
-- **Create** ([D628](SUMMARIZE.md#d628)): things Nano Banana 3 makes of the
+- **Who draws** ([D653](SUMMARIZE.md#d653)): the list at the top right, of
+  what is ticked in Model → Keys: Nano Banana 3 on a Google key, or OpenAI's
+  Sunburst and Flare (2.6 and 2.5) on an OpenAI key. It is for **Create**,
+  **Edit this layer only** and an SVG from your words (2.6), and is kept on
+  the device; a dialog can take another for once. Maps, splitting, an SVG of a
+  picture and reading its words are always Nano Banana 3's. Generators have
+  their own model.
+- **⟳** beside it reads the board, the conversations and your keys again: a
+  model ticked since is in the list. What you changed is saved first, and the
+  view and tab stay; Undo starts empty. While something is being made, or
+  waits for Keep, only the keys are read. A key's own list of models is
+  Refetch's, in Model → Keys.
+- **Create** ([D628](SUMMARIZE.md#d628)): things the model chosen makes of the
   board, or of the chosen layer. Nothing is sent but by the black button,
   which says about what it costs. What comes back is shown over the picture,
   with a line to drag for before and after: **Keep** makes it a layer,
@@ -2566,7 +2578,7 @@ is [D628](SUMMARIZE.md#d628)'s.
   goes) and **Shadows** (how much of the Shadows it casts), and an eye to
   hide it: a hidden light gives no light and has no ball. **Remove light**
   is in the chosen light's row, or press Delete ([D640](SUMMARIZE.md#d640)).
-  **Finish the light** has Nano Banana 3 draw the picture in that light.
+  **Finish the light** has the model chosen draw the picture in that light.
   Tap a lamp or an object for its handles; what is moved in 3D is moved in
   Flat. A move that would throw it far off the board, or make it over 10
   times bigger, stops where it was fine and says why; an object's arrow

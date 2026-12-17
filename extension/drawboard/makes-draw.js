@@ -88,10 +88,10 @@ export function createDrawn(kit) {
       if (!got) return undefined;
       kit.offer('Painted map', of, got, {
         keeps: (put) => [{
-          label: `Keep, and open in 3D · about ${kit.money(2 * kit.price().map)}`, title: 'Its depth and shape are drawn, then it opens in 3D',
+          label: `Keep, and open in 3D · about ${kit.money(2 * kit.price('maps').map)}`, title: 'Its depth and shape are drawn, then it opens in 3D',
           async act(i) {
             const l = put(i);
-            const ended = await making.run({ kind: 'maps', layer: l.id, maps: QUICK, size: '1K', ...making.drawerAt(0) }, 'Making its depth and shape…');
+            const ended = await making.run({ kind: 'maps', layer: l.id, maps: QUICK, size: '1K', ...making.fromFor('maps') }, 'Making its depth and shape…');
             if (ended?.state === 'done' && T.hasPixels(layerById(l.id) ?? {})) await three.open();
           },
         }],

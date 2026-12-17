@@ -32,7 +32,6 @@ export function createThreeD(board) {
   let on = false;
   let view = null;
   let opening = false;
-  let drawers = { drawers: [], prices: {} };
   /** Boards whose pictures have been asked about, this visit. */
   const asked = new Set();
   const opened = new Set(saved.get('three.open', ['maps', 'view', 'geometry', 'light']));
@@ -518,7 +517,7 @@ export function createThreeD(board) {
     setTab('three');
     render();
     update();
-    drawers = await making.drawers();
+    await making.drawers();
     render();
     ask();
   }
@@ -566,14 +565,14 @@ export function createThreeD(board) {
   }
   /** The same of one layer, whether or not it is in 3D. */
   async function askMaps(layer) {
-    drawers = await making.drawers();
+    await making.drawers();
     askFor([layer], `Make maps of "${layer.name}"`, 'Cancel');
   }
 
   function askFor(list, title, no) {
     const chosen = new Set(list.slice(0, 6));
     let way = 'quick';
-    const by = making.drawnBy(() => say());
+    const by = making.drawnBy(() => say(), 'maps');
     const quick = el('div', { className: 'note' });
     const full = el('div', { className: 'note' });
     let box = null;
@@ -1370,8 +1369,8 @@ export function createThreeD(board) {
   }
 
   let mapSize = '1K';
-  const price = () => (drawers.prices[mapSize] ?? drawers.prices['1K'] ?? { map: 0 }).map;
-  const from = () => ({ provider: drawers.drawers[0]?.provider, model: drawers.drawers[0]?.model, size: mapSize });
+  const price = () => making.priceOf(mapSize, 'maps').map;
+  const from = () => ({ ...making.fromFor('maps'), size: mapSize });
 
   function slotOf(layer, map, label) {
     const source = map === 'colour' ? layer.canvas : bitmapOf(layer, map);
@@ -1391,7 +1390,7 @@ export function createThreeD(board) {
       box.addEventListener('dragstart', (e) => e.dataTransfer.setData('text/x-slot', map));
     }
     if (old) {
-      const again = el('button', { type: 'button', className: 'small', textContent: `Make again · about ${money(price())}`, disabled: !drawers.drawers.length });
+      const again = el('button', { type: 'button', className: 'small', textContent: `Make again · about ${money(price())}`, disabled: Boolean(making.noneFor('maps')) });
       again.addEventListener('click', (e) => {
         e.stopPropagation();
         make(layer, [map], from());
@@ -1427,7 +1426,7 @@ export function createThreeD(board) {
       render();
     });
     const size = el('select', { title: 'How large a map is made: larger costs more' });
-    for (const s of Object.keys(drawers.prices)) size.append(el('option', { value: s, textContent: s }));
+    for (const s of Object.keys(making.known().prices)) size.append(el('option', { value: s, textContent: s }));
     size.value = mapSize;
     size.addEventListener('change', () => {
       mapSize = size.value;
@@ -1442,12 +1441,12 @@ export function createThreeD(board) {
     if (missing.length) {
       const busy = making.busy([layer.id]);
       const b = el('button', {
-        type: 'button', className: 'small main wide', disabled: busy || !drawers.drawers.length,
+        type: 'button', className: 'small main wide', disabled: busy || Boolean(making.noneFor('maps')),
         textContent: busy ? 'Being made…' : `Make what is missing · ${missing.length} · about ${money(missing.length * price())}`,
       });
       b.addEventListener('click', () => make(layer, missing, from()));
       body.push(b);
-      if (!drawers.drawers.length) body.push(el('p', { className: 'note', textContent: drawers.why ?? 'Making maps needs Nano Banana 3: tick it on a Google key in Model → Keys.' }));
+      if (making.noneFor('maps')) body.push(el('p', { className: 'note', textContent: making.noneFor('maps') }));
     }
     return fold('maps', 'Maps', body, `${layer.name} ${n}/6`);
   }
@@ -1508,7 +1507,7 @@ export function createThreeD(board) {
     const words = ['3D', lampsSaid() || null, said ? `${Math.round(said.points).toLocaleString('en-US')} points` : null].filter(Boolean).join(' · ');
     return [
       orb('cube', 'The camera back in front; lamps and objects stay', resetView), barMain(words, [short('Relight', 'relight'), short('Sun', 'sun'), short('Shadows', 'shade')]),
-      ...(isLit() && drawers.drawers.length ? [button(`Finish the light · about ${money((drawers.prices['1K'] ?? { edit: 0 }).edit)}`, () => finishLight(), { name: 'spark', title: 'Nano Banana 3 draws the picture again in this light, from the front', cls: 'stay' })] : []),
+      ...(isLit() && making.drawerFor('make') ? [button(`Finish the light · about ${money(making.priceOf('1K').edit)}`, () => finishLight(), { name: 'spark', title: `${making.drawerFor('make').name} draws the picture again in this light, from the front`, cls: 'stay' })] : []),
       button('Keep as a picture', () => keep(true), { title: 'One picture, lit and turned as here; what it was made from is hidden' }),
       button('Back to flat', close, { main: true, name: 'image', cls: 'stay' }),
     ];

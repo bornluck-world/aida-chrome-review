@@ -234,6 +234,20 @@ export function pictureCost(id, usage, { now = Date.now() } = {}) {
   return (n(usage.promptTokenCount) * price.in + words * (price.textOut ?? 0) + image * price.out) / 1e6;
 }
 
+/**
+ * The same of an OpenAI picture (D653), from the `usage` its Images API
+ * answers with: the prompt's words, the pictures sent, and the one drawn.
+ */
+export function openaiPictureCost(id, usage, { now = Date.now() } = {}) {
+  const price = modelPrice('openai', id, { now });
+  if (!price?.picture || !usage) return null;
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  const sent = n(usage.input_tokens_details?.image_tokens);
+  const words = Math.max(0, n(usage.input_tokens) - sent);
+  if (!n(usage.output_tokens)) return null;
+  return (words * price.in + sent * price.imageIn + n(usage.output_tokens) * price.out) / 1e6;
+}
+
 /** The same of one that was asked for words and no picture (D628). */
 export function wordsCost(id, usage, { now = Date.now() } = {}) {
   const price = modelPrice('google', id, { now });

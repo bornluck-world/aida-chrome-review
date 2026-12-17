@@ -1,6 +1,6 @@
 import { clearShare } from './asking.js';
 import { icon } from './look.js';
-import { money } from './making.js';
+import { drawerKey, money } from './making.js';
 import { createDrawn } from './makes-draw.js';
 import { createLight } from './makes-light.js';
 import { createResize } from './makes-resize.js';
@@ -43,7 +43,6 @@ export function createCreate(board) {
   let drawnIn = 'flat';
   let size = '1K';
   let count = 1;
-  let drawer = 0;
   let busy = null;
   /** What has been typed for each. */
   const words = {};
@@ -132,7 +131,8 @@ export function createCreate(board) {
 
   /* ---------- asking ---------- */
 
-  const price = () => making.priceOf(size);
+  /** About what one costs, of the model it is asked of. */
+  const price = (need = 'make') => making.priceOf(size, need);
 
   /** The pictures a request is made of, saved for it: `{ '': canvas, '-mask': canvas, '-guide': canvas }`. */
   async function send(layer, pictures) {
@@ -145,7 +145,7 @@ export function createCreate(board) {
   async function ask(what, { layer = null, pictures = {}, opts = {}, n = count, label, prompt = words[now], ratio = null }) {
     const id = state.id;
     await send(layer, pictures);
-    const ended = await making.run({ kind: 'make', what, layer: layer?.id ?? null, prompt: prompt?.trim() ?? '', opts, count: n, size, ratio, ...making.drawerAt(drawer) }, label);
+    const ended = await making.run({ kind: 'make', what, layer: layer?.id ?? null, prompt: prompt?.trim() ?? '', opts, count: n, size, ratio, ...making.fromFor('make') }, label);
     if (!ended?.files.length || state.id !== id) return null;
     const made = await Promise.all(ended.files.map(async (f) => ({ label: f.label, canvas: await fileOf(ended.id, f.name) })));
     const seconds = Math.max(0, ...ended.steps.map((x) => x.seconds ?? 0));
@@ -160,7 +160,7 @@ export function createCreate(board) {
   /** The words in a picture, read. Null when they could not be. */
   async function read(layer, canvas, label = 'Reading the words…') {
     await send(layer, { '': canvas });
-    const ended = await making.run({ kind: 'read', layer: layer?.id ?? null, input: true, ...making.drawerAt(drawer) }, label);
+    const ended = await making.run({ kind: 'read', layer: layer?.id ?? null, input: true, ...making.fromFor('read') }, label);
     return ended?.state === 'done' ? (ended.words ?? []) : null;
   }
 
@@ -352,9 +352,9 @@ export function createCreate(board) {
     const f = FEATURES[now];
     const at = foot.querySelector('.make-go');
     if (!at) return;
-    const known = making.known();
+    const can = making.able('make');
     const cost = f.price();
-    const none = known.drawers.length ? null : (known.why ?? 'This needs Nano Banana 3: tick it on a Google key in Model → Keys.');
+    const none = making.noneFor('make');
     const why = busy ? 'Being made…' : f.why?.() ?? (cost ? none : null);
     const label = busy === now ? 'Being made…' : `${typeof f.go === 'function' ? f.go() : f.go}${cost ? (none ? '' : ` · about ${money(cost)}`) : ' · free'}`;
     const go = button(label, run, { main: true, name: 'spark', disabled: Boolean(why), title: why ?? '' });
@@ -366,10 +366,11 @@ export function createCreate(board) {
       size = size === '1K' ? '2K' : '1K';
       render();
     }, { title: 'How large: 2K costs more, and is better for small things' });
-    const which = known.drawers.length > 1 && cost ? el('select', { title: 'The key it is asked of' }, known.drawers.map((d, i) => el('option', { value: i, textContent: d.label }))) : null;
+    // The same choice as the one in the head (D653).
+    const which = can.length > 1 && cost ? el('select', { title: 'The model it is asked of' }, can.map((d) => el('option', { value: drawerKey(d), textContent: making.nameOf(d) }))) : null;
     if (which) {
-      which.value = drawer;
-      which.addEventListener('change', () => { drawer = Number(which.value) || 0; });
+      which.value = drawerKey(making.drawerFor('make'));
+      which.addEventListener('change', () => making.choose(which.value));
     }
     at.replaceChildren(go, ...(cost ? [...(f.one ? [] : [many]), large] : []), ...(which ? [which] : []), ...(why && !busy ? [hint(why)] : []));
   }

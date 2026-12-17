@@ -5,7 +5,7 @@ import { createCreate } from './create.js';
 import * as G from './geometry.js';
 import { History } from './history.js';
 import { drawIcons, fill, icon } from './look.js';
-import { createMaking } from './making.js';
+import { createMaking, drawerKey } from './making.js';
 import * as P from './paint.js';
 import { cleanScene } from './scene.js';
 import { createShown } from './shown.js';
@@ -562,7 +562,8 @@ $('boardOf').addEventListener('change', () => {
 });
 
 
-async function openBoard(id) {
+/** `again`: the same board read again (D653), so the view stays where it is. */
+async function openBoard(id, { again = false } = {}) {
   openingId = id;
   if (state.id && (boardDirty || dirtyLayers.size)) {
     clearTimeout(saveTimer);
@@ -621,7 +622,7 @@ async function openBoard(id) {
   showChat(id);
   syncLayers();
   showSize();
-  fit();
+  if (!again) fit();
   renderList();
   renderOptions();
   status(data.saved ? 'Saved' : 'New board');
@@ -3646,9 +3647,9 @@ function trayMenu(p, anchor) {
   setTimeout(() => document.addEventListener('pointerdown', (e) => { if (!menu.contains(e.target)) menu.remove(); }, { once: true }), 0);
 }
 
-/* ---------- Nano Banana 3 on a layer (D622) ---------- */
+/* ---------- what is asked of Nano Banana 3, Sunburst and Flare (D622, D653) ---------- */
 
-const making = createMaking({ state, el, api, note, saveNow, syncFromAgent });
+const making = createMaking({ state, el, api, note, saveNow, syncFromAgent, saved, onChoice: () => showDrawers() });
 const split = createSplit({ state, el, api, note, making, makeCanvas, newLayer, setProps, restructure, asOne, choose, setTool, layerById, boardEl });
 
 const asking = createAsking({ state, el, api, note, making, makeCanvas, newLayer, layerById, flatten, shownLayers, placeSvg, setProps, asOne, restructure, setTab });
@@ -3727,13 +3728,74 @@ async function start() {
   } catch (err) {
     status(`Not opened: ${err.message}`, true);
   }
-  // Whether Nano Banana 3 can be asked for anything, and as which key.
-  const { drawers = [], why } = await making.drawers();
-  $('drawsChip').hidden = false;
-  $('drawsSaid').textContent = drawers.length ? 'Nano Banana 3' : 'No image key';
-  $('drawsChip').title = drawers.length ? `Drawn by ${drawers[0].label}` : (why ?? 'Tick Nano Banana 3 on a Google key in Model → Keys.');
-  $('drawsChip').querySelector('.dot').classList.toggle('on', drawers.length > 0);
-  create.render();
+  await making.drawers();
+  showDrawers();
 }
+
+/** Which model the board's jobs are asked of, in the head (D653), and all that says a price or a name by it. */
+function showDrawers() {
+  const { drawers: list } = making.known();
+  const now = making.drawerFor('make');
+  const box = $('drawsWith');
+  box.replaceChildren(...(list.length ? list.map((d) => el('option', { value: drawerKey(d), textContent: making.nameOf(d) })) : [el('option', { value: '', textContent: 'No image key' })]));
+  box.value = now ? drawerKey(now) : '';
+  box.disabled = list.length < 2;
+  $('drawsChip').hidden = false;
+  $('drawsChip').title = now
+    ? `Edits and Create are drawn by ${now.name}, on ${now.label}${now.can.includes('maps') ? '' : '. Maps, splitting, an SVG of a picture and reading words need Nano Banana 3'}`
+    : making.noneFor('make');
+  $('drawsChip').querySelector('.dot').classList.toggle('on', Boolean(now));
+  create.render();
+  three.renderSoon();
+}
+$('drawsWith').addEventListener('change', () => making.choose($('drawsWith').value));
+
+/**
+ * The board, the conversations and the keys read again from the agent (D653):
+ * what was changed here is saved first. The view, the tab and what is typed in
+ * the chat stay; what could be undone does not. While something is being made,
+ * or is shown to be kept, the board is left as it is, since that is to be put on it.
+ */
+let refreshing = false;
+async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  const button = $('boardRefresh');
+  button.classList.add('busy');
+  button.disabled = true;
+  try {
+    const list = await loadSessions();
+    if (list.length) conversations = list;
+    paramsCache.clear();
+    await making.drawers();
+    // Made and not kept yet, or being picked apart: gone, were the board read again now.
+    const held = making.busy() || create.busy || shown.on || split.picking;
+    if (state.id && held) {
+      state.media = await api.media(state.id).catch(() => state.media);
+      renderSections();
+      await syncFromAgent();
+      showChat(state.id);
+    } else if (state.id) {
+      await saveNow();
+      const chosen = state.chosen;
+      const was3d = three.on;
+      const tab = document.querySelector('.tab.active')?.dataset.tab;
+      await openBoard(state.id, { again: true });
+      if (chosen && layerById(chosen)) choose(chosen);
+      if (was3d) await three.open();
+      if (tab && (tab !== 'three' || three.on)) setTab(tab);
+    }
+    showDrawers();
+    const found = making.known();
+    note(found.why ?? (held ? 'Your keys are read again. The board is left as it is until what is being made is done and kept, or closed.' : 'The board and your keys are read again.'), found.why ? 7000 : 3000);
+  } catch (err) {
+    note(`Not read again: ${err.message}`, 7000);
+  } finally {
+    refreshing = false;
+    button.classList.remove('busy');
+    button.disabled = false;
+  }
+}
+$('boardRefresh').addEventListener('click', refresh);
 
 start();
