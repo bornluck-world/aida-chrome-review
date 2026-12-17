@@ -1,6 +1,7 @@
 import { MSG, PORT_AWAKE, PORT_BROWSER, PORT_CHAT, PORT_JOB, PORT_LIVE, PORT_TURN, send } from '../lib/messages.js';
 import { agentBase, getSettings, setSettings } from '../lib/storage.js';
 import { SITES } from '../lib/sites/index.js';
+import { blobEncoding, utf8Text } from '../lib/text-encoding.js';
 import { copyText, renderMarkdown } from './markdown.js';
 
 const el = (id) => document.getElementById(id);
@@ -7345,10 +7346,12 @@ const PREVIEW_INLINE_BYTES = 32 * 1024 * 1024;
 /**
  * A preview's bytes as a blob of `type` (D433): its base64, or, past what
  * the worker's messaging carries, fetched from the one-use link the reply
- * carries (`url`), at any size. Throws, saying why, when it cannot.
+ * carries (`url`), at any size. Text comes out as UTF-8 whatever the file is
+ * in (D652). Throws, saying why, when it cannot.
  */
 async function previewBlob(data, type) {
-  if (typeof data?.data === 'string') return blobFromBase64(data.data, type);
+  const shown = (blob) => (type.startsWith('text/plain') ? utf8Text(blob) : blob);
+  if (typeof data?.data === 'string') return shown(blobFromBase64(data.data, type));
   if (typeof data?.url !== 'string') throw new Error('The agent sent nothing to show.');
   const res = await fetch(data.url);
   if (!res.ok) {
@@ -7358,7 +7361,7 @@ async function previewBlob(data, type) {
     } catch { /* not JSON */ }
     throw new Error(detail ?? `The agent answered ${res.status}.`);
   }
-  return new Blob([await res.blob()], { type });
+  return shown(new Blob([await res.blob()], { type }));
 }
 
 /** Whether a preview's reply carries something to show: its bytes or their link (D433). */
@@ -7373,16 +7376,9 @@ function blobFromBase64(data, type) {
   return new Blob([bytes], { type });
 }
 
-/** Whether the start of a blob reads as text: no NUL byte, valid UTF-8. */
+/** Whether the start of a blob reads as text, as the agent's `previewType` has it (D652). */
 async function blobIsText(blob) {
-  const head = new Uint8Array(await blob.slice(0, 8192).arrayBuffer());
-  if (head.includes(0)) return false;
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true });
-    return true;
-  } catch {
-    return false;
-  }
+  return (await blobEncoding(blob.slice(0, 8192))) !== null;
 }
 
 /**
@@ -7477,7 +7473,7 @@ async function previewAttachment(item) {
   } else if (item.blob) {
     const raster = RASTER_EXTS.get(item.ext ?? '');
     if (raster) blob = new Blob([item.blob], { type: raster });
-    else if (await blobIsText(item.blob)) blob = new Blob([item.blob], { type: 'text/plain;charset=utf-8' });
+    else if (await blobIsText(item.blob)) blob = await utf8Text(item.blob);
     else return notice(`${item.name} is not a picture or text, so it is not previewed.`);
   } else {
     const res = await send(MSG.FILE_PREVIEW, { path: item.path });

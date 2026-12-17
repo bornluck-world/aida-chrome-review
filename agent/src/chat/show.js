@@ -81,7 +81,7 @@ export function kindOf(path, head) {
   }
   const type = previewType(path, head);
   if (!type) return { kind: 'file', mediaType: null };
-  return type.startsWith('image/') ? { kind: 'image', mediaType: type } : { kind: 'text', mediaType: 'text/plain; charset=utf-8' };
+  return type.startsWith('image/') ? { kind: 'image', mediaType: type } : { kind: 'text', mediaType: type };
 }
 
 /** How far into a picture its size is looked for (D417): a JPEG's can follow a large EXIF block. */

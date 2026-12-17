@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { startTestAgent } from './helpers.js';
 import { previewType, PREVIEW_INLINE_BYTES } from '../src/routes/files.js';
 import { blobFromBase64 } from '../../extension/lib/agent-client.js';
+import { blobEncoding, utf8Text } from '../../extension/lib/text-encoding.js';
 
 /**
  * One flow for an attached picture or file in both panels (D328): a pasted
@@ -192,10 +193,10 @@ test('a preview button for pictures and text only, opened from the blob the pane
   const opened = [];
   const asked = [];
   const fetched = [];
-  const run = (reply) => new Function('send', 'MSG', 'notice', 'explainReply', 'openBlob', 'blobIsText', 'fetch',
-    `${consts}${fn('blobFromBase64')}${fn('previewBlob')}${fn('previewAttachment')} return previewAttachment;`)(
+  const run = (reply) => new Function('send', 'MSG', 'notice', 'explainReply', 'openBlob', 'blobEncoding', 'utf8Text', 'fetch',
+    `${consts}${fn('blobFromBase64')}${fn('blobIsText')}${fn('previewBlob')}${fn('previewAttachment')} return previewAttachment;`)(
     async (type, payload) => { asked.push(payload); return reply; }, { FILE_PREVIEW: 'aida/filePreview' }, (m) => opened.push(`notice: ${m}`), () => 'nope',
-    (b) => opened.push(b), async () => true,
+    (b) => opened.push(b), blobEncoding, utf8Text,
     async (url) => { fetched.push(url); return url.endsWith('/gone') ? { ok: false, status: 404, json: async () => ({ detail: 'This download link has been used or has expired.' }) } : { ok: true, blob: async () => new Blob(['big']) }; });
 
   const original = new Blob(['png'], { type: 'image/png' });
@@ -204,6 +205,18 @@ test('a preview button for pictures and text only, opened from the blob the pane
 
   await run()({ file: true, name: 'page.html', ext: 'html', blob: new Blob(['<script>'], { type: 'text/html' }) });
   assert.equal(opened.pop().type, 'text/plain;charset=utf-8', 'text is always opened as text');
+
+  // 你好，报告 in GBK (D652), from the panel's own blob and from the agent: opened as its words.
+  const gbk = Buffer.from('c4e3bac3a3acb1a8b8e6', 'hex');
+  await run()({ file: true, name: 'a.txt', ext: 'txt', blob: new Blob([gbk]) });
+  assert.equal(await opened.pop().text(), '你好，报告');
+  await run({ ok: true, data: { mediaType: 'text/plain; charset=gb18030', data: gbk.toString('base64') } })({ file: true, name: 'a.txt', path: '/p/a.txt', ext: 'txt' });
+  asked.pop();
+  const words = opened.pop();
+  assert.equal(words.type, 'text/plain;charset=utf-8');
+  assert.equal(await words.text(), '你好，报告');
+  await run()({ file: true, name: 'odd', ext: null, blob: new Blob([Buffer.from([1, 0, 2])]) });
+  assert.match(opened.pop(), /^notice: odd is not a picture or text/);
 
   await run({ ok: true, data: { mediaType: 'image/png', data: PNG.toString('base64') } })({ file: true, name: 'shot.png', path: '/p/shot.png', ext: 'png' });
   assert.deepEqual(asked.pop(), { path: '/p/shot.png' }, 'no blob: asked of the agent');

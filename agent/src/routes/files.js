@@ -4,6 +4,7 @@ import { isAbsolute, basename, extname, dirname } from 'node:path';
 import { log } from '../logger.js';
 import { lastFileDir, setLastFileDir } from '../panel-state.js';
 import { saveUpload, UPLOAD_MAX_BYTES } from '../uploads.js';
+import { textEncoding } from '../../../extension/lib/text-encoding.js';
 
 /**
  * Does this path exist, and what is it?
@@ -84,10 +85,12 @@ const RASTER = {
  * What a preview may show the bytes as, or null.
  *
  * A raster image whose bytes agree with its name (or name another picture
- * type, then shown as what the bytes say), or text: no NUL in it and
- * valid UTF-8. Text goes as `text/plain` whatever its extension, so an `.html`
- * or `.svg` is shown as its source and never run — a page opened from a blob
- * runs with the panel's own origin.
+ * type, then shown as what the bytes say), or text: UTF-8, UTF-16 with its
+ * mark, or an older Chinese, Japanese or Korean encoding (D652), named in the
+ * `charset`. The bytes go as they are; the panel converts them. Text goes as
+ * `text/plain` whatever its extension, so an `.html` or `.svg` is shown as its
+ * source and never run — a page opened from a blob runs with the panel's own
+ * origin.
  */
 export function previewType(path, head) {
   const ext = extname(path).replace(/^\./, '').toLowerCase();
@@ -98,13 +101,8 @@ export function previewType(path, head) {
     // still only ever a picture.
     return Object.values(RASTER).find((r) => r.magic(head))?.type ?? null;
   }
-  if (head.includes(0)) return null;
-  try {
-    new TextDecoder('utf-8', { fatal: true }).decode(head, { stream: true });
-  } catch {
-    return null;
-  }
-  return 'text/plain; charset=utf-8';
+  const charset = textEncoding(head);
+  return charset ? `text/plain; charset=${charset}` : null;
 }
 
 /**

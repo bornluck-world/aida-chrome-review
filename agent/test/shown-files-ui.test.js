@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 import { createHandlers } from '../../extension/lib/worker-handlers.js';
 import { MSG } from '../../extension/lib/messages.js';
+import { utf8Text } from '../../extension/lib/text-encoding.js';
 
 /**
  * The panel's side of `show_files` (D392): a card per file before the reply,
@@ -93,6 +94,7 @@ function lift({ replies = {}, sessionId = 's1', draft = '', fetched = {} } = {})
     },
     MSG: { SHOWN_PREVIEW: 'preview', SHOWN_LINK: 'link' },
     explainReply: (res) => res.detail ?? res.error ?? 'failed',
+    utf8Text,
     blobFromBase64: (data, type) => new Blob([Buffer.from(data, 'base64')], { type }),
     // A linked preview's fetch (D433): by URL, from `fetched`.
     fetch: async (url) => {

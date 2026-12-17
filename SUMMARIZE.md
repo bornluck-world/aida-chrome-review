@@ -641,6 +641,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D649](#d649) | Manage → Tunnel: the web panel through Cloudflare, apart from MCP's tunnels: a quick and a named one to a listener of its own (8790), which lets a browser in by a secret link, 404s everyone else, and hands requests to the agent as another machine's | 2026-12-16 |
 | [D650](#d650) | Manage → Tunnel is the extension's alone: hidden on every web panel, and `/tunnel` refused to a web session by the agent; Manage → MCP stays on both | 2026-12-16 |
 | [D651](#d651) | Attach's Browse takes names in any language: the Windows dialog answers in ASCII JSON, so no code page turns a letter into `?`; the macOS one reads its start folder as UTF-8 | 2026-12-17 |
+| [D652](#d652) | A text file in GBK, Big5, Shift_JIS, EUC-JP, EUC-KR or UTF-16 is previewed as its words: the encoding worked out from its bytes, the text shown as UTF-8 | 2026-12-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33900,8 +33901,9 @@ the machine's own file dialog did not, differently on each system.
 - **`pick.js`** decodes the answer as a stream, so a letter split between two
   chunks is whole.
 
-Not changed: a text file saved in GBK, Big5 or UTF-16 attaches, but its preview
-says it is not text, since a preview takes UTF-8 alone.
+Not changed here: a text file saved in GBK, Big5 or UTF-16 attaches, but its
+preview says it is not text, since a preview takes UTF-8 alone. Since
+[D652](#d652) it is shown.
 
 Checked: `file-pick.test.js`, with the shipped AppleScript in the real app
 opening in a Chinese folder (it fails on the old script), a split letter, both
@@ -33909,3 +33911,39 @@ Windows scripts' answers by their text, and one test that runs the Windows
 function and is skipped elsewhere; with the capture and web panel tests. On a
 throwaway agent: a Chinese name by path and by upload, its preview, and the
 Files list. Not run on Windows.
+
+## D652
+
+**Previews of text in older encodings.** 2026-12-17.
+
+Asked after [D651](#d651): a GBK, Big5 or UTF-16 text file attached but its
+preview said "not a picture or text". Text had meant valid UTF-8.
+
+- **One detector for both sides**, `extension/lib/text-encoding.js`, used by
+  the agent's `previewType` and the panel's `blobIsText`. UTF-8 by being
+  valid, UTF-16 by its byte order mark. Nothing marks the older ones, and
+  Big5, Korean and Japanese bytes are mostly valid GBK too, so a file is read
+  as each of GB18030 (GBK and GB 2312 with it), Big5, Shift_JIS, EUC-JP and
+  EUC-KR, and each reading is scored by its characters: the most used of that
+  language 3, shared marks 1.5, its standard's everyday block 1, anything else
+  -1. The best average wins, from 0.9 up; under that the file is refused as
+  before. A control character refuses it too, as compressed bytes soon hold one.
+- **Shown as UTF-8.** The agent sends the bytes as they are and names the
+  encoding in `charset`. The panel converts (`utf8Text`, in `previewBlob`,
+  which every preview goes through: an attachment, a shown file's card, Manage
+  → Files), as a stream, so size does not matter. It looks at the first 1 MB
+  itself, so a log whose first Chinese comes after 8 KB of English is right too.
+- **Still refused:** older European, Cyrillic, Arabic, Hebrew, Thai and Greek
+  encodings. UTF-16 without its mark as well. One made of very rare characters
+  alone (魑魅魍魉) also is.
+- The file is not changed, and what the model reads through the shell is as it
+  was.
+
+Checked: `text-encoding.test.js` (28 texts in five encodings told apart, down
+to two characters; UTF-16 both ways; other encodings, gzip and random bytes
+refused; a long file; the agent's routes), `attach-preview.test.js` and
+`shown-files-ui.test.js`, with the Manage, image, upload and web panel tests.
+Tried apart from the suite: 38 of 39 right, the miss refused, and 2 of 2,000
+short random strings called text. In headless Chrome on a throwaway agent: GBK,
+Big5, UTF-16 and UTF-8 files with Chinese names attached by path from a Chinese
+folder, and a GBK upload in Manage → Files, each opened as its words.

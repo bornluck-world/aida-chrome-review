@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Previews of text in older encodings — D652, 2026-12-17
+
+[D652](SUMMARIZE.md#d652): GBK, Big5, Japanese, Korean and UTF-16 text files
+are previewed as their words. Restart the agent and reload the extension.
+
 ### Attach: Chinese names through Browse — D651, 2026-12-17
 
 [D651](SUMMARIZE.md#d651): Windows' dialog answered `???` for a Chinese name,
