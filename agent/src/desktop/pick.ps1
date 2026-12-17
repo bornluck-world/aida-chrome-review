@@ -31,8 +31,21 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+<#
+  JSON in ASCII alone, everything else as \uXXXX (D651).
+
+  With stdout redirected, .NET writes in the machine's OEM code page, and a
+  character that page has not got is written as a literal "?": a file picked
+  under a Chinese name came back as "???.pdf", a path to nothing. Escaped, the
+  answer is the same whatever the code page is, and JSON.parse undoes it.
+#>
+function ConvertTo-AsciiJson($value) {
+  $json = $value | ConvertTo-Json -Compress -Depth 4
+  return [regex]::Replace($json, '[^\x00-\x7e]', { param($m) '\u{0:x4}' -f [int]$m.Value[0] })
+}
+
 function Write-Answer($value) {
-  [Console]::Out.Write(($value | ConvertTo-Json -Compress -Depth 4))
+  [Console]::Out.Write((ConvertTo-AsciiJson $value))
   exit 0
 }
 

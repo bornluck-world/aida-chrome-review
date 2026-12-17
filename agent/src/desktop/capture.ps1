@@ -53,8 +53,15 @@ try {
   [void][System.Windows.Forms.Application]::SetHighDpiMode([System.Windows.Forms.HighDpiMode]::PerMonitorV2)
 } catch { }
 
+# JSON in ASCII alone, as pick.ps1 writes it (D651): a path or a Windows message
+# in Chinese would otherwise come out as "?" in the console's code page.
+function ConvertTo-AsciiJson($value) {
+  $json = $value | ConvertTo-Json -Compress -Depth 4
+  return [regex]::Replace($json, '[^\x00-\x7e]', { param($m) '\u{0:x4}' -f [int]$m.Value[0] })
+}
+
 function Fail([string]$code, [string]$detail) {
-  [Console]::Out.Write((@{ ok = $false; error = $code; detail = $detail } | ConvertTo-Json -Compress))
+  [Console]::Out.Write((ConvertTo-AsciiJson @{ ok = $false; error = $code; detail = $detail }))
   exit 0
 }
 
@@ -203,7 +210,7 @@ if ($Mode -eq 'monitors') {
     $b = $all[$i].Bounds
     $list += @{ index = $i; width = $b.Width; height = $b.Height; x = $b.X; y = $b.Y; primary = $all[$i].Primary }
   }
-  [Console]::Out.Write((@{ ok = $true; monitors = $list } | ConvertTo-Json -Compress -Depth 4))
+  [Console]::Out.Write((ConvertTo-AsciiJson @{ ok = $true; monitors = $list }))
   exit 0
 }
 
@@ -213,7 +220,7 @@ try {
   }
   $target = Get-Target
   if ($target.cancelled) {
-    [Console]::Out.Write((@{ ok = $true; cancelled = $target.cancelled } | ConvertTo-Json -Compress))
+    [Console]::Out.Write((ConvertTo-AsciiJson @{ ok = $true; cancelled = $target.cancelled }))
     exit 0
   }
 
@@ -230,13 +237,13 @@ try {
     $bitmap.Dispose()
   }
 
-  [Console]::Out.Write((@{
+  [Console]::Out.Write((ConvertTo-AsciiJson @{
     ok = $true
     width = $bounds.Width
     height = $bounds.Height
     path = $Out
     title = $target.title
-  } | ConvertTo-Json -Compress))
+  }))
 } catch {
   # The case LogonUI does not cover: a disconnected session has no lock screen,
   # and this is the only way it announces itself.

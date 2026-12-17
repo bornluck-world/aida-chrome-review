@@ -242,6 +242,10 @@ export function createFilePicker({ shells, platform = process.platform, timeoutM
           let stdout = '';
           let stderr = '';
           const cap = 1024 * 1024;
+          // Decoded as a stream: a path's Chinese letter split between two
+          // chunks would otherwise come out as two broken halves (D651).
+          child.stdout.setEncoding('utf8');
+          child.stderr.setEncoding('utf8');
           child.stdout.on('data', (d) => { if (stdout.length < cap) stdout += d; });
           child.stderr.on('data', (d) => { if (stderr.length < cap) stderr += d; });
 

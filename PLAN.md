@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Attach: Chinese names through Browse — D651, 2026-12-17
+
+[D651](SUMMARIZE.md#d651): Windows' dialog answered `???` for a Chinese name,
+and macOS' could not open in a folder with one. Restart the agent. Not run on
+Windows yet.
+
 ### Manage → Tunnel in the extension only — D650, 2026-12-16
 
 [D650](SUMMARIZE.md#d650): the web panel hides it and the agent refuses it

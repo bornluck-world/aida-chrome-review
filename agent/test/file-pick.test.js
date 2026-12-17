@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -13,6 +13,7 @@ import { lastFileDir, setLastFileDir } from '../src/panel-state.js';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const pickJs = readFileSync(join(HERE, '../src/desktop/pick.js'), 'utf8');
 const pickPs1 = readFileSync(join(HERE, '../src/desktop/pick.ps1'), 'utf8');
+const capturePs1 = readFileSync(join(HERE, '../src/desktop/capture.ps1'), 'utf8');
 
 async function pickVia(agent, picker, token = agent.token) {
   agent.ctx.picker = picker;
@@ -365,7 +366,7 @@ test('a hostile filename survives the trip out of AppleScript intact', notMac, (
     const compiled = join(out, 'pick.scpt');
     execFileSync('/usr/bin/osacompile', ['-o', compiled, join(HERE, '../src/desktop/pick.applescript')]);
 
-    const hostile = '/Users/x/we"ird\nna\\me\ttab.txt';
+    const hostile = '/Users/x/we"ird\nna\\me\ttab 报告 café 🚀.txt';
     const json = execFileSync('/usr/bin/osascript', [
       '-e', `set s to load script POSIX file ${JSON.stringify(compiled)}`,
       '-e', 'on encode(s, p)\nreturn "{\\"ok\\":true,\\"paths\\":[\\"" & (s\'s esc(p)) & "\\"]}"\nend encode',
@@ -529,6 +530,56 @@ test('a dialog nobody answers closes the app, which no tree kill reaches', appTe
   assert.equal(alive(pid), false, 'the app went with the dialog');
 });
 
+test('D651: a folder with a Chinese name opens the dialog there, and comes back whole', appTest, async (t) => {
+  // The shipped script in the real app, with only the dialog itself replaced:
+  // it answers with the folder it was told to start in, as a picked file would
+  // be. `as alias` fails on a path that is not there, which is what the
+  // garbled name was.
+  const { pidMark, picker } = appPicker(t, '');
+  const shipped = pickApple.replace(/on chooseHere\([\s\S]*?end chooseHere/, 'on chooseHere(thePrompt, startIn)\n  return {(POSIX file startIn) as alias}\nend chooseHere');
+  assert.notEqual(shipped, pickApple);
+  writeFileSync(join(dirname(pidMark), 'pick.applescript'), shipped);
+  const start = join(mkdtempSync(join(tmpdir(), 'aida-pick-zh-')), '中文 资料夹 🚀');
+  t.after(() => rmSync(dirname(start), { recursive: true, force: true }));
+  mkdirSync(start);
+  const { paths } = await picker.pick({ startIn: start, title: '附件' });
+  assert.equal(paths.length, 1);
+  // /var is a link to /private/var, and an alias is resolved.
+  assert.ok(paths[0].normalize('NFC').endsWith(`${start}/`), paths[0]);
+});
+
+test('D651: an answer split inside a Chinese letter is put back together', noBash, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aida-pick-split-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const json = Buffer.from('{"ok":true,"paths":["/Users/x/报告.txt"]}');
+  const cut = json.indexOf(Buffer.from('报')) + 1;
+  writeFileSync(join(dir, 'a'), json.subarray(0, cut));
+  writeFileSync(join(dir, 'b'), json.subarray(cut));
+  const bin = join(dir, 'bash');
+  writeFileSync(bin, `#!/bin/bash\ncat ${JSON.stringify(join(dir, 'a'))}\nsleep 0.3\ncat ${JSON.stringify(join(dir, 'b'))}\n`, { mode: 0o755 });
+  const picker = createFilePicker({ shells: { found: { bash: { bin } } }, platform: 'darwin' });
+  assert.deepEqual((await picker.pick()).paths, ['/Users/x/报告.txt']);
+});
+
+test('D651: the Windows scripts answer in ASCII alone, so no code page can lose a letter', () => {
+  for (const [name, text] of [['pick.ps1', pickPs1], ['capture.ps1', capturePs1]]) {
+    assert.match(text, /function ConvertTo-AsciiJson\(\$value\) \{[\s\S]*?\[regex\]::Replace\(\$json, '\[\^\\x00-\\x7e\]', \{ param\(\$m\) '\\u\{0:x4\}' -f \[int\]\$m\.Value\[0\] \}\)/, name);
+    const writes = text.split('\n').filter((l) => l.includes('[Console]::Out.Write('));
+    assert.ok(writes.length > 0);
+    for (const line of writes) assert.match(line, /ConvertTo-AsciiJson/, `${name}: ${line.trim()}`);
+  }
+});
+
+test('D651: on Windows, a Chinese path through the real function', { skip: process.platform !== 'win32' }, () => {
+  // The machine's own code page, whatever it is: no output encoding is set.
+  const fn = /function ConvertTo-AsciiJson[\s\S]*?\n\}/.exec(pickPs1)[0];
+  const path = 'C:\\资料\\报告 café 🚀.txt';
+  const command = `${fn}\n$p = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(path).toString('base64')}'))\n[Console]::Out.Write((ConvertTo-AsciiJson @{ ok = $true; paths = @($p) }))`;
+  const out = execFileSync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(command, 'utf16le').toString('base64')], { encoding: 'utf8' });
+  assert.match(out, /^[\x20-\x7e\s]+$/);
+  assert.deepEqual(parseAnswer(out.trim()).paths, [path]);
+});
+
 test('the real script reads the app\'s environment before argv, and takes the front', () => {
   // In the app there is no argv, and reading it fails — so the environment is
   // checked first, and only osascript reaches `item 1 of argv`.
@@ -537,7 +588,7 @@ test('the real script reads the app\'s environment before argv, and takes the fr
   const app = pickApple.slice(pickApple.indexOf('on runAsApp'), pickApple.indexOf('end runAsApp'));
   assert.match(app, /echo \$PPID > /, 'its pid, for the script to close it by');
   assert.match(app, /\n  activate\n/);
-  assert.match(app, /answerFor\([^)]*, false\)/, 'asked by the app itself, not handed to the Finder');
+  assert.match(app, /answerFor\(.*, false\)/, 'asked by the app itself, not handed to the Finder');
   // And the script launches it, keeping osascript only as what is left.
   assert.match(pickSh, /open -n -W/);
   assert.ok(pickSh.indexOf('open -n -W') < pickSh.indexOf('osascript "$HERE/pick.applescript"'));

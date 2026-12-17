@@ -96,11 +96,20 @@ on chooseHere(thePrompt, startIn)
   end if
 end chooseHere
 
+-- One of pick.sh's settings, as it was sent (D651).
+--
+-- Through a shell, not `system attribute`: that reads the environment as
+-- MacRoman, so a folder with a Chinese name came back as another one, and the
+-- dialog could not open there. `do shell script` reads UTF-8.
+on envText(varName)
+  return do shell script "printf %s \"$" & varName & "\"" without altering line endings
+end envText
+
 on run argv
   -- Checked before argv is touched: in the app there is no argv to read, and
   -- reading it fails.
   set answerPath to system attribute "AIDA_PICK_OUT"
-  if answerPath is not "" then return my runAsApp(answerPath)
+  if answerPath is not "" then return my runAsApp(my envText("AIDA_PICK_OUT"))
   return my answerFor(item 1 of argv, item 2 of argv, true)
 end run
 
@@ -113,7 +122,7 @@ on runAsApp(answerPath)
   -- Already in front when `open` launched it; said again in case the person
   -- clicked elsewhere while it was starting.
   activate
-  set answer to my answerFor(system attribute "AIDA_PICK_TITLE", system attribute "AIDA_PICK_START", false)
+  set answer to my answerFor(my envText("AIDA_PICK_TITLE"), my envText("AIDA_PICK_START"), false)
   set f to open for access (POSIX file answerPath) with write permission
   set eof of f to 0
   write answer to f as «class utf8»

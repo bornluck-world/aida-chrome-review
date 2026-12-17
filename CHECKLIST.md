@@ -24,6 +24,10 @@ Difficulty, on each point:
 - **hard** · Full typesetting of maths in replies (KaTeX: about 1 MB with fonts, vendored, its own markup) — worth it only if the Unicode drawing of D301 falls short on real replies. If yes: `feat(chat)`.
 - **hard** · Pictures in a tool round (cache #7): each picture is replaced by a "not sent again" note on the turn after, so the prompt from there is written to the cache once more. Suggested B: keep pictures as sent until the next compaction, capped at about 20% of the window. If yes: `perf(cache)`.
 
+## fix(attach)
+
+- **easy** · On Windows, Attach → File… → Browse…, pick a file with a Chinese name in a folder with one, attach it, then Browse again: both attach under their own names, and the dialog opens in that folder. `file-pick.test.js` has a test that runs on Windows only — D651
+
 ## fix(subs)
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
@@ -57,7 +61,6 @@ Difficulty, on each point:
 - **easy** · Manage → Tunnel → Quick tunnel → Start, then open the Link on a phone off your Wi-Fi: the login, then the panel; a chat streams; the address without `/open/…` is a 404 in a private window — D649
 - **medium** · Named tunnel, if you have a domain on Cloudflare: a tunnel of its own, public hostname's service `http://127.0.0.1:8790`, token and hostname in the tab, Start: the link stays the same after Stop and Start; New secret cuts off a browser already in; a command's live output streams — D649
 - **easy** · decide: **Start with the agent** for the named tunnel, off by default, so the panel can be reached after a restart while you are away — D649
-- **medium** · decide: refuse `.aida/`'s own files to a web panel. Signed in there, Attach takes any path on this PC and its preview shows the file, so the tunnel's saved settings can still be read that way, as the rest of `.aida/` can; a command under an Automatic shell can too — D650
 
 ## feat(subagents)
 

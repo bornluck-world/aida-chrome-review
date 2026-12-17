@@ -640,6 +640,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D648](#d648) | An animated GIF and an SVG from gpt-image-2.6 Sunburst and Flare through an OpenAI key: `output_format` gif (`frame_count`, `frame_duration_ms`, frames sized to OpenAI's frame sheet) or svg (written by gpt-5.6-luna, the SVG alone); one picture, no mask, transparency or compression; the card draws an SVG in its `<img>` and saves it on a click, never opening it; an SVG alone is an `svg` download | 2026-12-15 |
 | [D649](#d649) | Manage → Tunnel: the web panel through Cloudflare, apart from MCP's tunnels: a quick and a named one to a listener of its own (8790), which lets a browser in by a secret link, 404s everyone else, and hands requests to the agent as another machine's | 2026-12-16 |
 | [D650](#d650) | Manage → Tunnel is the extension's alone: hidden on every web panel, and `/tunnel` refused to a web session by the agent; Manage → MCP stays on both | 2026-12-16 |
+| [D651](#d651) | Attach's Browse takes names in any language: the Windows dialog answers in ASCII JSON, so no code page turns a letter into `?`; the macOS one reads its start folder as UTF-8 | 2026-12-17 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -33864,7 +33865,7 @@ had come in through it included.
   Stop.
 - **Not a full lock.** A signed-in web panel can still attach a file by its
   path and preview it, `.aida/tunnel.json` too, and run commands if the shell
-  allows. Both were so before; whether to close the first is in CHECKLIST.
+  allows. Both were so before, and are left so, asked 2026-12-17.
 
 Checked: `tunnel.test.js` (every call refused to a web session, through the
 tunnel and on this PC, in another case too, with nothing changed; MCP's answered),
@@ -33873,3 +33874,38 @@ auth, origin, image, layout, subscription, Net Proxy and DevTools tests. In
 headless Chrome on a throwaway agent: the tab hidden and the other eight shown,
 MCP opens, the hidden tab clicked by script opens nothing, `/tunnel` 403 from
 the page, no page errors.
+
+## D651
+
+**Attach: names in any language through Browse.** 2026-12-17.
+
+Asked: "now attach cannot support other language words, like chinese". A typed
+path, an upload from the web panel and Manage → Files already took such names;
+the machine's own file dialog did not, differently on each system.
+
+- **Windows.** `pick.ps1` wrote its JSON through `[Console]::Out`, which with
+  stdout redirected uses the OEM code page: a letter the page lacks is written
+  as a real `?`, so the path that came back named nothing ("Nothing at
+  C:\…\???.pdf"). `shells.js` had measured and fixed the same for
+  `run_shell`; this script never had it. Its JSON is now ASCII alone, the rest
+  as `\uXXXX`, which no code page and no host without a console can change.
+  `capture.ps1` answers the same way: its path and Windows' own messages have
+  the same trouble.
+- **macOS.** The answer was UTF-8 already. The folder to start in was not read
+  so: AppleScript's `system attribute` takes the environment as MacRoman, so
+  after a pick from `中文资料夹` the next Browse was told to open in
+  `‰∏≠Êñá…`, which is not there. `envText` reads it through `do shell
+  script`, which is UTF-8. The app is rebuilt by itself, its name being a hash
+  of the script.
+- **`pick.js`** decodes the answer as a stream, so a letter split between two
+  chunks is whole.
+
+Not changed: a text file saved in GBK, Big5 or UTF-16 attaches, but its preview
+says it is not text, since a preview takes UTF-8 alone.
+
+Checked: `file-pick.test.js`, with the shipped AppleScript in the real app
+opening in a Chinese folder (it fails on the old script), a split letter, both
+Windows scripts' answers by their text, and one test that runs the Windows
+function and is skipped elsewhere; with the capture and web panel tests. On a
+throwaway agent: a Chinese name by path and by upload, its preview, and the
+Files list. Not run on Windows.
