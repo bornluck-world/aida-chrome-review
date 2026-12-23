@@ -643,6 +643,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D651](#d651) | Attach's Browse takes names in any language: the Windows dialog answers in ASCII JSON, so no code page turns a letter into `?`; the macOS one reads its start folder as UTF-8 | 2026-12-17 |
 | [D652](#d652) | A text file in GBK, Big5, Shift_JIS, EUC-JP, EUC-KR or UTF-16 is previewed as its words: the encoding worked out from its bytes, the text shown as UTF-8 | 2026-12-17 |
 | [D653](#d653) | Drawboard: OpenAI's Sunburst and Flare draw edits, Create and SVGs from words, beside Nano Banana 3, chosen from a list where the chip was; a button beside it reads the board and the keys again | 2026-12-17 |
+| [D654](#d654) | Headers updated to the 2026-12-23 Windows captures: Claude Code `2.1.357` (`agent-sdk/0.3.357`, billing `cc_version=2.1.357.b80`, `authUserAgent` `axios/1.15.2` unchanged) and Codex `0.180.0-alpha.5.1` / `26.1218.51550`, `config.json` keeping `Windows 10.0.19045`; the 2026-12-12 captures (`2.1.346`, `0.177.3`) recorded with it | 2026-12-23 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34017,3 +34018,43 @@ stand-in for Google that was never asked: the list, the prices by model, a
 model ticked and a layer added from elsewhere found by Refresh with the zoom
 kept, an SVG placed as 8 layers, a picture relit and kept, a refresh while it
 was being made. Ten pictures, about $0.36.
+
+## D654
+
+**Headers from the 2026-12-23 Windows captures.** 2026-12-23.
+
+Claude Code's and Codex's VS Code extensions captured again with
+`proxy/capture.mjs`, on Windows 11 (`10.0.26300`, x64)
+(`docs/user-agent-findings.md`, *Latest capture: 2026-12-23*). The captures of
+2026-12-12 (`e1be451`, Windows 10) went in without a record; they are the
+middle column.
+
+| | Before (D502) | 2026-12-12 | 2026-12-23 |
+| --- | --- | --- | --- |
+| Claude Code | `2.1.332` | `2.1.346` | `2.1.357` |
+| Its `agent-sdk` | `0.3.332` | `0.3.346` | `0.3.357` |
+| Billing `cc_version` | `2.1.332.caf` | `2.1.346.329` | `2.1.357.b80` |
+| `authUserAgent` | `axios/1.15.2` | the same | the same |
+| Codex | `0.171.0-alpha.13.2` | `0.177.3` | `0.180.0-alpha.5.1` |
+| Its extension | `26.1120.50957` | `26.1209.32027` | `26.1218.51550` |
+
+- **Where they are:** `config.json` (`subs.claude`, `subs.codex`); `FALLBACK`
+  and the Claude fallback header (`extension-version.js`), for a machine
+  without the extension; `CLAUDE_BILLING_HEADER` (`providers/claude.js`).
+- **`config.json` still says `Windows 10.0.19045`** for Codex, by preference.
+  The capture said `10.0.26300`, and a header built from the local install
+  names the machine's own version.
+- **The billing suffix is one conversation's.** On 2026-12-12 a fresh "reply
+  ok" gave `.329` and a resumed conversation `.501` under the same version, so
+  it follows the first message (D275). The one kept is from a fresh "reply ok".
+- **The bundle's axios version is found in two forms** (2026-12-12): Claude
+  Code now writes `"axios/1.15.2"` whole, where it was `"axios/"+<name>`.
+- **Codex asks for its models with `client_version=0.180.0`**, without
+  `-alpha.5.1`, while its header has the whole version. AIDA sends the whole
+  one, which was answered too: 200, 13 models. Left as it is.
+- **Not captured again:** Antigravity's IDE and CLI, which keep D502's.
+
+Checked, from the findings: 393 tests passing in 15 files; live, the models and
+quota of both subscriptions answered 200 (Codex 13 models, Claude 16; two quota
+windows each). They list no turn sent through AIDA. Run again for this record: the
+four test files the commit changed, 113 passing.

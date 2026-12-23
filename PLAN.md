@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Headers from the 2026-12-23 Windows captures — D654, 2026-12-23
+
+[D654](SUMMARIZE.md#d654): Claude Code `2.1.357` and Codex `0.180.0-alpha.5.1`
+in `config.json` and the fallbacks. Restart the agent.
+
 ### Sunburst and Flare on the drawboard, and Refresh — D653, 2026-12-17
 
 [D653](SUMMARIZE.md#d653): the chip at the top is a list of who draws; ⟳ reads
