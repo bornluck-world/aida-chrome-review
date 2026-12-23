@@ -1,5 +1,60 @@
 # Findings: official client User-Agents, Cache-Control, and AIDA live verification
 
+## Latest capture: 2026-12-23 — Windows: Claude Code 2.1.357, Codex 0.180.0-alpha.5.1 (`VS Code; 26.1218.51550`)
+
+Re-checked the Claude Code and Codex VS Code extensions on this Windows 11 machine (`10.0.26300`, x64) via local-redirect traffic capture after updating `anthropic.claude-code` (`2.1.325` → `2.1.357`) and with `openai.chatgpt` on `26.1218.51550` (`codex-cli 0.180.0-alpha.5.1`).
+
+### How it was captured
+- **Tool:** `node C:\Development\aida-chrome\proxy\capture.mjs` in local redirect mode (`--app Code.exe --app codex.exe --app claude.exe --hosts "chatgpt\.com|openai\.com|anthropic\.com|datadoghq\.com" --no-passthrough --for 15m`).
+- **VS Code restart:** Stopped existing `Code.exe` (still running obsolete `openai.chatgpt@26.1111.21308` and `anthropic.claude-code@2.1.325`) and relaunched via `capture.mjs run --detach` with `TERM_PROGRAM` and `TERM_PROGRAM_VERSION` cleared so Codex would emit `unknown` instead of a shell-inherited `vscode/<ver>` segment.
+- **Prompts:** Sent `"reply ok"` in a fresh Claude Code session (`claude-sonnet-5-6`) and `"reply ok"` in a fresh Codex chat (`gpt-6-luna`).
+- **Cleanup & state:** Capture stopped cleanly (`certutil -user -verifystore Root mitmproxy` → `NTE_NOT_FOUND`), unredacted capture folder `capture-20261223-104034` deleted after extracting non-secret headers, and `Code.exe` restarted normally without capture CA environment variables.
+
+---
+
+### Claude Code 2.1.357 (VS Code extension `anthropic.claude-code@2.1.357`)
+
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `POST /v1/messages?beta=true` (`main`, `claude-sonnet-5-6`) | `api.anthropic.com` | 200 | `claude-cli/2.1.357 (external, claude-vscode, agent-sdk/0.3.357)` |
+| `GET /api/oauth/organizations/<org>/{plugins/list-plugins,skills/list-skills,marketplaces}`, `GET /api/directory/server-urls`, `GET/PATCH /api/oauth/account/settings`, `GET /v1/code/local/memory/local/status`, `GET /v1/privacy-consents/checkup`, `POST /api/event_logging/v2/batch` | `api.anthropic.com` | 200/202/304 | `claude-cli/2.1.357 (external, claude-vscode, agent-sdk/0.3.357)` |
+| `POST /v1/mcp/mcpsrv_...`, `POST /api/artifacts/mcp` | `mcp-proxy.anthropic.com` / `api.anthropic.com` | 200 | `claude-code/2.1.357 (claude-vscode, agent-sdk/0.3.357)` |
+| `GET /api/claude_cli/bootstrap`, `GET /api/claude_code_penguin_mode`, `GET /api/oauth/profile`, `GET /v1/mcp_servers`, `POST /api/eval/...`, `POST /api/event_logging/v2/batch` | `api.anthropic.com` | 200 | `claude-code/2.1.357` |
+| `HEAD /api/hello`, `POST /api/event_logging/v2/batch` | `api.anthropic.com` | 200 | `Bun/1.5.0` |
+| `POST /api/event_logging/v2/batch` (×3), `POST /api/v2/logs` (×3) | `api.anthropic.com` / `http-intake.logs.us5.datadoghq.com` | 200/202 | `axios/1.15.2` |
+
+- **`billingHeader` prefix in `/v1/messages` (`system[0].text`):**
+  - Fresh `"reply ok"` session (`cc_prompt_index=1; cc_turn_index=1; cc_exact_input=true;`): `x-anthropic-billing-header: cc_version=2.1.357.b80; cc_entrypoint=claude-vscode;`
+- **`authUserAgent`:** `axios/1.15.2` confirmed live on Anthropic event logging (`200`) and Datadog intake (`202`), and still inlined as `"axios/1.15.2"` in `anthropic.claude-code-2.1.357-win32-x64/extension.js`. (`GET /api/oauth/profile` was observed with `claude-code/2.1.357`.)
+- **Diff vs `config.json`:** `2.1.346` / `0.3.346` / `2.1.346.329` → `2.1.357` / `0.3.357` / `2.1.357.b80`; `authUserAgent` unchanged (`axios/1.15.2`).
+
+---
+
+### Codex (`openai.chatgpt@26.1218.51550`, bundled `codex-cli 0.180.0-alpha.5.1`)
+
+| Request | Host | Status | `User-Agent` |
+| --- | --- | ---: | --- |
+| `GET /backend-api/codex/responses` (WebSocket upgrade, `gpt-6-luna`) | `chatgpt.com` | 101 | `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown (VS Code; 26.1218.51550)` |
+| `GET /backend-api/wham/settings/user`, `GET /backend-api/ps/plugins/suggested/codex`, `GET /backend-api/ps/plugins/installed`, `POST /backend-api/ps/apps/batch`, `POST /backend-api/codex/analytics-events/events` | `chatgpt.com` | 200 | `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown (VS Code; 26.1218.51550)` |
+| `GET /backend-api/codex/models?client_version=0.180.0` | `chatgpt.com` | 200 | `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown` (`originator: codex_vscode`, `version: 0.180.0-alpha.5.1`) |
+| `GET /backend-api/wham/accounts/check`, `POST /backend-api/wham/statsig/bootstrap`, `GET /backend-api/ps/plugins/installed` | `chatgpt.com` | 200 | `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown` |
+| `POST /backend-api/ps/mcp` | `chatgpt.com` | 200/204 | `codex-mcp-client/0.180.0-alpha.5.1` |
+| `POST /otlp/v1/metrics` | `ab.chatgpt.com` | 202 | `OTel-OTLP-Exporter-Rust/0.31.0` |
+| Webview calls (`/wham/usage`, `/settings/user`, `/accounts/check/v4-2023-04-27`, `/subscriptions`) | `chatgpt.com` | 200 | `Mozilla/5.0 ... Code/1.151.1 Chrome/150.0.7871.250 Electron/43.8.13 Safari/537.36` |
+
+- **Note on `/backend-api/codex/responses` headers:** WebSocket upgrade (`openai-beta: responses_websockets=2026-02-06`) continues to send `x-codex-exclude-stream-fields: delta.sequence_number,reasoning.added.encrypted_content`, `x-codex-exclude: tools,usage.attribution`, `x-codex-beta-features`, `x-codex-window-id`, `x-codex-turn-metadata`, `x-codex-routing-hint`, and `x-codex-installation-id`.
+- **Note on `/backend-api/codex/models`:** Query string sent `client_version=0.180.0` (without `-alpha.5.1`) while `User-Agent` and `version` sent `0.180.0-alpha.5.1`; AIDA's live check with `client_version=0.180.0-alpha.5.1` also returned `200` (`13` models).
+- **Diff vs `config.json`:** `codex_vscode/0.177.3 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1209.32027)` → `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1218.51550)` (keeping `Windows 10.0.19045` in `config.json` per preference while documenting this PC's `10.0.26300` capture).
+
+### Applied & AIDA live verification (2026-12-23)
+- Updated `config.json` (`subs.claude`, `subs.codex`), compiled fallbacks (`agent/src/subs/extension-version.js`, `agent/src/providers/claude.js`), tests (`captured-user-agents.test.js`, `extension-version.test.js`, `sub-user-agent.test.js`, `subs-codex-claude.test.js`), and refreshed `.aida/subs/{claude,codex}.json` via `recordSubUserAgents`.
+- **Tests:** 393/393 passing across all 15 UA/subscription/Claude/capture test files.
+- **Live checks (status/counts only):**
+  - `codex`: `fetchModels` (`200`, `13` models) and `fetchQuota` (`200`, `2` windows) succeeded with `codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown (VS Code; 26.1218.51550)`.
+  - `claude`: `fetchModels` (`200`, `16` models) and `fetchQuota` (`200`, `2` windows) succeeded with `claude-cli/2.1.357 (external, claude-vscode, agent-sdk/0.3.357)`.
+
+---
+
 ## Latest capture: 2026-12-12 — Windows: Claude Code 2.1.346, Codex 0.177.3 (`VS Code; 26.1209.32027`)
 
 Re-checked the Claude Code and Codex VS Code extensions on this Windows 10 machine (`10.0.19045`, x64) via local-redirect traffic capture. Both extensions auto-updated during the capture session (`anthropic.claude-code` `2.1.340` → `2.1.346`; `openai.chatgpt` `26.1204.51411` → `26.1209.22210` → `26.1209.32027`).

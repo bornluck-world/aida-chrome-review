@@ -35,14 +35,20 @@ test('Codex on a Mac names the macOS version, not the Darwin kernel', () => {
   assert.equal(osVersion({ platform: 'win32', read: () => { throw new Error('read'); } }).length > 0, true);
 });
 
-test('Claude Code 2.1.346 with no extension installed falls back to the captured header', () => {
-  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.346 (external, claude-vscode, agent-sdk/0.3.346)');
+test('Claude Code 2.1.357 with no extension installed falls back to the captured header', () => {
+  assert.equal(claudeUserAgent({ roots: [] }), 'claude-cli/2.1.357 (external, claude-vscode, agent-sdk/0.3.357)');
 });
 
 test('Codex 0.177.3 / VS Code 26.1209.32027 matches the 2026-12-12 Windows capture', () => {
   const opts = { platform: 'win32', arch: 'x64', osRelease: '10.0.19045', extensionPackageVersion: '26.1209.32027' };
   assert.equal(codexUserAgent('0.177.3', opts),
     'codex_vscode/0.177.3 (Windows 10.0.19045; x86_64) unknown (VS Code; 26.1209.32027)');
+});
+
+test('Codex 0.180.0-alpha.5.1 / VS Code 26.1218.51550 matches the 2026-12-23 Windows capture', () => {
+  const opts = { platform: 'win32', arch: 'x64', osRelease: '10.0.26300', extensionPackageVersion: '26.1218.51550' };
+  assert.equal(codexUserAgent('0.180.0-alpha.5.1', opts),
+    'codex_vscode/0.180.0-alpha.5.1 (Windows 10.0.26300; x86_64) unknown (VS Code; 26.1218.51550)');
 });
 
 /* ---------- D275: the 2026-10-06 captures ---------- */

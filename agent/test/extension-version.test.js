@@ -57,14 +57,14 @@ test('Codex uses bundled client, never marketplace package version', t => {
     codexUserAgent('0.154.0').startsWith(`${clientOf(configUserAgent('codex'))}/0.154.0 `),
     'the resolved version, under the client name the captured header uses',
   );
-  assert.equal(extensionVersion('codex', { ...opts, run: () => { throw new Error('timeout'); } }), '0.177.3');
-  assert.equal(extensionVersion('codex', { ...opts, run: () => 'invalid\r\nheader' }), '0.177.3');
+  assert.equal(extensionVersion('codex', { ...opts, run: () => { throw new Error('timeout'); } }), '0.180.0-alpha.5.1');
+  assert.equal(extensionVersion('codex', { ...opts, run: () => 'invalid\r\nheader' }), '0.180.0-alpha.5.1');
 });
 
 test('missing extensions retain safe fallback versions', t => {
   const { opts } = fixture(t);
-  assert.equal(extensionVersion('codex', opts), '0.177.3');
-  assert.equal(extensionVersion('claude', opts), '2.1.346');
+  assert.equal(extensionVersion('codex', opts), '0.180.0-alpha.5.1');
+  assert.equal(extensionVersion('claude', opts), '2.1.357');
   assert.throws(() => extensionVersion('unknown', opts));
 });
 
