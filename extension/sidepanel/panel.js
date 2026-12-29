@@ -21138,6 +21138,12 @@ function uploadPreviewType(type) {
   return null;
 }
 
+/** Whether a download offers Preview (D396, D661): a picture made, or one file packed that is not an SVG. */
+function downloadPreviewable(file) {
+  if (file.kind === 'image') return true;
+  return file.kind === 'file' && !/\.svg$/i.test(String(file.name ?? ''));
+}
+
 async function previewManageFile(file, kind = MSG.UPLOAD_PREVIEW) {
   const res = await send(kind, { stored: file.stored });
   if (!res.ok) return notice(`Could not preview ${file.name}: ${explainReply(res)}`);
@@ -21402,8 +21408,12 @@ function manageDownloadRow(file) {
   const foot = document.createElement('div');
   foot.className = 'manage-file-foot';
   foot.append(
-    // A picture `generate_image` made (D396) opens as an upload's does.
-    ...(file.kind === 'image' ? [act('Preview', 'Open the picture', () => previewManageFile(file, MSG.DOWNLOAD_PREVIEW))] : []),
+    // A picture `generate_image` made (D396) opens as an upload's does, and so
+    // does a single file packed (D661): a picture, text or a PDF, at any size.
+    // Not a zip, nor an SVG, which is never opened as a page (D648).
+    ...(downloadPreviewable(file)
+      ? [act('Preview', file.kind === 'image' ? 'Open the picture' : 'Open it in a new tab: a picture, text or a PDF, at any size', () => previewManageFile(file, MSG.DOWNLOAD_PREVIEW))]
+      : []),
     act('Download', 'Save it under its name', () => downloadPack(file)),
     act('Copy path', 'Copy its full path on this machine', async (b) => {
       flash(b, (await copyText(file.path)) ? 'Copied' : 'Copy blocked');

@@ -650,6 +650,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D658](#d658) | A Google key's picture models that refuse several candidates (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image, 3 Pro Image) are asked one picture a request from the start, all at once, and Settings → Image's Pictures row says so | 2026-12-29 |
 | [D659](#d659) | Gemini 4's cache writes at 1.25× input from 12 Jan 2027, in the price table and its hover; Google counts them in no usage field, so a Gemini 4 turn from then says it leaves them out ("~") | 2026-12-29 |
 | [D660](#d660) | An OpenRouter key's credit on its card: what is left of its limit, or that it has none, and what it has used, as `/key` said at the last check | 2026-12-29 |
+| [D661](#d661) | A single file packed has Preview in Manage → Files → Downloads, as an upload has: a picture, text or a PDF, at any size; not a zip, nor an SVG | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34266,3 +34267,26 @@ them.
 Checked: `openrouter-key.test.js` (a D660 test: the shape, a key added, then
 Refetch with a new limit, kept on the record, and the card's words), 70
 passing with the key tests. Nothing was sent to OpenRouter.
+
+## D661
+
+**Preview a single-file download.** 2026-12-29.
+
+From CHECKLIST (D390), asked: "do the ten checklist items you can test
+yourself". Manage → Files → Downloads offered Preview only on a picture
+`generate_image` made (D396); a file `pack_files` copied alone could only be
+downloaded, where an upload of the same file could be previewed.
+
+- **`downloadPreviewable`** (`panel.js`): a picture made, or a download of
+  `kind: 'file'` (one file packed) whose name is not `.svg`. Not a zip, and
+  not an SVG, which is never opened as a page (D648).
+- **The same road as an upload's**: `/downloads/:stored/preview` already
+  served any download, refusing one that is not a picture, text or a PDF
+  ("download it instead"), and any size since D433, by a one-use link past
+  the inline size.
+
+Checked: `manage-ui.test.js` (a D661 test: Preview on a packed PDF, none on an
+SVG or a zip, the right request and the tab it opens), 59 passing. In
+headless Chrome on a throwaway agent's web panel: a packed `notes.txt` showed
+Preview, `boat.svg` only Download and Copy path; a real click on Preview
+opened a tab with the file's text. No page errors.

@@ -58,7 +58,7 @@ const LIFTED = [
   'renderManage', 'loadManage', 'refreshManageSoon', 'setManageTaskView', 'openFromManage', 'setManageTaskOn', 'runManageTask',
   'askDeleteSession', 'closeDeleteConfirm', 'confirmDeleteSession',
   'formatBytes', 'manageFileFields', 'uploadPreviewType', 'previewBlob', 'previewCarries', 'previewManageFile', 'downloadManageFile', 'loadManageFiles', 'manageFileRow', 'renderManageFiles', 'clearManageSearch', 'setManageSection', 'refreshManageList',
-  'loadManageFileView', 'setManageFileView', 'loadManageDownloads', 'manageDownloadFields', 'downloadPack', 'packWords', 'manageDownloadRow', 'renderManageDownloads', 'showPackInFiles',
+  'loadManageFileView', 'setManageFileView', 'loadManageDownloads', 'manageDownloadFields', 'downloadPack', 'packWords', 'downloadPreviewable', 'manageDownloadRow', 'renderManageDownloads', 'showPackInFiles',
   'packCard', 'packProgressLine', 'byteWords',
 ];
 /** A `const` spanning lines, up to its closing `};`. */
@@ -1469,4 +1469,23 @@ test('the Scheduler List says what a next task runs after, by its number there (
   assert.deepEqual(rows.map(([id, kind]) => [id, kind]), [['t-1', 'Prompt · once'], ['t-2', 'Prompt · next after #t1'], ['t-3', 'Prompt · next after nothing']]);
   assert.equal(rows[1][2], 'when the one before ends');
   assert.equal(rows[2][2], 'nothing ahead');
+});
+
+test('D661: a single file packed has Preview too, as an upload has; an SVG and a zip have none', async () => {
+  const log = pack({ stored: '20261229-090000-bb.pdf', name: 'report.pdf', ext: 'pdf', kind: 'file', files: 1, skipped: 0, sources: ['/tmp/build.log'] });
+  const svg = pack({ stored: '20261229-090100-cc.svg', name: 'boat.svg', ext: 'svg', kind: 'file', files: 1, skipped: 0, sources: ['/tmp/boat.svg'] });
+  const t = tab({
+    downloads: { files: [log, svg, pack()], totalBytes: 1 },
+    replies: { downloadPreview: () => ({ ok: true, data: { mediaType: 'application/pdf', data: 'JVBERi0=' } }) },
+  });
+  t.api.setManageSection('files');
+  await t.api.setManageFileView('downloads');
+  const [row, svgRow, zip] = fileRows(t);
+  assert.deepEqual(row.children[3].children.map((b) => b.textContent), ['Preview', 'Download', 'Copy path']);
+  assert.match(button(row, 'Preview').title, /a picture, text or a PDF, at any size/);
+  assert.deepEqual(svgRow.children[3].children.map((b) => b.textContent), ['Download', 'Copy path'], 'an SVG is never opened as a page');
+  assert.deepEqual(zip.children[3].children.map((b) => b.textContent), ['Download', 'Copy path']);
+  await button(row, 'Preview').handlers.click();
+  assert.deepEqual([t.sent.at(-1).type, t.sent.at(-1).body.stored], ['downloadPreview', '20261229-090000-bb.pdf']);
+  assert.deepEqual(t.context.opened, [{ data: 'JVBERi0=', type: 'application/pdf' }]);
 });

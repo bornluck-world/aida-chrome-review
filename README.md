@@ -2168,7 +2168,9 @@ to plan something and remind you, or to move a reminder to Friday.
 **Manage**, beside Chat, lists everything at once, a tab for each: **Chat List**
 (every conversation), **Scheduler List** (every task), **Files**, with
 **Uploads** (what is in `.aida/uploads`) and **Downloads** (what chats packed
-or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396)),
+or drew, in `.aida/downloads`, [D390](SUMMARIZE.md#d390), [D396](SUMMARIZE.md#d396);
+a picture or a single file packed has **Preview**, as an upload has, but not
+a zip or an SVG, [D661](SUMMARIZE.md#d661)),
 and **Memory** ([D399](SUMMARIZE.md#d399)): **Short-term**, first and open
 by default ([D581](SUMMARIZE.md#d581)), every chat's lines **By chat** or
 **All** together, newest first, where **Make long-term** moves a line to the

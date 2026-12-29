@@ -134,7 +134,6 @@ Difficulty, on each point:
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
 - **easy** · Open a `pack_files` zip past 4 GB in Finder/Archive Utility and in Windows Explorer, and Download one from the web panel on another computer. Passed 2026-12-07: a 4.5 GB folder made a ZIP64 zip that `unzip -t` and Python's `zipfile` read clean, and Stop mid-pack kept nothing — D390
-- **easy** · Preview a single-file download, as an upload has (a picture, text or a PDF up to 10 MB) — D390
 - **easy** · `show_files` from the web panel on another computer: a picture, a log and a video shown and downloaded there. On this machine it passed 2026-12-07 (picture, log, PDF, mp4, 60 MB video, a moved file) — D392
 
 ## feat(keys)
