@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -115,10 +115,12 @@ async function keyOnDisk(t, ticks = ['acme/chat-1', 'acme/draw-1']) {
 }
 
 /** Swap `globalThis.fetch` for one test. */
+// The real one, kept once: a test that stubs several times in a row must not
+// leave one of its stubs behind when its after-hooks run in order (D660).
+const REAL_FETCH = globalThis.fetch;
 function stubFetch(t, fn) {
-  const real = globalThis.fetch;
   globalThis.fetch = fn;
-  t.after(() => { globalThis.fetch = real; });
+  t.after(() => { globalThis.fetch = REAL_FETCH; });
 }
 
 test('an OpenRouter key: its vendor, its shape, its id and how it is masked (D416)', () => {
@@ -390,4 +392,40 @@ test('several pictures through OpenRouter: one request with n where the model li
   const one = await provider.generateImage({ prompt: 'a fox', model: 'acme/draw-1' });
   assert.equal(sent[1].n, 1);
   assert.equal(one.extra, undefined);
+});
+
+test('D660: an OpenRouter key\'s credit, as /key says it at each check, on its card', async (t) => {
+  const { openrouterCredit } = await import('../src/providers/api-keys.js');
+  assert.deepEqual(openrouterCredit({ data: { limit: 5, limit_remaining: 4.2, usage: 0.8 } }), { limit: 5, remaining: 4.2, usage: 0.8 });
+  assert.deepEqual(openrouterCredit({ data: { limit: null, usage: 1.5 } }), { limit: null, remaining: null, usage: 1.5 });
+  assert.equal(openrouterCredit({ data: { label: 'x' } }), null);
+  assert.equal(openrouterCredit(null), null);
+
+  const home = mkdtempSync(join(tmpdir(), 'aida-openrouter-credit-'));
+  const agent = await startTestAgent({ home });
+  t.after(async () => { await agent.close(); rmSync(home, { recursive: true, force: true }); });
+  let keyInfo = { data: { label: 'x', limit: null, usage: 1.5 } };
+  const listing = listingFetch().fetchImpl;
+  agent.ctx.fetchImpl = async (url, opts) => (String(url).endsWith('/key') ? new Response(JSON.stringify(keyInfo), { status: 200 }) : listing(url, opts));
+  const call = async (method, path, body) => {
+    const res = await agent.fetch(path, {
+      method, headers: { 'content-type': 'application/json', authorization: `Bearer ${agent.token}` }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const added = await call('POST', '/keys', { vendor: 'openrouter', label: 'Main', key: SECRET });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  assert.deepEqual(added.body.key.credit, { limit: null, remaining: null, usage: 1.5 });
+  keyInfo = { data: { limit: 1, limit_remaining: 0.25, usage: 2.25 } };
+  const again = await call('POST', '/keys/openrouter-main/refetch');
+  assert.deepEqual(again.body.key.credit, { limit: 1, remaining: 0.25, usage: 2.25 }, 'read again at Refetch');
+  assert.deepEqual((await call('GET', '/keys')).body.keys[0].credit, { limit: 1, remaining: 0.25, usage: 2.25 }, 'kept on the record');
+
+  // The card's words, the panel's own function.
+  const panelJs = readFileSync(new URL('../../extension/sidepanel/panel.js', import.meta.url), 'utf8');
+  const at = panelJs.indexOf('\nfunction keyCreditText(');
+  const words = new Function(`${panelJs.slice(at, panelJs.indexOf('\n}\n', at) + 2)}; return keyCreditText;`)();
+  assert.equal(words({ limit: 1, remaining: 0.25, usage: 2.25 }), '$0.25 left of its $1.00 limit · $2.25 used. Refetch reads it again.');
+  assert.equal(words({ limit: null, remaining: null, usage: 1.5 }), 'No spending limit on this key · $1.50 used. Refetch reads it again.');
+  assert.match(panelJs, /if \(openrouter && key\.credit\) \{[\s\S]{0,300}keyCreditText\(key\.credit, key\.checkedAt\)/);
 });

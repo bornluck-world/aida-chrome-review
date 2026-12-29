@@ -2721,6 +2721,10 @@ filterable by type.
   those, with only its values; a transparent background is the model's own
   where it lists one, otherwise drawn on green and cut out. What the picture
   cost comes back on its card.
+- **Its credit** on the card ([D660](SUMMARIZE.md#d660)): what is left of the
+  key's spending limit, or that it has none, and what it has used, as
+  OpenRouter's `/key` said at the last check ("$0.25 left of its $1.00 limit ·
+  $2.25 used"). Refetch reads it again.
 - **Prices** on each row are OpenRouter's own, from its list when the key was
   last checked: in, cached, cache write and out per 1M tokens, and a picture
   model's picture output; the rest (a request, a web search, reasoning) on

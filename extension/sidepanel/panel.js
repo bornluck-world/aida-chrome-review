@@ -24876,6 +24876,20 @@ function enabledBox({ checked = false, disabled = false, title = '', parts = fal
 }
 
 /** One key's card: its name, its state, its switches, and every model it lists with a tick. */
+/**
+ * An OpenRouter key's credit in words (D660): what is left of its limit, or
+ * that it has none, and what it has used, as at its last check.
+ */
+function keyCreditText(credit, checkedAt = null) {
+  const dollars = (v) => `$${v.toFixed(2)}`;
+  const parts = [];
+  if (credit.limit === null) parts.push('No spending limit on this key');
+  else parts.push(`${credit.remaining !== null ? dollars(credit.remaining) : 'Some'} left of its ${dollars(credit.limit)} limit`);
+  if (credit.usage !== null) parts.push(`${dollars(credit.usage)} used`);
+  const when = Number.isFinite(checkedAt) ? `, as at its last check (${new Date(checkedAt).toLocaleDateString()})` : '';
+  return `${parts.join(' · ')}${when}. Refetch reads it again.`;
+}
+
 function keyCard(key) {
   const card = document.createElement('details');
   card.className = 'sub-card key-card';
@@ -24995,6 +25009,13 @@ function keyCard(key) {
     note.className = 'key-note';
     note.textContent = 'Billed to the Cloud billing account linked to this key’s project; Google AI plan credits apply first. '
       + 'A project with no billing runs on the free tier, with lower limits, and Google may use free-tier prompts to improve its products.';
+    body.append(note);
+  }
+  if (openrouter && key.credit) {
+    // Its credit at the last check (D660): OpenRouter's own /key answer.
+    const note = document.createElement('div');
+    note.className = 'key-note key-credit';
+    note.textContent = keyCreditText(key.credit, key.checkedAt);
     body.append(note);
   }
   // A switch row: a box and what it does (D379, D383).

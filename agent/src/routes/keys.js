@@ -47,8 +47,10 @@ export function keyRoutes(ctx) {
       return res.status(409).json({ error: 'key_exists', detail: 'This key is already added.' });
     }
     let models;
+    // An OpenRouter key's credit, read by the same check (D660).
+    const meta = {};
     try {
-      models = await fetchKeyModels(key, { vendor, fetchImpl });
+      models = await fetchKeyModels(key, { vendor, fetchImpl, meta });
     } catch (err) {
       return refuse(res, err.code === 'key_refused' ? 400 : 502, err);
     }
@@ -64,6 +66,7 @@ export function keyRoutes(ctx) {
       status: 'ok',
       fast: false,
       models,
+      ...(meta.credit ? { credit: meta.credit } : {}),
     }, { home: home() });
     ctx.providers?.reload?.(record.id);
     log.info('apikey_added', { id: record.id, vendor, type: TYPE_OF_VENDOR[vendor], models: models.length });
@@ -116,7 +119,10 @@ export function keyRoutes(ctx) {
     }
     if (next.key !== record.key) {
       try {
-        next.models = await fetchKeyModels(next.key, { vendor: vendorOfKey(record), fetchImpl });
+        const meta = {};
+        next.models = await fetchKeyModels(next.key, { vendor: vendorOfKey(record), fetchImpl, meta });
+        if (meta.credit) next.credit = meta.credit;
+        else delete next.credit;
       } catch (err) {
         return refuse(res, err.code === 'key_refused' ? 400 : 502, err);
       }
@@ -143,7 +149,9 @@ export function keyRoutes(ctx) {
     if (!record) return res.status(404).json({ error: 'not_found', detail: 'No such key.' });
     const next = { ...record, checkedAt: Date.now() };
     try {
-      next.models = await fetchKeyModels(record.key, { vendor: vendorOfKey(record), fetchImpl });
+      const meta = {};
+      next.models = await fetchKeyModels(record.key, { vendor: vendorOfKey(record), fetchImpl, meta });
+      if (meta.credit) next.credit = meta.credit;
       next.status = 'ok';
       next.detail = null;
     } catch (err) {

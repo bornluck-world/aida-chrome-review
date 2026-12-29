@@ -394,6 +394,8 @@ export function publicKey(record, { selected = [], now = Date.now() } = {}) {
       : priceSource(vendor),
     // Where an OpenAI key's windows come from; a Google or OpenRouter key's are its own list's (D387).
     windows: vendor === 'openai' ? { page: WINDOWS_PAGE, read: WINDOWS_READ } : { list: true, from: openrouter ? 'OpenRouter' : 'Google' },
+    // An OpenRouter key's credit at its last check (D660).
+    ...(openrouter && record.credit ? { credit: record.credit } : {}),
     selected,
   };
 }
@@ -464,8 +466,8 @@ export function labelTaken(label, records, except = null) {
 }
 
 /** The models a key can call, from its vendor. Free, and the check that the key works. */
-export async function fetchKeyModels(key, { vendor = 'openai', fetchImpl = fetch, signal } = {}) {
-  if (vendor === 'openrouter') return fetchOpenRouterModels(key, { fetchImpl, signal });
+export async function fetchKeyModels(key, { vendor = 'openai', fetchImpl = fetch, signal, meta = null } = {}) {
+  if (vendor === 'openrouter') return fetchOpenRouterModels(key, { fetchImpl, signal, meta });
   return vendor === 'google'
     ? fetchGoogleModels(key, { fetchImpl, signal })
     : fetchOpenAiModels(key, { fetchImpl, signal });
@@ -498,6 +500,18 @@ async function openrouterGet(path, key, { fetchImpl, signal }) {
 const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x === 'string') : []);
 
 /**
+ * An OpenRouter key's credit (D660), from `GET /api/v1/key`: its spending
+ * limit (null for none), what is left of it, and what it has used, in
+ * dollars. Null when the answer says none of them.
+ */
+export function openrouterCredit(info) {
+  const d = info?.data && typeof info.data === 'object' ? info.data : {};
+  const dollars = (v) => (Number.isFinite(v) ? v : null);
+  const credit = { limit: dollars(d.limit), remaining: dollars(d.limit_remaining), usage: dollars(d.usage) };
+  return credit.limit === null && credit.remaining === null && credit.usage === null ? null : credit;
+}
+
+/**
  * OpenRouter's lists (D416). `GET /api/v1/key` first: the models list is
  * public, so this is the call that says whether the key works. Then every
  * model (`/models?output_modalities=all`; without it only text models come)
@@ -506,8 +520,10 @@ const strings = (list) => (Array.isArray(list) ? list.filter((x) => typeof x ===
  * output, which endpoints serve it, its price, and a picture model's
  * parameters. Newest first.
  */
-async function fetchOpenRouterModels(key, { fetchImpl, signal }) {
-  await openrouterGet('/key', key, { fetchImpl, signal });
+async function fetchOpenRouterModels(key, { fetchImpl, signal, meta = null }) {
+  const info = await openrouterGet('/key', key, { fetchImpl, signal });
+  // Its credit (D660), said by the same call, for the card.
+  if (meta) meta.credit = openrouterCredit(info);
   const all = await openrouterGet('/models?output_modalities=all', key, { fetchImpl, signal });
   // The picture list adds each model's parameters; without it, a picture
   // model still draws, offered only a prompt.

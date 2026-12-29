@@ -649,6 +649,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D657](#d657) | An OpenAI key's picture is costed on its card: its tokens at the model's price, an SVG's author's at gpt-5.6-luna's | 2026-12-29 |
 | [D658](#d658) | A Google key's picture models that refuse several candidates (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image, 3 Pro Image) are asked one picture a request from the start, all at once, and Settings → Image's Pictures row says so | 2026-12-29 |
 | [D659](#d659) | Gemini 4's cache writes at 1.25× input from 12 Jan 2027, in the price table and its hover; Google counts them in no usage field, so a Gemini 4 turn from then says it leaves them out ("~") | 2026-12-29 |
+| [D660](#d660) | An OpenRouter key's credit on its card: what is left of its limit, or that it has none, and what it has used, as `/key` said at the last check | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34239,3 +34240,29 @@ not part of it. Gemini 4 caches implicitly only.
 Checked: `key-prices.test.js` (a D659 test: each row before and after the
 day, Fast's too, and a turn's cost marked from that day only) with the two
 tests that expected no change ahead updated; 61 passing in five files.
+
+## D660
+
+**An OpenRouter key's credit on its card.** 2026-12-29.
+
+From CHECKLIST (D416), asked: "do the ten checklist items you can test
+yourself". Every check of an OpenRouter key starts with `GET /api/v1/key`,
+whose answer carries `limit`, `limit_remaining` and `usage`, but nothing kept
+them.
+
+- **`openrouterCredit`** (`api-keys.js`): `{ limit, remaining, usage }` in
+  dollars, `limit` null for a key with no spending limit; null when none is
+  said. `fetchKeyModels` hands it back through `meta`, so the models list
+  stays as it was.
+- **Kept on the key** as `credit` when it is added, its secret replaced, or
+  Refetch is pressed, and sent with the card (`publicKey`).
+- **The card** says it under the key: "$0.25 left of its $1.00 limit · $2.25
+  used, as at its last check (date). Refetch reads it again." or "No
+  spending limit on this key · …".
+- **A test helper fixed:** `stubFetch` in `openrouter-key.test.js` put back
+  the fetch it found, so a test stubbing three times in a row left a stub in
+  place for the tests after it; it now puts back the real one.
+
+Checked: `openrouter-key.test.js` (a D660 test: the shape, a key added, then
+Refetch with a new limit, kept on the record, and the card's words), 70
+passing with the key tests. Nothing was sent to OpenRouter.
