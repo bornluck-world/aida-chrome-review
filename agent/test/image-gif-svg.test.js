@@ -91,7 +91,8 @@ test('gif and svg are checked: one picture, no mask, no transparency, no compres
   assert.deepEqual(checkParams(p26, { output_format: 'gif', output_compression: 50 }).ignored, ['output_compression: a GIF takes none']);
   const sized = checkParams(p26, { output_format: 'gif', resolution: '2K' });
   assert.deepEqual([sized.resolution, sized.ignored], [null, ['resolution: a GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px']]);
-  assert.match(refused({ output_format: 'svg', reference_images: ['a.png'] }), /^An SVG is drawn from the prompt alone here/);
+  // Of reference pictures too since D668: the edits form takes svg[model].
+  assert.equal(refused({ output_format: 'svg', reference_images: ['a.png'] }), undefined);
   assert.match(refused({ output_format: 'gif', frame_count: 17 }), /frame_count is a whole number from 2 to 16/);
   assert.match(refused({ output_format: 'gif', frame_duration_ms: 10 }), /at least 20/);
   assert.match(refused({ frame_count: 4 }), /^frame_count is for an animated GIF: set output_format to gif\.$/);
@@ -170,7 +171,7 @@ test('Settings → Image: OpenAI\'s Format cell — gif and svg on gpt-image-2.6
   const p26 = format(key('gpt-image-2.6-sunburst'));
   assert.deepEqual(p26.values, ['png', 'jpeg', 'webp', 'gif', 'svg']);
   assert.equal(p26.note, 'transparent needs png or webp; a masked edit is saved as PNG; gif: frame_count 2–16 (9), frame_duration_ms (200),'
-    + ' frames up to 960 px; svg: the SVG alone, written by gpt-5.6-luna, from the prompt alone; each one picture, no mask, no transparency, no compression');
+    + ' frames up to 960 px; svg: the SVG alone, written by gpt-5.6-luna, from the prompt or of reference pictures; each one picture, no mask, no transparency, no compression');
   assert.deepEqual(format({ type: 'codex' }), {
     default: 'png', values: ['png', 'jpeg', 'webp'], note: 'transparent needs png or webp; sent to a Codex sign-in, untried there',
   });
@@ -216,4 +217,22 @@ test('D666: a model that fills in every field (GPT-5.6 Luna, as it called) gets 
   assert.match(svg.payload.detail, /^Left out, as they cannot apply: frame_count and frame_duration_ms, which are for a GIF; output_compression: an SVG takes none\./);
   // Asked without a format, frames still mean a GIF was wanted: refused, as before.
   assert.match(checkParams(p26, { frame_count: 4 }).refused, /set output_format to gif/);
+});
+
+test('D668: an SVG of a picture through the key: the edits form carries svg[model] and svg[reasoning][effort]', async (t) => {
+  const dir = home(t);
+  const seen = [];
+  globalThis.fetch = async (url, init = {}) => {
+    if (!String(url).startsWith('https://api.openai.com/')) return REAL_FETCH(url, init);
+    seen.push({ url: String(url), form: init.body instanceof FormData ? Object.fromEntries([...init.body.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `(file ${v.type})`])) : null });
+    return Response.json({ data: [{ b64_json: SVG.toString('base64') }], output_format: 'svg' });
+  };
+  t.after(() => { globalThis.fetch = REAL_FETCH; });
+  writeKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: SECRET, addedAt: 1, checkedAt: 1, status: 'ok', models: [{ id: 'gpt-image-2.6-flare', created: 1 }] }, { home: dir });
+  const provider = createCodexProvider({ name: 'openai-x', config: { home: dir, platform: true } });
+  const picture = { mediaType: 'image/png', data: Buffer.from('png').toString('base64') };
+  const made = await provider.generateImage({ prompt: 'as an SVG', model: 'gpt-image-2.6-flare', outputFormat: 'svg', complexity: 'low', references: [picture] });
+  assert.equal(seen[0].url, 'https://api.openai.com/v1/images/edits');
+  assert.deepEqual([seen[0].form['svg[model]'], seen[0].form['svg[reasoning][effort]'], seen[0].form.svg, seen[0].form['image[]']], [OPENAI_SVG_AUTHOR, 'low', undefined, '(file image/png)']);
+  assert.equal(made.mediaType, 'image/svg+xml');
 });

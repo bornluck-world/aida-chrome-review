@@ -1180,8 +1180,9 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       // How much it plans the picture (D656): gpt-image-2.6's alone; 2.5 refuses it.
       ...(complexity ? { complexity } : {}),
     };
-    // An SVG needs the text model that writes it (D648); from the prompt alone, so never a form.
-    // The effort it writes at is the picture's (D656).
+    // An SVG needs the text model that writes it (D648); the effort it writes
+    // at is the picture's (D656). In a form, from pictures, as `svg[model]`
+    // and `svg[reasoning][effort]` (D668, measured).
     if (outputFormat === 'svg') fields.svg = { model: OPENAI_SVG_AUTHOR, ...(complexity ? { reasoning: { effort: complexity } } : {}) };
     const request = () => {
       if (!edit) {
@@ -1189,7 +1190,11 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
         return { headers: { authorization: `Bearer ${record.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ ...fields, n: count }) };
       }
       const form = new FormData();
-      for (const [k, v] of Object.entries(fields)) form.append(k, v);
+      for (const [k, v] of Object.entries(fields)) {
+        if (k !== 'svg') { form.append(k, v); continue; }
+        form.append('svg[model]', v.model);
+        if (v.reasoning?.effort) form.append('svg[reasoning][effort]', v.reasoning.effort);
+      }
       if (count > 1) form.append('n', String(count));
       for (const [i, r] of references.entries()) {
         const ext = r.mediaType.split('/')[1] === 'jpeg' ? 'jpg' : r.mediaType.split('/')[1];

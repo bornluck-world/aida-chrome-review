@@ -321,7 +321,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
                 enum: openaiFormats(drawingModel(provider, model), 'key'),
                 description: 'The file type. Leave it out for PNG. gif: an animated GIF, its frames up to 960 px a side, set with'
                   + ' frame_count and frame_duration_ms. svg: an SVG alone (no PNG beside it), drawn and then written as vector'
-                  + ` shapes by ${OPENAI_SVG_AUTHOR}, from the prompt alone, no reference pictures. Each is one picture a call,`
+                  + ` shapes by ${OPENAI_SVG_AUTHOR}, from the prompt or of the reference pictures. Each is one picture a call,`
                   + ' no mask, no transparent background, no compression.',
               }
               : { type: 'string', enum: OPENAI_FORMATS, description: 'The file type. Leave it out for PNG.' },
@@ -863,8 +863,6 @@ export function checkParams(provider, input, model = null) {
     if (transparent) return no(`${what} is drawn without a transparent background: leave transparent_background out.`);
     if ((input?.output_compression ?? null) !== null) ignored.push(`output_compression: ${what === 'An SVG' ? 'an SVG' : 'a GIF'} takes none`);
     if (motion === 'gif' && resolution !== null) ignored.push('resolution: a GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px');
-    const refs = Array.isArray(input?.reference_images) ? input.reference_images.length : 0;
-    if (motion === 'svg' && refs) return no('An SVG is drawn from the prompt alone here: leave reference_images out, and say in the prompt what to draw.');
   }
   let compression = motion ? null : input?.output_compression ?? null;
   if (compression !== null) {

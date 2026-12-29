@@ -71,18 +71,15 @@ Difficulty, on each point:
 
 - **easy** · On the tablet: Sunburst chosen at the top, its Effort and Quality beside it, Quality xhigh, and Create's button says about $0.09; on the phone the same lists are in Create's row; an Edit this layer dialog's row starts at them, and a change there is for that once — D656
 - **easy** · On the tablet: choose Sunburst or Flare in the list at the top, Relight a picture and see it lie over the one it was made from; tick another model in Model → Keys and press ⟳: it is in the list — D653
-- **medium** · Try gpt-image-2.6 at what is Nano Banana 3's alone: a depth map and a segments map in the colours asked for, and an SVG of a picture (an edit's form has no known shape for `svg.model`). Each that holds goes in `can` in `board-jobs.js` — D653
 - **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
 - **easy** · On the tablet, in the 3D tab's Light, with two lights: each one's Brightness, Reach and Shadows change only it; its eye hides it and its ball; tap a row, then Remove light — D640
 - **easy** · On the tablet, in 3D, drag Relight in the bar under the canvas with the 3D tab open beside it: its Relight moves too — D639
 - **easy** · On the board whose Original is pushed back 9 times, in 3D with Relight up and Sun low: do its two lamps show now, and does + Add light light it as near a lamp should? — D638
 - **easy** · On the tablet, in 3D, drag an object's handles with the camera turned a little (about 20°) and then well aside (about 60°): no arrow along depth at first, then it shows; drag it hard towards you and it stops, saying why — D637
 - **easy** · Try the grid and rulers on the iPad and the Samsung tablet: the two switches along the bottom, the lines over a light and a dark picture, and the rulers as you pinch and pan — D632
-- **easy** · Split a picture for real both ways and see each part in Made → Layers, named as Split named it: Keep my pixels (about $0.05 at 1K, the maps) and Fill in what is hidden (about $0.22, the cost on the first part alone); put one back on the board, and drag one into the chat — D631, D633
 - **easy** · Try D630 on the iPad and the Samsung tablet: the side's edge dragged, a label shown by a hold, a Made picture pulled up onto the board, a Layers picture held over the Chat tab and let go in the chat, and a picture dragged from the desktop or Files onto the board — D630
 - **easy** · Try Split's Find them for real on this chat's model (a subscription: Claude or Codex), on a street scene and on a part cut out of one, and see the names are ones Split finds — D630
 - **easy** · Try D628 on the iPad and the Samsung tablet, upright and on its side: the tools along the bottom, the side drawer, the before/after line and a wrapped graphic dragged by finger, and how fast 3D is with Shadows on (Light → Shadows) — D628
-- **easy** · Try Reflect's Mirror, Water and Metal for real ($0.05 each); only Glass has been — D628
 - **easy** · Try D622 on the iPad and the Samsung tablet: moving a group by finger, an imported SVG, and 3D (turning, a lamp's handles, how fast) — D622
 - **easy** · Try D440 on a real iPad (Chrome, Apple Pencil) and a Samsung tablet (Chrome, S Pen): pressure, a palm resting while drawing, the two-finger tap's undo, pinch, object placement by finger, and the phone form on a phone — D440
 
@@ -92,7 +89,6 @@ Difficulty, on each point:
 - **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
 - **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
 - **easy** · Ask for a PNG in chat on the Antigravity sign-in and through OpenRouter with a Gemini model ("a lemon icon as a PNG"): the card's file is a `.png` and the model says it was converted — D646
-- **medium** · An SVG from reference pictures (`/v1/images/edits`, multipart): how `svg.model` is sent in a form, then allow `reference_images` with `svg` — D648
 - **easy** · A GIF or an SVG through the Codex sign-in: whether its backend takes them (the Codex client sends `gif` for its animations) — D648
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
 - **easy** · Try D418 live on Antigravity, Codex and Claude, with the shell on: `show_files` is offered only where the chat can run commands. On the OpenAI, Google and OpenRouter keys with the shell off (2026-12-07) the models looked with `ready_images` instead and read the picture; Claude Haiku said it was "shown above" when nothing was shown — D418
@@ -106,7 +102,7 @@ Difficulty, on each point:
   - Antigravity with `resolution: "4K"` and `aspect_ratio: "21:9"`: does its backend honour `imageSize`? Check the saved picture's pixels.
   - The Codex sign-in with `quality: "high"`, `output_format: "webp"` and `output_compression: 70`: accepted, and a WebP back?
 - **medium** · A Gemini cutout with a softer edge: key from the border's actual colour rather than fixed #00FF00, or ask for a second, white-background picture and difference-matte the two — D411 Seen 2026-12-07: on curly hair (gemini-3.1-flash-image) the background is gone but a green fringe stays along the hair.
-- **easy** · An OpenAI key's mask edit keeps everything outside the hole (measured: 0.00 mean change, 2026-12-07) but the hole is filled without continuing the picture: a red bird on black inside a yellow sign. Try telling the model to match the surroundings, or send the picture with the hole filled from its neighbours — D410
+- **easy** · An OpenAI key's mask edit fills the hole without continuing the picture unless told to (2026-12-07: a red bird on black in a yellow sign). Told to continue the wall, window and counter, gpt-image-2.6 Flare did (2026-12-29), but the light of the filled part does not quite meet the edges. Next: say it in every masked edit's prompt by default, or send the picture with the hole filled from its neighbours — D410
 - **medium** · A mask for the Codex sign-in: one test call to `/codex/images/edits` with a `mask` (`{ "image_url": "data:…" }`, as `images` takes), and offer `mask_image` there if it is honoured — D410
 - **medium** · Paint a mask in the panel: a brush over a picture in the chat, saved as a PNG beside it, its path put in the message — D410
 - **easy** · Try D408 on Antigravity and Codex: attach a picture, ask for a change a few turns later ("make the photo a watercolour"), and check the card says "Changed a picture". Passed on a Google key (2026-12-07: the photo went as the reference) — D408

@@ -374,7 +374,7 @@ function openaiFormatCell(openai = null) {
   const signIn = openai?.via === 'sign-in';
   const motion = openaiMotion(model, openai?.via ?? null);
   const how = `gif: frame_count ${GIF_FRAMES.min}–${GIF_FRAMES.max} (${GIF_FRAMES.default}), frame_duration_ms (${GIF_FRAME_MS.default}),`
-    + ` frames up to 960 px; svg: the SVG alone, written by ${OPENAI_SVG_AUTHOR}, from the prompt alone; each one picture, no mask,`
+    + ` frames up to 960 px; svg: the SVG alone, written by ${OPENAI_SVG_AUTHOR}, from the prompt or of reference pictures; each one picture, no mask,`
     + ' no transparency, no compression';
   const svgGif = signIn
     ? null

@@ -657,6 +657,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D665](#d665) | The seven GPT-6 Healthcare configurations an OpenAI key now lists, priced as OpenAI's page prints them (their base models' rates; no cache write on 6.1 Sol's and 6 Astra's, none on Fast) | 2026-12-29 |
 | [D666](#d666) | `generate_image` leaves out what a call itself shows cannot apply (compression or a size on a GIF, frames beside another format, compression beside PNG, an empty mask or reference list), saying so, where it refused: GPT-5.6 Luna fills in every field and asked the same again until stopped | 2026-12-29 |
 | [D667](#d667) | A fallback mid-turn onto another vendor: Gemini's own parts become house blocks (OpenAI refused them), and the rounds an adapter ran itself go with the turn, so their tools are not run again | 2026-12-29 |
+| [D668](#d668) | An SVG of a picture from gpt-image-2.6 Sunburst and Flare through an OpenAI key, in chat and on the drawboard: the edits form carries `svg[model]` and `svg[reasoning][effort]` (measured) | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34492,3 +34493,49 @@ $0.056, the prompt written to the cache), at xhigh the same (77 out, $0.0056,
 read from the cache); GPT-5.6 Luna at none, "2 hours 35 minutes." (10 out, no
 thinking shown). Both answered, with no effort-fitted line. Max did not think
 longer than xhigh on a question this small.
+
+## D668
+
+**An SVG of a picture from Sunburst and Flare 2.6.** 2026-12-29.
+
+From CHECKLIST (D648, D653): "how `svg.model` is sent in a form, then allow
+`reference_images` with `svg`", and gpt-image-2.6 tried at what was Nano
+Banana 3's alone. Measured on the OpenAI key, `/v1/images/edits` with the
+picture: `svg[model]=gpt-5.6-luna` in the form made the SVG (17 groups, a
+clean flat drawing of the scene, $0.067, 60 s); `svg[reasoning][effort]=low`
+beside it was taken too (58 reasoning tokens, $0.042, 38 s).
+
+- **The key's edits form** sends `svg` as those two fields.
+- **Chat:** `generate_image` with `output_format: "svg"` takes
+  `reference_images` on 2.6 through a key; the tool and Settings → Image say
+  "from the prompt or of reference pictures". A mask is still refused.
+- **The drawboard:** Sunburst and Flare 2.6 `can` `svg-picture`, so an SVG
+  of a layer or the board goes to the one chosen. Live: an SVG of the layer
+  on Flare 2.6 at low effort, $0.057, 37 s.
+
+**Not added, measured the same day:** gpt-image-2.6 Flare asked for the
+board's depth map drew it in AIDA's rainbow scale, near red to far blue, the
+window white; asked for the segments map it gave the pot and the jar one blue
+(blue was the jar's), the spoons apart in orange, the towel in stripes, and
+the window frame white where black was asked. Maps and Split stay Nano Banana
+3's.
+
+Checked: `image-gif-svg.test.js` (a D668 test of the form's fields) and the
+drawboard tests that said an SVG of a picture was Nano Banana 3's; 95
+passing.
+
+**The drawboard checks, live the same day** (asked: "do 1-4 and" the list):
+
+- **Reflect (D628):** the apple of the test picture as Mirror ($0.046),
+  Water ($0.052) and Metal ($0.043), 14 to 24 s each: a chrome apple
+  reflecting the kitchen, a clear one bending what is behind it, a duller
+  chrome; the rest of the picture as it was.
+- **Split (D631, D633):** Fill in what is hidden, $0.19, 49 s: five layers,
+  the background with the objects gone and filled in, the apple and the jar
+  of spoons each on transparency. Keep my pixels' maps, Segments and
+  Background, $0.098 (cut on the page, not tried here).
+- **A mask edit told to match the surroundings (D410):** gpt-image-2.6 Flare,
+  the jar masked, asked to continue the wall, window frame and counter:
+  done ($0.04, 11 s), the tiles and counter carried through, but the light
+  of the filled part does not quite meet the rest at the mask's edges, and a
+  sliver of spoon stayed at one edge.

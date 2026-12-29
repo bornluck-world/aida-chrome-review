@@ -39,7 +39,7 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
     return can.find((d) => drawerKey(d) === choice) ?? can[0] ?? null;
   };
   /** Why a thing cannot be asked for, or null. */
-  const noneFor = (need) => (drawerFor(need) ? null : known.why ?? { edit: NEEDS_ANY, make: NEEDS_ANY, svg: NEEDS_SVG }[need] ?? NEEDS_NANO);
+  const noneFor = (need) => (drawerFor(need) ? null : known.why ?? { edit: NEEDS_ANY, make: NEEDS_ANY, svg: NEEDS_SVG, 'svg-picture': NEEDS_SVG }[need] ?? NEEDS_NANO);
   /**
    * What is set of a model (D656), kept in this browser for each: its effort
    * (null, its own) and on Sunburst and Flare its quality. Never set, the

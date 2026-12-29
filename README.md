@@ -1455,7 +1455,8 @@ drawn ([D417](SUMMARIZE.md#d417)).
       ([D648](SUMMARIZE.md#d648)). `gif` is an animated GIF: `frame_count`
       2–16 (9 if left out) and `frame_duration_ms` (200), its frames up to
       960 px a side so OpenAI's frame sheet fits. `svg` is an SVG alone, no
-      PNG beside it, written by gpt-5.6-luna from the prompt alone. Each is
+      PNG beside it, written by gpt-5.6-luna from the prompt, or of reference
+      pictures since [D668](SUMMARIZE.md#d668) (on the drawboard too). Each is
       one picture a call, with no mask, transparency or compression. The card
       plays a GIF; it draws an SVG in its picture, saves it on a click and
       never opens it (a page would run what's in it), and it's kept in
@@ -2460,8 +2461,8 @@ is [D628](SUMMARIZE.md#d628)'s.
   Sunburst and Flare (2.6 and 2.5) on an OpenAI key. It is for **Create**,
   **Edit this layer only** and an SVG from your words (2.6), and is kept on
   the device; a dialog can take another for once. Maps, splitting, an SVG of a
-  picture and reading its words are always Nano Banana 3's. Generators have
-  their own model.
+  picture, splitting and reading its words are Nano Banana 3's; an SVG of a
+  picture is 2.6's too since D668. Generators have their own model.
 - **Effort and Quality** beside it ([D656](SUMMARIZE.md#d656)), for the model
   chosen, kept on the device for each model: Nano Banana 3's effort (minimal,
   medium or high; medium as before), and Sunburst's and Flare's effort

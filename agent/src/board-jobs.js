@@ -56,7 +56,8 @@ export function boardModel(type, model) {
   if (!m) return null;
   return {
     name: `${m[2][0].toUpperCase()}${m[2].slice(1)} ${m[1]}${m[3] ? ` (${m[3]})` : ''}`,
-    can: ['edit', 'make', ...(openaiMotion(model, 'key') ? ['svg'] : [])],
+    // An SVG from words, and of a picture since D668, on gpt-image-2.6.
+    can: ['edit', 'make', ...(openaiMotion(model, 'key') ? ['svg', 'svg-picture'] : [])],
   };
 }
 
@@ -92,7 +93,9 @@ const pricesOf = (type) => Object.fromEntries(MAP_SIZES.map((s) => [s, type === 
 export const NO_DRAWER = 'This needs Nano Banana 3: tick it on a Google key in Model → Keys.';
 export const NO_DRAWER_ANY = 'This needs Nano Banana 3 on a Google key, or Sunburst or Flare on an OpenAI key: tick one in Model → Keys.';
 /** What to say when nothing ticked can do it. An SVG is gpt-image-2.6's alone, of the two. */
-export const noDrawer = (need) => ({ edit: NO_DRAWER_ANY, make: NO_DRAWER_ANY, svg: NO_DRAWER_ANY.replace('Flare on', 'Flare 2.6 on') }[need] ?? NO_DRAWER);
+export const noDrawer = (need) => ({
+  edit: NO_DRAWER_ANY, make: NO_DRAWER_ANY, svg: NO_DRAWER_ANY.replace('Flare on', 'Flare 2.6 on'), 'svg-picture': NO_DRAWER_ANY.replace('Flare on', 'Flare 2.6 on'),
+}[need] ?? NO_DRAWER);
 
 function writeSync(path, data) {
   mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });

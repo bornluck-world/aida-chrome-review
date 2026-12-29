@@ -41,13 +41,15 @@ test('which models are offered on a board, by what names, and for what', () => {
   assert.equal(said('codex', SUN), null);
   assert.equal(said('gemini-key', 'gemini-3-pro-image'), null);
 
-  assert.deepEqual(boardModel('codex-key', SUN).can, ['edit', 'make', 'svg']);
+  // An SVG of a picture too since D668.
+  assert.deepEqual(boardModel('codex-key', SUN).can, ['edit', 'make', 'svg', 'svg-picture']);
   assert.deepEqual(boardModel('codex-key', FLARE25).can, ['edit', 'make'], 'an SVG is 2.6’s alone');
   const list = drawers(ctxOf(openaiKey([SUN, FLARE25, 'gpt-image-2']), googleKey()));
   assert.deepEqual(list.map((d) => d.name), ['Nano Banana 3', 'Sunburst 2.6', 'Flare 2.5']);
   assert.deepEqual([list[0].prices['1K'], list[1].prices['2K']], [prices('1K'), openaiPrices('2K')]);
   const only = ctxOf(openaiKey([SUN, FLARE25]));
-  for (const need of ['maps', 'split', 'read', 'svg-picture']) assert.deepEqual(drawers(only, need), [], need);
+  for (const need of ['maps', 'split', 'read']) assert.deepEqual(drawers(only, need), [], need);
+  assert.deepEqual(drawers(only, 'svg-picture').map((d) => d.model), [SUN], 'Flare 2.5 makes no SVG at all');
   assert.deepEqual(drawers(only, 'svg').map((d) => d.model), [SUN]);
 });
 
@@ -120,7 +122,7 @@ test('what they cannot do is refused before anything is spent, and goes to Nano 
   const none = () => assert.fail('asked');
   const alone = await boardWith(t, [openaiKey([SUN], none)]);
   await alone.call(`${BOARD}/input/board`, { method: 'PUT', raw: png(16, 9) });
-  for (const body of [{ kind: 'maps', layer: 'l001', maps: ['depth'] }, { kind: 'split', layer: 'l001' }, { kind: 'read', layer: 'l001' }, { kind: 'svg', layer: 'l001', prompt: 'x' }, { kind: 'svg', input: true, prompt: 'x' }]) {
+  for (const body of [{ kind: 'maps', layer: 'l001', maps: ['depth'] }, { kind: 'split', layer: 'l001' }, { kind: 'read', layer: 'l001' }]) {
     const res = await alone.job(body);
     assert.deepEqual([res.status, res.body.detail], [409, NO_DRAWER], JSON.stringify(body));
   }
@@ -150,7 +152,7 @@ test('the page: the model chosen does what it can, Nano Banana 3 the rest, each 
   assert.equal(redrawn, 1);
   // At medium quality unless another is chosen (D656), so the price on the button is the price.
   assert.deepEqual(m.fromFor('make'), { provider: 'openai-one', model: SUN, quality: 'medium' });
-  assert.deepEqual(['maps', 'split', 'read', 'svg-picture', 'svg'].map((n) => m.drawerFor(n).name), ['Nano Banana 3', 'Nano Banana 3', 'Nano Banana 3', 'Nano Banana 3', 'Sunburst 2.6']);
+  assert.deepEqual(['maps', 'split', 'read', 'svg-picture', 'svg'].map((n) => m.drawerFor(n).name), ['Nano Banana 3', 'Nano Banana 3', 'Nano Banana 3', 'Sunburst 2.6', 'Sunburst 2.6']);
   assert.deepEqual([m.priceOf('1K').edit, m.priceOf('1K', 'maps').map, m.priceOf('1K', 'read').read], [openaiPrices('1K').edit, prices('1K').map, 0.01]);
   assert.equal(m.busy(), false);
 
