@@ -300,3 +300,52 @@ test('a saved reply may say any of the reasons, and the panel says each (D542)',
   });
   assert.match(panelJs, /const why = FALLBACK_WHY\[fallback\.reason\] \?\? 'was rate-limited';/);
 });
+
+test('D667: Gemini\'s own parts go to another vendor\'s fallback as house blocks, its signature and thoughts left out', async (t) => {
+  const { forAnotherVendor } = await import('../src/routes/chat.js');
+  const geminiRound = [
+    { type: 'tool_use', id: 'call_1', name: 'no_such_tool', input: {} },
+    {
+      type: 'done', stopReason: 'tool_use',
+      content: [{ thought: true, text: 'thinking…' }, { functionCall: { name: 'no_such_tool', args: { a: 1 }, id: 'call_1' }, thoughtSignature: 'x'.repeat(500) }, { text: '' }],
+    },
+  ];
+  const main = { ...scripted('main', 'main-1', [geminiRound, [gaveUp]]), type: 'gemini-key' };
+  const spare = { ...scripted('spare', 'spare-1', [said('done on the spare')]), type: 'codex-key' };
+  const { agent, conversation } = await agentWith(t, main, spare);
+  const id = await conversation({ provider: 'spare', model: 'spare-1' });
+  await collect(agent, ask(id));
+  const sent = spare.asked[0].messages;
+  assert.deepEqual(sent[1].content, [{ type: 'tool_use', id: 'call_1', name: 'no_such_tool', input: { a: 1 } }]);
+  assert.equal(sent[2].content[0].tool_use_id, 'call_1');
+  assert.equal(JSON.stringify(sent).includes('thoughtSignature'), false);
+
+  // As a function: house blocks kept, Claude's thinking left out, nothing else touched.
+  const kept = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }];
+  assert.deepEqual(forAnotherVendor(kept), kept);
+  assert.deepEqual(forAnotherVendor([{ role: 'assistant', content: [{ type: 'thinking', thinking: 'h', signature: 's' }, { type: 'text', text: 'yes' }] }])[0].content, [{ type: 'text', text: 'yes' }]);
+});
+
+test('D667: the rounds an adapter ran itself go to the fallback, so their tools are not run again', async (t) => {
+  // An adapter with its own loop (an OpenAI key): it runs the call, hands its rounds back, then is overloaded.
+  const own = {
+    asked: [], name: 'main', type: 'codex-key', model: 'main-1', supportsTools: true,
+    async *stream(request) {
+      own.asked.push(request);
+      const rounds = [
+        { role: 'assistant', content: [{ type: 'tool_use', id: 'fc1', name: 'current_time', input: {} }] },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'fc1', content: '{"now":"12:00"}' }] },
+      ];
+      request.keepRounds?.(() => rounds);
+      yield errorEvent(new ProviderError('overloaded', 'Overloaded.'));
+    },
+  };
+  const spare = { ...scripted('spare', 'spare-1', [said('It is noon.')]), type: 'gemini-key' };
+  const { agent, conversation } = await agentWith(t, own, spare);
+  const id = await conversation({ provider: 'spare', model: 'spare-1' });
+  await collect(agent, ask(id));
+  const sent = spare.asked[0].messages;
+  assert.equal(sent.length, 3, 'the question, the call the adapter ran, and its result');
+  assert.equal(sent[1].content[0].id, 'fc1');
+  assert.equal(sent[2].content[0].tool_use_id, 'fc1');
+});

@@ -1062,6 +1062,37 @@ const REFUSED = new Set(['key_refused', 'unauthorized', 'forbidden', 'signin_exp
  * offered, a prompt too long) never moves: the fallback would be asked the
  * same thing.
  */
+/**
+ * A conversation as another vendor's model can be sent it (D667): an
+ * assistant line in Gemini's own parts (a `functionCall`, a `text` part with
+ * no `type`, a thought, its `thoughtSignature`) becomes the house blocks every
+ * adapter reads, `tool_use` and `text`; a thinking block, signed for its own
+ * vendor alone, is left out. Measured: OpenAI refused Gemini's parts with
+ * "Missing required parameter: 'input[2].content[0].type'". A line already in
+ * house blocks is kept as it is.
+ */
+export function forAnotherVendor(messages) {
+  const geminiPart = (p) => Boolean(p) && typeof p === 'object' && !('type' in p)
+    && ('functionCall' in p || 'thoughtSignature' in p || 'thought' in p || typeof p.text === 'string');
+  return messages.map((m) => {
+    if (m?.role !== 'assistant' || !Array.isArray(m.content)) return m;
+    if (!m.content.some((p) => geminiPart(p) || p?.type === 'thinking' || p?.type === 'redacted_thinking')) return m;
+    const content = [];
+    for (const p of m.content) {
+      if (p?.type === 'thinking' || p?.type === 'redacted_thinking') continue;
+      if (!geminiPart(p)) { content.push(p); continue; }
+      if (p.thought === true) continue;
+      if (p.functionCall) {
+        const call = p.functionCall;
+        content.push({ type: 'tool_use', id: call.id ?? `fc-${content.length}-${call.name}`, name: call.name ?? '', input: call.args ?? {} });
+      } else if (typeof p.text === 'string' && p.text) {
+        content.push({ type: 'text', text: p.text });
+      }
+    }
+    return { ...m, content: content.length ? content : [{ type: 'text', text: '' }] };
+  });
+}
+
 export function fallbackReason(event) {
   if (rateLimited(event)) return 'rate_limited';
   if (event?.type !== 'error') return null;
@@ -1642,6 +1673,17 @@ export async function runChatTurn(ctx, { body, provider, stream, client = null, 
   let streamEffort = !bare && composed.head && !composed.fresh ? composed.head.effort ?? undefined : body.effort;
   const moveToFallback = (reason = 'rate_limited') => {
     const from = { provider: provider.name, model };
+    // The rounds an adapter ran itself before it was refused (D667): their
+    // tools have run, so the fallback is given them rather than running them
+    // again (Gemini did, after GPT-5.6 Luna's `current_time`).
+    if (ownRoundsSoFar) {
+      let rounds = null;
+      try { rounds = ownRoundsSoFar(); } catch { rounds = null; }
+      if (Array.isArray(rounds) && rounds.length) conversation.push(...rounds);
+      ownRoundsSoFar = null;
+    }
+    // Another vendor's model reads house blocks, not this one's own parts (D667).
+    if (fallback.provider.type !== provider.type) conversation.splice(0, conversation.length, ...forAnotherVendor(conversation));
     provider = fallback.provider;
     model = fallback.model;
     streamEffort = fallbackEffortFor(session, provider, model);

@@ -656,6 +656,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D664](#d664) | Nano Banana 2.1 refuses several candidates too (measured): every Gemini picture model tried is now asked one picture a request from the start | 2026-12-29 |
 | [D665](#d665) | The seven GPT-6 Healthcare configurations an OpenAI key now lists, priced as OpenAI's page prints them (their base models' rates; no cache write on 6.1 Sol's and 6 Astra's, none on Fast) | 2026-12-29 |
 | [D666](#d666) | `generate_image` leaves out what a call itself shows cannot apply (compression or a size on a GIF, frames beside another format, compression beside PNG, an empty mask or reference list), saying so, where it refused: GPT-5.6 Luna fills in every field and asked the same again until stopped | 2026-12-29 |
+| [D667](#d667) | A fallback mid-turn onto another vendor: Gemini's own parts become house blocks (OpenAI refused them), and the rounds an adapter ran itself go with the turn, so their tools are not run again | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34447,3 +34448,47 @@ deleted after):
 - **D644:** "an apple icon as an SVG": the PNG and its SVG ($0.07, 26 s), the
   SVG with six groups, nested.
 - **D648:** the GIF and the SVG above, the cards costed as D657 has them.
+
+## D667
+
+**A fallback mid-turn, across vendors.** 2026-12-29.
+
+From CHECKLIST (D386): "a fallback moved to mid-turn, after tool rounds, is
+sent the first model's assistant turns as they came; check each vendor pair
+takes the other's turns". Live, on a throwaway agent with copies of the keys:
+the main model's round after `current_time` answered as overloaded (a stand-in
+error on a real provider), the conversation's fallback set.
+
+- **Gemini 3.8 Flash → GPT-5.6 Luna failed:** OpenAI answered HTTP 400,
+  "Missing required parameter: 'input[2].content[0].type'". Gemini's turn
+  was handed on in Gemini's own parts (`functionCall` with its
+  `thoughtSignature`, a `text` part with no `type`).
+- **GPT-5.6 Luna → Gemini 3.8 Flash ran the tool twice:** an OpenAI key runs
+  its rounds inside the adapter, and they were not handed on, so Gemini
+  started again.
+
+Fixed, at the move only (`moveToFallback`):
+
+- **The adapter's own rounds** (`keepRounds`, as a stopped turn keeps them,
+  D537) go into the conversation first: their tools have run.
+- **`forAnotherVendor`**, when the fallback is another type: an assistant
+  line in Gemini's parts becomes `tool_use` and `text` blocks, its thoughts
+  and signature left out; a thinking block (signed for its own vendor) is left
+  out; house blocks are kept as they are.
+
+Live again: Gemini → Luna answered, one `current_time`, Luna finishing the
+turn; Luna → Gemini was given Luna's call and result, and Gemini answered,
+though it chose to ask the time once more (it reads another model's round as
+text: CHECKLIST). OpenRouter's pairs could not run: its key has used $20.01
+of its $20 limit.
+
+Checked: `chat-fallback.test.js` (two D667 tests: Gemini's parts to an OpenAI
+key's fallback, and an adapter's own rounds handed on), 15 passing with the
+fallback tests.
+
+**D643, live the same day:** "A train leaves at 14:35 and arrives at 17:10…"
+on GPT-6.3 Astra at Max answered "2 hours and 35 minutes." (71 tokens out,
+$0.056, the prompt written to the cache), at xhigh the same (77 out, $0.0056,
+read from the cache); GPT-5.6 Luna at none, "2 hours 35 minutes." (10 out, no
+thinking shown). Both answered, with no effort-fitted line. Max did not think
+longer than xhigh on a question this small.
