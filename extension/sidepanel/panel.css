@@ -5174,6 +5174,8 @@ html[data-web] header.bar { position: relative; }
  * every block a card that folds (`.sub-card`), its state in its header.
  */
 .fold-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+/* `display: flex` outranks the UA's `[hidden]`, so both sub-tabs' panes showed at once (D655). */
+.fold-list[hidden] { display: none; }
 .fold-card > summary { flex-wrap: wrap; row-gap: 4px; }
 .fold-card > summary > .sub-state { margin-left: auto; }
 .fold-card .sub-dot[data-tone='warn'] { background: var(--warn); }

@@ -16,6 +16,11 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Net Proxy's sub-tabs show one pane — D655, 2026-12-29
+
+[D655](SUMMARIZE.md#d655): Outgoing and Incoming (and MCP's Server and Client)
+each show their own cards alone. Reload the extension.
+
 ### Headers from the 2026-12-23 Windows captures — D654, 2026-12-23
 
 [D654](SUMMARIZE.md#d654): Claude Code `2.1.357` and Codex `0.180.0-alpha.5.1`

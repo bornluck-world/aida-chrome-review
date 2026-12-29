@@ -644,6 +644,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D652](#d652) | A text file in GBK, Big5, Shift_JIS, EUC-JP, EUC-KR or UTF-16 is previewed as its words: the encoding worked out from its bytes, the text shown as UTF-8 | 2026-12-17 |
 | [D653](#d653) | Drawboard: OpenAI's Sunburst and Flare draw edits, Create and SVGs from words, beside Nano Banana 3, chosen from a list where the chip was; a button beside it reads the board and the keys again | 2026-12-17 |
 | [D654](#d654) | Headers updated to the 2026-12-23 Windows captures: Claude Code `2.1.357` (`agent-sdk/0.3.357`, billing `cc_version=2.1.357.b80`, `authUserAgent` `axios/1.15.2` unchanged) and Codex `0.180.0-alpha.5.1` / `26.1218.51550`, `config.json` keeping `Windows 10.0.19045`; the 2026-12-12 captures (`2.1.346`, `0.177.3`) recorded with it | 2026-12-23 |
+| [D655](#d655) | Manage → Net Proxy and MCP show one sub-tab's pane at a time: `.fold-list[hidden]` hides the one not chosen, where `display: flex` had kept both on screen | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34058,3 +34059,27 @@ Checked, from the findings: 393 tests passing in 15 files; live, the models and
 quota of both subscriptions answered 200 (Codex 13 models, Claude 16; two quota
 windows each). They list no turn sent through AIDA. Run again for this record: the
 four test files the commit changed, 113 passing.
+
+## D655
+
+**Net Proxy's Outgoing and Incoming show one pane at a time.** 2026-12-29.
+
+Asked: "Net Proxy -> Outgoing / Incoming button have issue". Both panes were
+on screen at once, Incoming's cards under Outgoing's, and the buttons only
+moved the highlight. `foldTabs` set `hidden` on the pane not chosen, but
+`.fold-list { display: flex }` outranks the browser's own `[hidden]` rule, as
+it did for `.section-list` before. Manage → MCP had the same: the As MCP Client
+pane (D614, not built) showed under As MCP Server. Then "go ahead, test
+allowed" to the plan.
+
+- **The fix:** `.fold-list[hidden] { display: none; }` beside the rule
+  (`panel.css`), for both Net Proxy and MCP.
+- **Test:** `manage-folds.test.js` checks the rule is there and that the four
+  panes the sub-tabs hide are fold-lists.
+
+Checked: `manage-folds.test.js`, 8 passing. Live, on a throwaway agent's web
+panel in headless Chrome: Net Proxy opens on Outgoing alone; Incoming clicked
+shows Incoming alone, Outgoing clicked Outgoing alone; MCP's Server and Client
+the same; after a reload Incoming, the last chosen, comes back alone. With the
+new rule taken out of the page, both Net Proxy panes showed again. No page
+errors. Reload the extension; the agent needs no restart.

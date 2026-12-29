@@ -42,6 +42,7 @@ Difficulty, on each point:
 
 ## test(net-proxy)
 
+- **easy** · Reload the extension, open Manage → Net Proxy: Outgoing shows its three cards alone, Incoming its five alone; Manage → MCP shows As MCP Server alone until As MCP Client is pressed — D655
 - **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588
 - **easy** · From another PC on your network, set its browser's proxy to the address the page shows (HTTP, then SOCKS5, port 8788) and open `www.google.com`: it loads both ways, and Recent lists that PC with `www.google.com:443` — D588
 - **easy** · Outgoing, live turns: with your OK for a few, one Chat turn on a subscription and one agy turn through a proxy (the proxy's own log, or Incoming's Recent if it is another AIDA). Check through a proxy passed (2026-12-07, a loopback CONNECT proxy: 204, and a reason when none answers) — D588

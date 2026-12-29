@@ -318,3 +318,12 @@ test('D649: Manage → Tunnel: its own cards, drawn as MCP\'s are, with its own 
   assert.equal(nodes.tunnelNamedState.textContent, 'Not set up');
   assert.match(panelJs, /event\.change === 'tunnel'/);
 });
+
+test('D655: a sub-tab\'s pane it hides is hidden: `.fold-list` sets display, so `[hidden]` is said too', () => {
+  assert.match(css, /\.fold-list \{[^}]*display:/);
+  assert.match(css, /\.fold-list\[hidden\] \{ display: none; \}/);
+  // The panes the sub-tabs hide are fold-lists, in Net Proxy and MCP alike.
+  for (const id of ['netOutPane', 'netInPane', 'mcpServerPane', 'mcpClientPane']) {
+    assert.match(html, new RegExp(`<div class="fold-list" id="${id}"`), id);
+  }
+});
