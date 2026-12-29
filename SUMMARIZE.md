@@ -651,6 +651,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D659](#d659) | Gemini 4's cache writes at 1.25× input from 12 Jan 2027, in the price table and its hover; Google counts them in no usage field, so a Gemini 4 turn from then says it leaves them out ("~") | 2026-12-29 |
 | [D660](#d660) | An OpenRouter key's credit on its card: what is left of its limit, or that it has none, and what it has used, as `/key` said at the last check | 2026-12-29 |
 | [D661](#d661) | A single file packed has Preview in Manage → Files → Downloads, as an upload has: a picture, text or a PDF, at any size; not a zip, nor an SVG | 2026-12-29 |
+| [D662](#d662) | `board_read` takes another conversation by its title as well as its id; a title that matches none or several lists the conversations that have a board | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34290,3 +34291,26 @@ SVG or a zip, the right request and the tab it opens), 59 passing. In
 headless Chrome on a throwaway agent's web panel: a packed `notes.txt` showed
 Preview, `boat.svg` only Download and Copy path; a real click on Preview
 opened a tab with the file's text. No page errors.
+
+## D662
+
+**`board_read` by a conversation's title.** 2026-12-29.
+
+From CHECKLIST (D452), asked: "do the ten checklist items you can test
+yourself". Asked to read another conversation's board, a model answered "I
+need the conversation's ID" (2026-12-07): `board_read` took an id alone, and
+nothing told the model the ids of the conversations with a board.
+
+- **`conversation`** is an id or a title. Not an id: among the other
+  conversations that have a board, the one with that title (case and spaces
+  aside), else the one whose title contains it.
+- **None or several:** refused, saying which, with `conversations` listing
+  up to 20 that have a board (`{ id, title }`, most recent first), so the
+  next call can name one.
+- The tool's description and the board's line in the system text say "by id
+  or title".
+
+Checked: `drawboard-tools.test.js` (a D662 test: by title in any case, by
+part of one, several, none, and this conversation left out; the old
+"not a conversation id" now a title that matches none), 66 passing with the
+board tests.

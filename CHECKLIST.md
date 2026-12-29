@@ -33,10 +33,6 @@ Difficulty, on each point:
 
 - **easy** · Capture D404's headers on the wire and check each backend answers them (the IDE's was captured in D406): CLI 1.5.8 with no `cl=` (capture its build number to add to `CLI_BUILDS`), Codex 0.169.0-alpha.11.1 (a pre-release client: check the models list is not a narrower catalog), Claude 2.1.323 with `cc_version=2.1.323.81d`. They were read off the installs, not captured — D404
 
-## fix(drawboard)
-
-- **easy** · `board_read` of another conversation needs its id, and the model cannot find it from the title ("I need the conversation's ID", 2026-12-07). Let it name the conversation by title, or list the ones with a board — D452
-
 ## test(electron)
 
 - **easy** · On the tablet, open a window from Manage → Debugging Ports and drag two fingers on it: it scrolls up, down and sideways, and one finger still taps — D626

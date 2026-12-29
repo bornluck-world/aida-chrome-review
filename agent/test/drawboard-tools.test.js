@@ -75,7 +75,7 @@ test('no tools until the Tools tab tick; then board_read and the changes, and pl
   assert.deepEqual(names().filter((n) => n.startsWith('board_')), [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, ...BOARD_PAGE_TOOLS, BOARD_PLACE_TOOL, BOARD_TICK_TOOL]);
   for (const n of [BOARD_READ_TOOL, ...BOARD_EDIT_TOOLS, ...BOARD_PAGE_TOOLS]) assert.ok(HOUSE_TOOLS.has(n), n);
   // The context says which: the tools when on, that changing is off when not.
-  assert.match(boardContextText(ctx, session, chat), /board_read \(this board, or another conversation's by id; layers #l001…, Tray pictures #ti1…, generators #g1…\)/);
+  assert.match(boardContextText(ctx, session, chat), /board_read \(this board, or another conversation's by id or title; layers #l001…, Tray pictures #ti1…, generators #g1…\)/);
   session.autoBoard = false;
   assert.match(boardContextText(ctx, session, chat), /Changing the board from here is off \(the Tools tab's Drawboard tick\)/);
 });
@@ -135,7 +135,32 @@ test('board_read: the whole board, a part, or one item by id; another conversati
   assert.deepEqual(other.conversation, { id: OTHER, own: false, title: 'Logo', note: 'Another conversation\'s board: read only.' });
   assert.equal(other.layers.length, 1);
   assert.match(readBoardFor(ctx, ID, { conversation: 'c-none1-zzzz' }).payload.detail, /has no drawboard, or there is no such conversation/);
-  assert.match(readBoardFor(ctx, ID, { conversation: '../x' }).payload.detail, /not a conversation id/);
+  // Not an id: read as a title (D662), and none is called that.
+  assert.match(readBoardFor(ctx, ID, { conversation: '../x' }).payload.detail, /No other conversation with a drawboard is called "\.\.\/x"/);
+});
+
+test('D662: board_read finds another conversation\'s board by its title; none or several, it lists those with one', async (t) => {
+  const { home, ctx, sessions } = setup(t);
+  const THIRD = 'c-board3-ijkl';
+  const FOURTH = 'c-board4-mnop';
+  sessions[THIRD] = { id: THIRD, title: 'Logo ideas', messages: [] };
+  sessions[FOURTH] = { id: FOURTH, title: 'Notes', messages: [] };
+  ctx.sessions.list = () => [sessions[ID], sessions[OTHER], sessions[THIRD], sessions[FOURTH]].map((s) => ({ id: s.id, title: s.title }));
+  await board(home, { layers: [L(1)] });
+  await board(home, { layers: [L(1), L(2)] }, OTHER);
+  await board(home, { layers: [L(1), L(2), L(3)] }, THIRD);
+
+  const logo = readBoardFor(ctx, ID, { conversation: 'logo' }).payload;
+  assert.deepEqual([logo.status, logo.conversation.id, logo.layers.length], ['listed', OTHER, 2], 'the same title first, whatever its case');
+  assert.equal(readBoardFor(ctx, ID, { conversation: '  Logo   Ideas ' }).payload.conversation.id, THIRD);
+  assert.equal(readBoardFor(ctx, ID, { conversation: 'ideas' }).payload.conversation.id, THIRD, 'one containing it');
+  const many = readBoardFor(ctx, ID, { conversation: 'o' }).payload;
+  assert.match(many.detail, /2 conversations with a drawboard are called like "o": name one by its id/);
+  assert.deepEqual(many.conversations, [{ id: OTHER, title: 'Logo' }, { id: THIRD, title: 'Logo ideas' }]);
+  const none = readBoardFor(ctx, ID, { conversation: 'Notes' }).payload;
+  assert.match(none.detail, /No other conversation with a drawboard is called "Notes"\. These have one/);
+  assert.deepEqual(none.conversations.map((c) => c.id), [OTHER, THIRD], 'this one and those without a board left out');
+  assert.equal(readBoardFor(ctx, ID, { conversation: 'Poster' }).payload.status, 'refused', 'this conversation is read by leaving it out');
 });
 
 test('board_read with see: the layer\'s pixels to a model that reads pictures; said why not otherwise', async (t) => {

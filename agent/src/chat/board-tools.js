@@ -244,16 +244,57 @@ function pictureOf(ctx, boardId, kind, item) {
   return { path: real };
 }
 
+/** How many conversations with a board `board_read` lists when it cannot tell which was meant (D662). */
+const BOARDS_LISTED = 20;
+
+/** The other conversations that have a drawboard, most recent first: `{ id, title }`. */
+export function boardConversations(ctx, sessionId, limit = BOARDS_LISTED) {
+  const home = homeOf(ctx);
+  if (!home) return [];
+  const found = [];
+  for (const s of ctx.sessions?.list?.() ?? []) {
+    if (s.id === sessionId || !hasBoard(s.id, home)) continue;
+    found.push({ id: s.id, title: s.title ?? null });
+    if (found.length >= limit) break;
+  }
+  return found;
+}
+
+/**
+ * The conversation `board_read` was asked for (D662): an id, or a title, as
+ * a model that was told one writes it ("I need the conversation's ID", seen
+ * 2026-12-07). The same title first, then one containing it, among those
+ * with a board; `{ id }`, or `{ refused, boards }` saying which there are.
+ */
+function boardConversationOf(ctx, sessionId, asked) {
+  if (isSessionId(asked)) return { id: asked };
+  const boards = boardConversations(ctx, sessionId, Infinity);
+  const wanted = asked.toLowerCase().replace(/\s+/g, ' ');
+  const title = (b) => String(b.title ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const same = boards.filter((b) => title(b) === wanted);
+  const near = same.length ? same : boards.filter((b) => title(b).includes(wanted));
+  if (near.length === 1) return { id: near[0].id };
+  const listed = (near.length ? near : boards).slice(0, BOARDS_LISTED);
+  return {
+    refused: near.length
+      ? `${near.length} conversations with a drawboard are called like "${asked}": name one by its id.`
+      : `No other conversation with a drawboard is called "${asked}".${boards.length ? ' These have one; name one by its id or title.' : ' No other conversation has a drawboard.'}`,
+    boards: listed,
+  };
+}
+
 /**
  * `board_read`: `{ payload, note, images }`. Another conversation's board is
- * read by its id; nothing here changes anything.
+ * read by its id or its title (D662); nothing here changes anything.
  */
 export function readBoardFor(ctx, sessionId, input = {}, provider = null) {
   const home = homeOf(ctx);
-  const refused = (detail) => ({ payload: { status: 'refused', detail }, note: 'Not read' });
+  const refused = (detail, extra = {}) => ({ payload: { status: 'refused', detail, ...extra }, note: 'Not read' });
   if (!home) return refused('The board store is not available.');
-  const asked = typeof input.conversation === 'string' && input.conversation.trim() ? input.conversation.trim() : sessionId;
-  if (!isSessionId(asked)) return refused(`${asked} is not a conversation id.`);
+  const named = typeof input.conversation === 'string' && input.conversation.trim() ? input.conversation.trim() : sessionId;
+  const which = boardConversationOf(ctx, sessionId, named);
+  if (which.refused) return refused(which.refused, { conversations: which.boards });
+  const asked = which.id;
   const own = asked === sessionId;
   const conversation = ctx.sessions?.get?.(asked) ?? null;
   if (!hasBoard(asked, home)) {
@@ -839,7 +880,7 @@ export function boardReadTool() {
   return {
     name: BOARD_READ_TOOL,
     description: [
-      'Read a drawboard: this conversation\'s, or another conversation\'s by its id (read only).',
+      'Read a drawboard: this conversation\'s, or another conversation\'s by its id or its title (read only); a title that matches none or several lists the conversations that have one.',
       'With no `id`: its size and how it is lit in 3D, Layering (top first: each layer\'s kind, name, the group it is `in`, eye, tick, opacity, size, centre, scale, rotation, a mask\'s colour and description, a picture\'s maps and what it was cut out of; a group before what it `holds`),',
       'the Tray (every picture made for it: the Send and message, generator, model, size, time, cost, prompt used, references, path) and the Generator (each generator\'s image model, prompt, parameters, count, on or off).',
       `\`part\` narrows it; \`id\` reads one item. ${ID_WORDS} With \`see: true\` and a layer's or Tray picture's id you also look at the picture.`,
@@ -847,7 +888,7 @@ export function boardReadTool() {
     input_schema: {
       type: 'object',
       properties: {
-        conversation: { type: 'string', description: 'Another conversation\'s id, to read its board. Leave it out for this one\'s.' },
+        conversation: { type: 'string', description: 'Another conversation\'s id or title, to read its board. Leave it out for this one\'s.' },
         part: { type: 'string', enum: ['all', 'board', 'layers', 'tray', 'generators'], description: 'Which part; all by default.' },
         id: { type: 'string', description: 'One item: #l003, #ti5 or #g2.' },
         see: { type: 'boolean', description: 'With a layer\'s or Tray picture\'s id: look at the picture too.' },

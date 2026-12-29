@@ -2517,7 +2517,9 @@ is [D628](SUMMARIZE.md#d628)'s.
 - **The drawboard from the chat** ([D452](SUMMARIZE.md#d452)): tick
   **Drawboard** in Chat → Tools (off until ticked) and the model can
   - **read** a board with `board_read`: this conversation's, or another
-    conversation's by its id (read only); the whole board, a part (layers,
+    conversation's by its id or its title (read only; a title that matches
+    none or several lists those with a board, [D662](SUMMARIZE.md#d662));
+    the whole board, a part (layers,
     Tray, generators, size) or one item by id (`#l003`, `#ti5`, `#g2`), and
     with `see` look at a layer's or Tray picture's pixels. It sees the
     groups, each picture's maps, and the lamps;
