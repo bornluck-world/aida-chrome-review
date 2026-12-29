@@ -2818,7 +2818,10 @@ subscription, and it doesn't use up Codex limits.
   the conversation's total, its compactions' cost included
   ([D620](SUMMARIZE.md#d620)). "~" marks one that is about, where calls were
   counted together. A subscription and a local model show none
-  ([D540](SUMMARIZE.md#d540)).
+  ([D540](SUMMARIZE.md#d540)). From 12 Jan 2027 Google charges cache writes
+  on every Gemini 4 model at 1.25× input, but says in no usage field how many
+  tokens were written, so a Gemini 4 turn from then is marked "~" and its
+  hover says they are left out ([D659](SUMMARIZE.md#d659)).
 - **Through an OpenRouter key**, a reply and a compaction say what
   OpenRouter billed for every request they made, tool rounds included (on
   your own provider key, that provider's bill added); "~" when OpenRouter

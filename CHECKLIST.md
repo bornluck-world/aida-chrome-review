@@ -21,6 +21,7 @@ Difficulty, on each point:
 
 ## decide
 
+- **easy** · Gemini 4's cache writes from 12 Jan 2027 (D659): Google lets a request opt out (`cache_control: { mode: "off" }` on the Interactions API), paying 1.0× input instead of 1.25× but then reading nothing from the cache (0.05×). Off for one-off requests (a compaction, a picture's words), on for conversations? If yes: `feat(keys)`, after checking `generateContent` takes it.
 - **hard** · Full typesetting of maths in replies (KaTeX: about 1 MB with fonts, vendored, its own markup) — worth it only if the Unicode drawing of D301 falls short on real replies. If yes: `feat(chat)`.
 - **hard** · Pictures in a tool round (cache #7): each picture is replaced by a "not sent again" note on the turn after, so the prompt from there is written to the cache once more. Suggested B: keep pictures as sent until the next compaction, capped at about 20% of the window. If yes: `perf(cache)`.
 
@@ -150,7 +151,6 @@ Difficulty, on each point:
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
 - **medium** · Reading replies aloud with a chat's Settings → TTS model: a 🔊 button on a reply, the voice to use, and the calls (`/v1/audio/speech` on an OpenAI key; `generateContent` with audio output on Google, raw PCM wrapped as WAV). The model is chosen and kept on the conversation, nothing speaks yet — D385
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
-- **easy** · From 12 Jan 2027 Google charges cache writes on every Gemini 4 model at 1.25× its input price (the page's notice, read 2026-12-15); the Gemini 4 rows say "Implicit caching only" and price no write, so a turn's cost will read low after that day. Add the write rate as a dated change — D642
 - **easy** · OpenAI's access-gated models (GPT-6 and 5.6 Cyber, the Healthcare and Law configurations, GPT-6 Rosalind, Rosalind Research and Discovery) are on the pricing page but not in the table; add them if a key ever lists one — D642
 
 ## feat(subs)
@@ -182,3 +182,4 @@ Difficulty, on each point:
 - Intermittent: "a dialog nobody answers closes the app, which no tree kill reaches" (`agent/test/file-pick.test.js`) timed out at 45 s in the full suite on 2026-11-13 and passed alone. If it recurs, find what under load keeps the macOS dialog app from closing in time — D398
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
 - Gemini's picture formats (D646): Google's image reference still lists `IMAGE_JPEG` and `IMAGE_PNG` alone for `responseFormat.image.mimeType`, and no compression setting (read 2026-12-29); WebP is an input type only. If either is added, offer it on Gemini
+- Whether Gemini 4's answers start counting cache writes in `usageMetadata` after 12 Jan 2027: if a field appears, price it at `write` and drop `writesLeftOut` — D659

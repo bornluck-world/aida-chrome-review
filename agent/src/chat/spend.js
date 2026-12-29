@@ -140,7 +140,7 @@ export function compactionsSpend(session) {
     if (s.cost && Number.isFinite(s.cost.usd)) {
       usd += s.cost.usd;
       priced = true;
-      approx ||= s.cost.approx === true;
+      approx ||= s.cost.approx === true || s.cost.writesLeftOut === true;
     }
   };
   for (const g of Array.isArray(session?.compactions) ? session.compactions : []) add(g?.spend);

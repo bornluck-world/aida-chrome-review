@@ -96,6 +96,9 @@ export function turnCost(spend, { vendor, model, fast = false, now = Date.now() 
     ...(long ? { long: true } : {}),
     ...(approx ? { approx: true } : {}),
     ...(fast && tier === 'standard' ? { noFastPrice: true } : {}),
+    // Gemini 4's cache writes from 12 Jan 2027 (D659): billed, but counted in no
+    // usage field Google sends, so left out; the cost is at least this.
+    ...(Number.isFinite(rate.write) ? { writesLeftOut: true } : {}),
     read: PRICES_READ[vendor],
   };
 }

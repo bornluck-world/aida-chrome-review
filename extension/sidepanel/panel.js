@@ -266,7 +266,7 @@ function costLabel(cost) {
   if (!cost || !Number.isFinite(cost.usd)) return '';
   const usd = cost.usd;
   const said = usd >= 1 ? usd.toFixed(2) : usd >= 0.01 ? usd.toFixed(3) : usd.toFixed(4);
-  return `${cost.approx ? '~' : ''}$${said}`;
+  return `${cost.approx || cost.writesLeftOut ? '~' : ''}$${said}`;
 }
 
 /** The hover over a turn's cost (D540): what it was priced at, and from when. */
@@ -283,6 +283,8 @@ function costTitle(cost, what = 'This turn') {
   if (cost.long) lines.push('Its prompt passed the long-prompt line, so it is priced at the long rates.');
   if (cost.noFastPrice) lines.push('Fast was on, but no Fast price is listed for this model, so it is priced at standard.');
   if (cost.approx) lines.push('About: some calls were counted together, so the long-prompt line is judged by their average.');
+  // D659: Google bills them from 12 Jan 2027 but counts them nowhere it says.
+  if (cost.writesLeftOut) lines.push('At least: Google charges cache writes on this model at 1.25× its input price, but does not say how many tokens were written, so they are left out.');
   if (cost.vendor === 'google' && cost.tier === 'fast') lines.push('Google may run a Fast turn at standard, which costs less.');
   return lines.join('\n');
 }
@@ -713,7 +715,7 @@ function compactionsSpend() {
     if (s.cost && Number.isFinite(s.cost.usd)) {
       usd += s.cost.usd;
       priced = true;
-      approx ||= s.cost.approx === true;
+      approx ||= s.cost.approx === true || s.cost.writesLeftOut === true;
     }
   };
   for (const g of compactions) add(g?.spend);
@@ -24811,6 +24813,8 @@ function keyPriceTitle(price, source = null) {
     if (rate.out != null) bits.push(`${price.picture ? 'picture output' : 'output'} ${usd(rate.out)}`);
     if (rate.write30 != null) bits.push(`cache write ${usd(rate.write30)} (30 min) / ${usd(rate.write12h)} (12 h)`);
     if (rate.cacheWrite != null) bits.push(`cache write ${usd(rate.cacheWrite)}`);
+    // Gemini 4's from 12 Jan 2027 (D659).
+    if (rate.write != null) bits.push(`cache write ${usd(rate.write)}`);
     if (rate.pictureOut != null) bits.push(`picture output ${usd(rate.pictureOut)}`);
     lines.push(`${label}: ${bits.join(', ')} per 1M tokens`);
   };
@@ -24841,7 +24845,7 @@ function keyPriceTitle(price, source = null) {
   }
   if (price.next) {
     const n = price.next;
-    lines.push(`From ${priceDay(n.from)}: input ${usd(n.in)}${n.cached != null ? `, cached ${usd(n.cached)}` : ''}${n.out != null ? `, output ${usd(n.out)}` : ''}${n.fast ? `; Fast ${usd(n.fast.in)} in / ${usd(n.fast.out)} out` : ''}`);
+    lines.push(`From ${priceDay(n.from)}: input ${usd(n.in)}${n.cached != null ? `, cached ${usd(n.cached)}` : ''}${n.out != null ? `, output ${usd(n.out)}` : ''}${n.write != null ? `, cache write ${usd(n.write)}` : ''}${n.fast ? `; Fast ${usd(n.fast.in)} in / ${usd(n.fast.out)} out` : ''}`);
   }
   if (price.reroute && !price.billedAs) lines.push(`From ${priceDay(price.reroute.from)} it runs on ${price.reroute.to}, billed at its rates.`);
   if (price.free === true) lines.push('On the free tier too, for a project with no billing.');

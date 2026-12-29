@@ -14,6 +14,7 @@
  *
  *   in, cached, out       input, cached input, output (output includes thinking)
  *   write30, write12h     OpenAI cache writes, kept 30 minutes or 12 hours
+ *   write                 Gemini 4's implicit cache writes from 12 Jan 2027 (D659), which Google counts in no usage field
  *   audioIn, audioCached  Gemini audio input, where it differs from text
  *   imageIn, imageCached  an OpenAI picture model's image input
  *   textOut               a picture model's text output; its `out` is pictures
@@ -99,20 +100,20 @@ const OPENAI = {
 
 // Carbon and Argon at the price that took over on 1 Dec 2026; Neon and
 // Hydrogen as the page first listed them (D532). Hydrogen alone has a free tier.
-const GEMINI_4 = {
-  ...r(4, 0.2, 20), fast: r(7.2, 0.36, 36), free: false,
+// "Starting January 12, 2027, cache writes on all Gemini 4 models cost 1.25x
+// your service tier's base input rate" (the page, read 2026-12-29, D659).
+const WRITES_FROM = '2027-01-12';
+const WRITES_NOTE = 'Implicit caching only. Cache writes cost 1.25× input from 12 Jan 2027.';
+const gemini4 = (input, cached, out, fastIn, fastCached, fastOut, free) => ({
+  ...r(input, cached, out), fast: r(fastIn, fastCached, fastOut), free,
   note: 'Implicit caching only.',
-};
+  changes: [{ from: WRITES_FROM, ...r(input, cached, out), write: input * 1.25, fast: { ...r(fastIn, fastCached, fastOut), write: fastIn * 1.25 }, note: WRITES_NOTE }],
+});
+const GEMINI_4 = gemini4(4, 0.2, 20, 7.2, 0.36, 36, false);
 // Argon is deprecated: from 15 Dec its requests go to Carbon, billed as Carbon (D642).
 const GEMINI_4_ARGON = { ...GEMINI_4, reroute: { from: '2026-12-15', to: 'gemini-4-carbon' } };
-const GEMINI_4_NEON = {
-  ...r(3, 0.15, 15), fast: r(5.4, 0.27, 27), free: false,
-  note: 'Implicit caching only.',
-};
-const GEMINI_4_HYDROGEN = {
-  ...r(1.5, 0.075, 7.5), fast: r(2.7, 0.135, 13.5), free: true,
-  note: 'Implicit caching only.',
-};
+const GEMINI_4_NEON = gemini4(3, 0.15, 15, 5.4, 0.27, 27, false);
+const GEMINI_4_HYDROGEN = gemini4(1.5, 0.075, 7.5, 2.7, 0.135, 13.5, true);
 const GEMINI_FLASH_38 = {
   ...r(0.75, 0.075, 3.75), storage: 0.5, fast: r(1.35, 0.135, 6.75), free: true,
   changes: [{ from: '2027-01-01', ...r(1.5, 0.15, 7.5), storage: 1, fast: r(2.7, 0.27, 13.5) }],

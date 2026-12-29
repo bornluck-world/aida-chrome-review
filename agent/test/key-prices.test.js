@@ -66,12 +66,13 @@ test('an announced price takes over on its day, and the next one ahead is said',
 test('Gemini 4 as the page lists it on 2 Dec 2026: Carbon and Argon at the new price, Neon and Hydrogen added (D532)', () => {
   const row = (id) => {
     const p = modelPrice('google', id, at('2026-12-02'));
-    return [p.in, p.cached, p.out, p.fast.in, p.fast.cached, p.fast.out, p.free, p.note, p.next ?? null];
+    // The cache writes ahead (D659) are their own test.
+    return [p.in, p.cached, p.out, p.fast.in, p.fast.cached, p.fast.out, p.free, p.note, p.next?.from ?? null];
   };
-  assert.deepEqual(row('gemini-4-carbon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', null]);
-  assert.deepEqual(row('gemini-4-argon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', null]);
-  assert.deepEqual(row('gemini-4-neon'), [3, 0.15, 15, 5.4, 0.27, 27, false, 'Implicit caching only.', null]);
-  assert.deepEqual(row('gemini-4-hydrogen'), [1.5, 0.075, 7.5, 2.7, 0.135, 13.5, true, 'Implicit caching only.', null]);
+  assert.deepEqual(row('gemini-4-carbon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', '2027-01-12']);
+  assert.deepEqual(row('gemini-4-argon'), [4, 0.2, 20, 7.2, 0.36, 36, false, 'Implicit caching only.', '2027-01-12']);
+  assert.deepEqual(row('gemini-4-neon'), [3, 0.15, 15, 5.4, 0.27, 27, false, 'Implicit caching only.', '2027-01-12']);
+  assert.deepEqual(row('gemini-4-hydrogen'), [1.5, 0.075, 7.5, 2.7, 0.135, 13.5, true, 'Implicit caching only.', '2027-01-12']);
   assert.equal(modelPrice('google', 'gemini-4-hydrogen-xhigh', at('2026-12-02')), null, 'only the id the page prints');
 });
 
@@ -171,4 +172,21 @@ test('OpenAI as the page lists it on 2 Dec 2026: GPT-6.2 added, GPT-5.6 Sol afte
   for (const id of ids('gpt-5.4 gpt-5.5 gpt-6.1-sol gpt-5.2')) assert.equal(shuts(id), undefined, id);
   for (const id of ids('gpt-image-1.5 chatgpt-image-latest gpt-image-1-mini')) assert.equal(modelPrice('openai', id, at('2026-12-02')), null, id);
   assert.equal(modelPrice('openai', 'gpt-image-2', at('2026-12-02')).out, 30);
+});
+
+test('D659: from 12 Jan 2027 Gemini 4\'s cache writes cost 1.25x input, which Google counts nowhere, so a turn says it leaves them out', async () => {
+  const { turnCost } = await import('../src/chat/cost.js');
+  for (const [id, input, fastIn] of [['gemini-4-carbon', 4, 7.2], ['gemini-4-neon', 3, 5.4], ['gemini-4-hydrogen', 1.5, 2.7]]) {
+    const before = modelPrice('google', id, at('2027-01-11'));
+    assert.deepEqual([before.write, before.next.from, before.next.write, before.next.in], [undefined, '2027-01-12', input * 1.25, input], id);
+    const after = modelPrice('google', id, at('2027-01-12'));
+    assert.deepEqual([after.in, after.write, after.fast.write, after.next ?? null], [input, input * 1.25, fastIn * 1.25, null], id);
+    assert.match(after.note, /Cache writes cost 1\.25× input from 12 Jan 2027/);
+  }
+  const spend = { calls: [{ in: 10_000, read: 8_000, out: 500 }] };
+  const now = turnCost(spend, { vendor: 'google', model: 'gemini-4-carbon', now: at('2027-01-11').now });
+  assert.deepEqual([now.usd, now.writesLeftOut ?? false], [0.0196, false]);
+  const later = turnCost(spend, { vendor: 'google', model: 'gemini-4-carbon', now: at('2027-01-12').now });
+  assert.deepEqual([later.usd, later.writesLeftOut], [0.0196, true], 'the same, said to be at least that');
+  assert.equal(turnCost(spend, { vendor: 'google', model: 'gemini-3.8-flash', now: at('2027-01-12').now }).writesLeftOut, undefined);
 });

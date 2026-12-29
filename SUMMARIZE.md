@@ -648,6 +648,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D656](#d656) | Effort for a picture, chosen by you: Nano Banana 3 on a Google key at minimal, medium or high (`thinkingLevel`), gpt-image-2.6 Sunburst and Flare on an OpenAI key at low, medium or high (`complexity`, and the SVG author's effort); in Settings → Image beside the model, at the top of the drawboard, in Create's row, each dialog's row and each generator; and xhigh and max quality on 2.5 and 2.6 Sunburst and Flare | 2026-12-29 |
 | [D657](#d657) | An OpenAI key's picture is costed on its card: its tokens at the model's price, an SVG's author's at gpt-5.6-luna's | 2026-12-29 |
 | [D658](#d658) | A Google key's picture models that refuse several candidates (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image, 3 Pro Image) are asked one picture a request from the start, all at once, and Settings → Image's Pictures row says so | 2026-12-29 |
+| [D659](#d659) | Gemini 4's cache writes at 1.25× input from 12 Jan 2027, in the price table and its hover; Google counts them in no usage field, so a Gemini 4 turn from then says it leaves them out ("~") | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34209,3 +34210,32 @@ spent one refused request first, then was asked again one at a time.
 Checked: `image-count.test.js` (the four, Nano Banana 3 and the row) and
 `google-keys.test.js` (the key's `picturesPerRequest`); 72 passing. Nothing
 was sent to Google.
+
+## D659
+
+**Gemini 4's cache writes from 12 Jan 2027.** 2026-12-29.
+
+From CHECKLIST (D642), asked: "do the ten checklist items you can test
+yourself". Google's pricing page (read again 2026-12-29): "Starting January
+12, 2027, cache writes on all Gemini 4 models cost 1.25x your service tier's
+base input rate", reads at 0.05x, with a default 5-minute TTL; batch jobs are
+not part of it. Gemini 4 caches implicitly only.
+
+- **The table** (`key-prices.js`): each Gemini 4 row (Carbon, Neon,
+  Hydrogen; Argon is billed as Carbon) has a change on 2027-01-12 adding
+  `write`, 1.25× input, Fast's too: Carbon $5 ($9 Fast), Neon $3.75 ($6.75),
+  Hydrogen $1.875 ($3.375) per 1M tokens. The row and its hover say the
+  change ahead, with the write price, and the note after it.
+- **A turn's cost cannot include them**: `usageMetadata` has no count of
+  written tokens (its fields are the prompt, the cached part, candidates,
+  tool-use prompt, thoughts and the total), and the page does not say how
+  written tokens are counted. So from that day a Gemini 4 turn's cost is
+  marked `writesLeftOut`: "~" before it, and the hover says "At least: Google
+  charges cache writes on this model at 1.25× its input price, but does not
+  say how many tokens were written, so they are left out."
+- **Not done, a decision:** Google lets a request opt out of writes
+  (`cache_control` off, 1.0× input, nothing cached). In CHECKLIST's decide.
+
+Checked: `key-prices.test.js` (a D659 test: each row before and after the
+day, Fast's too, and a turn's cost marked from that day only) with the two
+tests that expected no change ahead updated; 61 passing in five files.

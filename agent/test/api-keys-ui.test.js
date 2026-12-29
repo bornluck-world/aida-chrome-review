@@ -537,7 +537,8 @@ test('a Google row says a picture\'s price, a price change ahead, and a reroute;
   assert.equal(h.keyPriceText(modelPrice('google', 'gemini-3.1-flash-image', day('2026-11-12'))), '$0.067 a 1K picture');
   assert.equal(h.keyPriceText(modelPrice('google', 'gemini-2.5-flash-image', day('2026-11-12')), true), 'Fast $0.0702 a 1K picture');
   const argon = modelPrice('google', 'gemini-4-argon', day('2026-12-02'));
-  assert.equal(h.keyPriceText(argon), '$4.00 in · $0.20 cached · $20.00 out per 1M tokens');
+  // Its cache writes from 12 Jan 2027 ahead (D659).
+  assert.equal(h.keyPriceText(argon), '$4.00 in · $0.20 cached · $20.00 out per 1M tokens · changes 12 Jan 2027');
   const title = h.keyPriceTitle(argon, priceSource('google'));
   assert.match(title, /^Not on the free tier\.$/m);
   assert.match(title, /^Implicit caching only\.$/m);
