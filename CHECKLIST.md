@@ -166,7 +166,7 @@ Difficulty, on each point:
 ## feat(browser)
 
 - **easy** · With the short skill, ask a small local model to read a page's headings and click a button: it writes the full `node …/cdp/cdp.mjs` command and returns a value — D610
-- **easy** · On a site whose file input or "add files" button sits inside a nested iframe, ask a model to attach a file: it runs `upload --frame`, the file lands, and no Windows dialog opens — D611
+- **easy** · On a site whose "add files" button sits inside a nested iframe, ask a model to attach a file: it runs `upload --frame` by itself, and on Windows no dialog opens. The command itself passed (2026-12-29, headless Chrome: an input two frames deep, by `--selector` and by `--click` on an "Add files" button, same-site and cross-site (out of process); a frame or input not found named) — D611
 
 ## watch
 

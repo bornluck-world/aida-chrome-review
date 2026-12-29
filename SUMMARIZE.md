@@ -34314,3 +34314,12 @@ Checked: `drawboard-tools.test.js` (a D662 test: by title in any case, by
 part of one, several, none, and this conversation left out; the old
 "not a conversation id" now a title that matches none), 66 passing with the
 board tests.
+
+**D611, checked live with it** (2026-12-29, the same request): `cdp.mjs
+upload --frame` in headless Chrome against a local page whose file input sat
+two iframes deep. By `--selector`, one file attached ("plain:notes.txt/20" in
+the page); by `--click` on an "Add files" button that opens a hidden input,
+two; the same with the inner frame on another site, which Chrome runs out of
+process (`oopif` in `frames`). `--frame nowhere` said "no frame matching";
+without `--frame` the top page said "no element matching". Still open in
+CHECKLIST: a model choosing `--frame` by itself, and Windows' dialog.
