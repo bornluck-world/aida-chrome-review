@@ -67,12 +67,13 @@ export function openrouterGemini(model) {
  * Google's picture models that refuse several candidates in one request
  * (D438, D658), as measured: Gemini 3.1 Flash Image (D437), and 2.5 Flash
  * Image, 3.1 Flash Lite Image and 3 Pro Image Preview ("Multiple candidates
- * is not enabled for this model", 2026-12-07), and Nano Banana 3, the same
- * words (2026-12-29, D663). Asked one picture a request from the start, all
- * at once, rather than refused once first. Any other (Nano Banana 2.1, a newer
- * one) is still asked for several, and asked again one at a time if it refuses.
+ * is not enabled for this model", 2026-12-07), and Nano Banana 3 and 2.1,
+ * the same words (2026-12-29, D663, D664): every one Google lists. Asked one
+ * picture a request from the start, all at once, rather than refused once
+ * first. A model not seen yet is still asked for several, and asked again one
+ * at a time if it refuses.
  */
-const ONE_CANDIDATE = /^(gemini-3\.1-flash-image|gemini-2\.5-flash-image|gemini-3\.1-flash-lite-image|gemini-3-pro-image|gemini-nano-banana-3(?![.\d]))/;
+const ONE_CANDIDATE = /^(gemini-3\.1-flash-image|gemini-2\.5-flash-image|gemini-3\.1-flash-lite-image|gemini-3-pro-image|gemini-nano-banana-3(?![.\d])|gemini-nano-banana-2\.1(?![\d]))/;
 /** How many candidates one request may ask of Google's picture model, at most `most` (D437). */
 export function geminiPerRequest(model, most) {
   return ONE_CANDIDATE.test(String(model ?? '').replace(/^models\//, '')) ? 1 : most;
@@ -435,7 +436,7 @@ function imageParamsRows(geminiModel = null, svg = null, via = null, openai = nu
         values: COUNTS,
         note: geminiModel && geminiPerRequest(geminiModel, 2) === 1
           ? `Google key only: one request per picture, sent at once, as ${g.model ?? geminiModel} refuses several in one; Antigravity makes one`
-          : 'Google key only, in one request (candidateCount), or one request per picture, sent at once, where the model refuses that (Nano Banana 3, Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image and 3 Pro Image do); Antigravity makes one',
+          : 'Google key only, in one request (candidateCount), or one request per picture, sent at once, where the model refuses that (every Gemini picture model tried does: Nano Banana 3 and 2.1, Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image and 3 Pro Image); Antigravity makes one',
       },
       openai: { default: '1', values: COUNTS, note: 'OpenAI key only, in one request (n); a Codex sign-in makes one' },
     },

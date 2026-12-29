@@ -346,12 +346,13 @@ test('the panel draws every picture a call made, and one where it made one', () 
 
 test('D658: Google\'s models that refuse several candidates are asked one a request, all at once, and Settings says so', async () => {
   const { geminiPerRequest, imageParamsTable } = await import('../src/chat/image-params.js');
-  for (const m of ['gemini-3.1-flash-image', 'gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3']) assert.equal(geminiPerRequest(m, 4), 1, m);
-  // Nano Banana 3 refused too (D663); 2.1 and a model not known are still asked for several.
-  for (const m of ['gemini-nano-banana-2.1', 'gemini-nano-banana-3.5', null]) assert.equal(geminiPerRequest(m, 4), 4, String(m));
+  for (const m of ['gemini-3.1-flash-image', 'gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image-preview', 'gemini-nano-banana-3', 'gemini-nano-banana-2.1']) assert.equal(geminiPerRequest(m, 4), 1, m);
+  // Nano Banana 3 and 2.1 refused too (D663, D664); a model not known is still asked for several.
+  for (const m of ['gemini-nano-banana-3.5', 'gemini-nano-banana-2.15', null]) assert.equal(geminiPerRequest(m, 4), 4, String(m));
   const count = (model) => imageParamsTable(undefined, { geminiModel: model }).find((r) => r.name === 'count').gemini.note;
   assert.match(count('gemini-3.1-flash-image'), /^Google key only: one request per picture, sent at once, as gemini-3\.1-flash-image refuses several in one/);
   assert.match(count('gemini-nano-banana-3'), /^Google key only: one request per picture, sent at once, as gemini-nano-banana-3 refuses several in one/);
-  assert.match(count('gemini-nano-banana-2.1'), /in one request \(candidateCount\), or one request per picture/);
-  assert.match(count(null), /Nano Banana 3, Gemini 3\.1 Flash Image, 2\.5 Flash Image/);
+  assert.match(count('gemini-nano-banana-2.1'), /^Google key only: one request per picture, sent at once, as gemini-nano-banana-2\.1 refuses several in one/);
+  assert.match(count('gemini-4-picture'), /in one request \(candidateCount\), or one request per picture/);
+  assert.match(count(null), /every Gemini picture model tried does: Nano Banana 3 and 2\.1, Gemini 3\.1 Flash Image/);
 });

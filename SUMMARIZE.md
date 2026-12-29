@@ -653,6 +653,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D661](#d661) | A single file packed has Preview in Manage → Files → Downloads, as an upload has: a picture, text or a PDF, at any size; not a zip, nor an SVG | 2026-12-29 |
 | [D662](#d662) | `board_read` takes another conversation by its title as well as its id; a title that matches none or several lists the conversations that have a board | 2026-12-29 |
 | [D663](#d663) | Nano Banana 3 refuses several candidates in one request too (measured), so it is asked one picture a request from the start, as the other four are | 2026-12-29 |
+| [D664](#d664) | Nano Banana 2.1 refuses several candidates too (measured): every Gemini picture model tried is now asked one picture a request from the start | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34344,3 +34345,22 @@ billed.
 
 Checked: `image-count.test.js` and `google-keys.test.js` with it; nothing else
 sent to Google.
+
+## D664
+
+**Nano Banana 2.1 is asked one picture a request.** 2026-12-29.
+
+Asked: "test nano banana 2.1 candidateCount, test allowed". One request to
+`gemini-nano-banana-2.1` on the same Google key, `candidateCount: 2` at 1K:
+HTTP 400 in 1.1 s, "Multiple candidates is not enabled for this model".
+Refused, so not billed.
+
+- **`ONE_CANDIDATE`** has it (`gemini-nano-banana-2.1`, not a 2.15): with it,
+  every Gemini picture model Google lists and AIDA has tried refuses several
+  candidates (Nano Banana 3 and 2.1, Gemini 3.1 Flash Image, 2.5 Flash Image,
+  3.1 Flash Lite Image, 3 Pro Image). Each is asked one picture a request from
+  the start.
+- **A model not seen yet** is still asked for several once, and again one at
+  a time if refused; Settings → Image's row says every one tried refuses.
+
+Checked: `image-count.test.js` and `google-keys.test.js` with it.
