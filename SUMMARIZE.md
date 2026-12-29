@@ -654,6 +654,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D662](#d662) | `board_read` takes another conversation by its title as well as its id; a title that matches none or several lists the conversations that have a board | 2026-12-29 |
 | [D663](#d663) | Nano Banana 3 refuses several candidates in one request too (measured), so it is asked one picture a request from the start, as the other four are | 2026-12-29 |
 | [D664](#d664) | Nano Banana 2.1 refuses several candidates too (measured): every Gemini picture model tried is now asked one picture a request from the start | 2026-12-29 |
+| [D665](#d665) | The seven GPT-6 Healthcare configurations an OpenAI key now lists, priced as OpenAI's page prints them (their base models' rates; no cache write on 6.1 Sol's and 6 Astra's, none on Fast) | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34364,3 +34365,44 @@ Refused, so not billed.
   a time if refused; Settings → Image's row says every one tried refuses.
 
 Checked: `image-count.test.js` and `google-keys.test.js` with it.
+
+## D665
+
+**The Healthcare models priced.** 2026-12-29.
+
+From CHECKLIST (D642): "add them if a key ever lists one". The OpenAI key's
+list (refetched 2026-12-17) now has seven Healthcare configurations. OpenAI's
+pricing page, "Specialized models", read 2026-12-29, per 1M tokens:
+
+| | In | Cached | Out | Write 30 min / 12 h | Long in / out | Fast in / out |
+|---|---|---|---|---|---|---|
+| gpt-6.3-astra-healthcare, gpt-6.2-astra-healthcare | 8 | 0.40 | 40 | 10 / 20 | 16 / 60 | 16 / 80 |
+| gpt-6.2-sol-healthcare | 2 | 0.10 | 10 | 2.50 / 5 | 4 / 15 | 4 / 20 |
+| gpt-6.1-sol-healthcare | 2 | 0.10 | 10 | none printed | 4 / 15 | 4 / 20 |
+| gpt-6.1-terra-healthcare | 1 | 0.05 | 5 | 1.25 / 2.50 | 2 / 7.50 | 2 / 10 |
+| gpt-6-astra-healthcare | 10 | 1 | 50 | none printed | 20 / 75 | 20 / 100 |
+| gpt-6-luna-healthcare | 0.10 | 0.01 | 0.50 | 0.125 / 0.25 | 0.20 / 0.75 | 0.20 / 1 |
+
+Their base models' rates, but no cache write where the page prints "-" and
+none on Fast (the Fast table has no write columns for them). Law, Cyber and
+Rosalind stay out until a key lists one.
+
+Checked: `key-prices.test.js` (a D665 test, each row, and three not yet
+listed), 51 passing with the price tests.
+
+**Closed with it, the same day** (asked: "do 1-4"):
+
+- **D647:** the OpenAI key no longer lists chatgpt-image-latest, gpt-image-1.5
+  or gpt-image-1-mini (its list of 2026-12-17); nothing to change.
+- **What `complexity` does (D656):** the three Flare 2.6 pictures of the same
+  prompt, compared by eye. Low drew the apple on a plain table with a plant
+  and one cup; none asked and high drew a fuller kitchen (wooden spoons in a
+  crock, a striped or checked towel, a bottle and bowl at none asked). So it
+  seems to plan how much goes into the scene, not how finely it is drawn,
+  with tokens and price the same. One picture each: chance may account for
+  some of it.
+- **A zip past 4 GB on macOS (D390):** a sparse 4.5 GB file packed by
+  `packFiles` in 30 s to a 4.6 MB ZIP64; `bsdtar` (macOS's own libarchive)
+  listed it and streamed the 4,718,592,000 bytes back, and `unzip -t` read it
+  clean. Archive Utility not tried: unpacking needs about 5 GB, and the disk
+  had 9.5 GB free.

@@ -190,3 +190,20 @@ test('D659: from 12 Jan 2027 Gemini 4\'s cache writes cost 1.25x input, which Go
   assert.deepEqual([later.usd, later.writesLeftOut], [0.0196, true], 'the same, said to be at least that');
   assert.equal(turnCost(spend, { vendor: 'google', model: 'gemini-3.8-flash', now: at('2027-01-12').now }).writesLeftOut, undefined);
 });
+
+test('D665: the Healthcare configurations a key lists, at the page\'s prices', () => {
+  const at29 = at('2026-12-29');
+  const row = (id) => {
+    const p = modelPrice('openai', id, at29);
+    return [p.in, p.cached, p.out, p.write30 ?? null, p.write12h ?? null, p.long.in, p.long.out, p.fast.in, p.fast.out, p.fast.write30 ?? null];
+  };
+  assert.deepEqual(row('gpt-6.3-astra-healthcare'), [8, 0.4, 40, 10, 20, 16, 60, 16, 80, null]);
+  assert.deepEqual(row('gpt-6.2-astra-healthcare'), [8, 0.4, 40, 10, 20, 16, 60, 16, 80, null]);
+  assert.deepEqual(row('gpt-6.2-sol-healthcare'), [2, 0.1, 10, 2.5, 5, 4, 15, 4, 20, null]);
+  assert.deepEqual(row('gpt-6.1-sol-healthcare'), [2, 0.1, 10, null, null, 4, 15, 4, 20, null], 'no write on the page');
+  assert.deepEqual(row('gpt-6.1-terra-healthcare'), [1, 0.05, 5, 1.25, 2.5, 2, 7.5, 2, 10, null]);
+  assert.deepEqual(row('gpt-6-astra-healthcare'), [10, 1, 50, null, null, 20, 75, 20, 100, null], 'no write on the page');
+  assert.deepEqual(row('gpt-6-luna-healthcare'), [0.1, 0.01, 0.5, 0.125, 0.25, 0.2, 0.75, 0.2, 1, null]);
+  assert.equal(modelPrice('openai', 'gpt-6-luna-healthcare', at29).long.above, 272_000);
+  for (const id of ['gpt-6.3-astra-law', 'gpt-6.2-cyber', 'gpt-6-rosalind']) assert.equal(modelPrice('openai', id, at29), null, `${id}: no key lists it yet`);
+});

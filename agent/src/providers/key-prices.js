@@ -69,6 +69,16 @@ const OPENAI = {
   'gpt-6.1-terra': { ...r(1, 0.05, 5, 1.25, 2.5), long: r(2, 0.1, 7.5, 2.5, 5), fast: { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10) } },
   'gpt-6-sol': { ...r(2, 0.2, 10, 2.5, 5), long: r(4, 0.4, 15, 5, 10), fast: { ...r(4, 0.4, 20, 5, 10), long: r(8, 0.8, 30, 10, 20) } },
   'gpt-6-luna': { ...r(0.1, 0.01, 0.5, 0.125, 0.25), long: r(0.2, 0.02, 0.75, 0.25, 0.5), fast: { ...r(0.2, 0.02, 1, 0.25, 0.5), long: r(0.4, 0.04, 1.5, 0.5, 1) } },
+  // The Healthcare configurations (D665), once a key listed them (2026-12-29):
+  // "Specialized models" on the page, at their base models' rates. The page
+  // prints no cache write for 6.1 Sol's and 6 Astra's, and none on Fast.
+  'gpt-6.3-astra-healthcare': { ...r(8, 0.4, 40, 10, 20), long: r(16, 0.8, 60, 20, 40), fast: { ...r(16, 0.8, 80), long: r(32, 1.6, 120) } },
+  'gpt-6.2-astra-healthcare': { ...r(8, 0.4, 40, 10, 20), long: r(16, 0.8, 60, 20, 40), fast: { ...r(16, 0.8, 80), long: r(32, 1.6, 120) } },
+  'gpt-6.2-sol-healthcare': { ...r(2, 0.1, 10, 2.5, 5), long: r(4, 0.2, 15, 5, 10), fast: { ...r(4, 0.2, 20), long: r(8, 0.4, 30) } },
+  'gpt-6.1-sol-healthcare': { ...r(2, 0.1, 10), long: r(4, 0.2, 15), fast: { ...r(4, 0.2, 20), long: r(8, 0.4, 30) } },
+  'gpt-6.1-terra-healthcare': { ...r(1, 0.05, 5, 1.25, 2.5), long: r(2, 0.1, 7.5, 2.5, 5), fast: { ...r(2, 0.1, 10), long: r(4, 0.2, 15) } },
+  'gpt-6-astra-healthcare': { ...r(10, 1, 50), long: r(20, 2, 75), fast: { ...r(20, 2, 100), long: r(40, 4, 150) } },
+  'gpt-6-luna-healthcare': { ...r(0.1, 0.01, 0.5, 0.125, 0.25), long: r(0.2, 0.02, 0.75, 0.25, 0.5), fast: { ...r(0.2, 0.02, 1), long: r(0.4, 0.04, 1.5) } },
   // The promotion ended on 30 Nov 2026; this is the price the page lists after it (D534).
   'gpt-5.6-sol': { ...r(5, 0.5, 30, 6.25, 12.5), long: r(10, 1, 45, 12.5, 25), fast: { ...r(10, 1, 60, 12.5, 25), long: r(20, 2, 90, 25, 50) } },
   'gpt-5.6-terra': { ...r(2, 0.2, 12, 2.5, 5), long: r(4, 0.4, 18, 5, 10), fast: { ...r(4, 0.4, 24, 5, 10), long: r(8, 0.8, 36, 10, 20) } },

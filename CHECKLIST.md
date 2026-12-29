@@ -90,7 +90,6 @@ Difficulty, on each point:
 
 - **easy** · In a chat, Settings → Image on Nano Banana 3 with Effort high, then ask for a picture: the card says "high effort". The same with Sunburst 2.6 at low; with Flare 2.5 the Effort is greyed out — D656
 - **easy** · Whether a Codex sign-in takes `complexity`, xhigh and max (its own client sends none): one picture each, then offer them there too — D656
-- **easy** · `complexity` on 2.6 changed neither tokens nor time in one measurement (low, high and none, 1449 output tokens each, 2026-12-29): compare the pictures, and say what it does if it can be seen — D656
 - **easy** · Ask for an SVG in chat with Nano Banana 3 on a Google key ("an apple icon as an SVG"): the PNG shows, the card has SVG, the file downloads and opens in an editor with nested groups — D644
 - **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
 - **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
@@ -98,7 +97,6 @@ Difficulty, on each point:
 - **easy** · Ask for an animated GIF and an SVG in chat with gpt-image-2.6 on the OpenAI key ("a bouncing ball as a GIF", "a boat icon as an SVG"): the GIF plays in the card, the SVG is drawn in it, a click saves it, nothing opens — D648
 - **medium** · An SVG from reference pictures (`/v1/images/edits`, multipart): how `svg.model` is sent in a form, then allow `reference_images` with `svg` — D648
 - **easy** · A GIF or an SVG through the Codex sign-in: whether its backend takes them (the Codex client sends `gif` for its animations) — D648
-- **easy** · The OpenAI key still lists chatgpt-image-latest, gpt-image-1.5 and gpt-image-1-mini, which OpenAI shut down on 1 Dec 2026: Refetch the key in Models → Keys and check they drop off — D647
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
 - **easy** · Try D418 live on Antigravity, Codex and Claude, with the shell on: `show_files` is offered only where the chat can run commands. On the OpenAI, Google and OpenRouter keys with the shell off (2026-12-07) the models looked with `ready_images` instead and read the picture; Claude Haiku said it was "shown above" when nothing was shown — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418
@@ -128,7 +126,7 @@ Difficulty, on each point:
 - **easy** · After a restart, in a conversation with commands in it, ask for something that needs a listing then a change; the reply should run the listing rather than write one, and Overview should show `[record]` lines on the user side, none inside a reply. If a model still writes a `[ran]` block, its round's calls should not run and the reply should say "Made-up command results" — D456
 - **medium** · Split a conversation's file if saves get slow: it is one JSON file rewritten whole about once a second while a reply streams, and with messages, compactions, runs and reasoning uncapped it can grow without bound (output past 256 KB is in run logs already) — D389
 - **easy** · A background command past 256 KB logs until it ends, with no ceiling (as asked); a server that logs heavily for days fills the disk. Watch for it — D389
-- **easy** · Open a `pack_files` zip past 4 GB in Finder/Archive Utility and in Windows Explorer, and Download one from the web panel on another computer. Passed 2026-12-07: a 4.5 GB folder made a ZIP64 zip that `unzip -t` and Python's `zipfile` read clean, and Stop mid-pack kept nothing — D390
+- **easy** · Open a `pack_files` zip past 4 GB in Archive Utility (needs about 5 GB free to unpack) and in Windows Explorer, and Download one from the web panel on another computer. Passed on macOS 2026-12-29: a 4.5 GB file packed in 30 s to a 4.6 MB ZIP64 that `bsdtar` listed and streamed back whole (4,718,592,000 bytes) and `unzip -t` read clean; and 2026-12-07 Python's `zipfile` — D390
 - **easy** · `show_files` from the web panel on another computer: a picture, a log and a video shown and downloaded there. On this machine it passed 2026-12-07 (picture, log, PDF, mp4, 60 MB video, a moved file) — D392
 
 ## feat(keys)
@@ -144,7 +142,7 @@ Difficulty, on each point:
 - **easy** · Try live: a fallback moved to mid-turn, after tool rounds, is sent the first model's assistant turns as they came (tool calls, and any thinking signatures). Tested with scripted providers only; check each vendor pair takes the other's turns, as a model switch between turns must — D386
 - **medium** · Reading replies aloud with a chat's Settings → TTS model: a 🔊 button on a reply, the voice to use, and the calls (`/v1/audio/speech` on an OpenAI key; `generateContent` with audio output on Google, raw PCM wrapped as WAV). The model is chosen and kept on the conversation, nothing speaks yet — D385
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
-- **easy** · OpenAI's access-gated models (GPT-6 and 5.6 Cyber, the Healthcare and Law configurations, GPT-6 Rosalind, Rosalind Research and Discovery) are on the pricing page but not in the table; add them if a key ever lists one — D642
+- **easy** · OpenAI's other specialized models (GPT-6.3, 6.2 and 6 Astra Law; GPT-6.2, 6 and 5.6 Cyber, 5.5 Cyber Preview; GPT-6 Rosalind, Rosalind Research and Discovery) are on the pricing page but not in the table; add them if a key ever lists one. The seven Healthcare ones are in since D665 — D642
 
 ## feat(subs)
 
