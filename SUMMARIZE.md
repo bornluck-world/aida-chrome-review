@@ -34153,3 +34153,13 @@ on Sunburst 2.6; the board's top lists, Quality xhigh kept in the browser and
 Create's button at about $0.09; a generator on Nano Banana 3 with its Effort
 row; the top lists hidden at phone width. No page errors. Restart the agent,
 reload the extension and the board.
+
+**Checklist items closed with it** (2026-12-29, asked: "do the ten checklist
+items you can test yourself"):
+
+- **D655 on the extension:** the same `panel.css` and `panel.js` the web panel
+  serves, checked there in headless Chrome; nothing else to see.
+- **GPT-6.2 Sol and effort none (D642):** an OpenAI key offers low to xhigh
+  on it since D643 (`PAGE_EFFORTS`), held by `key-effort.test.js`.
+- **WebP or compression on Gemini (D646):** neither is in Google's image
+  reference yet (`IMAGE_JPEG`, `IMAGE_PNG` only); moved to CHECKLIST's watch.

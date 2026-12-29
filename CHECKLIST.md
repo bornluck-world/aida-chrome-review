@@ -42,7 +42,6 @@ Difficulty, on each point:
 
 ## test(net-proxy)
 
-- **easy** · Reload the extension, open Manage → Net Proxy: Outgoing shows its three cards alone, Incoming its five alone; Manage → MCP shows As MCP Server alone until As MCP Client is pressed — D655
 - **easy** · Manage → Net Proxy → Incoming: tick On, answer Yes to Windows' prompt; the Firewall line says "Open to the whitelist on Private networks", and Windows Defender Firewall → Inbound Rules has **AIDA proxy (8788)**. Untick On: the rule is gone — D588
 - **easy** · From another PC on your network, set its browser's proxy to the address the page shows (HTTP, then SOCKS5, port 8788) and open `www.google.com`: it loads both ways, and Recent lists that PC with `www.google.com:443` — D588
 - **easy** · Outgoing, live turns: with your OK for a few, one Chat turn on a subscription and one agy turn through a proxy (the proxy's own log, or Incoming's Recent if it is another AIDA). Check through a proxy passed (2026-12-07, a loopback CONNECT proxy: 204, and a reason when none answers) — D588
@@ -99,7 +98,6 @@ Difficulty, on each point:
 - **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
 - **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
 - **easy** · Ask for a PNG in chat on the Antigravity sign-in and through OpenRouter with a Gemini model ("a lemon icon as a PNG"): the card's file is a `.png` and the model says it was converted — D646
-- **easy** · If Google adds WebP, or a compression setting, to `responseFormat.image`, offer them on Gemini; neither is documented or offered today — D646
 - **easy** · Ask for an animated GIF and an SVG in chat with gpt-image-2.6 on the OpenAI key ("a bouncing ball as a GIF", "a boat icon as an SVG"): the GIF plays in the card, the SVG is drawn in it, a click saves it, nothing opens — D648
 - **medium** · An SVG from reference pictures (`/v1/images/edits`, multipart): how `svg.model` is sent in a form, then allow `reference_images` with `svg` — D648
 - **easy** · Cost an OpenAI picture on a key from `usage` (image tokens) and an SVG's `svg_usage` (its author's tokens): no OpenAI picture is costed today — D648
@@ -154,7 +152,6 @@ Difficulty, on each point:
 - **medium** · Reading replies aloud with a chat's Settings → TTS model: a 🔊 button on a reply, the voice to use, and the calls (`/v1/audio/speech` on an OpenAI key; `generateContent` with audio output on Google, raw PCM wrapped as WAV). The model is chosen and kept on the conversation, nothing speaks yet — D385
 - **medium** · Prices the key cards don't show yet: OpenAI audio, realtime, transcription, speech and embeddings; Gemini speech, Live, transcribe, Omni video and Lyria (per minute, per song or by modality); Batch and Flex rates; data-residency uplift (+10% on OpenAI models from 2026-03-05) — D384
 - **easy** · From 12 Jan 2027 Google charges cache writes on every Gemini 4 model at 1.25× its input price (the page's notice, read 2026-12-15); the Gemini 4 rows say "Implicit caching only" and price no write, so a turn's cost will read low after that day. Add the write rate as a dated change — D642
-- **easy** · OpenAI's GPT-6.2 Sol page says the API refuses effort none; check whether an OpenAI key's Effort box offers none on it, and take it off if so — D642
 - **easy** · OpenAI's access-gated models (GPT-6 and 5.6 Cyber, the Healthcare and Law configurations, GPT-6 Rosalind, Rosalind Research and Discovery) are on the pricing page but not in the table; add them if a key ever lists one — D642
 
 ## feat(subs)
@@ -185,3 +182,4 @@ Difficulty, on each point:
 - Idle past the cache lifetime (cache #6): after more than 5 min (or 1 h) without a message, Anthropic drops the cache and the next message writes the whole prefix again. Outside AIDA; watch whether a keep-warm is worth it.
 - Intermittent: "a dialog nobody answers closes the app, which no tree kill reaches" (`agent/test/file-pick.test.js`) timed out at 45 s in the full suite on 2026-11-13 and passed alone. If it recurs, find what under load keeps the macOS dialog app from closing in time — D398
 - Markdown parsing compatibility (emphasis nesting, list indentation, blockquote boundaries, table edge cases, inline-code whitespace): fix from real replies that render wrong, not toward CommonMark in the abstract — the parsers are tuned to how models write
+- Gemini's picture formats (D646): Google's image reference still lists `IMAGE_JPEG` and `IMAGE_PNG` alone for `responseFormat.image.mimeType`, and no compression setting (read 2026-12-29); WebP is an input type only. If either is added, offer it on Gemini
