@@ -710,7 +710,8 @@ test('several pictures through a Google key: candidateCount, a picture from each
   });
   // It refuses several in one request (measured), so it is asked one a request from the start (D658); a model not known to, four.
   assert.equal(provider.picturesPerRequest(), 1);
-  assert.equal(provider.picturesPerRequest('gemini-nano-banana-3'), 4);
+  assert.equal(provider.picturesPerRequest('gemini-nano-banana-3'), 1, 'refused too (D663)');
+  assert.equal(provider.picturesPerRequest('gemini-nano-banana-2.1'), 4, 'never tried');
   assert.equal(provider.picturesPerRequest('models/gemini-2.5-flash-image'), 1);
   const made = await provider.generateImage({ prompt: 'a fox', count: 3 });
   const body = JSON.parse(seen.at(-1).init.body);

@@ -99,7 +99,6 @@ Difficulty, on each point:
 - **medium** · An SVG from reference pictures (`/v1/images/edits`, multipart): how `svg.model` is sent in a form, then allow `reference_images` with `svg` — D648
 - **easy** · A GIF or an SVG through the Codex sign-in: whether its backend takes them (the Codex client sends `gif` for its animations) — D648
 - **easy** · The OpenAI key still lists chatgpt-image-latest, gpt-image-1.5 and gpt-image-1-mini, which OpenAI shut down on 1 Dec 2026: Refetch the key in Models → Keys and check they drop off — D647
-- **easy** · Whether Nano Banana 3 takes `candidateCount` above 1 (never tried; with your OK, two pictures at 1K, about $0.08): if it refuses, add it to `ONE_CANDIDATE` in `image-params.js` — D658
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433
 - **easy** · Try D418 live on Antigravity, Codex and Claude, with the shell on: `show_files` is offered only where the chat can run commands. On the OpenAI, Google and OpenRouter keys with the shell off (2026-12-07) the models looked with `ready_images` instead and read the picture; Claude Haiku said it was "shown above" when nothing was shown — D418
 - **medium** · PDFs to the model the same way (`see` on a PDF): Claude `document` blocks, Gemini `inlineData` `application/pdf`, OpenAI `input_file` — D418

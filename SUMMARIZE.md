@@ -652,6 +652,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D660](#d660) | An OpenRouter key's credit on its card: what is left of its limit, or that it has none, and what it has used, as `/key` said at the last check | 2026-12-29 |
 | [D661](#d661) | A single file packed has Preview in Manage → Files → Downloads, as an upload has: a picture, text or a PDF, at any size; not a zip, nor an SVG | 2026-12-29 |
 | [D662](#d662) | `board_read` takes another conversation by its title as well as its id; a title that matches none or several lists the conversations that have a board | 2026-12-29 |
+| [D663](#d663) | Nano Banana 3 refuses several candidates in one request too (measured), so it is asked one picture a request from the start, as the other four are | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34323,3 +34324,23 @@ two; the same with the inner frame on another site, which Chrome runs out of
 process (`oopif` in `frames`). `--frame nowhere` said "no frame matching";
 without `--frame` the top page said "no element matching". Still open in
 CHECKLIST: a model choosing `--frame` by itself, and Windows' dialog.
+
+## D663
+
+**Nano Banana 3 is asked one picture a request.** 2026-12-29.
+
+D658's open item, asked: "test nano banana 3 candidateCount, test allowed".
+One request to `gemini-nano-banana-3` on the Google key, `candidateCount: 2`
+at 1K: HTTP 400 in 0.4 s, "Multiple candidates is not enabled for this
+model" (INVALID_ARGUMENT), the same words as the other four. Refused, so not
+billed.
+
+- **`ONE_CANDIDATE`** has Nano Banana 3 (`gemini-nano-banana-3`, not 3.5 or a
+  later one), so several pictures are one request each from the start, all at
+  once, with no refused request first. Settings → Image's Pictures row says
+  so for it.
+- **Nano Banana 2.1** and a model not known are still asked for several, and
+  asked again one at a time if refused: never tried.
+
+Checked: `image-count.test.js` and `google-keys.test.js` with it; nothing else
+sent to Google.
