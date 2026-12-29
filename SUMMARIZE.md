@@ -646,6 +646,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D654](#d654) | Headers updated to the 2026-12-23 Windows captures: Claude Code `2.1.357` (`agent-sdk/0.3.357`, billing `cc_version=2.1.357.b80`, `authUserAgent` `axios/1.15.2` unchanged) and Codex `0.180.0-alpha.5.1` / `26.1218.51550`, `config.json` keeping `Windows 10.0.19045`; the 2026-12-12 captures (`2.1.346`, `0.177.3`) recorded with it | 2026-12-23 |
 | [D655](#d655) | Manage → Net Proxy and MCP show one sub-tab's pane at a time: `.fold-list[hidden]` hides the one not chosen, where `display: flex` had kept both on screen | 2026-12-29 |
 | [D656](#d656) | Effort for a picture, chosen by you: Nano Banana 3 on a Google key at minimal, medium or high (`thinkingLevel`), gpt-image-2.6 Sunburst and Flare on an OpenAI key at low, medium or high (`complexity`, and the SVG author's effort); in Settings → Image beside the model, at the top of the drawboard, in Create's row, each dialog's row and each generator; and xhigh and max quality on 2.5 and 2.6 Sunburst and Flare | 2026-12-29 |
+| [D657](#d657) | An OpenAI key's picture is costed on its card: its tokens at the model's price, an SVG's author's at gpt-5.6-luna's | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34163,3 +34164,24 @@ items you can test yourself"):
   on it since D643 (`PAGE_EFFORTS`), held by `key-effort.test.js`.
 - **WebP or compression on Gemini (D646):** neither is in Google's image
   reference yet (`IMAGE_JPEG`, `IMAGE_PNG` only); moved to CHECKLIST's watch.
+
+## D657
+
+**An OpenAI key's picture is costed.** 2026-12-29.
+
+From CHECKLIST (D648), asked: "do the ten checklist items you can test
+yourself". A Google key's picture said its cost on its card (D622) and the
+drawboard costed Sunburst's and Flare's (D653), but a chat picture through an
+OpenAI key said none.
+
+- **`keyPictureCost`** (`providers/codex.js`): `usage` at the picture model's
+  price (`openaiPictureCost`, every picture of a request), plus an SVG's
+  `svg_usage` at its author's (gpt-5.6-luna): in and out tokens. Null with
+  neither, as for a model with no price.
+- The key's answer carries it as `cost`, so the chat card and the board both
+  read it; the board still works it out for an answer with none.
+
+Checked against the probe of D656: a 1K Flare 2.6 picture at medium,
+$0.0436 (OpenAI's tokens, 24 in and 1,449 out); its SVG, $0.0562 (the picture
+$0.053, the author $0.003). `image-gif-svg.test.js` holds both, and the
+card's line; 23 related tests passing.

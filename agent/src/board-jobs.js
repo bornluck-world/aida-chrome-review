@@ -171,7 +171,8 @@ export function createBoardJobs(ctx) {
         ...(job.openai ? { quality: job.quality ?? OPENAI_QUALITY, ...(job.effort ? { complexity: job.effort } : {}) } : { thinking: job.effort ?? GEMINI_EFFORT }),
         ...args,
       });
-      if (job.openai) made.cost = openaiPictureCost(job.model, made.usage);
+      // Costed by the key since D657; by its tokens here for one that says none.
+      if (job.openai && !Number.isFinite(made.cost)) made.cost = openaiPictureCost(job.model, made.usage);
       if (Number.isFinite(made.cost)) job.cost = cents((job.cost ?? 0) + made.cost);
       step.seconds = Math.round((Date.now() - at) / 100) / 10;
       return made;

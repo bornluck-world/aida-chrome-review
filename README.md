@@ -1442,7 +1442,9 @@ drawn ([D417](SUMMARIZE.md#d417)).
     - `quality`: `low` `medium` `high` `auto`, and `xhigh` and `max` on
       gpt-image-2.5 and 2.6 Sunburst and Flare through an OpenAI key
       ([D656](SUMMARIZE.md#d656)): at 1K, medium about $0.04, xhigh $0.09
-      (25 s), max $0.21 (45 s);
+      (25 s), max $0.21 (45 s). Through an OpenAI key the card says what a
+      picture cost, by the tokens OpenAI counted, an SVG's author's included
+      ([D657](SUMMARIZE.md#d657));
     - `output_format`: `png` `jpeg` `webp`, and `gif` and `svg` on
       gpt-image-2.6 Sunburst and Flare through an OpenAI key
       ([D648](SUMMARIZE.md#d648)). `gif` is an animated GIF: `frame_count`

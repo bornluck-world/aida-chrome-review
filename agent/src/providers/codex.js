@@ -19,6 +19,7 @@ import { aidaHome } from '../config.js';
 import { readKey, KEY_TYPE, OPENAI_API, errorText, outOfCredit, imageModelsOf, tickedByUse } from './api-keys.js';
 import { keyBudget, KEY_BUDGET_FALLBACK } from './key-windows.js';
 import { selectedModels } from './selection.js';
+import { modelPrice, openaiPictureCost } from './key-prices.js';
 import { openaiImageSize, gifFrameSize, OPENAI_SVG_AUTHOR, GIF_FRAMES } from '../chat/image-params.js';
 import { seenPicturesText } from './content.js';
 import {
@@ -56,6 +57,22 @@ export function codexImageSize(aspectRatio, resolution = null) {
 }
 
 /** gpt-image's optional fields, from what the call asked (D411): only those asked are sent. */
+/**
+ * What an OpenAI key's picture cost, in dollars (D657): its tokens at the
+ * model's price (`usage`, all the pictures of a request), and an SVG's
+ * author's at that model's (`svg_usage`). Null where neither is known.
+ */
+export function keyPictureCost(model, data) {
+  const picture = openaiPictureCost(model, data?.usage ?? null);
+  const u = data?.svg_usage ?? null;
+  const author = u ? modelPrice('openai', OPENAI_SVG_AUTHOR) : null;
+  const words = author && Number.isFinite(u.output_tokens)
+    ? ((Number.isFinite(u.input_tokens) ? u.input_tokens : 0) * author.in + u.output_tokens * author.out) / 1e6
+    : null;
+  if (picture === null && words === null) return null;
+  return (picture ?? 0) + (words ?? 0);
+}
+
 function imageExtras({ quality = null, outputFormat = null, compression = null } = {}) {
   return {
     quality: quality ?? 'auto',
@@ -1219,6 +1236,8 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       const mediaType = format === 'svg' ? 'image/svg+xml' : `image/${format}`;
       return {
         data: Buffer.from(all[0], 'base64'), mediaType, model: imageModel, size: data.size ?? null, usage: data.usage ?? null,
+        // What it cost (D648 → D657): the picture by its tokens, an SVG's author by its own.
+        cost: keyPictureCost(imageModel, data),
         ...(all.length > 1 ? { extra: all.slice(1).map((b) => ({ data: Buffer.from(b, 'base64'), mediaType })) } : {}),
       };
     }

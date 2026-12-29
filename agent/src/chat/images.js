@@ -1168,7 +1168,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const first = pictures[0];
   const madeBy = first.model;
-  // What OpenRouter says the pictures cost, in dollars (D416), all of them.
+  // What the pictures cost, in dollars, all of them: as OpenRouter says (D416), by the tokens Google and OpenAI count (D622, D657).
   const costs = pictures.map((p) => p.cost).filter(Number.isFinite);
   const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
   const cutDone = cutting && pictures.every((p) => !p.cutoutNote);

@@ -176,3 +176,25 @@ test('Settings → Image: OpenAI\'s Format cell — gif and svg on gpt-image-2.6
   assert.deepEqual(any.values, ['png', 'jpeg', 'webp']);
   assert.match(any.note, /gif and svg on gpt-image-2\.6 Sunburst and Flare through an OpenAI key \(gif: frame_count/);
 });
+
+test('D657: an OpenAI key\'s picture is costed by its tokens, an SVG with its author\'s, and the card says it', async (t) => {
+  const dir = home(t);
+  let answer = { data: [{ b64_json: GIF.toString('base64') }], output_format: 'png', usage: { input_tokens: 24, output_tokens: 1449 } };
+  globalThis.fetch = async (url, init = {}) => (String(url).startsWith('https://api.openai.com/') ? Response.json(answer) : REAL_FETCH(url, init));
+  t.after(() => { globalThis.fetch = REAL_FETCH; });
+  writeKey({ id: 'openai-x', label: 'X', vendor: 'openai', key: SECRET, addedAt: 1, checkedAt: 1, status: 'ok', models: [{ id: 'gpt-image-2.6-flare', created: 1 }] }, { home: dir });
+  const provider = createCodexProvider({ name: 'openai-x', config: { home: dir, platform: true } });
+  // As measured 2026-12-29: $0.0436 for a 1K picture at medium.
+  assert.equal((await provider.generateImage({ prompt: 'an apple', model: 'gpt-image-2.6-flare' })).cost.toFixed(4), '0.0436');
+  answer = { ...answer, data: [{ b64_json: SVG.toString('base64') }], output_format: 'svg', usage: { input_tokens: 90, output_tokens: 1758 }, svg_usage: { input_tokens: 1599, output_tokens: 2234 } };
+  const svg = await provider.generateImage({ prompt: 'a boat', model: 'gpt-image-2.6-flare', outputFormat: 'svg' });
+  assert.equal(svg.cost.toFixed(4), '0.0562', 'the picture $0.053 and its author $0.003');
+  answer = { data: [{ b64_json: GIF.toString('base64') }], output_format: 'png' };
+  assert.equal((await provider.generateImage({ prompt: 'x', model: 'gpt-image-2.6-flare' })).cost, null, 'no usage, no cost');
+
+  const priced = openaiDrawing('gpt-image-2.6-flare', { data: GIF, mediaType: 'image/gif' });
+  priced.generateImage = async () => ({ data: GIF, mediaType: 'image/gif', model: 'gpt-image-2.6-flare', cost: 0.0436 });
+  const made = await makeImage({ provider: priced, model: 'gpt-image-2.6-flare', input: { prompt: 'a ball', output_format: 'gif' }, home: dir });
+  assert.equal(made.payload.cost, 0.0436);
+  assert.match(made.note, / · \$0\.04 · /);
+});
