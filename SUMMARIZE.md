@@ -647,6 +647,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D655](#d655) | Manage → Net Proxy and MCP show one sub-tab's pane at a time: `.fold-list[hidden]` hides the one not chosen, where `display: flex` had kept both on screen | 2026-12-29 |
 | [D656](#d656) | Effort for a picture, chosen by you: Nano Banana 3 on a Google key at minimal, medium or high (`thinkingLevel`), gpt-image-2.6 Sunburst and Flare on an OpenAI key at low, medium or high (`complexity`, and the SVG author's effort); in Settings → Image beside the model, at the top of the drawboard, in Create's row, each dialog's row and each generator; and xhigh and max quality on 2.5 and 2.6 Sunburst and Flare | 2026-12-29 |
 | [D657](#d657) | An OpenAI key's picture is costed on its card: its tokens at the model's price, an SVG's author's at gpt-5.6-luna's | 2026-12-29 |
+| [D658](#d658) | A Google key's picture models that refuse several candidates (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image, 3 Pro Image) are asked one picture a request from the start, all at once, and Settings → Image's Pictures row says so | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34185,3 +34186,26 @@ Checked against the probe of D656: a 1K Flare 2.6 picture at medium,
 $0.0436 (OpenAI's tokens, 24 in and 1,449 out); its SVG, $0.0562 (the picture
 $0.053, the author $0.003). `image-gif-svg.test.js` holds both, and the
 card's line; 23 related tests passing.
+
+## D658
+
+**One picture a request from the start, where Google refuses more.** 2026-12-29.
+
+From CHECKLIST (D438), asked: "do the ten checklist items you can test
+yourself". A Google key asked up to four candidates in one request (D437),
+but every picture model tried refused it: Gemini 3.1 Flash Image (D437), and
+2.5 Flash Image, 3.1 Flash Lite Image and 3 Pro Image Preview ("Multiple
+candidates is not enabled for this model", 2026-12-07). So a count above 1
+spent one refused request first, then was asked again one at a time.
+
+- **`geminiPerRequest`** (`image-params.js`): 1 for those four (by the start
+  of the id), up to four for any other. The key's `picturesPerRequest(model)`
+  reads it for the model that draws, the first ticked when none is named.
+- **Nano Banana 3 is still asked for several**: never tried, so not assumed;
+  a refusal is still asked again one at a time (CHECKLIST, to try with an OK).
+- **Settings → Image's Pictures row** says, for a model that refuses, "one
+  request per picture, sent at once"; with none drawing, which models do.
+
+Checked: `image-count.test.js` (the four, Nano Banana 3 and the row) and
+`google-keys.test.js` (the key's `picturesPerRequest`); 72 passing. Nothing
+was sent to Google.

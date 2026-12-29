@@ -19,6 +19,7 @@ import {
 } from './api-keys.js';
 import { selectedModels } from './selection.js';
 import { pictureCost, wordsCost } from './key-prices.js';
+import { geminiPerRequest } from '../chat/image-params.js';
 
 /**
  * A conversation's id as the IDE's `request.sessionId`: a signed 64-bit
@@ -1373,7 +1374,8 @@ export function createAntigravityProvider({ name = SUB_ID, config = {} } = {}) {
     // A key's ticked picture and speech models, for a chat's Settings (D385).
     ...(platform ? { pictureModels: () => keyTicks().image, speechModels: () => keyTicks().speech } : {}),
     // How many pictures one request may ask for (D437): candidates, on a key; a sign-in makes one.
-    ...(platform ? { picturesPerRequest: () => GEMINI_CANDIDATES_MAX } : {}),
+    // One a request from the start for a model known to refuse more (D658).
+    ...(platform ? { picturesPerRequest: (model = null) => geminiPerRequest(model ?? keyTicks().image[0] ?? null, GEMINI_CANDIDATES_MAX) } : {}),
     get model() {
       return currentModel();
     },

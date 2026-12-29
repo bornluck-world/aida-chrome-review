@@ -1388,7 +1388,11 @@ drawn ([D417](SUMMARIZE.md#d417)).
     way:
     - **OpenAI key:** one request with `n`.
     - **Google key:** one request with `candidateCount`. A model that refuses
-      more than one candidate is asked one picture per request instead.
+      more than one candidate is asked one picture per request instead. The
+      ones measured to refuse (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1
+      Flash Lite Image, 3 Pro Image) are asked that way from the start, all at
+      once, and Settings → Image's Pictures row says so
+      ([D658](SUMMARIZE.md#d658)).
     - **OpenRouter key:** one request with `n` up to what the model lists (35
       of 68 make several, up to 4, 6 or 10). A model that makes one at a time
       gets one request per picture, sent together.

@@ -63,6 +63,21 @@ export function openrouterGemini(model) {
   return typeof model === 'string' && /^google\/gemini-/.test(model);
 }
 
+/**
+ * Google's picture models that refuse several candidates in one request
+ * (D438, D658), as measured: Gemini 3.1 Flash Image (D437), and 2.5 Flash
+ * Image, 3.1 Flash Lite Image and 3 Pro Image Preview ("Multiple candidates
+ * is not enabled for this model", 2026-12-07). Asked one picture a request
+ * from the start, all at once, rather than refused once first. Nano Banana 3
+ * and any other is still asked for several, and asked again one at a time if
+ * it refuses.
+ */
+const ONE_CANDIDATE = /^(gemini-3\.1-flash-image|gemini-2\.5-flash-image|gemini-3\.1-flash-lite-image|gemini-3-pro-image)/;
+/** How many candidates one request may ask of Google's picture model, at most `most` (D437). */
+export function geminiPerRequest(model, most) {
+  return ONE_CANDIDATE.test(String(model ?? '').replace(/^models\//, '')) ? 1 : most;
+}
+
 /** One Gemini picture model's ratios, sizes and transparency (D606); everything, emulated, for one not known. */
 export function geminiSpec(model = null) {
   const id = typeof model === 'string' ? model.replace(/^models\//, '') : '';
@@ -415,7 +430,13 @@ function imageParamsRows(geminiModel = null, svg = null, via = null, openai = nu
     {
       name: 'count',
       label: 'Pictures',
-      gemini: { default: '1', values: COUNTS, note: 'Google key only, in one request (candidateCount); Antigravity makes one' },
+      gemini: {
+        default: '1',
+        values: COUNTS,
+        note: geminiModel && geminiPerRequest(geminiModel, 2) === 1
+          ? `Google key only: one request per picture, sent at once, as ${g.model ?? geminiModel} refuses several in one; Antigravity makes one`
+          : 'Google key only, in one request (candidateCount), or one request per picture, sent at once, where the model refuses that (Gemini 3.1 Flash Image, 2.5 Flash Image, 3.1 Flash Lite Image and 3 Pro Image do); Antigravity makes one',
+      },
       openai: { default: '1', values: COUNTS, note: 'OpenAI key only, in one request (n); a Codex sign-in makes one' },
     },
     {

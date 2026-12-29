@@ -343,3 +343,13 @@ test('the panel draws every picture a call made, and one where it made one', () 
   assert.doesNotMatch(panelJs, /addMadeImage\([^)]*\.image\)/, 'no place draws only the first');
   assert.match(panelJs, /\.\.\.\(Array\.isArray\(run\.madeImages\) \? \{ madeImages: run\.madeImages \} : \{\}\)/, 'kept when the panel saves the turn');
 });
+
+test('D658: Google\'s models that refuse several candidates are asked one a request, all at once, and Settings says so', async () => {
+  const { geminiPerRequest, imageParamsTable } = await import('../src/chat/image-params.js');
+  for (const m of ['gemini-3.1-flash-image', 'gemini-2.5-flash-image', 'gemini-3.1-flash-lite-image', 'gemini-3-pro-image-preview']) assert.equal(geminiPerRequest(m, 4), 1, m);
+  for (const m of ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', null]) assert.equal(geminiPerRequest(m, 4), 4, String(m));
+  const count = (model) => imageParamsTable(undefined, { geminiModel: model }).find((r) => r.name === 'count').gemini.note;
+  assert.match(count('gemini-3.1-flash-image'), /^Google key only: one request per picture, sent at once, as gemini-3\.1-flash-image refuses several in one/);
+  assert.match(count('gemini-nano-banana-3'), /in one request \(candidateCount\), or one request per picture/);
+  assert.match(count(null), /Gemini 3\.1 Flash Image, 2\.5 Flash Image/);
+});
