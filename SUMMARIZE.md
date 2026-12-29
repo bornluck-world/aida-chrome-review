@@ -645,6 +645,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D653](#d653) | Drawboard: OpenAI's Sunburst and Flare draw edits, Create and SVGs from words, beside Nano Banana 3, chosen from a list where the chip was; a button beside it reads the board and the keys again | 2026-12-17 |
 | [D654](#d654) | Headers updated to the 2026-12-23 Windows captures: Claude Code `2.1.357` (`agent-sdk/0.3.357`, billing `cc_version=2.1.357.b80`, `authUserAgent` `axios/1.15.2` unchanged) and Codex `0.180.0-alpha.5.1` / `26.1218.51550`, `config.json` keeping `Windows 10.0.19045`; the 2026-12-12 captures (`2.1.346`, `0.177.3`) recorded with it | 2026-12-23 |
 | [D655](#d655) | Manage → Net Proxy and MCP show one sub-tab's pane at a time: `.fold-list[hidden]` hides the one not chosen, where `display: flex` had kept both on screen | 2026-12-29 |
+| [D656](#d656) | Effort for a picture, chosen by you: Nano Banana 3 on a Google key at minimal, medium or high (`thinkingLevel`), gpt-image-2.6 Sunburst and Flare on an OpenAI key at low, medium or high (`complexity`, and the SVG author's effort); in Settings → Image beside the model, at the top of the drawboard, in Create's row, each dialog's row and each generator; and xhigh and max quality on 2.5 and 2.6 Sunburst and Flare | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34083,3 +34084,72 @@ shows Incoming alone, Outgoing clicked Outgoing alone; MCP's Server and Client
 the same; after a reload Incoming, the last chosen, comes back alone. With the
 new rule taken out of the page, both Net Proxy panes showed again. No page
 errors. Reload the extension; the agent needs no restart.
+
+## D656
+
+**Effort for a picture, and Sunburst's and Flare's xhigh and max.** 2026-12-29.
+
+Asked: "google key now for nanobanana in aida have minimal, normal, high
+effort?" It had them in the code alone: the drawboard sent `medium` (and
+`minimal` to read words), a chat sent nothing. Then "this 3 condition put in
+Settings with effort", "drawboard also need to add effort; check on flare and
+sunburst too", where an image model is chosen ("include all"), and "go ahead,
+test allowed".
+
+**What each takes** (OpenAI's image reference, read 2026-12-29, and measured):
+
+| | Effort | Sent as | Quality |
+|---|---|---|---|
+| Nano Banana 3, Google key | minimal, medium, high (`low` refused) | `thinkingLevel` | — |
+| gpt-image-2.6 Sunburst, Flare, OpenAI key | low, medium, high | `complexity`; an SVG's author `svg.reasoning.effort` too | low … max, auto |
+| gpt-image-2.5 Sunburst, Flare, OpenAI key | none: every `complexity` refused | — | low … max, auto |
+| Anything else | none | — | as before |
+
+OpenAI has no `reasoning` or `effort` on a picture; `complexity` is "computation
+spent planning the image, independently of rendering quality".
+
+**Measured** at 1K, one each, $0.88 in all:
+
+| | Tokens | Cost | Time |
+|---|---|---|---|
+| Nano Banana 3, none asked | 509 thinking | $0.037 | 7 s |
+| minimal / medium / high | 276 / 588 / 888 thinking | $0.036 / $0.038 / $0.040 | 6 / 7 / 9 s |
+| Flare 2.6, medium, none / low / high complexity | 1,449 out each | $0.044 each | 9–11 s |
+| Flare 2.6 xhigh / max | 3,122 / 7,024 out | $0.094 / $0.211 | 25 / 46 s |
+| Sunburst 2.6, low quality, low complexity | 824 out | $0.025 | 11 s |
+| Flare 2.6 SVG, author at low | 43 reasoning tokens | $0.056 | 26 s |
+
+So Google's own level sits near medium, and `complexity` showed no change in
+tokens or time; what it does to the picture is left to look at (CHECKLIST).
+
+**Where it is chosen:**
+
+- **Settings → Image**, a list beside the model, as Compact's and Fallback's
+  are: Default (Google's or the model's own) and the levels the drawing model
+  takes; greyed out, its tooltip saying why, where it takes none. Kept on the
+  conversation as `imageEffort`; another image model starts it over. Sent
+  beside `generate_image`'s input, never offered to the chatting model. The
+  card's line says "high effort".
+- **The drawboard's top**, beside who draws: Effort, and Quality on Sunburst
+  and Flare (low to max, not auto, so the price is said). Kept in the browser
+  for each model; never set, as before: medium thinking on Nano Banana 3,
+  OpenAI's own effort at medium quality. Prices on the buttons follow the
+  quality, by its measured share of medium's (`OPENAI_QUALITY_SCALE`). On a
+  phone the top is hidden; Create's row has the same lists.
+- **Each dialog's Drawn by row** (SVG, Edit this layer, Split, 3D maps):
+  started from what is kept, changed there for that once.
+- **Each generator**: an Effort row, and xhigh and max in its Quality.
+- **The board's jobs** refuse an effort or quality the model does not take.
+- **The chatting model** is offered xhigh and max on Sunburst and Flare
+  through a key; a Codex sign-in keeps low to auto, untried.
+
+Checked: 516 related tests passing, 10 of them new. Live on a throwaway agent
+with copies of the keys, deleted after: a chat SVG on Flare 2.6 at low effort
+(made, "low effort" on the card); board jobs, Sunburst at high effort and low
+quality ($0.025) and Nano Banana 3 at high ($0.048); Flare 2.5 with an effort
+refused. In headless Chrome: Settings → Image on Nano Banana 3 showing high,
+saved as medium, cleared and greyed out on Flare 2.5, Default and low to high
+on Sunburst 2.6; the board's top lists, Quality xhigh kept in the browser and
+Create's button at about $0.09; a generator on Nano Banana 3 with its Effort
+row; the top lists hidden at phone width. No page errors. Restart the agent,
+reload the extension and the board.

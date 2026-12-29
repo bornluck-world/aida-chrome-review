@@ -142,6 +142,10 @@ h1 { font-size: 20px; font-weight: 600; letter-spacing: -0.025em; margin: 0; }
 .draws-chip select { height: 30px; min-height: 0; max-width: 190px; border: 0; border-radius: 15px; padding: 0 30px 0 7px; background: none; font-weight: 500; cursor: pointer; }
 .draws-chip select:disabled { cursor: default; }
 .draws-chip .ic { position: absolute; right: 11px; pointer-events: none; }
+/* Its effort and quality (D656), beside it. */
+.draws-tune { padding: 0 6px; gap: 2px; }
+.draws-tune select { height: 30px; min-height: 0; max-width: 150px; border: 0; border-radius: 15px; padding: 0 6px; background: none; font-weight: 500; cursor: pointer; }
+.draws-tune[hidden] { display: none; }
 #boardRefresh.busy .ic svg { animation: board-turn 0.9s linear infinite; }
 @keyframes board-turn { to { transform: rotate(360deg); } }
 .chat-chip { position: relative; min-width: 0; padding: 0; }

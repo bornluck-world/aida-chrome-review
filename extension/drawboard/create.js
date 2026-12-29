@@ -372,7 +372,10 @@ export function createCreate(board) {
       which.value = drawerKey(making.drawerFor('make'));
       which.addEventListener('change', () => making.choose(which.value));
     }
-    at.replaceChildren(go, ...(cost ? [...(f.one ? [] : [many]), large] : []), ...(which ? [which] : []), ...(why && !busy ? [hint(why)] : []));
+    // Its effort and quality (D656), the same as the ones in the head, which a phone does not show.
+    const d = cost ? making.drawerFor('make') : null;
+    const tune = d ? making.tuneParts(d, making.tuned(d), (k, v) => making.tune(d, k, v), { words: false }) : [];
+    at.replaceChildren(go, ...(cost ? [...(f.one ? [] : [many]), large] : []), ...(which ? [which] : []), ...tune, ...(why && !busy ? [hint(why)] : []));
   }
 
   async function run() {

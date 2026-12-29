@@ -3745,6 +3745,10 @@ function showDrawers() {
     ? `Edits and Create are drawn by ${now.name}, on ${now.label}${now.can.includes('maps') ? '' : '. Maps, splitting, an SVG of a picture and reading words need Nano Banana 3'}`
     : making.noneFor('make');
   $('drawsChip').querySelector('.dot').classList.toggle('on', Boolean(now));
+  // Its effort and quality (D656): what every job of it is asked at, unless a dialog says otherwise.
+  const tune = making.tuneParts(now, making.tuned(now), (k, v) => making.tune(now, k, v), { words: false });
+  $('drawsTune').replaceChildren(...tune);
+  $('drawsTune').hidden = !tune.length;
   create.render();
   three.renderSoon();
 }

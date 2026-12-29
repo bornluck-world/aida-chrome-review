@@ -6,8 +6,8 @@ import { DOWNLOADS_DIR, saveDownload } from '../downloads.js';
 import { KEY_TYPES, readKey, keyEnabled } from '../providers/api-keys.js';
 import { aidaHome } from '../config.js';
 import {
-  BASIC_RATIOS, CUTOUT_PROMPT, GEMINI_FORMATS, GIF_FRAMES, GIF_FRAME_MS, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_QUALITIES, OPENAI_SVG_AUTHOR,
-  geminiSpec, imageFamily, imageParamsTable, openaiFormats, openaiMotion, openrouterGemini, openrouterSpec, ratiosFor, resolutionsFor,
+  BASIC_RATIOS, CUTOUT_PROMPT, GEMINI_FORMATS, GIF_FRAMES, GIF_FRAME_MS, IMAGE_COUNT_MAX, OPENAI_FORMATS, OPENAI_SVG_AUTHOR,
+  geminiSpec, imageEfforts, imageFamily, noEffortWhy, imageParamsTable, openaiFormats, openaiMotion, openaiQualities, openrouterGemini, openrouterSpec, ratiosFor, resolutionsFor,
 } from './image-params.js';
 import { convertPicture } from './convert.js';
 import { cutOut, decodePng, encodePng } from './cutout.js';
@@ -100,6 +100,20 @@ export function keySwitchedOff(ctx, provider) {
   if (!KEY_TYPES.has(provider?.type)) return false;
   const record = readKey(provider.name, { home: ctx?.config?.home ?? aidaHome() });
   return Boolean(record) && !keyEnabled(record);
+}
+
+/**
+ * Settings → Image's Effort (D656): the levels the drawing model takes, the
+ * one chosen, and what Default is; with none, `why`.
+ */
+export function imageEffortOf(route, session) {
+  const chosen = typeof session?.imageEffort === 'string' && session.imageEffort ? session.imageEffort : null;
+  if (!route?.offered || !route.imageProvider) return { values: [], chosen, why: 'No image model draws in this chat.' };
+  const type = route.imageProvider.type;
+  const model = drawingModel(route.imageProvider, route.model);
+  const takes = imageEfforts(type, model);
+  if (!takes) return { values: [], chosen, why: noEffortWhy(type, model) };
+  return { values: takes.values, sent: takes.sent, chosen, default: takes.sent === 'thinkingLevel' ? 'Google’s own' : 'the model’s own' };
 }
 
 /** The route as the panel is told it: no provider object. */
@@ -300,7 +314,7 @@ export function imageTool(provider, { pictures = [], model = null } = {}) {
           : {}),
         ...(openai
           ? {
-            quality: { type: 'string', enum: OPENAI_QUALITIES, description: 'Leave it out for auto. Higher takes longer.' },
+            quality: { type: 'string', enum: qualitiesOf(provider, model), description: 'Leave it out for auto. Higher takes longer and costs more.' },
             output_format: motion
               ? {
                 type: 'string',
@@ -800,7 +814,8 @@ export function checkParams(provider, input, model = null) {
   const quality = input?.quality ?? null;
   if (quality !== null) {
     if (!openai) return onlyOpenai('quality');
-    if (!OPENAI_QUALITIES.includes(quality)) return no(`quality is one of ${OPENAI_QUALITIES.join(', ')}.`);
+    const qualities = qualitiesOf(provider, model);
+    if (!qualities.includes(quality)) return no(`quality is one of ${qualities.join(', ')}.`);
   }
   let outputFormat = input?.output_format ?? null;
   // An SVG beside the PNG (D644): Nano Banana 3 through a Google key, nothing else on Gemini.
@@ -857,6 +872,24 @@ export function checkParams(provider, input, model = null) {
     // Saved as asked whatever comes back (D646): converted by the agent where Google did not follow it.
     ...(gemini && outputFormat ? { convertTo: outputFormat } : {}),
   };
+}
+
+/** The qualities the drawing model takes (D656): xhigh and max on Sunburst and Flare through a key. */
+function qualitiesOf(provider, model = null) {
+  return openaiQualities(drawingModel(provider, model), provider?.type === 'codex-key' ? 'key' : 'sign-in');
+}
+
+/**
+ * The effort a picture is made at (D656), from the chat's Settings or a
+ * generator, as the provider is asked it: `thinking` on Nano Banana 3,
+ * `complexity` on gpt-image-2.6 (and the SVG author's effort with it). One
+ * the drawing model does not take is left out, as Default.
+ */
+export function effortArgs(provider, model, effort) {
+  if (!effort) return {};
+  const takes = imageEfforts(provider?.type, drawingModel(provider, model));
+  if (!takes?.values.includes(effort)) return {};
+  return takes.sent === 'thinkingLevel' ? { thinking: effort } : { complexity: effort };
 }
 
 /** Whether pictures are drawn through an API key, the only route that takes a count (D437). */
@@ -1001,7 +1034,7 @@ function typeName(mediaType) {
  * asked for) what the run carries for the panel to draw, `note` the card's line.
  * Never throws; every failure is a payload with a `status` and a `detail`.
  */
-export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [], board = null, svg = false }) {
+export async function makeImage({ provider, input, signal, home, model = null, sessionId = null, workdir = null, attached = [], board = null, svg = false, effort = null }) {
   if (!canMakeImages(provider)) {
     return { payload: { status: 'refused', detail: 'This conversation\'s model cannot make pictures.' }, note: 'No picture' };
   }
@@ -1114,6 +1147,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
     ...(n > 1 ? { count: n } : {}),
     // As an SVG too (D622).
     ...(svg ? { svg: true } : {}),
+    // Its effort, from Settings or a generator (D656).
+    ...effortArgs(provider, model, effort),
   });
   const perRequest = count > 1 && !svg ? Math.max(1, Math.min(count, provider.picturesPerRequest?.(model) ?? 1)) : 1;
   const { made, failures } = await requestPictures(request, count, perRequest);
@@ -1138,7 +1173,8 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   const cost = costs.length ? costs.reduce((a, b) => a + b, 0) : null;
   const cutDone = cutting && pictures.every((p) => !p.cutoutNote);
   const changed = references.length ? 'Changed' : 'Made';
-  const note = (made) => `${made} · ${madeBy ?? 'image model'}${cutDone ? ' · cut out' : ''}${first.image.svg ? ' · SVG' : ''}`
+  const madeAt = Object.values(effortArgs(provider, model, effort))[0] ?? null;
+  const note = (made) => `${made} · ${madeBy ?? 'image model'}${madeAt ? ` · ${madeAt} effort` : ''}${cutDone ? ' · cut out' : ''}${first.image.svg ? ' · SVG' : ''}`
     + `${cost !== null ? ` · $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ''} · ${seconds} s`;
   const transparentOf = (p) => (cutting ? (p.cutoutNote ? 'not done' : 'emulated') : 'native');
   const facts = (p) => ({
@@ -1156,6 +1192,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
         status: 'created',
         ...facts(first),
         model: madeBy,
+        ...(madeAt ? { effort: madeAt } : {}),
         ...(mask ? { masked: true } : {}),
         ...(first.image.svg ? { svg: first.image.svg } : {}),
         ...(resolution ? { resolution } : {}),
@@ -1193,6 +1230,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       pictures: pictures.map((p) => ({ ...facts(p), ...(transparent ? { transparent: transparentOf(p) } : {}) })),
       ...(missing ? { asked: count } : {}),
       model: madeBy,
+      ...(madeAt ? { effort: madeAt } : {}),
       ...(mask ? { masked: true } : {}),
       ...(resolution ? { resolution } : {}),
       ...(cost !== null ? { cost } : {}),

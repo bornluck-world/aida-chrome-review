@@ -148,7 +148,8 @@ test('the page: the model chosen does what it can, Nano Banana 3 the rest, each 
   assert.equal(m.drawerFor('make').name, 'Nano Banana 3', 'as it was, until another is chosen');
   m.choose(drawerKey(list[1]));
   assert.equal(redrawn, 1);
-  assert.deepEqual(m.fromFor('make'), { provider: 'openai-one', model: SUN });
+  // At medium quality unless another is chosen (D656), so the price on the button is the price.
+  assert.deepEqual(m.fromFor('make'), { provider: 'openai-one', model: SUN, quality: 'medium' });
   assert.deepEqual(['maps', 'split', 'read', 'svg-picture', 'svg'].map((n) => m.drawerFor(n).name), ['Nano Banana 3', 'Nano Banana 3', 'Nano Banana 3', 'Nano Banana 3', 'Sunburst 2.6']);
   assert.deepEqual([m.priceOf('1K').edit, m.priceOf('1K', 'maps').map, m.priceOf('1K', 'read').read], [openaiPrices('1K').edit, prices('1K').map, 0.01]);
   assert.equal(m.busy(), false);
@@ -173,7 +174,7 @@ test('the page: the model chosen does what it can, Nano Banana 3 the rest, each 
 test('the head: a list of models in the chip, and Refresh beside it, which saves first and leaves what is being made', () => {
   const read = (f) => readFileSync(new URL(`../../extension/drawboard/${f}`, import.meta.url), 'utf8');
   const html = read('index.html');
-  assert.match(html, /id="drawsChip" hidden><i class="dot"><\/i><select id="drawsWith"[\s\S]{0,160}<button type="button" class="icon-btn" id="boardRefresh"/);
+  assert.match(html, /id="drawsChip" hidden><i class="dot"><\/i><select id="drawsWith"[\s\S]{0,400}<button type="button" class="icon-btn" id="boardRefresh"/);
   assert.match(read('look.js'), /\n {2}refresh: '/);
   const board = read('board.js');
   const body = board.slice(board.indexOf('async function refresh()'), board.indexOf("$('boardRefresh').addEventListener"));

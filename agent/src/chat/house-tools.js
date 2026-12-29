@@ -1077,6 +1077,8 @@ export function createHouseCalls(ctx, { turn, sessionId, refresh = () => {}, pro
       const { payload, image, madeImages, note } = await makeImage({
         provider: route.imageProvider, model: route.model, input, signal: turn.signal, home: ctx.config.home, sessionId,
         workdir, attached, board: sessionId,
+        // Its effort, from Settings → Image (D656): the user's, not the model's.
+        effort: current?.imageEffort ?? null,
       });
       if (image) log.info('image_made', { sessionId, bytes: image.bytes, model: image.model, edited: Boolean(image.edited), count: madeImages?.length ?? 1 });
       // In a board conversation, every picture made goes to its Tray (D441).

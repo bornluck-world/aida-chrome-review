@@ -1140,7 +1140,7 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
    */
   async function generatePlatformImage({
     prompt, aspectRatio = null, resolution = null, quality = null, outputFormat = null, compression = null, transparent = false, references = [], mask = null, signal,
-    model = null, count = 1, frames = null, frameMs = null,
+    model = null, count = 1, frames = null, frameMs = null, complexity = null,
   } = {}) {
     const record = keyRecord();
     if (!record) throw new ProviderError('not_connected', `${who()} is gone: add it again on Model → Keys.`);
@@ -1160,9 +1160,12 @@ export function createCodexProvider({ name = SUB_ID, config = {} } = {}) {
       background: transparent ? 'transparent' : 'opaque',
       ...(gif && frames ? { frame_count: frames } : {}),
       ...(gif && frameMs ? { frame_duration_ms: frameMs } : {}),
+      // How much it plans the picture (D656): gpt-image-2.6's alone; 2.5 refuses it.
+      ...(complexity ? { complexity } : {}),
     };
     // An SVG needs the text model that writes it (D648); from the prompt alone, so never a form.
-    if (outputFormat === 'svg') fields.svg = { model: OPENAI_SVG_AUTHOR };
+    // The effort it writes at is the picture's (D656).
+    if (outputFormat === 'svg') fields.svg = { model: OPENAI_SVG_AUTHOR, ...(complexity ? { reasoning: { effort: complexity } } : {}) };
     const request = () => {
       if (!edit) {
         // Several in one request (D437): the Images API's `n`, 1–10.

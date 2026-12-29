@@ -40,11 +40,59 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
   };
   /** Why a thing cannot be asked for, or null. */
   const noneFor = (need) => (drawerFor(need) ? null : known.why ?? { edit: NEEDS_ANY, make: NEEDS_ANY, svg: NEEDS_SVG }[need] ?? NEEDS_NANO);
+  /**
+   * What is set of a model (D656), kept in this browser for each: its effort
+   * (null, its own) and on Sunburst and Flare its quality. Never set, the
+   * board's own: medium on Nano Banana 3, OpenAI's own effort at medium quality.
+   */
+  const tuneKey = (d, k) => `${k}.${drawerKey(d)}`;
+  function tuned(d) {
+    if (!d) return { effort: null, quality: null };
+    const pick = (k, list, fallback) => {
+      const v = saved?.get(tuneKey(d, k), undefined);
+      if (v === '') return null;
+      return (list ?? []).includes(v) ? v : fallback;
+    };
+    return { effort: pick('effort', d.efforts, d.effort ?? null), quality: pick('quality', d.qualities, d.quality ?? null) };
+  }
+  function tune(d, k, v) {
+    saved?.set(tuneKey(d, k), v ?? '');
+    onChoice?.();
+  }
+  /** A job's effort and quality, those that are set. */
+  const tunedFrom = (t) => ({ ...(t.effort ? { effort: t.effort } : {}), ...(t.quality ? { quality: t.quality } : {}) });
   /** The same as a job is told it. */
   const fromFor = (need) => {
     const d = drawerFor(need);
-    return d ? { provider: d.provider, model: d.model } : {};
+    return d ? { provider: d.provider, model: d.model, ...tunedFrom(tuned(d)) } : {};
   };
+  /** A price at another quality than medium (D656): an edit or a picture made, by its measured share. */
+  const scaled = (d, p, quality) => {
+    const f = quality ? d?.qualityScale?.[quality] : null;
+    return p && f ? { ...p, edit: Math.round(p.edit * f * 1000) / 1000 } : p;
+  };
+  /**
+   * The Effort and Quality lists of a model (D656), starting at `now`;
+   * `onPick(k, value)` on a change. None where it takes neither. With
+   * `words`, each labelled, as a dialog's row is.
+   */
+  function tuneParts(d, now, onPick, { words = true } = {}) {
+    if (!d) return [];
+    const list = (k, title, values, own) => {
+      const s = el('select', { title, ...(words ? {} : { ariaLabel: k === 'effort' ? 'Effort' : 'Quality' }) });
+      if (own) s.append(el('option', { value: '', textContent: words ? 'Default' : `${k === 'effort' ? 'Effort' : 'Quality'}: default` }));
+      for (const v of values) s.append(el('option', { value: v, textContent: words ? v : `${k === 'effort' ? 'Effort' : 'Quality'}: ${v}` }));
+      s.value = now[k] ?? '';
+      s.addEventListener('change', () => onPick(k, s.value || null));
+      return words ? el('label', {}, [k === 'effort' ? 'Effort ' : 'Quality ', s]) : s;
+    };
+    return [
+      ...(d.efforts?.length
+        ? [list('effort', d.qualities ? 'How much it plans the picture (complexity): Default is the model\'s own' : 'How much it thinks first: higher costs a little more and takes longer', d.efforts, d.effort === null)]
+        : []),
+      ...(d.qualities?.length ? [list('quality', 'How finely it is drawn: higher costs more and takes longer', d.qualities, false)] : []),
+    ];
+  }
   /** Its name; with its key, where two keys have it. */
   const nameOf = (d) => (known.drawers.filter((x) => x.name === d.name).length > 1 ? `${d.name} · ${d.label}` : d.name);
   function choose(key) {
@@ -53,7 +101,10 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
     onChoice?.();
   }
   const pricesAt = (d, size) => d?.prices?.[size] ?? d?.prices?.['1K'] ?? null;
-  const priceOf = (size, need = 'make') => ({ ...NO_PRICE, ...pricesAt(drawerFor(need), size) });
+  const priceOf = (size, need = 'make') => {
+    const d = drawerFor(need);
+    return { ...NO_PRICE, ...scaled(d, pricesAt(d, size), tuned(d).quality) };
+  };
 
   /**
    * A dialog over the page: `body` its parts, `buttons` `[{ label, act, main,
@@ -104,11 +155,22 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
     if (start) key.value = drawerKey(start);
     const size = el('select', { title: 'How large it is drawn: larger costs more' });
     for (const s of Object.keys(known.prices)) size.append(el('option', { value: s, textContent: s }));
+    const now = () => can.find((d) => drawerKey(d) === key.value) ?? start;
+    // Its effort and quality (D656), from what is kept for it; changed here, for this once.
+    let picked = tuned(start);
+    const row = el('div', { className: 'ask-row' });
+    const fill = () => row.replaceChildren(el('label', {}, ['Drawn by ', key]), el('label', {}, ['Size ', size]), ...tuneParts(now(), picked, (k, v) => {
+      picked = { ...picked, [k]: v };
+      onChange();
+    }));
+    fill();
+    key.addEventListener('change', () => {
+      picked = tuned(now());
+      fill();
+    });
     key.addEventListener('change', onChange);
     size.addEventListener('change', onChange);
     const none = noneFor(need);
-    const row = el('div', { className: 'ask-row' }, [el('label', {}, ['Drawn by ', key]), el('label', {}, ['Size ', size])]);
-    const now = () => can.find((d) => drawerKey(d) === key.value) ?? start;
     // The one chosen in the head is not who does this: said, so it is no surprise.
     const chosen = known.drawers.find((d) => drawerKey(d) === choice);
     const instead = !none && chosen && chosen !== start && !chosen.can.includes(first) ? el('p', { className: 'note', textContent: `${chosen.name} cannot ${need === 'svg' && chosen.can.includes(need) ? 'be sent a picture for an SVG' : 'do this'}, so ${start.name} is asked.` }) : null;
@@ -117,10 +179,10 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
       none,
       parts: none ? [el('p', { className: 'note bad', textContent: none })] : [row, ...(instead ? [instead] : [])],
       get drawer() { return now(); },
-      get price() { return { ...NO_PRICE, ...pricesAt(now(), size.value) }; },
+      get price() { return { ...NO_PRICE, ...scaled(now(), pricesAt(now(), size.value), picked.quality) }; },
       get from() {
         const d = now();
-        return d ? { provider: d.provider, model: d.model, size: size.value || '1K' } : { size: size.value || '1K' };
+        return d ? { provider: d.provider, model: d.model, size: size.value || '1K', ...tunedFrom(picked) } : { size: size.value || '1K' };
       },
     };
   }
@@ -216,6 +278,7 @@ export function createMaking({ state, el, api, note, saveNow, syncFromAgent, sav
 
   return {
     drawers, able, drawerFor, fromFor, noneFor, nameOf, choose, known: () => known, priceOf, dialog, choices, drawnBy, run, resume, saveNow, why: () => last,
+    tuned, tune, tuneParts,
     /** Whether maps of any of these are being made; with none named, whether anything at all is. */
     busy: (ids = null) => (ids ? ids.some((id) => going.has(id)) : watched.size > 0),
   };

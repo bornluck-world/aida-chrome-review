@@ -1309,6 +1309,19 @@ Who draws is the conversation's **Settings → Image** ([D385](SUMMARIZE.md#d385
   this way too, each offered only the parameters it lists
   ([D416](SUMMARIZE.md#d416)).
 
+**Effort**, beside the image model ([D656](SUMMARIZE.md#d656)), is how much
+it thinks or plans before it draws, chosen by you, never by the chatting model:
+
+- **Nano Banana 3** on a Google key: minimal, medium or high
+  (`thinkingLevel`; Google refuses `low`). Measured at 1K, the same picture
+  cost $0.036 at minimal, $0.038 at medium and $0.040 at high, and took 6–9 s.
+- **gpt-image-2.6 Sunburst and Flare** on an OpenAI key: low, medium or high
+  (`complexity`, how much it plans the picture apart from how finely it is
+  drawn), and the same effort for the model that writes an SVG. 2.5 refuses
+  every value, so it is greyed out there, as for any other model.
+- **Default** sends nothing: Google's or OpenAI's own. Another image model
+  starts it over at Default. The card says the effort a picture was made at.
+
 The Tools tab shows `generate_image` with a tick you can't click, and says
 whether it's offered and who draws, or why not.
 
@@ -1426,7 +1439,10 @@ drawn ([D417](SUMMARIZE.md#d417)).
       fitted to gpt-image-2's limits;
     - `aspect_ratio`: the ten up to 3:1;
     - `transparent_background`, native (PNG or WebP);
-    - `quality`: `low` `medium` `high` `auto`;
+    - `quality`: `low` `medium` `high` `auto`, and `xhigh` and `max` on
+      gpt-image-2.5 and 2.6 Sunburst and Flare through an OpenAI key
+      ([D656](SUMMARIZE.md#d656)): at 1K, medium about $0.04, xhigh $0.09
+      (25 s), max $0.21 (45 s);
     - `output_format`: `png` `jpeg` `webp`, and `gif` and `svg` on
       gpt-image-2.6 Sunburst and Flare through an OpenAI key
       ([D648](SUMMARIZE.md#d648)). `gif` is an animated GIF: `frame_count`
@@ -2437,6 +2453,14 @@ is [D628](SUMMARIZE.md#d628)'s.
   the device; a dialog can take another for once. Maps, splitting, an SVG of a
   picture and reading its words are always Nano Banana 3's. Generators have
   their own model.
+- **Effort and Quality** beside it ([D656](SUMMARIZE.md#d656)), for the model
+  chosen, kept on the device for each model: Nano Banana 3's effort (minimal,
+  medium or high; medium as before), and Sunburst's and Flare's effort
+  (Default, low, medium, high; 2.6 only) and quality (low to max; medium as
+  before). Prices on the buttons follow the quality. Create's row has the
+  same lists, for a phone, where the top ones are hidden; each dialog's
+  **Drawn by** row has them too, for that once; and each generator has an
+  **Effort** row, and xhigh and max in its **Quality**.
 - **⟳** beside it reads the board, the conversations and your keys again: a
   model ticked since is in the list. What you changed is saved first, and the
   view and tab stay; Undo starts empty. While something is being made, or

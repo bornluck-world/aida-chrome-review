@@ -16,6 +16,12 @@ AI assistant that lives in Chrome and can reach the local machine.
 
 ## 0. State of play
 
+### Effort for a picture — D656, 2026-12-29
+
+[D656](SUMMARIZE.md#d656): Nano Banana 3's thinking and gpt-image-2.6's
+complexity chosen in Settings → Image, on the drawboard and on generators;
+xhigh and max on Sunburst and Flare. Restart the agent, reload the extension.
+
 ### Net Proxy's sub-tabs show one pane — D655, 2026-12-29
 
 [D655](SUMMARIZE.md#d655): Outgoing and Incoming (and MCP's Server and Client)

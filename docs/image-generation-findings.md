@@ -223,7 +223,9 @@ original.
 | Parameter | Values | Default | Status |
 |---|---|---|---|
 | `size` | `auto`, or any `WxH` within all of the limits below | `auto` | documented; measured on Codex (`1536x1024`, `auto`) |
-| `quality` | `low` `medium` `high` `auto`; newer gpt-image-2.5 models add `xhigh` `max` | `auto` | documented; measured on Codex (`auto`) |
+| `quality` | `low` `medium` `high` `auto`; gpt-image-2.5 and 2.6 Sunburst and Flare add `xhigh` `max` | `auto` | documented; measured on Codex (`auto`); xhigh and max measured on an OpenAI key (D656): 2.6 Flare at 1K, 3,122 and 7,024 output tokens, $0.094 and $0.211; 2.5 Flare xhigh drawn |
+| `complexity` | `low` `medium` `high`: "computation spent planning the image, independently of rendering quality" | the model's own | documented; measured on an OpenAI key (D656): taken by 2.6 Sunburst and Flare, the same tokens and time as without; **refused by every 2.5** ("Complexity 'low' is not supported for this image model") |
+| `svg.reasoning.effort` | `none` … `max`, as the SVG's author model takes them | the author's own | documented; `low` measured on gpt-5.6-luna (D656), with `complexity` beside it too |
 | `background` | `transparent` `opaque` `auto`; transparent needs PNG or WebP | `auto` (AIDA sends `opaque`) | documented; measured on Codex |
 | `output_format` | `png` `jpeg` `webp`; the generations reference also lists `gif` and `svg` | `png` | documented; Codex sends `gif` for animations; **untried on Codex** for the others |
 | `output_compression` | 0–100, for JPEG and WebP only | 100 | documented; **untried on Codex** |

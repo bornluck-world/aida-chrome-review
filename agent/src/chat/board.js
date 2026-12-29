@@ -267,7 +267,8 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
 
   const send = Date.now();
   const runs = await Promise.all(plan.map(async ({ s, prompt }) => {
-    const { output, ...params } = s.params ?? {};
+    // Its effort (D656) goes beside the call, as Settings' does: not a tool parameter.
+    const { output, effort = null, ...params } = s.params ?? {};
     // As an SVG (D622): of its own, so a mask is a guide here, with nothing pasted back.
     const svg = output === 'svg' && s.route.imageProvider?.type === 'gemini-key' && geminiSpec(s.route.model).svg;
     const sectionInput = {
@@ -288,7 +289,7 @@ export async function makeBoardImages({ ctx, session, provider, input, signal, w
     }
     const result = await makeImage({
       provider: s.route.imageProvider, model: s.route.model, input: svg ? { ...sectionInput, prompt: svgPrompt(sectionInput.prompt) } : sectionInput,
-      signal, home, sessionId, workdir, attached, board: sessionId, svg,
+      signal, home, sessionId, workdir, attached, board: sessionId, svg, effort,
     });
     return { s, prompt: sectionInput.prompt, refs: sectionInput.reference_images ?? [], result };
   }));

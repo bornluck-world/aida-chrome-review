@@ -41,7 +41,7 @@ export const GEMINI_RATIOS_10 = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4'
 /** "Mix up to 14 reference images" — every Gemini picture model (D606). */
 export const GEMINI_MAX_REFERENCES = 14;
 const GEMINI_MODELS = [
-  { match: /^gemini-nano-banana-3(?![.\d])/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K', '8K'], transparent: 'native', maps: true, svg: true },
+  { match: /^gemini-nano-banana-3(?![.\d])/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K', '8K'], transparent: 'native', maps: true, svg: true, thinks: true },
   { match: /^gemini-nano-banana-2\.1/, ratios: GEMINI_RATIOS, resolutions: ['1K', '2K', '4K'] },
   { match: /^gemini-3\.1-flash-image/, ratios: GEMINI_RATIOS, resolutions: ['512', '1K', '2K', '4K'] },
   { match: /^(gemini-3-pro-image|nano-banana-pro)/, ratios: GEMINI_RATIOS_10, resolutions: ['1K', '2K', '4K'] },
@@ -76,6 +76,8 @@ export function geminiSpec(model = null) {
     // Depth, normals and segments drawn to the pixel, and a picture as an SVG (D622).
     maps: known?.maps === true,
     svg: known?.svg === true,
+    // Its thinking set by `thinkingLevel` (D656): minimal, medium or high.
+    thinks: known?.thinks === true,
     // What it sends when no format is asked (D646): JPEG, PNG on 2.5 Flash Image; null where not known.
     sends: known ? (known.sends ?? 'jpeg') : null,
     maxReferences: GEMINI_MAX_REFERENCES,
@@ -84,6 +86,44 @@ export function geminiSpec(model = null) {
 /** Mapped to a `WxH` by `openaiImageSize`. */
 export const OPENAI_RESOLUTIONS = ['1K', '2K', '4K'];
 export const OPENAI_QUALITIES = ['low', 'medium', 'high', 'auto'];
+/** gpt-image-2.5 and 2.6 Sunburst and Flare, the dated ones too (D653). */
+export const OPENAI_DRAWER = /^gpt-image-(\d+\.\d+)-(sunburst|flare)(?:-(\d{4}-\d{2}-\d{2}))?$/;
+/**
+ * Theirs through an OpenAI key (D656): xhigh and max besides, as OpenAI's
+ * reference says ("GPT Image 2.6 and 2.5 Sunburst and Flare also support
+ * `xhigh` and `max`"), and as measured on 2.6 and 2.5 Flare.
+ */
+export const OPENAI_RICH_QUALITIES = ['low', 'medium', 'high', 'xhigh', 'max', 'auto'];
+
+/** The qualities an OpenAI model takes through `via` (D656). */
+export function openaiQualities(model = null, via = null) {
+  return via === 'key' && typeof model === 'string' && OPENAI_DRAWER.test(model) ? OPENAI_RICH_QUALITIES : OPENAI_QUALITIES;
+}
+
+/**
+ * Effort for a picture (D656), set in a chat's Settings → Image and on the
+ * drawboard, never by the chatting model. Nano Banana 3 through a Google key:
+ * `thinkingLevel` minimal, medium or high (`low` is refused). gpt-image-2.6
+ * Sunburst and Flare through an OpenAI key: `complexity` low, medium or high,
+ * "computation spent planning the image, independently of rendering
+ * quality", and the same as the effort of the model that writes an SVG
+ * (`svg.reasoning.effort`); 2.5 refuses every `complexity` (measured).
+ */
+export const GEMINI_EFFORTS = ['minimal', 'medium', 'high'];
+export const OPENAI_EFFORTS = ['low', 'medium', 'high'];
+
+/** `{ values, sent }` for a picture model on a provider of `type`, or null where it takes none. */
+export function imageEfforts(type, model = null) {
+  if (type === 'gemini-key' && geminiSpec(model).thinks) return { values: GEMINI_EFFORTS, sent: 'thinkingLevel' };
+  if (type === 'codex-key' && typeof model === 'string' && /^gpt-image-2\.6-(sunburst|flare)/.test(model)) return { values: OPENAI_EFFORTS, sent: 'complexity' };
+  return null;
+}
+
+/** Why a picture model takes no effort, in words (D656). */
+export function noEffortWhy(type, model = null) {
+  if (type === 'codex-key' && typeof model === 'string' && OPENAI_DRAWER.test(model)) return `OpenAI refuses an effort (complexity) on ${model}: only gpt-image-2.6 Sunburst and Flare take one.`;
+  return 'Only Nano Banana 3 through a Google key and gpt-image-2.6 Sunburst and Flare through an OpenAI key take an effort.';
+}
 export const OPENAI_FORMATS = ['png', 'jpeg', 'webp'];
 
 /** gpt-image-2's size limits. */
@@ -408,7 +448,22 @@ function imageParamsRows(geminiModel = null, svg = null, via = null, openai = nu
       name: 'quality',
       label: 'Quality',
       gemini: null,
-      openai: { default: 'auto', values: OPENAI_QUALITIES },
+      openai: openai?.model
+        ? { default: 'auto', values: openaiQualities(openai.model, openai.via) }
+        : { default: 'auto', values: OPENAI_QUALITIES, note: 'xhigh and max as well on gpt-image-2.5 and 2.6 Sunburst and Flare through an OpenAI key' },
+    },
+    {
+      // Set in Settings, beside the image model (D656); the model does not choose it.
+      name: 'effort',
+      label: 'Effort',
+      gemini: g.thinks && via !== 'sign-in'
+        ? { default: 'Google’s own', values: GEMINI_EFFORTS, note: `thinkingLevel${on}, set beside the image model; low is refused` }
+        : (g.known ? null : { default: 'Google’s own', values: GEMINI_EFFORTS, note: 'on Nano Banana 3 through a Google key only (thinkingLevel), set beside the image model' }),
+      openai: openai?.model
+        ? (imageEfforts(openai.via === 'key' ? 'codex-key' : 'codex', openai.model)
+          ? { default: 'the model’s own', values: OPENAI_EFFORTS, note: 'complexity, how much it plans the picture, set beside the image model; also the SVG author’s effort' }
+          : null)
+        : { default: 'the model’s own', values: OPENAI_EFFORTS, note: 'on gpt-image-2.6 Sunburst and Flare through an OpenAI key only (complexity), set beside the image model' },
     },
     {
       name: 'output_format',

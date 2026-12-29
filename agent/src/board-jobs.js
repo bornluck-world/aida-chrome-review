@@ -4,10 +4,10 @@ import { join } from 'node:path';
 
 import { BoardError, addToTray, changeBoard, checkBoardId, checkLayerId, inputPath, layerPath, mapPath, madeDir, readBoard } from './boards.js';
 import {
-  MAPS, MAP_NAMES, MAP_SIZES, OBJECTS_MAX, mapPrompt, namedColours, nearestRatio, objectNames, openaiPrices, placeBack, preparePicture, prices, splitNames, splitPrompt, svgPrompt,
+  MAPS, MAP_NAMES, MAP_SIZES, OBJECTS_MAX, OPENAI_QUALITY_SCALE, mapPrompt, namedColours, nearestRatio, objectNames, openaiPrices, placeBack, preparePicture, prices, splitNames, splitPrompt, svgPrompt,
 } from './chat/board-maps.js';
 import { COUNT_MAX, MAKES, READ_PROMPT, languagesOf, makePrompt, makeRefused, wordsRead } from './chat/board-makes.js';
-import { geminiSpec, GEMINI_RATIOS, OPENAI_RATIOS, openaiMotion } from './chat/image-params.js';
+import { geminiSpec, GEMINI_RATIOS, imageEfforts, OPENAI_DRAWER, OPENAI_RATIOS, openaiMotion, openaiQualities } from './chat/image-params.js';
 import { imageDimensions } from './chat/image-dims.js';
 import { imageFileName, imageTypeOf, keySwitchedOff } from './chat/images.js';
 import { saveDownload } from './downloads.js';
@@ -30,8 +30,10 @@ export const JOB_KINDS = ['maps', 'split', 'svg', 'edit', 'make', 'read'];
 /** Those that can be of the whole board, as the page sent it. */
 const OF_BOARD = new Set(['svg', 'make', 'read']);
 const JOBS_KEPT = 30;
-/** Said rather than left to OpenAI's `auto`, so the price on the button is the price (D653). */
+/** Said rather than left to OpenAI's `auto`, so the price on the button is the price (D653); another where chosen (D656). */
 const OPENAI_QUALITY = 'medium';
+/** Nano Banana 3's thinking on a board unless another is chosen (D622, D656): what its prompts were tuned at. */
+const GEMINI_EFFORT = 'medium';
 const PROMPT_MAX = 4000;
 /** An SVG past this is not kept: the ones measured were 3 to 4 MB, their pictures inside them. */
 export const SVG_MAX_BYTES = 40 * 1024 * 1024;
@@ -41,8 +43,6 @@ const cents = (v) => Math.round(v * 1e4) / 1e4;
 
 /** All a board asks for: the kinds of job, and `svg-picture`, an SVG made from a picture rather than from words alone. */
 const ALL = ['edit', 'make', 'svg', 'svg-picture', 'maps', 'split', 'read'];
-/** gpt-image-2.5 and 2.6 Sunburst and Flare, the dated ones too. */
-const OPENAI_DRAWER = /^gpt-image-(\d+\.\d+)-(sunburst|flare)(?:-(\d{4}-\d{2}-\d{2}))?$/;
 
 /**
  * What a ticked picture model can do on a board: `{ name, can }`, or null for
@@ -68,9 +68,24 @@ export function drawers(ctx, need = null) {
   const keys = (ctx.providers?.all?.() ?? []).filter((p) => typeof p.pictureModels === 'function' && !keySwitchedOff(ctx, p));
   const all = keys.flatMap((p) => p.pictureModels().map((model) => {
     const is = boardModel(p.type, model);
-    return is && { provider: p.name, label: p.label ?? p.name, model, ...is, prices: pricesOf(p.type) };
+    return is && { provider: p.name, label: p.label ?? p.name, model, ...is, prices: pricesOf(p.type), ...tuning(p.type, model) };
   })).filter((d) => d && (!need || d.can.includes(need)));
   return all.sort((a, b) => b.can.length - a.can.length);
+}
+/**
+ * What can be set of a drawer (D656): its efforts and the one used unless
+ * another is chosen (null: the model's own), and on Sunburst and Flare their
+ * qualities (not auto: the price is said before it is asked) with each one's
+ * share of medium's price.
+ */
+function tuning(type, model) {
+  const takes = imageEfforts(type, model);
+  const openai = type === 'codex-key';
+  return {
+    efforts: takes?.values ?? [],
+    effort: takes && !openai ? GEMINI_EFFORT : null,
+    ...(openai ? { qualities: openaiQualities(model, 'key').filter((q) => q !== 'auto'), quality: OPENAI_QUALITY, qualityScale: OPENAI_QUALITY_SCALE } : {}),
+  };
 }
 const pricesOf = (type) => Object.fromEntries(MAP_SIZES.map((s) => [s, type === 'codex-key' ? openaiPrices(s) : prices(s)]));
 
@@ -96,7 +111,7 @@ export function createBoardJobs(ctx) {
 
   /** A job as the page is told it. */
   const view = (j) => ({
-    id: j.id, kind: j.kind, layer: j.layer, state: j.state, model: j.model, size: j.size,
+    id: j.id, kind: j.kind, layer: j.layer, state: j.state, model: j.model, size: j.size, effort: j.effort ?? null, quality: j.quality ?? null,
     startedAt: j.startedAt, endedAt: j.endedAt ?? null, cost: j.cost,
     steps: j.steps.map(({ name, label, state, why, seconds }) => ({ name, label, state, ...(why ? { why } : {}), ...(seconds ? { seconds } : {}) })),
     files: j.files,
@@ -117,7 +132,21 @@ export function createBoardJobs(ctx) {
     if (!able.length) throw new BoardError(409, 'no_drawer', noDrawer(need));
     const named = (d) => d.provider === body.provider && (!body.model || d.model === body.model);
     const found = body.provider ? able.find(named) : able[0];
-    if (found) return { provider: found.provider, label: found.label, model: found.model, openai: found.name !== 'Nano Banana 3' };
+    if (found) {
+      // Its effort and quality (D656), where chosen: one it does not take is refused, not dropped.
+      const effort = body.effort ?? null;
+      if (effort !== null && !found.efforts.includes(effort)) {
+        bad(found.efforts.length ? `effort is one of ${found.efforts.join(', ')} on ${found.name}.` : `${found.name} takes no effort.`);
+      }
+      const quality = body.quality ?? null;
+      if (quality !== null && !(found.qualities ?? []).includes(quality)) {
+        bad(found.qualities ? `quality is one of ${found.qualities.join(', ')} on ${found.name}.` : `${found.name} takes no quality.`);
+      }
+      return {
+        provider: found.provider, label: found.label, model: found.model, openai: found.name !== 'Nano Banana 3',
+        effort: effort ?? found.effort, quality: quality ?? found.quality ?? null,
+      };
+    }
     const other = all.find(named);
     throw new BoardError(409, 'no_drawer', other ? `${other.name} cannot do this: choose Nano Banana 3.` : 'That model is no longer ticked on that key: choose another.');
   }
@@ -138,7 +167,9 @@ export function createBoardJobs(ctx) {
     const at = Date.now();
     try {
       const made = await provider.generateImage({
-        model: job.model, resolution: job.size, signal: job.stop.signal, ...(job.openai ? { quality: OPENAI_QUALITY } : { thinking: 'medium' }), ...args,
+        model: job.model, resolution: job.size, signal: job.stop.signal,
+        ...(job.openai ? { quality: job.quality ?? OPENAI_QUALITY, ...(job.effort ? { complexity: job.effort } : {}) } : { thinking: job.effort ?? GEMINI_EFFORT }),
+        ...args,
       });
       if (job.openai) made.cost = openaiPictureCost(job.model, made.usage);
       if (Number.isFinite(made.cost)) job.cost = cents((job.cost ?? 0) + made.cost);

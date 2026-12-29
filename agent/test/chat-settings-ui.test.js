@@ -76,6 +76,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     settingsCompactEffort: new Node('select'),
     // Fallback's Effort (D602).
     settingsFallbackEffort: new Node('select'),
+    // Image's Effort (D656).
+    settingsImageEffort: new Node('select'),
   };
   const sent = [];
   const scope = {
@@ -111,8 +113,8 @@ function lift({ session = { id: 's1', imageModel: null, ttsModel: null, fallback
     constLine('COMPACT_EFFORT_ORDER'),
     // The reasons a fallback's line names (D542), an object over several lines.
     panelJs.slice(panelJs.indexOf('const FALLBACK_WHY = {'), panelJs.indexOf('};', panelJs.indexOf('const FALLBACK_WHY = {')) + 2),
-    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'effortOptionsFor', 'lowestRung', 'renderCompactEffort', 'chooseCompactEffort', 'renderFallbackEffort', 'chooseFallbackEffort', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
-    'return { loadChatMedia, chooseChatMedia, chooseCompactEffort, chooseFallbackEffort, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
+    ...['mediaOwner', 'pictureLine', 'pictureToolRow', 'packToolRow', 'renderImageParams', 'imageDefaultText', 'renderCacheIds', 'choiceWindow', 'compactSettingWords', 'renderCompactSetting', 'effortOptionsFor', 'lowestRung', 'renderCompactEffort', 'chooseCompactEffort', 'renderFallbackEffort', 'chooseFallbackEffort', 'renderImageEffort', 'chooseImageEffort', 'renderChatSettings', 'loadChatMedia', 'chooseChatMedia', 'markFallback'].map(source),
+    'return { loadChatMedia, chooseChatMedia, chooseCompactEffort, chooseFallbackEffort, chooseImageEffort, pictureLine, pictureToolRow, packToolRow, renderChatSettings, markFallback, session: () => session, setSession: (s) => { session = s; } };',
   ].join('\n');
   const api = new Function('__session', ...Object.keys(scope), code)(session, ...Object.values(scope));
   return { ...api, nodes, sent };
@@ -614,4 +616,29 @@ test('Settings has a Refresh: the conversation, then the models and their rungs,
   busy.button.disabled = true;
   await busy.fn();
   assert.deepEqual(busy.calls, []);
+});
+
+test('D656: Settings → Image\'s Effort, beside the model: Default first, the levels the drawing model takes; greyed out where none; saved as imageEffort', async () => {
+  const levels = { values: ['minimal', 'medium', 'high'], sent: 'thinkingLevel', chosen: null, default: 'Google’s own' };
+  const h = lift({ media: { ...MEDIA, imageEffort: levels }, reply: { ok: true, data: { imageEffort: 'high' } } });
+  await h.loadChatMedia();
+  const box = h.nodes.settingsImageEffort;
+  assert.deepEqual(box.children.map((o) => [o.value, o.own]), [['', 'Default — Google’s own'], ['minimal', 'minimal'], ['medium', 'medium'], ['high', 'high']]);
+  assert.equal(box.disabled, false);
+  assert.match(box.title, /thinkingLevel/);
+  await h.chooseImageEffort('high');
+  assert.deepEqual(h.sent.find(([k]) => k === 'patch'), ['patch', { id: 's1', imageEffort: 'high' }]);
+  assert.equal(h.session().imageEffort, 'high');
+  assert.equal(box.value, 'high');
+  assert.match(h.nodes.settingsImageNote.textContent, /Pictures at high effort\./);
+
+  // Another image model starts it over, as the agent does.
+  await h.chooseChatMedia('imageModel', 'default');
+  assert.equal(h.session().imageEffort, null);
+
+  const none = lift({ media: { ...MEDIA, imageEffort: { values: [], chosen: null, why: 'Only Nano Banana 3 through a Google key and gpt-image-2.6 Sunburst and Flare through an OpenAI key take an effort.' } } });
+  await none.loadChatMedia();
+  assert.deepEqual([none.nodes.settingsImageEffort.disabled, none.nodes.settingsImageEffort.children.map((o) => o.own)], [true, ['Default']]);
+  assert.match(none.nodes.settingsImageEffort.title, /Only Nano Banana 3/);
+  assert.match(panelHtml, /<select id="settingsImage" class="device-select settings-select"><\/select>\s*<select id="settingsImageEffort"/);
 });

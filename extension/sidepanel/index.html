@@ -1427,7 +1427,13 @@
         </div>
         <div class="section-item-note settings-note" id="settingsCompactNote" role="status"></div>
         <label class="memory-label" for="settingsImage">Image — what draws when the model calls <code>generate_image</code></label>
-        <select id="settingsImage" class="device-select settings-select"></select>
+        <!-- Its Effort (D656): Nano Banana 3's thinking, gpt-image-2.6's
+             complexity, Default first; greyed out for a model with none. -->
+        <div class="settings-compact-row">
+          <select id="settingsImage" class="device-select settings-select"></select>
+          <select id="settingsImageEffort" class="device-select settings-compact-effort"
+            aria-label="Image effort" title="How much the image model thinks or plans before it draws"></select>
+        </div>
         <div class="section-item-note settings-note" id="settingsImageNote" role="status"></div>
         <!-- What each image backend can be asked for, and its default (D411).
              Read-only: the model chooses per picture; this says what it can. -->

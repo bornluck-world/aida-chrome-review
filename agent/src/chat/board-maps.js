@@ -186,6 +186,13 @@ export function placeBack(bytes, mediaType, box) {
 
 /* ---------- what it costs, said before it is asked for ---------- */
 
+/**
+ * A Sunburst or Flare picture's price at each quality, as a share of medium's
+ * (D656): measured at 1K on gpt-image-2.6 Flare, by the tokens OpenAI counted
+ * (low $0.025, medium $0.044, high $0.061, xhigh $0.094, max $0.211).
+ */
+export const OPENAI_QUALITY_SCALE = { low: 0.57, medium: 1, high: 1.4, xhigh: 2.15, max: 4.83 };
+
 /** The same of Sunburst and Flare at medium quality (D653), as measured: what they can do on a board. */
 export function openaiPrices(size = '1K') {
   return size === '2K' ? { edit: 0.06, svg: [0.03, 0.08] } : { edit: 0.04, svg: [0.02, 0.06] };

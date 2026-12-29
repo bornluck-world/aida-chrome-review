@@ -283,7 +283,10 @@ so five maps are five requests.
   one picture a candidate. It must keep all, in order, without thinking
   pictures, and keep `image/svg+xml` beside its PNG.
 - **`generateContent` takes everything** (the test), `store: false` with it.
-  Thinking can be minimal, medium or high; low is refused. Maps at medium:
+  Thinking can be minimal, medium or high; low is refused. Measured again
+  2026-12-29 (D656), one picture at 1K each: 276 thinking tokens at minimal,
+  588 at medium, 888 at high, and 509 with none asked, so Google's own sits
+  near medium; $0.036 to $0.040 in all. Maps at medium:
   high on an SVG cost more than its pictures did ($0.16 of $0.28). Opaque
   pictures come as JPEG, and asking for PNG is refused.
 - Splits and SVGs wait 6 minutes (`KEY_IMAGE_LARGE_TIMEOUT_MS`). One that

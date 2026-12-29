@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { contentProblem } from '../providers/content.js';
 import { isSessionId, isModelRef, holdSettings, pendingPatch } from '../sessions/store.js';
-import { canMakeImages, keySwitchedOff, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
+import { canMakeImages, imageEffortOf, keySwitchedOff, pictureParams, pictureRoute, pictureStatus } from '../chat/images.js';
 import { packOffered } from '../chat/pack.js';
 import { readyOffered } from '../chat/ready.js';
 import { isStamp } from '../sessions/stamp.js';
@@ -107,6 +107,11 @@ function invalidPatch(body) {
   if (body.fallbackEffort !== undefined && body.fallbackEffort !== null
     && (typeof body.fallbackEffort !== 'string' || !/^[a-z]{1,16}$/.test(body.fallbackEffort))) {
     return 'fallbackEffort must be null or a rung, such as "low" or "high"';
+  }
+  // Settings → Image's Effort (D656): a level's name, or null for the image model's own.
+  if (body.imageEffort !== undefined && body.imageEffort !== null
+    && (typeof body.imageEffort !== 'string' || !/^[a-z]{1,16}$/.test(body.imageEffort))) {
+    return 'imageEffort must be null or a level, such as "minimal" or "high"';
   }
   // Settings → Compact (D592): the model that writes the summary.
   if (body.compactModel !== undefined && body.compactModel !== null && !isModelRef(body.compactModel)) {
@@ -893,6 +898,8 @@ export function sessionRoutes(ctx) {
       image: { ...pictureStatus(route), ...(session.imageModel && session.imageModel !== 'off' ? { chosen: session.imageModel } : {}) },
       // Both families' parameters and defaults, for Settings → Image (D411).
       imageParams: pictureParams(route, { openrouterKeys: keys.some((p) => p.type === 'openrouter-key') }),
+      // Its Effort (D656): the levels the drawing model takes, or why none.
+      imageEffort: imageEffortOf(route, session),
       tts: tts ? {
         ...tts, label: ttsKey?.label ?? tts.provider, ticked: Boolean(ttsKey?.speechModels().includes(tts.model)),
         ...(ttsKey && keySwitchedOff(ctx, ttsKey) ? { switchedOff: true } : {}),

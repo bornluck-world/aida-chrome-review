@@ -8,7 +8,7 @@ import {
 import { imageDimensions } from './image-dims.js';
 import { isSessionId } from '../sessions/store.js';
 import { downloadsDir } from '../downloads.js';
-import { geminiSpec, imageFamily, imageParamsTable, openrouterSpec } from './image-params.js';
+import { geminiSpec, imageEfforts, imageFamily, imageParamsTable, openrouterSpec } from './image-params.js';
 import { imageTypeOf, takesCount } from './images.js';
 import { canSee } from './show.js';
 import { pictureLimits, pictureTooLarge } from './picture-limits.js';
@@ -44,7 +44,7 @@ export const BOARD_PAGE_TOOLS = ['board_draw', 'board_export'];
 export const boardOffered = (session) => Boolean(session?.id) && session.autoBoard === true;
 
 /** What a generator can set (D441), in this order. */
-export const GENERATOR_ROWS = ['output', 'count', 'aspect_ratio', 'resolution', 'quality', 'output_format', 'transparent_background'];
+export const GENERATOR_ROWS = ['output', 'count', 'aspect_ratio', 'resolution', 'quality', 'effort', 'output_format', 'transparent_background'];
 const homeOf = (ctx) => ctx?.config?.home ?? null;
 const clip = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
 
@@ -102,12 +102,21 @@ export function generatorRows(ctx, provider, model) {
   // On Gemini, the chosen model's own shapes and sizes (D606).
   const table = family === 'openrouter'
     ? imageParamsTable(openrouterSpec(target.imageParamsOf?.(model)))
-    : imageParamsTable(undefined, { geminiModel: family === 'gemini' ? model : null });
+    // Through a key, always (D656): the OpenAI model's own qualities.
+    : imageParamsTable(undefined, { geminiModel: family === 'gemini' ? model : null, openai: family === 'openai' ? { model, via: 'key' } : null });
   const rows = GENERATOR_ROWS.map((row) => {
     // A picture, or that and an SVG of it (D622): Nano Banana 3's, through a key.
     if (row === 'output') {
       return target.type === 'gemini-key' && geminiSpec(model).svg
         ? { name: row, label: 'Output', default: 'Picture', values: ['picture', 'svg'], note: 'svg: an SVG too, in groups; 1 to 3 minutes, and dearer' } : null;
+    }
+    // Its effort (D656): Nano Banana 3's thinking, gpt-image-2.6's complexity.
+    if (row === 'effort') {
+      const takes = imageEfforts(target.type, model);
+      return takes ? {
+        name: row, label: 'Effort', default: family === 'gemini' ? 'Google’s own' : 'the model’s own', values: takes.values,
+        note: takes.sent === 'thinkingLevel' ? 'How much it thinks first: more costs a little more and takes longer' : 'How much it plans the picture (complexity)',
+      } : null;
     }
     const found = table.find((r) => r.name === row);
     const cell = found?.[family];

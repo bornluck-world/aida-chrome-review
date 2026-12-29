@@ -246,6 +246,8 @@ function emptySession(id, now) {
      * model on Default, this chat's own effort; with one chosen, its lowest.
      */
     compactEffort: null,
+    /** The effort its pictures are made at (D656), or null: the image model's own. */
+    imageEffort: null,
     /**
      * Which model answers here, and at what rung.
      *
@@ -338,6 +340,7 @@ const metaOf = (s) => JSON.stringify([
   s.shortFragments ?? null, s.longOff ?? null, s.autoMemory !== false, s.autoBoard === true,
   s.autoSkills !== false,
   s.imageModel ?? null, s.ttsModel ?? null, s.fallback ?? null, s.fallbackEffort ?? null, s.compactModel ?? null, s.compactEffort ?? null,
+  s.imageEffort ?? null,
   // Held ticks are settings too: another device draws them (D471).
   s.pending ?? null,
 ]);
@@ -791,6 +794,9 @@ export function createSessionStore({ home = aidaHome() } = {}) {
       // Checked by the route; null puts each back to its default (D385).
       if (patch.imageModel === null || patch.imageModel === 'off') session.imageModel = patch.imageModel;
       else if (isModelRef(patch.imageModel)) session.imageModel = { provider: patch.imageModel.provider, model: patch.imageModel.model };
+      // Its effort (D656): another image model starts it over, unless sent with it.
+      if (patch.imageEffort === null || (typeof patch.imageEffort === 'string' && patch.imageEffort)) session.imageEffort = patch.imageEffort;
+      else if (patch.imageModel !== undefined) session.imageEffort = null;
       if (patch.fallback === null) session.fallback = null;
       else if (isModelRef(patch.fallback)) session.fallback = { provider: patch.fallback.provider, model: patch.fallback.model };
       // Its rung (D602): another fallback model starts it over, unless sent with it.

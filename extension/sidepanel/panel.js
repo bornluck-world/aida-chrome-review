@@ -9385,6 +9385,7 @@ async function refreshSessionSettings() {
       fallbackEffort: next.fallbackEffort ?? null,
       compactModel: next.compactModel ?? null,
       compactEffort: next.compactEffort ?? null,
+      imageEffort: next.imageEffort ?? null,
       shortMemory: next.shortMemory ?? '',
       autoMemory: next.autoMemory !== false,
       autoBoard: next.autoBoard === true,
@@ -17848,8 +17849,10 @@ function renderChatSettings() {
   }
   imageSelect.replaceChildren(...imageOptions);
   imageSelect.value = imageValue;
+  const effortWords = renderImageEffort(media?.imageEffort ?? null);
   el('settingsImageNote').textContent = [
     pictureLine(media?.image),
+    effortWords,
     choices.image.length
       ? null
       : (media?.chat?.draws === false
@@ -17921,6 +17924,50 @@ function renderFallbackEffort(fallback) {
   return `at its own effort (${offered.effort})`;
 }
 
+/**
+ * Settings → Image's Effort (D656): the levels the drawing model takes,
+ * Default first — what Google or OpenAI does when none is sent. Greyed out
+ * where the model takes none, saying why in its tooltip. Returns words for the
+ * note, or null.
+ */
+function renderImageEffort(offered) {
+  const select = el('settingsImageEffort');
+  if (!select) return null;
+  const picked = typeof session?.imageEffort === 'string' && session.imageEffort ? session.imageEffort : null;
+  const values = offered?.values ?? [];
+  if (!values.length) {
+    select.replaceChildren(new Option('Default', ''));
+    select.value = '';
+    select.disabled = true;
+    select.title = offered?.why ?? 'This image model takes no effort.';
+    return null;
+  }
+  const options = [new Option(`Default — ${offered.default ?? 'the model’s own'}`, '')];
+  if (picked && !values.includes(picked)) options.push(new Option(`${picked} (not offered)`, picked));
+  for (const v of values) options.push(new Option(v, v));
+  select.replaceChildren(...options);
+  select.value = picked ?? '';
+  select.disabled = false;
+  select.title = offered.sent === 'thinkingLevel'
+    ? 'How much Nano Banana 3 thinks before it draws (thinkingLevel): higher costs a little more and takes longer'
+    : 'How much it plans the picture (complexity), and how hard an SVG’s author thinks';
+  if (picked && values.includes(picked)) return `Pictures at ${picked} effort.`;
+  return null;
+}
+
+/** Save Settings → Image's Effort (D656): a level, or '' for Default. */
+async function chooseImageEffort(value) {
+  if (!session) return;
+  const next = value || null;
+  const res = await send(MSG.SESSION_PATCH, { id: session.id, imageEffort: next });
+  if (!res.ok) {
+    showError(el('settingsImageNote'), `Could not save: ${explainReply(res)}`);
+    return;
+  }
+  session = { ...session, ...res.data, imageEffort: next };
+  await loadChatMedia();
+}
+
 /** Save Settings → Fallback's Effort (D602): a rung, or '' for Default. */
 async function chooseFallbackEffort(value) {
   if (!session) return;
@@ -17959,11 +18006,14 @@ async function chooseChatMedia(field, value) {
   // and another fallback model its own (D602).
   if (field === 'compactModel') session.compactEffort = null;
   if (field === 'fallback') session.fallbackEffort = null;
+  // And another image model its Effort (D656).
+  if (field === 'imageModel') session.imageEffort = null;
   await loadChatMedia();
   if (overviewOpen()) refreshSentBody();
 }
 
 el('settingsImage')?.addEventListener('change', (e) => chooseChatMedia('imageModel', e.target.value));
+el('settingsImageEffort')?.addEventListener('change', (e) => chooseImageEffort(e.target.value));
 el('settingsTts')?.addEventListener('change', (e) => chooseChatMedia('ttsModel', e.target.value));
 el('settingsFallback')?.addEventListener('change', (e) => chooseChatMedia('fallback', e.target.value));
 el('settingsFallbackEffort')?.addEventListener('change', (e) => chooseFallbackEffort(e.target.value));

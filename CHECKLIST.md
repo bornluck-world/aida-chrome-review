@@ -73,6 +73,7 @@ Difficulty, on each point:
 
 ## feat(drawboard)
 
+- **easy** · On the tablet: Sunburst chosen at the top, its Effort and Quality beside it, Quality xhigh, and Create's button says about $0.09; on the phone the same lists are in Create's row; an Edit this layer dialog's row starts at them, and a change there is for that once — D656
 - **easy** · On the tablet: choose Sunburst or Flare in the list at the top, Relight a picture and see it lie over the one it was made from; tick another model in Model → Keys and press ⟳: it is in the list — D653
 - **medium** · Try gpt-image-2.6 at what is Nano Banana 3's alone: a depth map and a segments map in the colours asked for, and an SVG of a picture (an edit's form has no known shape for `svg.model`). Each that holds goes in `can` in `board-jobs.js` — D653
 - **easy** · Try Fit on the iPad and the Samsung tablet, in Flat after a pinch and in 3D after turning the camera: the button at the end of the zoom bar — D635
@@ -91,6 +92,9 @@ Difficulty, on each point:
 
 ## feat(images)
 
+- **easy** · In a chat, Settings → Image on Nano Banana 3 with Effort high, then ask for a picture: the card says "high effort". The same with Sunburst 2.6 at low; with Flare 2.5 the Effort is greyed out — D656
+- **easy** · Whether a Codex sign-in takes `complexity`, xhigh and max (its own client sends none): one picture each, then offer them there too — D656
+- **easy** · `complexity` on 2.6 changed neither tokens nor time in one measurement (low, high and none, 1449 output tokens each, 2026-12-29): compare the pictures, and say what it does if it can be seen — D656
 - **easy** · Ask for an SVG in chat with Nano Banana 3 on a Google key ("an apple icon as an SVG"): the PNG shows, the card has SVG, the file downloads and opens in an editor with nested groups — D644
 - **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
 - **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
