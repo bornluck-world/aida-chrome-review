@@ -87,8 +87,10 @@ test('gif and svg are checked: one picture, no mask, no transparency, no compres
   const refused = (input, provider = p26) => checkParams(provider, input).refused;
   assert.match(refused({ output_format: 'gif', transparent_background: true }), /^An animated GIF is drawn without a transparent background/);
   assert.match(refused({ output_format: 'svg', transparent_background: true }), /^An SVG is drawn without a transparent background/);
-  assert.match(refused({ output_format: 'gif', output_compression: 50 }), /^An animated GIF takes no output_compression/);
-  assert.match(refused({ output_format: 'gif', resolution: '2K' }), /leave resolution out/);
+  // Left out and said, not refused (D666): a model that fills every field asked the same again.
+  assert.deepEqual(checkParams(p26, { output_format: 'gif', output_compression: 50 }).ignored, ['output_compression: a GIF takes none']);
+  const sized = checkParams(p26, { output_format: 'gif', resolution: '2K' });
+  assert.deepEqual([sized.resolution, sized.ignored], [null, ['resolution: a GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px']]);
   assert.match(refused({ output_format: 'svg', reference_images: ['a.png'] }), /^An SVG is drawn from the prompt alone here/);
   assert.match(refused({ output_format: 'gif', frame_count: 17 }), /frame_count is a whole number from 2 to 16/);
   assert.match(refused({ output_format: 'gif', frame_duration_ms: 10 }), /at least 20/);
@@ -197,4 +199,21 @@ test('D657: an OpenAI key\'s picture is costed by its tokens, an SVG with its au
   const made = await makeImage({ provider: priced, model: 'gpt-image-2.6-flare', input: { prompt: 'a ball', output_format: 'gif' }, home: dir });
   assert.equal(made.payload.cost, 0.0436);
   assert.match(made.note, / · \$0\.04 · /);
+});
+
+test('D666: a model that fills in every field (GPT-5.6 Luna, as it called) gets its GIF and SVG, told what was left out', async (t) => {
+  const dir = home(t);
+  const p26 = openaiDrawing('gpt-image-2.6-flare');
+  const all = { count: 1, aspect_ratio: '1:1', resolution: '1K', reference_images: [], transparent_background: false, quality: 'high', mask_image: '' };
+  const gif = await makeImage({ provider: p26, home: dir, input: { prompt: 'a ball', ...all, output_format: 'gif', output_compression: 90, frame_count: 12, frame_duration_ms: 1205 } });
+  assert.equal(gif.payload.status, 'created');
+  assert.deepEqual([p26.asked[0].outputFormat, p26.asked[0].frames, p26.asked[0].frameMs, 'resolution' in p26.asked[0], 'compression' in p26.asked[0], 'mask' in p26.asked[0]], ['gif', 12, 1205, false, false, false]);
+  assert.match(gif.payload.detail, /^Left out, as they cannot apply: output_compression: a GIF takes none; resolution: a GIF's frames are sized/);
+  p26.generateImage = async (args) => { p26.asked.push(args); return { data: SVG, mediaType: 'image/svg+xml', model: 'gpt-image-2.6-flare' }; };
+  const svg = await makeImage({ provider: p26, home: dir, input: { prompt: 'a boat', ...all, output_format: 'svg', output_compression: 100, frame_count: 2, frame_duration_ms: 200 } });
+  assert.equal(svg.payload.status, 'created');
+  assert.deepEqual([p26.asked[1].outputFormat, 'frames' in p26.asked[1], 'compression' in p26.asked[1]], ['svg', false, false]);
+  assert.match(svg.payload.detail, /^Left out, as they cannot apply: frame_count and frame_duration_ms, which are for a GIF; output_compression: an SVG takes none\./);
+  // Asked without a format, frames still mean a GIF was wanted: refused, as before.
+  assert.match(checkParams(p26, { frame_count: 4 }).refused, /set output_format to gif/);
 });

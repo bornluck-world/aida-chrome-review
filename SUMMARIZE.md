@@ -655,6 +655,7 @@ Settled decisions, moved out of `PLAN.md` so that file stays a working document.
 | [D663](#d663) | Nano Banana 3 refuses several candidates in one request too (measured), so it is asked one picture a request from the start, as the other four are | 2026-12-29 |
 | [D664](#d664) | Nano Banana 2.1 refuses several candidates too (measured): every Gemini picture model tried is now asked one picture a request from the start | 2026-12-29 |
 | [D665](#d665) | The seven GPT-6 Healthcare configurations an OpenAI key now lists, priced as OpenAI's page prints them (their base models' rates; no cache write on 6.1 Sol's and 6 Astra's, none on Fast) | 2026-12-29 |
+| [D666](#d666) | `generate_image` leaves out what a call itself shows cannot apply (compression or a size on a GIF, frames beside another format, compression beside PNG, an empty mask or reference list), saying so, where it refused: GPT-5.6 Luna fills in every field and asked the same again until stopped | 2026-12-29 |
 
 > **Ordered as the file is**, which is the order the decisions were taken — so
 > the number is an identifier, not a position. Two of them read oddly for that
@@ -34406,3 +34407,43 @@ listed), 51 passing with the price tests.
   listed it and streamed the 4,718,592,000 bytes back, and `unzip -t` read it
   clean. Archive Utility not tried: unpacking needs about 5 GB, and the disk
   had 9.5 GB free.
+
+## D666
+
+**A model that fills in every field gets its picture.** 2026-12-29.
+
+Found by the chat checks asked for ("do 1-4 and" the chat, drawboard and
+other checks, "test allowed"). Asked for an animated GIF and then an SVG on
+gpt-image-2.6 Flare, GPT-5.6 Luna called `generate_image` with every field
+the tool lists, whatever the format: `output_compression` 90 or 100,
+`frame_count` and `frame_duration_ms` beside an SVG, `resolution` beside a
+GIF, `mask_image: ""`, `reference_images: []`. Each was refused, and it asked
+the same again: the loop guard stopped the GIF after three; the SVG went 29
+rounds and Luna wrote an SVG as text instead. Not strict tools: AIDA sends
+none.
+
+- **Left out, and said** (`checkParams`, `ignored`), where the call itself
+  shows it cannot apply: `output_compression` on a GIF or SVG, or beside a
+  format named that takes none (png); `resolution` on a GIF;
+  `frame_count` / `frame_duration_ms` beside another format named. The
+  picture is made, and its answer to the model begins "Left out, as they
+  cannot apply: …".
+- **An empty mask is no mask, an empty list no references.**
+- **Still refused:** what is asked with meaning, such as a transparent
+  background on a GIF or SVG, references for an OpenAI SVG, or frames, or
+  compression, with no format named (a GIF or a JPEG was likely meant).
+
+Checked: `image-gif-svg.test.js` (a D666 test of Luna's own two calls) and the
+two tests that expected the old refusals; 119 passing with the image tests.
+Live, the same two asks again: the GIF made at once ($0.11, 15 s), the SVG
+too ($0.10, 23 s), each in one round.
+
+**The chat checks, live 2026-12-29** (a throwaway agent, copies of the keys,
+deleted after):
+
+- **D656:** Settings → Image on Nano Banana 3 at high, chatting on Gemini 3.8
+  Flash: the card read "Made a picture · gemini-nano-banana-3 · high effort ·
+  $0.04 · 8.9 s".
+- **D644:** "an apple icon as an SVG": the PNG and its SVG ($0.07, 26 s), the
+  SVG with six groups, nested.
+- **D648:** the GIF and the SVG above, the cards costed as D657 has them.

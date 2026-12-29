@@ -840,8 +840,17 @@ export function checkParams(provider, input, model = null) {
   }
   // An animated GIF or an SVG (D648): one picture, set apart from what it cannot be asked with.
   const motion = openai && (outputFormat === 'gif' || outputFormat === 'svg') ? outputFormat : null;
-  const frames = input?.frame_count ?? null;
-  const frameMs = input?.frame_duration_ms ?? null;
+  let frames = input?.frame_count ?? null;
+  let frameMs = input?.frame_duration_ms ?? null;
+  // A model that fills in every field (GPT-5.6 Luna, D666), where the call
+  // itself says they cannot apply: left out and said, not refused, which it
+  // answered by asking the same again until the loop guard stopped it.
+  const ignored = [];
+  if ((frames !== null || frameMs !== null) && motion !== 'gif' && (input?.output_format ?? null) !== null) {
+    ignored.push('frame_count and frame_duration_ms, which are for a GIF');
+    frames = null;
+    frameMs = null;
+  }
   if ((frames !== null || frameMs !== null) && motion !== 'gif') {
     return no(`${frames !== null ? 'frame_count' : 'frame_duration_ms'} is for an animated GIF: set output_format to gif${openaiMotionOf(provider, model) ? '' : ' on gpt-image-2.6 through an OpenAI key'}.`);
   }
@@ -852,22 +861,28 @@ export function checkParams(provider, input, model = null) {
   if (motion) {
     const what = motion === 'gif' ? 'An animated GIF' : 'An SVG';
     if (transparent) return no(`${what} is drawn without a transparent background: leave transparent_background out.`);
-    if ((input?.output_compression ?? null) !== null) return no(`${what} takes no output_compression.`);
-    if (motion === 'gif' && resolution !== null) return no('A GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px: leave resolution out.');
+    if ((input?.output_compression ?? null) !== null) ignored.push(`output_compression: ${what === 'An SVG' ? 'an SVG' : 'a GIF'} takes none`);
+    if (motion === 'gif' && resolution !== null) ignored.push('resolution: a GIF\'s frames are sized to fit OpenAI\'s frame sheet, up to 960 px');
     const refs = Array.isArray(input?.reference_images) ? input.reference_images.length : 0;
     if (motion === 'svg' && refs) return no('An SVG is drawn from the prompt alone here: leave reference_images out, and say in the prompt what to draw.');
   }
-  const compression = input?.output_compression ?? null;
+  let compression = motion ? null : input?.output_compression ?? null;
   if (compression !== null) {
     if (!openai) return onlyOpenai('output_compression');
     if (!Number.isInteger(compression) || compression < 0 || compression > 100) return no('output_compression is a whole number from 0 to 100.');
-    if (outputFormat !== 'jpeg' && outputFormat !== 'webp') return no('output_compression is for jpeg or webp only; set output_format.');
+    if (outputFormat !== 'jpeg' && outputFormat !== 'webp') {
+      // Beside a format named that takes none (D666): left out, and said.
+      if (outputFormat === null) return no('output_compression is for jpeg or webp only; set output_format.');
+      ignored.push(`output_compression: ${outputFormat} takes none`);
+      compression = null;
+    }
   }
   if (transparent && openai && outputFormat === 'jpeg') return no('JPEG has no transparency: use png or webp for a transparent background.');
   // Gemini draws on green to be cut out, but for a model that draws transparency itself (D606).
   const cutting = Boolean(gemini) && transparent && gemini.transparent !== 'native';
   return {
-    family, aspectRatio, resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}), ...(svg ? { svg } : {}),
+    family, aspectRatio, resolution: motion === 'gif' ? null : resolution, quality, outputFormat, compression, transparent, ...(gemini ? { cutting } : {}), ...(svg ? { svg } : {}),
+    ...(ignored.length ? { ignored } : {}),
     ...(motion ? { motion, ...(frames !== null ? { frames } : {}), ...(frameMs !== null ? { frameMs } : {}) } : {}),
     // Saved as asked whatever comes back (D646): converted by the agent where Google did not follow it.
     ...(gemini && outputFormat ? { convertTo: outputFormat } : {}),
@@ -1051,8 +1066,13 @@ export async function makeImage({ provider, input, signal, home, model = null, s
   if (count > 1 && !takesCount(provider)) {
     return { payload: { status: 'refused', detail: COUNT_REFUSED }, note: 'No picture' };
   }
+  // An empty mask is no mask, and an empty list no references (D666): a model
+  // that fills every field sends "" and [].
+  if (input?.mask_image === '') input = { ...input, mask_image: undefined };
+  if (Array.isArray(input?.reference_images) && !input.reference_images.length) input = { ...input, reference_images: undefined };
   const asked = checkParams(provider, input, model);
   if (asked.refused) return { payload: { status: 'refused', detail: asked.refused }, note: 'No picture' };
+  const leftOut = asked.ignored?.length ? `Left out, as they cannot apply: ${asked.ignored.join('; ')}.` : null;
   const { aspectRatio, resolution, quality, outputFormat, compression, transparent, family } = asked;
   const convertTo = asked.convertTo ?? null;
   // Asked by the model (D644), or by the drawboard, whose prompt already says how (D622).
@@ -1200,6 +1220,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
         ...(cost !== null ? { cost } : {}),
         seconds,
         detail: [
+          leftOut,
           first.image.svg ? `Its SVG is ${first.image.svg}, beside the PNG; the user can download it from the picture's card.` : null,
           first.cutoutNote,
           first.keptNote,
@@ -1236,6 +1257,7 @@ export async function makeImage({ provider, input, signal, home, model = null, s
       ...(cost !== null ? { cost } : {}),
       seconds,
       detail: [
+        leftOut,
         missing ? `${missing} of ${count} could not be made: ${why.join('; ')}.` : null,
         ...notes,
         first.pasted ? `Outside the mask each is ${references[0].path}, pixel for pixel, at that picture's size.` : null,

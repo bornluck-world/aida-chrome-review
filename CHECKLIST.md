@@ -88,13 +88,10 @@ Difficulty, on each point:
 
 ## feat(images)
 
-- **easy** · In a chat, Settings → Image on Nano Banana 3 with Effort high, then ask for a picture: the card says "high effort". The same with Sunburst 2.6 at low; with Flare 2.5 the Effort is greyed out — D656
 - **easy** · Whether a Codex sign-in takes `complexity`, xhigh and max (its own client sends none): one picture each, then offer them there too — D656
-- **easy** · Ask for an SVG in chat with Nano Banana 3 on a Google key ("an apple icon as an SVG"): the PNG shows, the card has SVG, the file downloads and opens in an editor with nested groups — D644
 - **easy** · Raise the OpenRouter key's limit to at least $1 and Refetch it (its list predates Nano Banana 3), then rerun the one test: chat completions with `image_config.task: "SVG_LAYERING"`. If an SVG comes back, offer `svg` through OpenRouter too — D644
 - **medium** · An SVG through the Antigravity sign-in: whether its backend takes `SVG_LAYERING` — D644
 - **easy** · Ask for a PNG in chat on the Antigravity sign-in and through OpenRouter with a Gemini model ("a lemon icon as a PNG"): the card's file is a `.png` and the model says it was converted — D646
-- **easy** · Ask for an animated GIF and an SVG in chat with gpt-image-2.6 on the OpenAI key ("a bouncing ball as a GIF", "a boat icon as an SVG"): the GIF plays in the card, the SVG is drawn in it, a click saves it, nothing opens — D648
 - **medium** · An SVG from reference pictures (`/v1/images/edits`, multipart): how `svg.model` is sent in a form, then allow `reference_images` with `svg` — D648
 - **easy** · A GIF or an SVG through the Codex sign-in: whether its backend takes them (the Codex client sends `gif` for its animations) — D648
 - **medium** · Play a large shown video as it streams, with seeking, instead of reading it whole first: a link that lasts while the card is open and answers Range requests, served only as audio or video — D433

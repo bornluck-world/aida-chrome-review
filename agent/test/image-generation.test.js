@@ -628,7 +628,9 @@ test('D411: a value the drawing backend doesn\'t take is refused in words', () =
   assert.match(checkParams(openai, { quality: 'max' }).refused, /quality is one of low, medium, high, auto/);
   assert.match(checkParams(openai, { output_format: 'gif' }).refused, /output_format is one of png, jpeg, webp/);
   assert.match(checkParams(openai, { output_compression: 50 }).refused, /for jpeg or webp only/);
-  assert.match(checkParams(openai, { output_format: 'png', output_compression: 50 }).refused, /for jpeg or webp only/);
+  // Beside png, which takes none, it is left out and said (D666).
+  const png = checkParams(openai, { output_format: 'png', output_compression: 50 });
+  assert.deepEqual([png.refused, png.compression, png.ignored], [undefined, null, ['output_compression: png takes none']]);
   assert.match(checkParams(openai, { output_format: 'jpeg', output_compression: 101 }).refused, /0 to 100/);
   assert.match(checkParams(openai, { output_format: 'jpeg', transparent_background: true }).refused, /JPEG has no transparency/);
   assert.equal(checkParams(openai, { output_format: 'webp', output_compression: 0, transparent_background: true }).compression, 0);
